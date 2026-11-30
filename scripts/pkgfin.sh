@@ -28,7 +28,7 @@ for e in "${entries[@]}"; do
         echo "FAIL $e: ${asm:-no #pkgasm}"
         fail=$((fail + 1))
     fi
-    if [ -z "$sum" ] || ! echo "$sum" | grep -q ' bad=0$'; then
+    if [ -z "$sum" ] || ! grep -q ' bad=0$' <<< "$sum"; then
         echo "FAIL $e: ${sum:-no summary}"
         grep '^#pkgfin .* mismatch' "$W/err" | head -5
         fail=$((fail + 1))

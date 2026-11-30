@@ -1,0 +1,23 @@
+package vt
+
+// 予測の拡張の題材: base.P が呼ぶ関数。列の編集で P が W を値として使い始めると、vt は予測に無い W の本体を下ろす
+// （頭の予測は値の参照の変化と新しく届く関数を見ないので、回し直しが拾う）
+
+import "std/iter"
+
+func V(n int) int {
+    mut acc := n
+    for i <- iter.Range(0, n % 6 + 2) {
+        acc = (acc * 13 + i + 5) % 1000037
+    }
+    return acc
+}
+
+// それまでどこからも呼ばれない関数（前のビルドで下ろしていないので予測に無く、本体は空にされる）。列の編集で P が値として使い始める
+func W(n int) int {
+    mut acc := n + 7
+    for i <- iter.Range(0, n % 4 + 3) {
+        acc = (acc * 11 + i + 9) % 1000039
+    }
+    return acc
+}

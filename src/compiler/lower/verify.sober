@@ -500,7 +500,7 @@ func vfyInst(st mut St, v mut vfyS, w mut m2rW, f FnRef, ins InsRef, nf int) str
             return if n != 1 { "prefetch with ${n} operands" } else { vfyList(mut st, mut v, mut w, a, TyI64, "prefetch") }
         }
         if b == MM_B {
-            nm := if c == MK_CPU { 0 } else if c == MK_MUL || c == MK_SEL { 6 } else if c == MK_SQR { 5 } else if c == MK_FE { 3 } else if c == MK_SHA { 4 } else { -1 }
+            nm := if c == MK_CPU { 0 } else if c == MK_MUL || c == MK_SEL { 6 } else if c == MK_SQR { 5 } else if c == MK_FE || c == MK_FESQRN { 3 } else if c == MK_SHA { 4 } else if c == MK_FESTEP { 2 } else { -1 }
             return if n != nm { "montmul op ${c} with ${n} operands" } else { vfyList(mut st, mut v, mut w, a, TyI64, "montmul") }
         }
         if b == AES_B {

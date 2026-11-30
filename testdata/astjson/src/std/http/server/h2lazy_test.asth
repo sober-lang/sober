@@ -1,0 +1,9 @@
+@@full	8c1cf8b70c5c12ec	2794	93791
+@head	35b87313739b9457	0	317
+func TestH2LazyAlloc	9b8ec9ce115bc368	42	1505
+func h2laLen	22ef4d1725f72f03	34	1165
+func h2laRoute	5ebbc9928199084f	183	6061
+func h2laRun	b7b1deef49d41762	61	2064
+func h2laRun2	bbb7f8c5cdaf5b4e	105	3581
+func h2laServe	29b9b0bcd8fbd4ca	24	808
+func h2laSizes	2c4bc87a084cbffd	14	477

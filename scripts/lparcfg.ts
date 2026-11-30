@@ -138,7 +138,9 @@ for (const [k, users] of [...fields].sort()) {
     // loader.EmbedReload（@embedの[]byteの中身の読み直し — lower/embed.sober）は、引数がパスと長さと指紋（文字列と整数）だけでStもヒープも受けず、
     // 返すバイト列は書き手がrodataのバッファへ写すだけ（凍結した表を読みも書きもしない）なので許す。照合に外れればEmbedChangedで止まる
     // loader.PcSum（格納場所の値のバイト列の範囲の要約 — 読み込みの遅延）は、バイト列と範囲を受けて整数を返す純関数（Stもヒープも受けない）なので許す
-    const ext = n === "xg" ? [] : [...b.matchAll(/\b(desugar|loader|ast)\.[A-Za-z_]+\(/g)].map(m => m[0]).filter(c => c !== "loader.Stage(" && c !== "loader.Varints(" && c !== "loader.PcSum(" && c !== "loader.ParFellBack(" && c !== "loader.EmbedReload(");
+    // loader.Unvarints（loader.Varintsの逆 — 格納場所の値の復号）はバイト列と範囲を受けてワードの列を返す純関数（Stもヒープも受けない）なので許す
+    // desugar.DeclOrdIn（木の参照の宣言の番号）は、引数の木の列と番号の表だけを読む純関数（Stもヒープも受けない。表は凍結の前に写したもの）なので許す
+    const ext = n === "xg" ? [] : [...b.matchAll(/\b(desugar|loader|ast)\.[A-Za-z_]+\(/g)].map(m => m[0]).filter(c => c !== "loader.Stage(" && c !== "loader.Varints(" && c !== "loader.PcSum(" && c !== "loader.ParFellBack(" && c !== "loader.EmbedReload(" && c !== "loader.Unvarints(" && c !== "desugar.DeclOrdIn(");
     if (ext.length) { console.log(`FAIL ext-call after the freeze ${fns.get(n)!.file}:${n}: ${[...new Set(ext)].join(" ")}`); heapFail += 1; }
   }
   if (verbose) console.log(`xModuleFrozen closure: ${xs.size} functions`);

@@ -1,4 +1,4 @@
-@@full	969311e759db0a79	24126	823835
+@@full	0da4cc7b14f773c8	27577	935574
 @head	2e396a03166856e8	0	184
 const c5r1	ad22496d2a6226b0	1	158
 const c5r2	ffb5ef147d6e34f9	1	158
@@ -16,20 +16,25 @@ func TestC6	e179643bb4fe9e9c	31	1327
 func TestEncodeForm	97ccccd9917f76c5	87	2788
 func TestEvictSelf	8390dcddf875196d	106	3575
 func TestHuffFast	ec8e8233d31f8739	268	8420
+func TestHuffFastEscape	730c2e1db6f627d3	178	5704
 func TestHuffLongPlain	312b797ce609e38a	207	6619
-func TestHuffTable	ad66a2484ad12f83	102	3267
+func TestHuffTable	c7c241ecaafcf9e5	102	3268
 func TestInt	e168bdbccee79aa9	147	4558
 func TestLargeEdge	7d8eb31384197f72	498	15725
 func TestManyFields	0ff76ce5132cfc9e	107	3477
+func TestMarkCk	3b2c51c93742aff0	246	7667
 func TestNameIndex	9484494739128671	139	4405
 func TestRingEdge	54b4f94b62f0d7b3	149	4769
 func TestRingWrapIndexed	fdad7bed0a4cd0e6	234	7465
 func TestRoundtrip	b7bb8cd27bbf3f9b	291	9345
 func TestSiDynamic	4235985c33825027	186	5856
 func TestSizeUpdate	cc01a96bbc095b95	30	1114
+func TestStaticCk	2334cf25fc19ea55	51	1705
 func TestTableModel	068d45a12866f3e2	598	18774
 func bad	54f65da4adeabfde	30	1118
 func cat	f7de4cb1c53ed01d	22	832
+func ckNameChar	f991faa5e6414bfb	78	2722
+func ckValueOk	11502d3c25133d9b	63	2070
 func eqb	0098c767e1644469	39	1312
 func huffDecodeRef	db43b0235f1feb29	152	5107
 func huffFirst	6ec57bc2f87f98c1	42	1467

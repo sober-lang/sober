@@ -5,7 +5,7 @@ package main
 // /inl/{ms}/{port} は入場できない子（scopeの天井より大きい宣言）をhandlerの上でその場で走らせる（縮退）— 子は孫2本をJoinし・深くスリープし・自分の
 // サーバへ繋いで/okの答えを受けて待つ。答えは子の計算の値・/panicはhandlerの中で死ぬ・/sleepの長い待ちはServeの期限でスリープしたまま捨てられる・/ledgerはLedgerの待ちの形の数。"ready <port>" を出してから受け、Serveの期限
 // （argv[1] ms）でServeが返ったら "drained" を出してargv[2] ms生きている（外からエリアの持ち主を数える間）。argv[3] がfarなら本体の太い
-// 形（ServeConnの圧縮・作業域 — 本体の枠がチャンクのページ0の余白に入らず遠いパスを通る — 計測用のhalmと同じ太り方）
+// 形（ServeConnの圧縮・作業域 — 本体の枠がチャンクのページ0の余白に入らず遠いパスを通る — 計測用のhalmと同じ太り方）。edge-in / edge-outは帯の判定の境の本体（下のEin / Eout）
 
 import "std/compress/flate"
 import "std/convert"
@@ -144,11 +144,63 @@ func padSum(p Pad) int {
     return p8Sum(p.a) + p8Sum(p.b) + p8Sum(p.c) + p8Sum(p.d) + p8Sum(p.e) + p8Sum(p.f) + p8Sum(p.g) + p8Sum(p.h) + p8Sum(p.i)
 }
 
-func serve(serveMs int, far bool) error? {
+// 境の題材（argv[3] = edge-in / edge-out — rt.task_new_inの帯の判定 task.sober bandFits）: 本体の枠 + 入口の枠 + 88がTCB_TOP_ROOMにちょうど入る形と、
+// 枠が1段（16 B）大きくて入らない形。ServeConnの呼び出しをまたいで生きる32 / 34ワードで枠を合わせる（scripts/areacheck.shがframe-statで境にあることを確かめる）
+type Ein struct {
+    a P8
+    b P8
+    c P8
+    d P8
+}
+
+type Eout struct {
+    a P8
+    b P8
+    c P8
+    d P8
+    f int
+    g int
+}
+
+func ein(x int) Ein {
+    return Ein{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24)}
+}
+
+func eout(x int) Eout {
+    return Eout{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24), f: x + 40, g: x + 41}
+}
+
+func einSum(q Ein) int {
+    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d)
+}
+
+func eoutSum(q Eout) int {
+    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d) + q.f + q.g
+}
+
+func serve(serveMs int, mode string) error? {
     gzw := task.NewLocal((w mut compress.flate.Work) => compress.flate.NewWork(mut w))
     for l <- net.Listen("127.0.0.1:0")? {
         println("ready ${net.Port(l)}")
-        if far {
+        if mode == "edge-in" {
+            _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
+                q := ein(serveMs)
+                e := http.server.ServeConn(c, (r http.server.Request) => if r.path == "/ledger" { ledgerText() } else { route(r) })
+                if einSum(q) == 0 - 1 {
+                    println("pad")
+                }
+                e
+            }), deadline: serveMs * task.MS)
+        } else if mode == "edge-out" {
+            _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
+                q := eout(serveMs)
+                e := http.server.ServeConn(c, (r http.server.Request) => if r.path == "/ledger" { ledgerText() } else { route(r) })
+                if eoutSum(q) == 0 - 1 {
+                    println("pad")
+                }
+                e
+            }), deadline: serveMs * task.MS)
+        } else if mode == "far" {
             _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
                 p := pad(serveMs)
                 e := http.server.ServeConn(c, (r http.server.Request) => if r.path == "/ledger" { ledgerText() } else { route(r) }, maxBody: 65536, compression: http.server.Gzip{}, work: gzw)
@@ -169,7 +221,7 @@ func main() int {
     if len(args) != 3 && len(args) != 4 {
         return 2
     }
-    e := serve(num(args[1]), len(args) == 4 && args[3] == "far")
+    e := serve(num(args[1]), if len(args) == 4 { args[3] } else { "" })
     println("drained")
     os.Sleep(num(args[2]))
     return if e != nil { 1 } else { 0 }

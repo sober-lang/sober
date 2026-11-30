@@ -32,7 +32,7 @@ S2=${STAGE2:-out/stage2/sober2}
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 SRC=testdata/areacheck/srv.sober
-MS="0 60 62 63 64 65 66 67 68 70 71 73 74 78 79 81 90 91 92 138 153 178"
+MS="0 60 62 63 64 65 66 67 68 70 71 73 74 78 79 81 90 91 92 138 153 178 186"
 for m in $MS; do
     (
         a=(); [ $m != 0 ] && a=(--rt-mutant=$m)
@@ -58,12 +58,12 @@ run() {
 }
 fail=0
 r=$(run 91)
-sw=$(sed -n 's/^areacheck-ok swapped-max \([0-9]*\) shallow-max \([0-9]*\) area_far \([0-9]*\) parkswap \([0-9]*\) awin \([0-9]*\) deepwin \([0-9]*\)$/\1 \2 \3 \4 \5 \6/p' <<< "$r")
-read -r swm shm afm psw awm pdw <<< "$sw"
+sw=$(sed -n 's/^areacheck-ok swapped-max \([0-9]*\) shallow-max \([0-9]*\) area_far \([0-9]*\) parkswap \([0-9]*\) awin \([0-9]*\) deepwin \([0-9]*\) band \([0-9]*\)$/\1 \2 \3 \4 \5 \6 \7/p' <<< "$r")
+read -r swm shm afm psw awm pdw bdm <<< "$sw"
 if [ -z "$sw" ]; then
     echo "areacheck: FAIL ($r)"; sed 's/^/  /' "$W/r91" | head -12; fail=1
-elif [ "$swm" -eq 0 ] || [ "$shm" -eq 0 ] || [ "$psw" -eq 0 ] || [ "$afm" != 0 ] || [ "$awm" -eq 0 ] || [ "$pdw" -eq 0 ]; then
-    echo "areacheck: FAIL — swapped-max $swm · shallow-max $shm · parkSwap $psw (all must be > 0) · area_far $afm ≠ 0: the connection tasks did not run in the area form, never slept shallow, never swapped before a shallow park, never used the area window (awin $awm) or never parked deep for a partial request in it (parkDeepWin $pdw)"; fail=1
+elif [ "$swm" -eq 0 ] || [ "$shm" -eq 0 ] || [ "$psw" -eq 0 ] || [ "$afm" != 0 ] || [ "$awm" -eq 0 ] || [ "$pdw" -eq 0 ] || [ "$bdm" -eq 0 ]; then
+    echo "areacheck: FAIL — swapped-max $swm · shallow-max $shm · parkSwap $psw (all must be > 0) · area_far $afm ≠ 0: the connection tasks did not run in the area form, never slept shallow, never swapped before a shallow park, never used the area window (awin $awm), never parked deep for a partial request in it (parkDeepWin $pdw) or never took a band element (band $bdm)"; fail=1
 fi
 # ミュータント73 = シャロースリープからウェイクアップされた本体にいつも見直し（2）を返す（本体がもう一度rt.netwaitを呼ぶパス — 保存則も答えも保つ）・74 = 同じ点で誤りを返す（落ちる — 73がその値のパスを踏む証）
 r73=$(run 73)
@@ -108,7 +108,7 @@ fs66=$(sigs 66 1)
 fs65=$(sigs 65)
 sh66=$(farshare "$fs0" "$fs66"); sh65=$(farshare "$fs65" "$fs66")
 echo "gatenoise: areacheck far m66=$sh66 m65=$sh65"
-if [[ "$fr" != areacheck-ok\ swapped-max\ 0\ shallow-max\ 0\ area_far\ [1-9]* ]]; then
+if [[ "$fr" != areacheck-ok\ swapped-max\ 0\ shallow-max\ 0\ area_far\ [1-9]*\ band\ 0 ]]; then
     echo "areacheck: FAIL — far body: $fr"; fail=1
 elif [ -z "$fs0" ] || differs "$sh66"; then
     echo "areacheck: FAIL — far body: the sleeping connections' resident stack pages differs from the pre-area form (mutant 66 · one-sided share $sh66)"; diff <(echo "$fs66") <(echo "$fs0") | sed 's/^/  /'; fail=1
@@ -117,6 +117,23 @@ fi
 r71=$(AC_FAR=1 run 71)
 if [[ "$r71" == areacheck-bad* ]]; then echo "areacheck: m71 caught (far body: ${r71#areacheck-bad }" | cut -c1-160 | sed 's/$/…)/'; else echo "areacheck: FAIL — mutant 71 was not caught ($r71)"; fail=1; fi
 if [ -n "$fs65" ] && differs "$sh65"; then echo "areacheck: m65 caught (far body: $(parked "$fs65")vs $(parked "$fs66")· one-sided share $sh65)"; else echo "areacheck: FAIL — mutant 65 was not caught"; fail=1; fi
+# 帯の判定の境（task.sober bandFits — 本体の枠 + 入口の枠 + 88 ≤ TCB_TOP_ROOM。framestatの @roomと同じ式）: srvのedge-in / edge-outの本体は、frame-statで
+# 和がTCB_TOP_ROOM − 8（入る — 枠は16 Bの倍数なので和は8 mod 16）とTCB_TOP_ROOM + 8（入らない）にある。edge-inは帯の要素を取って近いパス（area_far 0・band > 0）、
+# edge-outは帯を使わない（band 0）。式の88はprologueの実際の判定より大きく見積もるので、edge-outの本体はまだ近いパスを通る（連続のチャンクの上で — Bの前の形）。
+# 判定は安全な側にだけ外れる: 帯の要素を取った本体は必ず近いパス。ミュータント186 = 判定を見ない（遠いパスの本体が帯の要素を取る）がfarの本体で落ちる
+room=$(sed -n 's/^const TCB_TOP_ROOM = \([0-9]*\).*/\1/p' src/compiler/lower/task.sober)
+"$S2" build $SRC --frame-stat -o "$W/fst" > "$W/fst.txt" 2>&1 || { echo "areacheck: FAIL build --frame-stat ($(head -c 200 "$W/fst.txt"))"; exit 1; }
+fe=$(awk '$1 == "frame" && $2 == "rt.task_start_mn" { print $3 }' "$W/fst.txt")
+sums=$(awk '$1 == "shallow" { b[$2] = 1 } $1 == "frame" { f[$2] = $3 } END { for (k in b) print f[k] }' "$W/fst.txt" | awk -v e="${fe:-0}" '{ print $1 + e + 88 }' | sort -n | tr '\n' ' ')
+if [[ " $sums" != *" $((room - 8)) "* ]] || [[ " $sums" != *" $((room + 8)) "* ]]; then
+    echo "areacheck: FAIL — the edge bodies are off the band boundary: body + entry + 88 of the connection bodies = $sums(want $((room - 8)) and $((room + 8)) — retune Ein / Eout in $SRC)"; fail=1
+fi
+ri=$(AC_ARG=edge-in run 0)
+if [[ "$ri" =~ ^areacheck-ok\ swapped-max\ [1-9][0-9]*\ shallow-max\ [1-9][0-9]*\ area_far\ 0\ .*\ band\ [1-9] ]]; then :; else echo "areacheck: FAIL — edge-in (body + entry + 88 = $((room - 8))) did not take the band and the near path: $ri"; fail=1; fi
+ro=$(AC_ARG=edge-out run 0)
+if [[ "$ro" =~ ^areacheck-ok\ .*\ band\ 0$ ]]; then :; else echo "areacheck: FAIL — edge-out (body + entry + 88 = $((room + 8))) took the band: $ro"; fail=1; fi
+r186=$(AC_FAR=1 run 186)
+if [[ "$r186" =~ \ band\ [1-9][0-9]*$ ]] || [[ "$r186" == areacheck-bad* ]]; then echo "areacheck: m186 caught (far body: ${r186#areacheck-}" | cut -c1-160 | sed 's/$/…)/'; else echo "areacheck: FAIL — mutant 186 was not caught ($r186)"; fail=1; fi
 # エリアの予約ページの答え（examples/net_area_window — シャロースリープする /ok・ディープスリープしてpathを返す /hold・途中のリクエストを持って待つ接続が同じワーカーで混ざる）を
 # ワーカー {1, 2, 4, 8} × 乱択のスケジュール（SOBER_SCHED_SEED — schedfuzzと同じインターフェース）でゴールデンと照合する。schedfuzz.listに置かないのはparbudgetが
 # 同じ列を予算の天井の下で回すため: 天井の下では client の spawn が親の上へ縮退し、Serve の前に答えを待ち続ける（題材の性質 — 接続の向こうの相手は子孫でない）
@@ -133,5 +150,5 @@ for w in 1 2 4 8; do for s in 0 1 2 3 4; do
     fi
     nawn=$((nawn + 1))
 done; done
-[ $fail = 0 ] && echo "areacheck: PASS (5 paths × 11 phases · stack check at every switch (m91) · swapped-max $swm · shallow-max $shm · parkSwap $psw · area window depths $awm · parkDeepWin $pdw · recheck (m73) · area_far 0 · far path (m60) keeps it with area_far $(sed -n 's/.* area_far \([0-9]*\).*/\1/p' <<< "$r60") · far body = pre-area stack pages: $(parked "$fs0")(one-sided share $sh66) · $NAW × $nawn schedules)"
+[ $fail = 0 ] && echo "areacheck: PASS (5 paths × 11 phases · stack check at every switch (m91) · swapped-max $swm · shallow-max $shm · parkSwap $psw · area window depths $awm · parkDeepWin $pdw · recheck (m73) · area_far 0 · far path (m60) keeps it with area_far $(sed -n 's/.* area_far \([0-9]*\).*/\1/p' <<< "$r60") · far body = pre-area stack pages: $(parked "$fs0")(one-sided share $sh66) · band $bdm · band boundary $((room - 8)) in / $((room + 8)) out (m186) · $NAW × $nawn schedules)"
 exit $fail

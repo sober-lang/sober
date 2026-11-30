@@ -168,6 +168,13 @@ func AppendAt(dst mut []byte, s Sig, off int, n int) {
     }
 }
 
+// 合図のバイト列の [off, off + n) をdstのat番目から写す（範囲は呼び手がdstと合図の長さの内に収める）
+func CopyAt(dst mut []byte, at int, s Sig, off int, n int) {
+    if n > 0 {
+        _ = sysNetOp(53, s.at, sysAddr(dst) + at, off + n * 4294967296)
+    }
+}
+
 // 合図のチャンクを溜めへ返す（枠の応答なら、その枠の次のPostが進める）
 func Free(m Mux, s Sig) {
     _ = sysNetOp(54, m.at, s.at, 0)
@@ -200,14 +207,14 @@ func SendBytes(fd int, b []byte) error? {
     return sendAt(fd, sysAddr(b), len(b))
 }
 
-// bのsバイト目から尾までをfdへ送る（写さずにbの番地から。送りの間にbを書き換えない呼び手が使う）
+// bの [off, off + n) をfdへ写さずに送る（範囲は呼び手が長さの内に収める。送り終えるまでbを書き換えない）
 @errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, nondet)
-func SendFrom(fd int, b mut []byte, s int) error? {
+func SendRange(fd int, b mut []byte, off int, n int) error? {
     if sysDeadline() != 0 {
         return io.Expired{}
     }
-    return sendAt(fd, sysAddr(b) + s, len(b) - s)
+    return sendAt(fd, sysAddr(b) + off, n)
 }
 
 // 番地baseからnバイトをfdへ送り切る（EAGAIN・EINTR・EINPROGRESSは書ける待ち）

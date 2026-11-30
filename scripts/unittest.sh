@@ -36,6 +36,8 @@ SOBER_TEST_RT_MUTANT=112 "$SOBER" test --fresh --run TestNetConn std/tls > /dev/
 SOBER_TEST_RT_MUTANT=114 "$SOBER" test --fresh --run TestH2Conns std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 114 (a plain spawn counts a task on the pool node — conns: fills with HTTP/2 stream children) was not caught by TestH2Conns"; fail=1; }
 SOBER_TEST_RT_MUTANT=113 "$SOBER" test --fresh --run TestH2ChildDeath std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 113 (a dead HTTP/2 stream child does not set its dead-slot bit) was not caught by TestH2ChildDeath"; fail=1; }
 SOBER_TEST_RT_MUTANT=129 "$SOBER" test --fresh --run TestDieAfterFin std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 129 (posting a stream child's last signal does not clear its death mark) was not caught by TestDieAfterFin"; fail=1; }
+# 193 = 昇格前の遅延の子がmainのTCBの上でmainの深度ごとの固定のスロットを取る（直す前の形 — 子どうしが同じ番地を取り、眠った子の値が上書きされる）
+SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=193 "$SOBER" test --fresh --run TestH2LazyAlloc std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 193 (a lazy child on the main task takes the main task's fixed slot) was not caught by TestH2LazyAlloc"; fail=1; }
 # 要求の塊の持ち主（照合のbuild 161〜163 — 持ち主以外が返す・持ち主の終わりより前に返る・渡した塊が子へ移らないとexit 103）: 161（照合だけ）はHTTP/2とmuxのテストが全部通る。
 # 162（参照を渡した直後に返す）・163（task_newが親の渡しを消さない）は照合が止め、164（taskの終わりで返さない）はTestBlobOwnの溜めの数えが捕まえる
 SOBER_TEST_RT_MUTANT=161 "$SOBER" test --fresh std/internal/mux std/http/server > /dev/null 2>&1 || { echo "FAIL: blob owner check build 161 broke std/internal/mux or std/http/server"; fail=1; }
@@ -58,11 +60,12 @@ SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=171 "$SOBER" test --fresh --run TestLazySco
 # 子の死の道・隠す / 戻す / 移す・出力の区間: 170 = 死んだ子を返った点の速いパスへ（TestLazyDie）・172 = fdの連なりが残る子を速いパスへ（TestLazyFdLeft）・
 # 174 = 昇格で隠した分の移しを1深度ずらす（TestLazyRegion）・175 = 昇格で子の区間を切り出さない（TestLazyOutの印字の順）・
 # 176 = spawnの点で隠さない（TestLazyRegion）・177 = 返った点で戻さない（TestLazyRegionPar — 戻さないスロットをほかの親の子が取る）
+# 187 = 上げ幅を見ずに返った子のスロットを控えに置く（TestLazyCarryBig: W_MADVを越えたページが常駐に残る）
 lzo=$(SOBER_WORKERS=4 "$SOBER" test --run TestLazyOut std/internal/mux 2>/dev/null | grep '^lazyout' | tr '\n' ' ')
 [ "$lzo" = "$(for i in 1 2 3 4; do printf 'lazyout k1 lazyout k2 lazyout p1 lazyout p2 '; done)" ] || { echo "FAIL: TestLazyOut printed out of order: $lzo"; fail=1; }
 lzo=$(SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=175 "$SOBER" test --fresh --run TestLazyOut std/internal/mux 2>/dev/null | grep '^lazyout' | tr '\n' ' ')
 [ "$lzo" = "$(for i in 1 2 3 4; do printf 'lazyout k1 lazyout k2 lazyout p1 lazyout p2 '; done)" ] && { echo "FAIL: mutant 175 (promotion does not split the output segment) was not caught by the TestLazyOut order"; fail=1; }
-for mt in 170:TestLazyDie 172:TestLazyFdLeft 174:TestLazyRegion 176:TestLazyRegion 177:TestLazyRegionPar; do
+for mt in 170:TestLazyDie 172:TestLazyFdLeft 174:TestLazyRegion 176:TestLazyRegion 177:TestLazyRegionPar 187:TestLazyCarryBig; do
     SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=${mt%%:*} "$SOBER" test --fresh --run ${mt#*:} std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant ${mt%%:*} (lazy child) was not caught by ${mt#*:}"; fail=1; }
 done
 SOBER_TEST_RT_MUTANT=164 "$SOBER" test --fresh --run TestBlobOwn std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 164 (a task end does not return its blob) was not caught by TestBlobOwn"; fail=1; }

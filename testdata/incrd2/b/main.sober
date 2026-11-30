@@ -1,0 +1,12 @@
+package main
+
+// incrbuild の列 testdata/incrd2 の2本目（a の後に同じ格納場所で）
+
+import "testdata/incrd2/mid"
+import "testdata/incrd2/work"
+
+func main() {
+    println(testdata.incrd2.mid.Calc(5))
+    println(testdata.incrd2.mid.Go(7))
+    println(testdata.incrd2.work.Plain(9))
+}

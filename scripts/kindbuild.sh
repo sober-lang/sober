@@ -44,7 +44,7 @@ for f in "$tmp"/*.krc; do
             END { print "#", c + 0, o + 0 }' "$o.b" "$o.k")
         common=$((common + $(echo "$bad" | awk '/^#/ { print $2 }')))
         konly=$((konly + $(echo "$bad" | awk '/^#/ { print $3 }')))
-        if echo "$bad" | grep -qv '^#'; then
+        if grep -qv '^#' <<< "$bad"; then
             echo "FAIL $k: check and build use different kinds"
             echo "$bad" | grep -v '^#' | head -n 6
             fail=$((fail + 1))

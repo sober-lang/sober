@@ -55,6 +55,9 @@ type PcPut struct {
     path string
 }
 
+// 読みの結果の st の値: 速い経路が使った package の値の鍵（k1, k2 = 鍵・path = package のパス・v は空 — 書かない。lower の宣言の木の経路の控えの鍵の材料）
+const PC_VKEY = 6
+
 // 読みの結果の積み先（loadがmut引数で受ける — 格納場所を使わない読みでも空のまま渡す）
 type PcSink struct {
     t table.Table[PcPut]

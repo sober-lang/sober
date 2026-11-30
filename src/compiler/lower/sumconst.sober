@@ -1116,6 +1116,10 @@ func bxCSrcChanged(st mut St, q int, fg []int, g mut map[int]int, sp mut [][]int
 // ハッシュ, 宣言のソースのハッシュ)…]（格納場所に置く形は bxSrcBytes）。ofl / ofn = 前回の [序数 → ファイルの木のハッシュ]・[名前 → ソースのハッシュ]
 // （木が同じファイルの関数は前回の値を使い回す）
 func bxCSrcPkg(st mut St, q int, ofl map[int]int, ofn map[int]int) []int {
+    // 宣言の package の本体は空（ハッシュが全体の木と違う）— 回し直す
+    if dfIsDecl(mut st, q) {
+        dfRetry(mut st, "srcpkg")
+    }
     lo := desugar.PkgFlo(mut st.d, q)
     hi := desugar.PkgFhi(mut st.d, q)
     mut o := mut []int{hi - lo}
@@ -1202,7 +1206,7 @@ func bxCLowerCallers(st mut St, g mut map[int]int) {
                     for i <- fns[q] {
                         if g[i] == nil {
                             r0 := refs[i]
-                            rs := if r0 != nil { r0 } else { desugar.FnRefs(mut st.d, i) }
+                            rs := if r0 != nil { r0 } else { dfFnRefs(mut st, i) }
                             if r0 == nil {
                                 refs[i] = rs
                             }

@@ -3,14 +3,14 @@
 // （普通に返る・ディープスリープの後に返る・panicで死ぬ・Serveの期限でスリープしたまま捨てられる）を踏ませ、相ごとに静まった所で全チャンクのTC_AREAと
 // 全ワーカーのWK_AREA（rt.mnのMN_WKの列から — symsの `=rt.mn` 行）を読む。保存則 = 所有エリアの多重集合が「チャンクのスタックの領域の頂上
 // （チャンクのページ0の底）の全部 ∪ ワーカーのエリア〔ガードの上の1 MiBの写像〕の全部」とちょうど一致（数 = チャンクの数 + W・重複なし・持ち主のないエリアなし）。
-// 定数はsrc/compiler/lowerのconstから引く。印字: 相ごとに1行・最後に "areacheck-ok <交換済みのチャンクの最大> <シャロースリープしているチャンクの最大>" か "areacheck-bad <理由>"
+// 定数はsrc/compiler/lowerのconstから引く。印字: 相ごとに1行・最後に "areacheck-ok swapped-max <交換済みのチャンクの最大> shallow-max <シャロースリープしているチャンクの最大> … band <帯の要素の最大>" か "areacheck-bad <理由>"
 import * as net from "node:net";
 import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 
 const [srv, symf] = process.argv.slice(2);
 const W = +(process.env.AC_WORKERS ?? "2");
-// AC_FAR=1: 本体の太い形（srvのargv[3] = far — 遠いパス）。AC_REF=1: エリアを使わないELF（ミュータント66 — 段1の前のスタックの形）— 保存則は見ず署名だけ
+// AC_FAR=1: 本体の太い形（srvのargv[3] = far — 遠いパス）。AC_ARG: argv[3]をそのまま（edge-in / edge-out — 帯の判定の境の題材）。AC_REF=1: エリアを使わないELF（ミュータント66 — 段1の前のスタックの形）— 保存則は見ず署名だけ
 const FAR = process.env.AC_FAR === "1", REF = process.env.AC_REF === "1";
 const LDIR = "src/compiler/lower";
 const src = fs.readdirSync(LDIR).filter((f) => f.endsWith(".sober") && !f.endsWith("_test.sober")).map((f) => fs.readFileSync(`${LDIR}/${f}`, "utf8")).join("\n");
@@ -40,6 +40,8 @@ function cval(name: string): number {
 }
 const TC_AREA = cval("TC_AREA"), TC_ONW = cval("TC_ONW"), SPARK = cval("AREA_SPARK"), ROOM = cval("TCB_TOP_ROOM"), STACK = cval("TASK_STACK"), GUARD = cval("TASK_GUARD");
 const HEAD = cval("TASK_HEAD"), TC_ENTRY = cval("TC_ENTRY");
+// 帯の要素（task.sober bandNew — フラグつきの接続のtask）: [ガード | ページ0 | 頭のAWIN_OFFまで]。スタックの領域を持たず、対のエリア（TC_PAIR）を別の写像に持つ
+const AWIN_OFF = cval("AWIN_OFF"), TC_PAIR = cval("TC_PAIR"), RAW = cval("AREA_RAW");
 // TCBの記録の末尾のページ（ページ0の次からTC_ENDまで — 深い深度の退避の列）: 浅い深度だけを使う接続のtaskでは常駐しない。spawnごとに書くワードを
 // 退避の列の後ろに置くと、接続ごとにここが1ページ常駐する（接続あたりの常駐の退行 — 命令数のゲートには出ない）
 const TAIL = Math.floor((ROOM + 8 * (cval("TC_SAVE") + 2 * (cval("MAX_DEPTH") + 1)) - 1) / 4096);
@@ -54,6 +56,8 @@ const MN = parseInt(mnLine.split(" ")[0], 16);
 let smx = 0;
 // エリアの予約ページの深度を見た数の相ごとの最大（0ならエリアの予約ページが使われていない）
 let awMax = 0;
+// 帯の要素の数の相ごとの最大（本体がページ0に入る題材は > 0・遠いパスの題材は0 — task.sober bandFits）
+let bandMax = 0;
 // 機械語の範囲（シャロースリープの記し — TCBのワード0に本体の戻り先が残る: シャロースリープしているチャンクと、記して普通に返ったチャンク）
 const codeHi = Math.max(...fs.readFileSync(symf, "utf8").split("\n").filter((l) => /^[0-9a-f]+ /.test(l)).map((l) => parseInt(l.split(" ")[0], 16)));
 
@@ -61,7 +65,7 @@ const codeHi = Math.max(...fs.readFileSync(symf, "utf8").split("\n").filter((l) 
 const errf = `${srv}.stderr`;
 const efd = fs.openSync(errf, "w");
 const errText = (): string => { try { return fs.readFileSync(errf, "utf8"); } catch { return ""; } };
-const p = spawn(srv, [process.env.AC_SERVE_MS ?? "6000", process.env.AC_HOLD_MS ?? "3000", ...(FAR ? ["far"] : [])],
+const p = spawn(srv, [process.env.AC_SERVE_MS ?? "6000", process.env.AC_HOLD_MS ?? "3000", ...(process.env.AC_ARG ? [process.env.AC_ARG] : FAR ? ["far"] : [])],
   { env: { ...process.env, SOBER_WORKERS: String(W), SOBER_PAR_STATS: "1" }, stdio: ["ignore", "pipe", efd] });
 const pid = p.pid!;
 let out = "";
@@ -151,7 +155,7 @@ function snap(tag: string): number {
 function snapRaw(tag: string): number {
   const maps = fs.readFileSync(`/proc/${pid}/maps`, "utf8").split("\n").map((l) => /^([0-9a-f]+)-([0-9a-f]+) (\S+)/.exec(l)).filter((m) => m !== null)
     .map((m) => ({ s: parseInt(m![1], 16), e: parseInt(m![2], 16), perm: m![3] }));
-  const chunkTops: number[] = [], wkTops: number[] = [], cands: number[] = [];
+  const chunkTops: number[] = [], wkTops: number[] = [], cands: number[] = [], band = new Set<number>();
   maps.forEach((m, i) => {
     if (m.perm !== "rw-p") return;
     const guarded = i > 0 && maps[i - 1].e === m.s && maps[i - 1].perm === "---p" && maps[i - 1].e - maps[i - 1].s === GUARD;
@@ -159,13 +163,16 @@ function snapRaw(tag: string): number {
     // チャンクとワーカーのエリアは同じ並び（エリアの予約ページが頂上 + AWIN_OFFに来る）— ページ0のTCBの入口のワードで分ける（ワーカーのエリアのページ0は触らない）
     if (m.e - m.s === STACK + 4096 + HEAD) cands.push(m.s + STACK);
     else if (m.e - m.s === STACK) wkTops.push(m.e);
+    else if (m.e - m.s === AWIN_OFF) { chunkTops.push(m.s); band.add(m.s); }
   });
   const mem = fs.openSync(`/proc/${pid}/mem`, "r"), pm = fs.openSync(`/proc/${pid}/pagemap`, "r");
   const word = (a: number) => { const b = Buffer.alloc(8); fs.readSync(mem, b, 0, 8, a); return Number(b.readBigUInt64LE(0)); };
   for (const h of cands) { if (word(h + ROOM + 8 * TC_ENTRY) !== 0) chunkTops.push(h); else wkTops.push(h); }
   // 署名: スリープしているチャンクごとの「スタックの深さ（TCB − 退避rsp）: 常駐のページ（ページ0からの相対 −4〜10）」の多重集合 — スリープしている接続のスタックの形
   const sig = new Map<string, number>();
-  const pages = (h: number) => { const b = Buffer.alloc(8 * 15); fs.readSync(pm, b, 0, b.length, (h / 4096 - 4) * 8);
+  // ページ0より下（−4〜−1）は自分のスタックの領域の頂上 = 帯の要素では対のエリアの頂上（連続のチャンクと同じ座標にそろえる）
+  const pages = (h: number) => { const lo = band.has(h) ? word(h + ROOM + 8 * TC_PAIR) : h;
+    const b = Buffer.alloc(8 * 15); fs.readSync(pm, b, 0, 8 * 4, (lo / 4096 - 4) * 8); fs.readSync(pm, b, 8 * 4, 8 * 11, (h / 4096) * 8);
     const r: number[] = []; for (let i = 0; i < 15; i++) if (b.readBigUInt64LE(i * 8) >> 63n) r.push(i - 4); return r.join(","); };
   const n = word(MN + 8 * MN_N);
   const held: number[] = [];
@@ -176,7 +183,8 @@ function snapRaw(tag: string): number {
   const awBad: string[] = [], d0Bad: string[] = [];
   let awSeen = 0;
   for (const h of chunkTops) {
-    const a = REF ? h : word(h + ROOM + 8 * TC_AREA); held.push(a); if (a !== h) swapped++;
+    const own = band.has(h) ? word(h + ROOM + 8 * TC_PAIR) : h;
+    const a = REF ? h : word(h + ROOM + 8 * TC_AREA); held.push(a); if (a !== own) swapped++;
     // 退避rsp（TCBのワード0 — 止まった / 終わったtaskが最後にスタックを離れた点）は持つエリアの中。自分の領域を持つときだけページ0も
     // （連続の形 — ページ0から下へ続く）。本体の後に持つエリアへ戻らない終わりのパスは、交換で他人の持ち物になったページ0で止まる
     if (word(h + ROOM + 8 * TC_ONW) & SPARK) shallow++;
@@ -185,8 +193,10 @@ function snapRaw(tag: string): number {
     const rsp = w0 <= codeHi ? 0 : w0;
     const inArea = rsp >= a - STACK && rsp < a, onPage0 = a === h && rsp >= h && rsp < h + ROOM;
     // ページ0より512 B以上深く止まっているチャンク（スリープしている接続 — 終わったチャンクは出口形でエリアの頂上のすぐ下に止まる）
-    if (rsp !== 0 && h + ROOM - rsp >= ROOM + 512) { const k = `${h + ROOM - rsp}:${pages(h)}`; sig.set(k, (sig.get(k) ?? 0) + 1); }
-    if (rsp !== 0 && !inArea && !onPage0) strays.push(`${h.toString(16)}:rsp ${rsp.toString(16)} area ${a.toString(16)}`);
+    // 未ガードのエリアを持ったまま終わった帯の要素（AREA_RAW — 最後の切り替えで交換しない）: 退避rspはワーカーのエリアに残る
+    const deadRaw = band.has(h) && (word(h + ROOM + 8 * TC_ONW) & RAW) !== 0;
+    if (rsp !== 0 && !deadRaw && h + ROOM - rsp >= ROOM + 512) { const k = `${h + ROOM - rsp}:${pages(h)}`; sig.set(k, (sig.get(k) ?? 0) + 1); }
+    if (rsp !== 0 && !inArea && !onPage0 && !deadRaw) strays.push(`${h.toString(16)}:rsp ${rsp.toString(16)} area ${a.toString(16)}`);
     // エリアの予約ページの不変条件: シャロースリープしているtaskの予約ページの深度は全部空（ディープスリープしているtaskの予約ページの中身が守られることは /holdの答えが見る）
     const T = h + ROOM, wsp = BigInt.asUintN(64, BigInt(word(T + 8 * TC_WSP))), base = word(T + 8 * TC_BASE), sz = word(T + 8 * TC_SLOTSZ);
     // 深度0の退避の対（語TC_SAVE・TC_SAVE + 1）は退避に使わない（上の重なりの照合の前提）。止まっているtaskでは、1語目（遅延task化の
@@ -203,15 +213,17 @@ function snapRaw(tag: string): number {
   fs.closeSync(mem); fs.closeSync(pm);
   console.log(`sig ${tag} ${[...sig.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([k, c]) => `${c}×[${k}]`).join(" ")}`);
   if (REF) return 0;
-  const line = `${tag}: chunks ${chunkTops.length} workers ${n} worker-areas ${wkTops.length} swapped ${swapped} shallow ${shallow} left-off-area ${strays.length} tcb-tail ${tailRes}`;
+  const line = `${tag}: chunks ${chunkTops.length} (band ${band.size}) workers ${n} worker-areas ${wkTops.length - band.size} swapped ${swapped} shallow ${shallow} left-off-area ${strays.length} tcb-tail ${tailRes}`;
   console.log(line);
-  if (n !== W || wkTops.length !== W) bad(`${line} — expected ${W} workers with one area each`);
+  // 写像の形だけでは、ワーカーのエリアと帯の要素の対のエリアを分けられない（どちらもページ0を触らない）— 数で見る
+  if (n !== W || wkTops.length !== W + band.size) bad(`${line} — expected ${W} workers with one area each`);
   if (tailRes) bad(`${tag}: ${tailRes} chunks hold a resident page of the TCB record past page 0 (pages 1..${TAIL}) — a word written per spawn sits behind the save array`);
   if (strays.length) bad(`${tag}: a chunk left its stack outside the area it holds [${strays.slice(0, 3).join(" · ")}]`);
   if (d0Bad.length) bad(`${tag}: ${d0Bad.length} chunks wrote the depth-0 save pair [${d0Bad.slice(0, 3).join(" · ")}]`);
   if (awBad.length) bad(`${tag}: area window invariant broken [${awBad.slice(0, 3).join(" · ")}]`);
   awMax = Math.max(awMax, awSeen);
-  const want = new Set([...chunkTops, ...wkTops]);
+  bandMax = Math.max(bandMax, band.size);
+  const want = new Set([...chunkTops.filter((h) => !band.has(h)), ...wkTops]);
   const seen = new Map<number, number>();
   for (const a of held) seen.set(a, (seen.get(a) ?? 0) + 1);
   const dup = [...seen.entries()].filter(([, c]) => c > 1).map(([a]) => a.toString(16));
@@ -369,7 +381,7 @@ async function main() {
   const err = errText();
   const af = /area_far=(\d+)/.exec(err);
   if (code !== 0) bad(`server exit ${code} (${err.slice(0, 200)})`);
-  console.log(`areacheck-ok swapped-max ${mx} shallow-max ${smx} area_far ${af ? af[1] : "none"} parkswap ${swaps} awin ${awMax} deepwin ${pdw}`);
+  console.log(`areacheck-ok swapped-max ${mx} shallow-max ${smx} area_far ${af ? af[1] : "none"} parkswap ${swaps} awin ${awMax} deepwin ${pdw} band ${bandMax}`);
   process.exit(0);
 }
 main();

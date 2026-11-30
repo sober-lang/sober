@@ -444,15 +444,29 @@ type LowOut struct {
 // lower の全部の入口。bv = appがparseの前に読んだ格納場所の表（onでなければ格納場所のパスは自分で読む — Knobに入れない: Knobはlowerの入口ごとに
 // 組むので、フィールドを足すと入口が全部太る）・ps = parseのキャッシュの読みの結果（書きのバッチへ）
 func lowerCore(p loader.Program, k Knob, bv BcView, ps []loader.PcPut) (LowOut, error?) {
-    return lowerCoreR(p, k, bv, ps, 0, []int{}, [][]byte{})
+    // 宣言の木の経路の照合（SOBER_PKG_DECL_CHECK=1 — declfacts.sober）: 宣言の木の経路（格納場所へ書かない）と全体の経路を両方回し、出力をバイトで比べる
+    if dfOn() && lsEnvInt("SOBER_PKG_DECL_CHECK") == 1 && k.bcDir != "" {
+        o1, e1 := lowerCoreR(p, k, bv, ps, 0, []int{}, [][]byte{}, false)
+        o2 := lowerCoreR(p, k, bv, ps, 0, []int{}, [][]byte{}, true)?
+        if e1 != nil || !bcEq(o1.b, o2.b) {
+            _ = io.WriteStderr(bytes("cache: decl path differs from the whole path (${if e1 != nil { "error" } else { "output" }})\n"))
+            panic(InvariantBroken{})
+        }
+        return o2, nil
+    }
+    return lowerCoreR(p, k, bv, ps, 0, []int{}, [][]byte{}, false)
 }
 
 // やり直しの周（束を使うビルド — sumconst.sober の bxCRedoSet）: 全部の後の照合で外れた package を外れの集合 ms に足し、lower の段を新しい St で
 // 回し直す。外れに足すのは事前の候補が当たった package だけで、外れの集合の package は候補を引かないので、外れの集合は周ごとに増えるだけ。
 // 周の数は package の数で抑えられる。pr = 前の周の全部の後の境の要約（package の添字 — 次の周の投機が使う）。周は再帰で回す
 // （1周の St は lowerRound が返ると捨てる）
-func lowerCoreR(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int, ms []int, pr [][]byte) (LowOut, error?) {
-    r := lowerRound(p, k, bv, ps, rnd, ms, pr)?
+// nd = 宣言の木の経路を使わない（宣言の木の周が予測の外の本体に当たった — 同じビルドをやり直す）
+func lowerCoreR(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int, ms []int, pr [][]byte, nd bool) (LowOut, error?) {
+    r := lowerRound(p, k, bv, ps, rnd, ms, pr, nd)?
+    if r.retry {
+        return lowerCoreR(p, k, r.bv, ps, rnd, ms, pr, true)
+    }
     if len(r.add) == 0 {
         return r.o, nil
     }
@@ -466,7 +480,7 @@ func lowerCoreR(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int,
     for q <- r.add {
         ms2 = append(ms2, q)
     }
-    return lowerCoreR(p, k, r.bv, ps, rnd + 1, freeze(ms2), r.pr)
+    return lowerCoreR(p, k, r.bv, ps, rnd + 1, freeze(ms2), r.pr, nd)
 }
 
 // lower の1周の出力（add = やり直しで外れに足す package・bv = 格納場所の表〔次の周が読み直さない〕・np = package の数・
@@ -477,12 +491,14 @@ type LowRound struct {
     bv BcView
     np int
     pr [][]byte
+    retry bool    // 宣言の木の周が予測の外の本体に当たった（出力は捨てる — 宣言の木を使わずにやり直す）
 }
 
 // lower の1周の本体（build の展開をこの関数 1 本だけが持つ — --passes の無い build は mut st を受ける関数を呼び出し点ごとに
 // 展開するので、build の呼び出し点が増えるたびに raw の自己 build の IR が build 1 本分ずつ伸びる）
-func lowerRound(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int, ms []int, pr [][]byte) (LowRound, error?) {
+func lowerRound(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int, ms []int, pr [][]byte, nd bool) (LowRound, error?) {
     mut st := St{}
+    st.bx.nodecl = nd
     st.traceErrs = k.traceErrs
     st.traceEffs = k.traceEffs
     st.xseq = k.xseq
@@ -552,13 +568,23 @@ func lowerRound(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int,
     } else if k.out != KTrapIr {
         elfPrep(mut st, k.passes, k.copy, k.stop, k.vmode)
     }
-    build(mut st, p)?
+    berr := build(mut st, p)
+    // 宣言の木の周の拒否は、全体の経路で確かめ直す（本体を空にした依存の読みが判定を変える形を救う — 本当の拒否なら全体の経路も同じ拒否）
+    if berr != nil && st.bx.dmode {
+        dfRetry(mut st, "reject")
+    }
+    if st.bx.retry {
+        return LowRound{o: LowOut{b: []byte{}, ys: []int{}, pt: []byte{}, pf: []int{0, 0}}, add: []int{}, bv: st.bcv, np: 0, pr: [][]byte{}, retry: true}, nil
+    }
+    if berr != nil {
+        return LowRound{o: LowOut{b: []byte{}, ys: []int{}, pt: []byte{}, pf: []int{0, 0}}, add: []int{}, bv: st.bcv, np: 0, pr: [][]byte{}, retry: false}, berr
+    }
     loader.Stage("build-end")
     desugar.TyAudit(mut st.d, "end")
     if k.out == KTyper {
         mut ys := mut []int{}
         yReport(mut st, mut ys)
-        return LowRound{o: LowOut{b: []byte{}, ys: freeze(ys), pt: []byte{}, pf: []int{0, 0}}, add: []int{}, bv: bv, np: 0, pr: [][]byte{}}, nil
+        return LowRound{o: LowOut{b: []byte{}, ys: freeze(ys), pt: []byte{}, pf: []int{0, 0}}, add: []int{}, bv: bv, np: 0, pr: [][]byte{}, retry: false}, nil
     }
     mut b := []byte{}
     if k.out == KIr {
@@ -571,11 +597,14 @@ func lowerRound(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int,
     } else {
         b = elfOutSt(mut st, k.passes, k.m2r, k.syms, k.copy)?
     }
+    if st.bx.retry {
+        return LowRound{o: LowOut{b: []byte{}, ys: []int{}, pt: []byte{}, pf: []int{0, 0}}, add: []int{}, bv: st.bcv, np: 0, pr: [][]byte{}, retry: true}, nil
+    }
     add := bxCRedoSet(mut st)
     if len(add) == 0 {
         bxCRounds(mut st, rnd, len(ms))
     }
-    return LowRound{o: LowOut{b: b, ys: []int{}, pt: st.xPlOut, pf: []int{st.pfHit, st.pfRows}}, add: add, bv: st.bcv, np: desugar.PkgCount(mut st.d), pr: st.bx.pr}, nil
+    return LowRound{o: LowOut{b: b, ys: []int{}, pt: st.xPlOut, pf: []int{st.pfHit, st.pfRows}}, add: add, bv: st.bcv, np: desugar.PkgCount(mut st.d), pr: st.bx.pr, retry: false}, nil
 }
 
 // mut 引数だけが展開の理由の関数を region 透過の実体関数として呼ぶか: raw（--passes なし）も透過が既定
@@ -898,7 +927,14 @@ func llBody(st mut St, passes bool) ([]byte, error?) {
 }
 
 // Program p を IR のモジュールへ下ろす（st はモジュールを持ったまま返る）。拒否なら diag のラベル
-func build(st mut St, p0 loader.Program) error? {
+func build(st mut St, p00 loader.Program) error? {
+    // 宣言の木の経路（SOBER_PKG_DECL=1 — declfacts.sober）: 宣言の package の本体を空にした木で組む（回し直しの周は使わない）
+    st.bx.df = dfOn()
+    p0 := if st.bx.df && st.bcv.on && !st.bx.nodecl && !dfFull(mut st) { dfDecide(mut st, p00) } else { p00 }
+    if st.bx.df && st.bcv.on && (st.bx.nodecl || dfFull(mut st)) {
+        st.bx.vk = dfVkeysP(mut st, p00)
+        st.bx.paths = p00.pkg_path
+    }
     buildPre(mut st, p0)?
     loader.Stage("buildpre")
     p := typedKinds(mut st, p0)?
@@ -942,7 +978,7 @@ func buildBody(st mut St, p loader.Program) error? {
     bxCSelfLoad(mut st)
     mut split := false
     // 捨てる関数のある照合しないビルドは直のパス（模擬は作業列の pop で流す — 分割の子は受け持ちを全部下ろす）
-    if lsGroups(mut st) > 1 && !bxCSimOn(mut st) {
+    if lsGroups(mut st) > 1 && !bxCSimOn(mut st) && !st.bx.dmode {
         split = lsProgram(mut st, p)?
     }
     if !split {
@@ -1054,6 +1090,10 @@ func buildPre(st mut St, p loader.Program) error? {
         bcGammaPut(mut st, gp)
     }
     st.logOut = p.logs_stdout
+    if st.bx.df && st.bcv.on {
+        dfPrep(mut st)
+        loader.Stage("df-prep")
+    }
     buildInit(mut st)
     return nil
 }
@@ -1155,6 +1195,14 @@ func program(st mut St) error? {
                 table.Set(mut st.infos, fi, FnInfo{fn: x.fn, pkg: x.pkg, ir: x.ir, params: x.params, results: x.results, next: -2, decl: x.decl, env: x.env, transp: x.transp})
                 later = append(later, fi)
             } else {
+                if st.bx.df {
+                    table.Push(mut st.bx.lw, fi)
+                }
+                // 本体を空にした関数（予測の外）を下ろすことになった: 回し直す
+                if st.bx.dmode && st.bx.cut[int(infoAt(mut st, fi).decl)] != nil {
+                    dfRetry(mut st, "body")
+                    return diag.Missing{at: posOf(mut st, infoAt(mut st, fi).decl)}
+                }
                 funcBody(mut st, fi)?
             }
         }

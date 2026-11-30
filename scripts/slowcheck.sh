@@ -4,6 +4,8 @@
 # 期限の内に黙って閉じられること、正常な遅いクライアント（期限の内に送り終える・少しずつ読み続ける・keep-aliveの間隔・長いハンドラ・Delayed）が通ることを見る。
 # 構成 = W8（カーネルが受ければnetのring）・W1（epollのパス）・W8のepollのパス（SOBER_IO=2 — ringを作れない構成の模造。Dockerの既定のseccompの形）・SOBER_NET_FUSE=0・TLS（W8・W1）
 # 受信バッファの固定（rcvbuf・各構成）と、一斉の到着でランタイムの列が上限で止まること（flood）と、署名の列（sign queue）と、epoll の経路の受信バッファの固定（unshare -rn の netem で RTT 20 ms）も見る
+# SLOW_HEAD_MS=8000の構成（W8のringとepollのパス）は頭の期限を本文の期限より長くした形で、check.ts --earlyが期限の輪の付け替え（本文の期限が頭の期限の区画より前）と、
+# 頭の期限より前に切らないことを見る
 # SLOW_FULL=1の構成（W8・W1・TLSのW8・W1）は天井が4本の予約で埋まる構成で、check.ts --fullが、読まない相手の接続が天井で切られてcutに数えられることと、
 # 同時に4本（TLSは握手から）が切られずに通ることを見る
 #   scripts/slowcheck.sh
@@ -48,7 +50,7 @@ fail=0
 sum=
 for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_IO=2" "SOBER_WORKERS=8 SOBER_NET_FUSE=0" "SOBER_WORKERS=8 SLOW_TLS=1" "SOBER_WORKERS=1 SLOW_TLS=1" \
            "SOBER_WORKERS=8 SLOW_FULL=1" "SOBER_WORKERS=1 SLOW_FULL=1" "SOBER_WORKERS=8 SLOW_TLS=1 SLOW_FULL=1" "SOBER_WORKERS=1 SLOW_TLS=1 SLOW_FULL=1" \
-           "SOBER_WORKERS=8 SLOW_V6=1"; do
+           "SOBER_WORKERS=8 SLOW_V6=1" "SOBER_WORKERS=8 SLOW_HEAD_MS=8000" "SOBER_WORKERS=8 SOBER_IO=2 SLOW_HEAD_MS=8000"; do
     tlsenv=
     tlsarg=
     fullarg=
@@ -62,6 +64,8 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_IO=2" "SOB
         hostarg="--host ::1" ;;
     esac
     case "$cfg" in *SLOW_FULL=1*) fullarg=--full ;; esac
+    # SLOW_HEAD_MS: 頭の期限を本文の期限より長くした構成（check.ts --early — 期限の輪で、区画より前の期限が効くことと、頭の期限より前に切らないこと）
+    case "$cfg" in *SLOW_HEAD_MS=*) fullarg="--early ${cfg##*SLOW_HEAD_MS=}" ;; esac
     case "$cfg" in *SLOW_TLS=1*)
         tlsenv="SLOW_TLS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
         tlsarg=--tls ;;
@@ -95,7 +99,7 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_IO=2" "SOB
         evm=$(sed -n 's/^evicted \([0-9]*\)$/\1/p' "$W/srv.err" | sort -n | tail -1)
         [ "${evm:-0}" -ge 1 ] && [ "${wmax:-0}" -lt 2 ] && wmax=2
         wlim=$(sed -n 's/^waiting [0-9]* \([0-9]*\)$/\1/p' "$W/srv.err" | sort -n | tail -1)
-        # SLOW_FULL の構成は check.ts --full が wait-full を走らせないので見ない
+        # SLOW_FULL・SLOW_HEAD_MS の構成は check.ts が wait-full を走らせないので見ない
         if [ -z "$fullarg" ] && { [ "${wmax:-0}" -lt 2 ] || [ "${wlim:-0}" -lt 1 ]; }; then
             echo "slowcheck: FAIL $cfg: net.Waiting max ${wmax:-none} limit ${wlim:-none} (want ≥ 2 and ≥ 1)"; fail=1
         fi
@@ -168,6 +172,25 @@ for m in 123 124 110 149; do
             echo "slowcheck: FAIL — mutant $m was not caught by the sign queue check ($(echo "$mo" | tr '\n' ' '))"; fail=1
         fi ;;
     esac
+done
+# 期限の輪と期限のワードの並びの自己点検（頭の期限を長くした構成 — check.ts --early）:
+#   ミュータント180 = 期限を書いたときに区画を前へ動かさない（本文の期限が区画の処理まで効かず、early-body が落ちる）
+#   ミュータント181 = net_op 15が粗い時刻を << 16 せずに返す・182 = 期限と送りの間隔を取り違えて読む（どちらも期限が早く効き、early-idle か early-body が落ちる）
+for m in 180 181 182; do
+    if ! "$S2" build testdata/slowcheck/srv.sober --emit=elf --passes --rt-mutant=$m -o "$W/srv.m$m" > "$W/build.m$m.log" 2>&1; then
+        echo "slowcheck: FAIL build srv mutant $m"; fail=1; continue
+    fi
+    SOBER_WORKERS=8 SLOW_HEAD_MS=8000 "$W/srv.m$m" > "$W/m$m.out" 2> "$W/m$m.err" &
+    SP=$!
+    port=
+    for i in $(seq 100); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/m$m.out"); [ -n "$port" ] && break; sleep 0.05; done
+    mo=$(timeout 60 node --experimental-strip-types --no-warnings testdata/slowcheck/check.ts "$port" --early 8000 2>&1)
+    kill $SP 2>/dev/null
+    wait $SP 2>/dev/null
+    SP=
+    want='^FAIL early-'
+    [ $m = 180 ] && want='^FAIL early-body'
+    if grep -q "$want" <<< "$mo"; then sum="$sum [m$m caught by $(grep -m1 "$want" <<< "$mo" | cut -d: -f1 | sed 's/^FAIL //')]"; else echo "slowcheck: FAIL — mutant $m was not caught by check.ts --early ($(echo "$mo" | tr '\n' ' '))"; fail=1; fi
 done
 # 受信バッファの固定（epoll の経路 — SOBER_IO=2）: ユーザーとネットワークの名前空間（unshare -rn）の中で lo に netem の遅延 10 ms（RTT 20 ms）を置き、
 # 4 MiB の pipelined の GET を読ませた後もサーバーの側の rb が 131072 のまま（受けた時点の SO_RCVBUF 64 KiB を外すと約 340 KB に広がる）

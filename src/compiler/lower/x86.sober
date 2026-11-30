@@ -618,7 +618,14 @@ func xModuleFrozen(st mut St, syms bool, entryRec int, names [][]byte, ckt CkTab
             bxWrite(mut st, pl)
             loader.Stage("bx-write")
         }
-        bcFlush(mut st)
+        if st.bx.df && !st.bx.retry {
+            dfWrite(mut st, pl)
+            loader.Stage("df-write")
+        }
+        // 宣言の木の周が回し直しになった: 書かない（本体を空にした木のハッシュが混ざる）。照合（SOBER_PKG_DECL_CHECK=1）の宣言の木の周も書かない
+        if !st.bx.retry && !(st.bx.df && !st.bx.nodecl && lsEnvInt("SOBER_PKG_DECL_CHECK") == 1) {
+            bcFlush(mut st)
+        }
     }
     return exe
 }
@@ -694,7 +701,7 @@ func xParCfg(st mut St) []int {
     // 最後の2ワード = SOBER_XDBGの値の長さ・プロファイルの印の表（profile.sober）の長さ。値のバイト列と印の表はその後ろへこの順で
     // （xdbgCfg — 鍵にも入るので値を変えればキャッシュに当たらない）
     return xdbgCfg(xdbgCfg([]int{int(st.rtCopy), int(st.rtCopy8), int(st.rtGrow), int(st.rtGrow8), int(st.rtGrowTry), int(st.rtMapGrow), int(st.rtReloc), int(st.rtReloc8),
-        st.trapG, if st.trapUse { 1 } else { 0 }, if st.taskUse { 1 } else { 0 }, if st.xcopy { 1 } else { 0 }, st.xLay, int(st.rtPanic), int(st.rtPanicMem), if st.slotPoison { 1 } else { 0 }, if st.frStat { 1 } else { 0 }, int(st.rtMatchLen), st.rtMut, int(st.rtJClean), int(st.rtErrReloc), if st.memRep { 1 } else { 0 }, int(st.rtWinRalloc), st.taskG, st.wkG, st.pstatG, int(st.xNWait), int(st.rtWmAlloc), int(st.rtWmRaise), int(st.rtWmAllocS), int(st.rtWmRaiseS), st.keepG, int(st.rtLockWait), int(st.rtPstr), int(st.rtPqstr), int(st.rtStreq), len(st.xdbgPat), len(st.xPf)}, st.xdbgPat), st.xPf)
+        st.trapG, if st.trapUse { 1 } else { 0 }, if st.taskUse { 1 } else { 0 }, if st.xcopy { 1 } else { 0 }, st.xLay, int(st.rtPanic), int(st.rtPanicMem), if st.slotPoison { 1 } else { 0 }, if st.frStat { 1 } else { 0 }, int(st.rtMatchLen), st.rtMut, int(st.rtJClean), int(st.rtErrReloc), if st.memRep { 1 } else { 0 }, int(st.rtWinRalloc), st.taskG, st.wkG, st.pstatG, int(st.xNWait), int(st.rtWmAlloc), int(st.rtWmRaise), int(st.rtWmAllocS), int(st.rtWmRaiseS), st.keepG, int(st.rtLockWait), int(st.rtPstr), int(st.rtPqstr), int(st.rtStreq), int(st.rtAreaRaw), int(st.rtTaskStartMn), len(st.xdbgPat), len(st.xPf)}, st.xdbgPat), st.xPf)
 }
 
 // 整列（配置の土台）: 関数の先頭とループの頭を XA_* バイトの境界へ nop で詰める（最適化のバックエンドだけ — 写しのバックエンドは
@@ -918,8 +925,12 @@ func xParGroup(g XGroup, hf table.Frozen[int], cfg []int, addr []int, fr []int, 
     st.rtPstr = FnRef(cfg[33])
     st.rtPqstr = FnRef(cfg[34])
     st.rtStreq = FnRef(cfg[35])
-    st.xdbgPat = xdbgPatOf(cfg, 38, cfg[36])
-    st.xPf = xdbgPatOf(cfg, 38 + cfg[36], cfg[37])
+    // 帯の対のエリアにガードを置くrt（xAreaPrologの遠いパス — area.sober areaGuardRaw）
+    st.rtAreaRaw = FnRef(cfg[36])
+    // 枠の大きさの印を先頭に置く入口（rt.task_new_inが帯を選ぶ前に読む — task.sober bandFits）
+    st.rtTaskStartMn = FnRef(cfg[37])
+    st.xdbgPat = xdbgPatOf(cfg, 40, cfg[38])
+    st.xPf = xdbgPatOf(cfg, 40 + cfg[38], cfg[39])
     // 段階3の例外のマーク（xRegCc）
     st.xAddr = addr
     st.xXmm = 0
@@ -1929,8 +1940,13 @@ func xFunc(st mut St, c mut table.Table[byte], fx mut table.Table[int], wb mut t
                 entry = x86.Here(mut c)
             }
             if kb == 0 {
+                // 枠の大きさの印（rt.task_new_inが帯を選ぶ前に読む — task.sober bandFits）: 子の本体とrt.task_start_mnの先頭の `mov ecx, 枠`。
+                // rcxはprologueが直後に壊す（番地を取られる関数なので実引数はスタックで来る）
+                if areaIn || f == st.rtTaskStartMn {
+                    x86.MovReg32Imm32(mut c, x86.Rcx, frame)
+                }
                 if areaIn {
-                    xAreaProlog(mut st, mut c, mut fx, grecs, frame, e.np)
+                    xAreaProlog(mut st, mut c, mut fx, frecs, grecs, frame, e.np)
                 }
                 xProlog(mut st, mut e, mut c, frame, slotWords, areaIn)
             }
@@ -2268,7 +2284,7 @@ func xShLand(st mut St, e mut xF, c mut table.Table[byte], fx mut table.Table[in
 //   TC_ONWのbit 1とAREA_NEARを立てる（以後の呼び出しはエリアの上 — 止まるとrt.task_switchがエリアを交換する）
 // - 収まらない: 枠を作る前に、戻り番地と実引数を所有エリアの頂上へコピーしてrspをそこへ（連続の形を所有エリアの上で — 交換しない）。
 //   所有エリアは他のチャンクのスタックの領域でありうるので、自分のチャンクのスタックの領域へ伸ばさない
-func xAreaProlog(st mut St, c mut table.Table[byte], fx mut table.Table[int], grecs []int, frame int, np int) {
+func xAreaProlog(st mut St, c mut table.Table[byte], fx mut table.Table[int], frecs []int, grecs []int, frame int, np int) {
     x86.MovRegFs(mut c, x86.R11, 0)
     xFixAdd(mut fx, x86.Here(mut c) - 4, 5, xIndex(grecs, st.taskG))
     x86.MovRegMem(mut c, x86.R11, x86.R11, 8 * TK_CUR)
@@ -2304,6 +2320,23 @@ func xAreaProlog(st mut St, c mut table.Table[byte], fx mut table.Table[int], gr
         jOwn = x86.JmpRel32(mut c)
         x86.PatchRel32(mut c, jOth, x86.Here(mut c))
     }
+    // 所有エリアにガードをまだ置いていなければ（帯の対のエリア — AREA_RAW）、rspを移す前にrt.area_rawが置く（area.sober areaGuardRaw — 不変条件I-RAW）。
+    // 実引数のレジスタとrax / rdxをページ0の余白に預ける（7語 — 入口のrsp ≡ 8 mod 16なので呼び出しの揃えも保つ）。一生に1回の冷たい道
+    x86.MovRegMem(mut c, x86.Rcx, x86.R11, 8 * TC_ONW)
+    x86.TestRegImm(mut c, x86.Rcx, AREA_RAW)
+    jNoRaw := x86.JccRel32(mut c, x86.CondE)
+    keep := []int{x86.Rax, x86.Rdx, x86.Rsi, x86.Rdi, x86.R8, x86.R9, x86.R10}
+    for r <- keep {
+        x86.PushReg(mut c, r)
+    }
+    xFixAdd(mut fx, x86.CallRel32(mut c), 0, xIndex(frecs, int(st.rtAreaRaw)))
+    for k <- iter.Range(0, 7) {
+        x86.PopReg(mut c, keep[6 - k])
+    }
+    x86.MovRegFs(mut c, x86.R11, 0)
+    xFixAdd(mut fx, x86.Here(mut c) - 4, 5, xIndex(grecs, st.taskG))
+    x86.MovRegMem(mut c, x86.R11, x86.R11, 8 * TK_CUR)
+    x86.PatchRel32(mut c, jNoRaw, x86.Here(mut c))
     // 実引数（スタックで来るなら多くてnpワード — 余分にコピーしても読むのはページ0の上）を所有エリアの頂上へコピーし、戻り番地のフィールドには帰りの口（下のstub —
     // rspを入口の値へ戻して元の戻り番地へret）を置く。入口のrspはエリアの頂上の1ワードに預ける。揃え（入口のrsp ≡ 8 mod 16）を保つ
     x86.MovRegMem(mut c, x86.Rcx, x86.R11, 8 * TC_AREA)
@@ -7898,6 +7931,14 @@ func xMontMul(st mut St, e mut xF, c mut table.Table[byte], res int, ops int, ki
         xFeMul(mut st, mut e, mut c, res, ops)
         return
     }
+    if kind == MK_FESTEP {
+        xFeStep(mut st, mut e, mut c, res, ops)
+        return
+    }
+    if kind == MK_FESQRN {
+        xFeSqrN(mut st, mut e, mut c, res, ops)
+        return
+    }
     if kind == MK_SHA {
         xShaBlk(mut st, mut e, mut c, res, ops)
         return
@@ -8101,10 +8142,15 @@ func xMontSqr(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
     x86.NegReg(mut c, x86.Rax)
     x86.ShlRegImm(mut c, x86.Rax, 3)
     x86.AddRegReg(mut c, x86.R9, x86.Rax)
+    x86.XorRegReg(mut c, x86.R13, x86.R13)
+    x86.CmpRegImm(mut c, x86.R14, -16)
+    toRedGen := x86.JccRel32(mut c, x86.CondNe)
+    xSqrRedWin16(mut c, xT11(mut e))
+    toTail := x86.JmpRel32(mut c)
+    x86.PatchRel32(mut c, toRedGen, x86.Here(mut c))
     x86.LeaRegSib(mut c, x86.R10, x86.R15, x86.R14, x86.Scale8)
     x86.MovRegReg(mut c, x86.R12, x86.R14)
     x86.NegReg(mut c, x86.R12)
-    x86.XorRegReg(mut c, x86.R13, x86.R13)
     lred := x86.Here(mut c)
     x86.MovRegMemSib(mut c, x86.Rdx, x86.R10, x86.R14, x86.Scale8, 0)
     x86.ImulRegMem(mut c, x86.Rdx, x86.R15, 8)
@@ -8119,6 +8165,7 @@ func xMontSqr(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
     x86.AddRegImm(mut c, x86.R10, 8)
     x86.SubRegImm(mut c, x86.R12, 1)
     x86.PatchRel32(mut c, x86.JccRel32(mut c, x86.CondNe), lred)
+    x86.PatchRel32(mut c, toTail, x86.Here(mut c))
     xMmTail(mut c, 32, saved)
     x86.XorRegReg(mut c, x86.Rcx, x86.Rcx)
     xPut(mut e, mut c, res, x86.Rcx)
@@ -8146,6 +8193,91 @@ func xSqrTri16(c mut table.Table[byte], t11 int) {
         x86.AdcxRR(mut c, last, x86.Rcx)
         x86.AdoxRR(mut c, last, x86.Rcx)
         x86.MovMemReg(mut c, x86.Rdi, 8 * (i + 16), last)
+    }
+}
+
+// xMontSqr の還元の n = 16 のレジスターの窓の形（8 行ずつの区画 b = 0, 1）。T のワードを r8〜r15 の窓 W に置き、行ごとに
+// W' = (W + f × m[0..8)) / 2^64 を、mulx の上位語の行き先を窓のレジスターにして回す（窓の役はレジスターの名前のまま 1 ワードずつずれる）。
+//   A: W = T[8b .. 8b+8)・8 行: f_k = W[0] × m0i（スタックに取る）・W ← (W + f_k × m[0..8)) / 2^64（下のワードは 0 になって落ちる）
+//   B0: W += T[8b+8 .. 8b+16)（繰り上がり C）
+//   B1: 8 行: W ← (W + f_k × m[8..16)) / 2^64・落ちる下のワードを T[8b+8+k] に書く（区画 b の f の寄与はこれで全部）
+//   B2: W += T[8b+16 .. 8b+24) + C + D（D = 前の区画の B2 の繰り上がり）→ T に書く・繰り上がりを次の D に
+// 行の f はレジスターの値から作り、T の読み戻しは区画ごとの B0 / B2 だけ。終わりに結果 T[16..32) と溢れ r13 を xMmTail に渡す
+// （r15 = &T[32]・r14 = −16・r9 = m の末）。スタック: [rsp + 8k] = f_k・[rsp + 64] = C・T[k] = [rsp + 80 + 8k]・引数は [rsp + 336 + …]
+func xSqrRedWin16(c mut table.Table[byte], t11 int) {
+    w := []int{x86.R8, x86.R9, x86.R10, t11, x86.R12, x86.R13, x86.R14, x86.R15}
+    tb := 80
+    x86.SubRegImm(mut c, x86.Rsp, tb)
+    x86.MovRegMem(mut c, x86.Rsi, x86.Rsp, tb + 256 + 16)
+    x86.MovRegImm32(mut c, x86.Rcx, 0)
+    x86.MovRegImm32(mut c, x86.Rdi, 0)
+    for b <- iter.Range(0, 2) {
+        base := 8 * b
+        for j <- iter.Range(0, 8) {
+            x86.MovRegMem(mut c, w[j], x86.Rsp, tb + 8 * (base + j))
+        }
+        for k <- iter.Range(0, 8) {
+            x86.MovRegReg(mut c, x86.Rdx, w[0])
+            x86.ImulRegMem(mut c, x86.Rdx, x86.Rsp, tb + 256 + 8)
+            x86.MovMemReg(mut c, x86.Rsp, 8 * k, x86.Rdx)
+            x86.MovRegReg(mut c, x86.Rbx, w[0])
+            x86.XorRegReg(mut c, x86.Rax, x86.Rax)
+            xSqrWinStep(mut c, w, 0, -1)
+        }
+        x86.XorRegReg(mut c, x86.Rax, x86.Rax)
+        for j <- iter.Range(0, 8) {
+            x86.AdcxRM(mut c, w[j], x86.Rsp, -1, 0, tb + 8 * (base + 8 + j))
+        }
+        x86.MovRegImm32(mut c, x86.Rax, 0)
+        x86.AdcxRR(mut c, x86.Rax, x86.Rcx)
+        x86.MovMemReg(mut c, x86.Rsp, 64, x86.Rax)
+        for k <- iter.Range(0, 8) {
+            x86.MovRegMem(mut c, x86.Rdx, x86.Rsp, 8 * k)
+            x86.MovRegReg(mut c, x86.Rbx, w[0])
+            x86.XorRegReg(mut c, x86.Rax, x86.Rax)
+            xSqrWinStep(mut c, w, 64, tb + 8 * (base + 8 + k))
+        }
+        x86.MovRegMem(mut c, x86.Rax, x86.Rsp, 64)
+        x86.AddRegReg(mut c, x86.Rax, x86.Rdi)
+        x86.XorRegReg(mut c, x86.Rbx, x86.Rbx)
+        for j <- iter.Range(0, 8) {
+            x86.AdcxRM(mut c, w[j], x86.Rsp, -1, 0, tb + 8 * (base + 16 + j))
+            x86.AdoxRR(mut c, w[j], if j == 0 { x86.Rax } else { x86.Rbx })
+        }
+        x86.MovRegImm32(mut c, x86.Rdi, 0)
+        x86.AdcxRR(mut c, x86.Rdi, x86.Rbx)
+        x86.AdoxRR(mut c, x86.Rdi, x86.Rbx)
+        for j <- iter.Range(0, 8) {
+            x86.MovMemReg(mut c, x86.Rsp, tb + 8 * (base + 16 + j), w[j])
+        }
+    }
+    x86.MovRegReg(mut c, x86.R13, x86.Rdi)
+    x86.AddRegImm(mut c, x86.Rsp, tb)
+    x86.LeaRegMem(mut c, x86.R15, x86.Rsp, 256)
+    x86.MovRegImm32(mut c, x86.R14, -16)
+    x86.MovRegMem(mut c, x86.R9, x86.R15, 16)
+    x86.AddRegImm(mut c, x86.R9, 128)
+}
+
+// 窓の 1 行: rdx = f・rbx = W[0]・CF = OF = 0 の状態から W ← (W + f × m[mo/8 .. mo/8+8)) / 2^64（m は rsi）。
+// 落ちる下のワード（W[0] + 下位語）は、out ≥ 0 なら [rsp + out] に書き、out < 0 なら捨てる（還元の行では 0 で、繰り上がりだけを運ぶ）。
+// 上位語の行き先を窓のレジスターにする: W[j] を前の段の adox で使い終えてから mulx が上書きする
+func xSqrWinStep(c mut table.Table[byte], w []int, mo int, out int) {
+    x86.MulxRM(mut c, w[0], x86.Rax, x86.Rsi, -1, 0, mo)
+    x86.AdcxRR(mut c, x86.Rax, x86.Rbx)
+    if out >= 0 {
+        x86.MovMemReg(mut c, x86.Rsp, out, x86.Rax)
+    }
+    x86.AdoxRR(mut c, w[0], w[1])
+    for j <- iter.Range(1, 8) {
+        x86.MulxRM(mut c, w[j], x86.Rbx, x86.Rsi, -1, 0, mo + 8 * j)
+        x86.AdcxRR(mut c, w[j - 1], x86.Rbx)
+        if j < 7 {
+            x86.AdoxRR(mut c, w[j], w[j + 1])
+        } else {
+            x86.AdoxRR(mut c, w[j], x86.Rcx)
+            x86.AdcxRR(mut c, w[j], x86.Rcx)
+        }
     }
 }
 
@@ -8188,10 +8320,10 @@ func xMmSingles(c mut table.Table[byte], vec int, tb int, t11 int) {
     x86.PatchRel8(mut c, z, x86.Here(mut c))
 }
 
-// MK_FE: ops = [d, a, b]（ワードの番地 — 各5ワード・dはa / bと重なってよい）→ d = a × b mod 2^255 − 19（51 bit × 5 limb）。stdのfmulと
-// limb ごとに同じ値を出す: fmul の出力は整数 Y = C0 + C1·2^51 + C2·2^102 + C3·2^153 + l4·2^204 + 38·h4（C_k = 列 k の積の和〔折り返しは 19 b_j〕・
-// 列 4 だけは積ごとの下 52 bit の和 l4 と上の和 h4 に分けた形）の 51 bit の桁で、上の溢れ c4 を 19 倍して桁 0 へ・桁 0 の溢れを桁 1 へ足した形。
-// ここでは Y を 128 bit の列の和（r10:r9）から直に組む。積は mulx（rdx = a の limb）・t_j = 19 b_j は r12〜r15・桁はスタック（d が a / b と重なる）
+// MK_FE: ops = [d, a, b]（ワードの番地 — 各5ワード・dはa / bと重なってよい）→ d = a × b mod 2^255 − 19（51 bit × 5 limb）。stdのfmulSと
+// limb ごとに同じ値を出す: 列 k の積の和 C_k（折り返しは 19 b_j）を 128 bit で取り、入りを足して下 51 bit を桁 k・残りを次の入りにする。
+// 列 4 の溢れ c4 を 19 倍して桁 0 へ・桁 0 の溢れを桁 1 へ1回だけ足す（donna-c64 の形）。
+// 積は mulx（rdx = a の limb）・t_j = 19 b_j は r12〜r15・桁はスタック（d が a / b と重なる）
 func xFeMul(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
     saved := []int{x86.Rbx, x86.Rsi, x86.Rdi, x86.R8, x86.R9, x86.R10, x86.R12, x86.R13, x86.R14, x86.R15}
     for r <- saved {
@@ -8211,29 +8343,11 @@ func xFeMul(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
         x86.MovRegMem(mut c, tr[j], x86.Rsi, 8 * j)
         x86.ImulRegRegImm(mut c, tr[j], tr[j], 19)
     }
-    // 列 4: l4 = Σ 積の下 52 bit（[rsp + 32]）・h4 = Σ 積 >> 52（r10）
-    x86.MovRegImm64(mut c, x86.Rbx, 0xfffffffffffff)
-    x86.XorRegReg(mut c, x86.R9, x86.R9)
-    x86.XorRegReg(mut c, x86.R10, x86.R10)
-    for i <- iter.Range(0, 5) {
-        x86.MovRegMem(mut c, x86.Rdx, x86.Rdi, 8 * i)
-        x86.MulxRM(mut c, xT11(mut e), x86.Rax, x86.Rsi, -1, 0, 8 * (4 - i))
-        x86.MovRegReg(mut c, x86.Rcx, x86.Rax)
-        x86.AndRegReg(mut c, x86.Rcx, x86.Rbx)
-        x86.AddRegReg(mut c, x86.R9, x86.Rcx)
-        x86.ShrRegImm(mut c, x86.Rax, 52)
-        x86.ShlRegImm(mut c, xT11(mut e), 12)
-        x86.OrRegReg(mut c, xT11(mut e), x86.Rax)
-        x86.AddRegReg(mut c, x86.R10, xT11(mut e))
-    }
-    x86.MovMemReg(mut c, x86.Rsp, 32, x86.R9)
-    x86.ShrRegImm(mut c, x86.Rbx, 1)
-    // 列 0〜3: r10:r9 = 繰り上がりの入り（列 0 は 38·h4）+ Σ 積・桁 = 下 51 bit・次の入り rcx = r10:r9 >> 51
-    x86.ImulRegRegImm(mut c, x86.R9, x86.R10, 38)
-    for k <- iter.Range(0, 4) {
-        if k > 0 {
-            x86.MovRegReg(mut c, x86.R9, x86.Rcx)
-        }
+    x86.MovRegImm64(mut c, x86.Rbx, 0x7ffffffffffff)
+    // 列 0〜4: r10:r9 = 入り rcx + Σ 積・桁 = 下 51 bit・次の入り rcx = r10:r9 >> 51（列 4 の後は c4 < 2^56）
+    x86.XorRegReg(mut c, x86.Rcx, x86.Rcx)
+    for k <- iter.Range(0, 5) {
+        x86.MovRegReg(mut c, x86.R9, x86.Rcx)
         x86.XorRegReg(mut c, x86.R10, x86.R10)
         for i <- iter.Range(0, 5) {
             x86.MovRegMem(mut c, x86.Rdx, x86.Rdi, 8 * i)
@@ -8254,12 +8368,7 @@ func xFeMul(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
         x86.ShlRegImm(mut c, x86.R10, 13)
         x86.OrRegReg(mut c, x86.Rcx, x86.R10)
     }
-    // 桁 4 = (l4 + 入り) の下 51 bit・c4 = その >> 51 → 桁 0 += 19·c4・桁 0 の溢れを桁 1 へ
-    x86.AddRegMem(mut c, x86.Rcx, x86.Rsp, 32)
-    x86.MovRegReg(mut c, x86.Rax, x86.Rcx)
-    x86.AndRegReg(mut c, x86.Rax, x86.Rbx)
-    x86.MovMemReg(mut c, x86.R8, 32, x86.Rax)
-    x86.ShrRegImm(mut c, x86.Rcx, 51)
+    // 桁 0 += 19·c4・桁 0 の溢れを桁 1 へ（a / b を読み終えたので d へ書く）
     x86.ImulRegRegImm(mut c, x86.Rcx, x86.Rcx, 19)
     x86.AddRegMem(mut c, x86.Rcx, x86.Rsp, 0)
     x86.MovRegReg(mut c, x86.Rax, x86.Rcx)
@@ -8268,7 +8377,7 @@ func xFeMul(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
     x86.ShrRegImm(mut c, x86.Rcx, 51)
     x86.AddRegMem(mut c, x86.Rcx, x86.Rsp, 8)
     x86.MovMemReg(mut c, x86.R8, 8, x86.Rcx)
-    for k <- iter.Range(2, 4) {
+    for k <- iter.Range(2, 5) {
         x86.MovRegMem(mut c, x86.Rax, x86.Rsp, 8 * k)
         x86.MovMemReg(mut c, x86.R8, 8 * k, x86.Rax)
     }
@@ -8280,6 +8389,247 @@ func xFeMul(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
     }
     x86.XorRegReg(mut c, x86.Rcx, x86.Rcx)
     xPut(mut e, mut c, res, x86.Rcx)
+}
+
+// x25519 の体の演算のチャンク（MK_FESTEP・MK_FESQRN）の共通の部品。作業域の元（5 ワード）は rsi + 8 × ワードの添字の番地。
+// 積の被演算子の符号: 0 以上 = rsi からのバイトの変位・負 = レジスター（−(番号 + 1)）。rbx = 2^51 − 1・桁の格納場所 = [rsp, rsp + 40)。
+// 作業: rax・rcx・rdx・rdi・r8〜r10・r11（xT11）・r12〜r15
+func xFeReg(r int) int {
+    return -(r + 1)
+}
+
+// rdx = 被演算子 o
+func xFeRdx(c mut table.Table[byte], o int) {
+    if o >= 0 {
+        x86.MovRegMem(mut c, x86.Rdx, x86.Rsi, o)
+    } else {
+        x86.MovRegReg(mut c, x86.Rdx, -o - 1)
+    }
+}
+
+// 列の和を 128 bit（r10:r9）で取って繰り上げ、桁を d（バイトの変位）へ書く。ns[k] = 列 k の積の数・ps = 積の被演算子の対の並び。
+// stdのfmulSと limb ごとに同じ値（列 4 の溢れ c4 を 19 倍して桁 0 へ・桁 0 の溢れを桁 1 へ1回）。ps を全部読んでから d へ書く
+func xFeCols(e mut xF, c mut table.Table[byte], ns []int, ps []int, d int) {
+    x86.XorRegReg(mut c, x86.Rcx, x86.Rcx)
+    mut q := 0
+    for k <- iter.Range(0, 5) {
+        x86.MovRegReg(mut c, x86.R9, x86.Rcx)
+        x86.XorRegReg(mut c, x86.R10, x86.R10)
+        for p <- iter.Range(0, ns[k]) {
+            xFeRdx(mut c, ps[q])
+            y := ps[q + 1]
+            if y >= 0 {
+                x86.MulxRM(mut c, xT11(mut e), x86.Rax, x86.Rsi, -1, 0, y)
+            } else {
+                x86.MulxRRR(mut c, xT11(mut e), x86.Rax, -y - 1)
+            }
+            x86.AddRegReg(mut c, x86.R9, x86.Rax)
+            x86.AdcxRR(mut c, x86.R10, xT11(mut e))
+            q += 2
+        }
+        x86.MovRegReg(mut c, x86.Rax, x86.R9)
+        x86.AndRegReg(mut c, x86.Rax, x86.Rbx)
+        x86.MovMemReg(mut c, x86.Rsp, 8 * k, x86.Rax)
+        x86.MovRegReg(mut c, x86.Rcx, x86.R9)
+        x86.ShrRegImm(mut c, x86.Rcx, 51)
+        x86.ShlRegImm(mut c, x86.R10, 13)
+        x86.OrRegReg(mut c, x86.Rcx, x86.R10)
+    }
+    x86.ImulRegRegImm(mut c, x86.Rcx, x86.Rcx, 19)
+    x86.AddRegMem(mut c, x86.Rcx, x86.Rsp, 0)
+    x86.MovRegReg(mut c, x86.Rax, x86.Rcx)
+    x86.AndRegReg(mut c, x86.Rax, x86.Rbx)
+    x86.MovMemReg(mut c, x86.Rsi, d, x86.Rax)
+    x86.ShrRegImm(mut c, x86.Rcx, 51)
+    x86.AddRegMem(mut c, x86.Rcx, x86.Rsp, 8)
+    x86.MovMemReg(mut c, x86.Rsi, d + 8, x86.Rcx)
+    for k <- iter.Range(2, 5) {
+        x86.MovRegMem(mut c, x86.Rax, x86.Rsp, 8 * k)
+        x86.MovMemReg(mut c, x86.Rsi, d + 8 * k, x86.Rax)
+    }
+}
+
+// 元 d = a × b（ワードの添字 — d は a / b と同じでよい）。t_j = 19 b_j を r12〜r15 に
+func xFeMulW(e mut xF, c mut table.Table[byte], d int, a int, b int) {
+    tr := []int{0, x86.R12, x86.R13, x86.R14, x86.R15}
+    for j <- iter.Range(1, 5) {
+        x86.MovRegMem(mut c, tr[j], x86.Rsi, 8 * (b + j))
+        x86.ImulRegRegImm(mut c, tr[j], tr[j], 19)
+    }
+    mut ps := mut []int{}
+    for k <- iter.Range(0, 5) {
+        for i <- iter.Range(0, 5) {
+            j := k - i
+            ps = append(ps, 8 * (a + i))
+            ps = append(ps, if j >= 0 { 8 * (b + j) } else { xFeReg(tr[j + 5]) })
+        }
+    }
+    xFeCols(mut e, mut c, []int{5, 5, 5, 5, 5}, freeze(ps), 8 * d)
+}
+
+// 元 d = a²（15 本の積 — 2a_0〜2a_3 = rdi・r8・r12・r13・19a_3 = r14・19a_4 = r15。列の和は一般の積と同じ整数）
+func xFeSqrW(e mut xF, c mut table.Table[byte], d int, a int) {
+    dbl := []int{x86.Rdi, x86.R8, x86.R12, x86.R13}
+    for i <- iter.Range(0, 4) {
+        x86.MovRegMem(mut c, dbl[i], x86.Rsi, 8 * (a + i))
+        x86.AddRegReg(mut c, dbl[i], dbl[i])
+    }
+    x86.MovRegMem(mut c, x86.R14, x86.Rsi, 8 * (a + 3))
+    x86.ImulRegRegImm(mut c, x86.R14, x86.R14, 19)
+    x86.MovRegMem(mut c, x86.R15, x86.Rsi, 8 * (a + 4))
+    x86.ImulRegRegImm(mut c, x86.R15, x86.R15, 19)
+    a0 := 8 * a
+    a1 := a0 + 8
+    a2 := a0 + 16
+    a3 := a0 + 24
+    a4 := a0 + 32
+    d0 := xFeReg(x86.Rdi)
+    d1 := xFeReg(x86.R8)
+    d2 := xFeReg(x86.R12)
+    d3 := xFeReg(x86.R13)
+    t3 := xFeReg(x86.R14)
+    t4 := xFeReg(x86.R15)
+    ps := []int{a0, a0, d1, t4, d2, t3, d0, a1, d2, t4, a3, t3, d0, a2, a1, a1, d3, t4, d0, a3, d1, a2, a4, t4, d0, a4, d1, a3, a2, a2}
+    xFeCols(mut e, mut c, []int{3, 3, 3, 3, 3}, ps, 8 * d)
+}
+
+// 元 d = 121665 × a（a24 との積 — 列 k は 121665 a_k の 1 本）
+func xFeA24W(e mut xF, c mut table.Table[byte], d int, a int) {
+    x86.MovRegImm32(mut c, x86.Rdi, 121665)
+    k := xFeReg(x86.Rdi)
+    xFeCols(mut e, mut c, []int{1, 1, 1, 1, 1}, []int{k, 8 * a, k, 8 * a + 8, k, 8 * a + 16, k, 8 * a + 24, k, 8 * a + 32}, 8 * d)
+}
+
+// 元 d = a + b（sub なら a + 2p − b）を stdの carry と同じ手順で繰り上げる（d は a / b と同じでよい — 全部読んでから書く）
+func xFeAddW(c mut table.Table[byte], d int, a int, b int, sub bool) {
+    r := []int{x86.Rdi, x86.R8, x86.R9, x86.R10, x86.R12}
+    if sub {
+        x86.MovRegImm64(mut c, x86.Rax, 0xfffffffffffda)
+        x86.MovRegImm64(mut c, x86.Rcx, 0xffffffffffffe)
+    }
+    for i <- iter.Range(0, 5) {
+        x86.MovRegMem(mut c, r[i], x86.Rsi, 8 * (a + i))
+        if sub {
+            x86.AddRegReg(mut c, r[i], if i == 0 { x86.Rax } else { x86.Rcx })
+            x86.SubRegMem(mut c, r[i], x86.Rsi, 8 * (b + i))
+        } else {
+            x86.AddRegMem(mut c, r[i], x86.Rsi, 8 * (b + i))
+        }
+    }
+    for i <- iter.Range(0, 4) {
+        x86.MovRegReg(mut c, x86.Rax, r[i])
+        x86.ShrRegImm(mut c, x86.Rax, 51)
+        x86.AddRegReg(mut c, r[i + 1], x86.Rax)
+    }
+    x86.MovRegReg(mut c, x86.Rax, r[4])
+    x86.ShrRegImm(mut c, x86.Rax, 51)
+    x86.ImulRegRegImm(mut c, x86.Rax, x86.Rax, 19)
+    for i <- iter.Range(0, 5) {
+        x86.AndRegReg(mut c, r[i], x86.Rbx)
+    }
+    x86.AddRegReg(mut c, r[0], x86.Rax)
+    x86.MovRegReg(mut c, x86.Rax, r[0])
+    x86.ShrRegImm(mut c, x86.Rax, 51)
+    x86.AndRegReg(mut c, r[0], x86.Rbx)
+    x86.AddRegReg(mut c, r[1], x86.Rax)
+    for i <- iter.Range(0, 5) {
+        x86.MovMemReg(mut c, x86.Rsi, 8 * (d + i), r[i])
+    }
+}
+
+// 元 x と y を mask rcx（0 か −1）で入れ替える（xor — 分岐なし）
+func xFeSwapW(c mut table.Table[byte], x int, y int) {
+    for i <- iter.Range(0, 5) {
+        x86.MovRegMem(mut c, x86.Rax, x86.Rsi, 8 * (x + i))
+        x86.MovRegMem(mut c, x86.Rdi, x86.Rsi, 8 * (y + i))
+        x86.MovRegReg(mut c, x86.R8, x86.Rax)
+        x86.XorRegReg(mut c, x86.R8, x86.Rdi)
+        x86.AndRegReg(mut c, x86.R8, x86.Rcx)
+        x86.XorRegReg(mut c, x86.Rax, x86.R8)
+        x86.XorRegReg(mut c, x86.Rdi, x86.R8)
+        x86.MovMemReg(mut c, x86.Rsi, 8 * (x + i), x86.Rax)
+        x86.MovMemReg(mut c, x86.Rsi, 8 * (y + i), x86.Rdi)
+    }
+}
+
+// 入口: 10 本を積み、引数 n 個を rax 経由で積んでから regs の順の逆に下ろす。rbx = 2^51 − 1・rsp を 48 下げる（桁 + 1 ワード）
+func xFeEnter(st mut St, e mut xF, c mut table.Table[byte], ops int, regs []int) {
+    for r <- xFeSaved() {
+        x86.PushReg(mut c, r)
+    }
+    for k <- iter.Range(0, len(regs)) {
+        xGetInto(mut e, mut c, xAt(mut st, ops, k), x86.Rax)
+        x86.PushReg(mut c, x86.Rax)
+    }
+    mut k := len(regs) - 1
+    while k >= 0 {
+        x86.PopReg(mut c, regs[k])
+        k -= 1
+    }
+    x86.MovRegImm64(mut c, x86.Rbx, 0x7ffffffffffff)
+    x86.SubRegImm(mut c, x86.Rsp, 48)
+}
+
+func xFeLeave(e mut xF, c mut table.Table[byte], res int) {
+    x86.AddRegImm(mut c, x86.Rsp, 48)
+    sv := xFeSaved()
+    mut k := len(sv) - 1
+    while k >= 0 {
+        x86.PopReg(mut c, sv[k])
+        k -= 1
+    }
+    x86.XorRegReg(mut c, x86.Rcx, x86.Rcx)
+    xPut(mut e, mut c, res, x86.Rcx)
+}
+
+func xFeSaved() []int {
+    return []int{x86.Rbx, x86.Rsi, x86.Rdi, x86.R8, x86.R9, x86.R10, x86.R12, x86.R13, x86.R14, x86.R15}
+}
+
+// MK_FESTEP: ops = [w, m]（w = 作業域の番地・m = 0 か −1）→ std/crypto/x25519 の ladderStep と同じ1段（RFC 7748 5 節）を作業域に。
+// 区画の添字は ladderStep の定数と同じ（X1 = 0・X2 = 5・Z2 = 10・X3 = 15・Z3 = 20・A = 25・AA = 30・B = 35・BB = 40・E = 45・C = 50・
+// D = 55・DA = 60・CB = 65・T = 70・K = 75）。分岐は無く、番地は w と定数だけで決まる
+func xFeStep(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
+    xFeEnter(mut st, mut e, mut c, ops, []int{x86.Rsi, x86.Rcx})
+    xFeSwapW(mut c, 5, 15)
+    xFeSwapW(mut c, 10, 20)
+    xFeAddW(mut c, 25, 5, 10, false)
+    xFeSqrW(mut e, mut c, 30, 25)
+    xFeAddW(mut c, 35, 5, 10, true)
+    xFeSqrW(mut e, mut c, 40, 35)
+    xFeAddW(mut c, 45, 30, 40, true)
+    xFeAddW(mut c, 50, 15, 20, false)
+    xFeAddW(mut c, 55, 15, 20, true)
+    xFeMulW(mut e, mut c, 60, 55, 25)
+    xFeMulW(mut e, mut c, 65, 50, 35)
+    xFeAddW(mut c, 70, 60, 65, false)
+    xFeSqrW(mut e, mut c, 15, 70)
+    xFeAddW(mut c, 70, 60, 65, true)
+    xFeSqrW(mut e, mut c, 70, 70)
+    xFeMulW(mut e, mut c, 20, 0, 70)
+    xFeMulW(mut e, mut c, 5, 30, 40)
+    xFeA24W(mut e, mut c, 70, 45)
+    xFeAddW(mut c, 70, 30, 70, false)
+    xFeMulW(mut e, mut c, 10, 45, 70)
+    xFeLeave(mut e, mut c, res)
+}
+
+// MK_FESQRN: ops = [d, a, n]（d / a = 元の番地・n ≥ 1 = 公開の回数）→ d = a^(2^n)。a を d へ写してから d を n 回 2 乗する。
+// ループの回数は n だけで決まる
+func xFeSqrN(st mut St, e mut xF, c mut table.Table[byte], res int, ops int) {
+    xFeEnter(mut st, mut e, mut c, ops, []int{x86.Rsi, x86.Rax, x86.Rcx})
+    for i <- iter.Range(0, 5) {
+        x86.MovRegMem(mut c, x86.Rdx, x86.Rax, 8 * i)
+        x86.MovMemReg(mut c, x86.Rsi, 8 * i, x86.Rdx)
+    }
+    x86.MovMemReg(mut c, x86.Rsp, 40, x86.Rcx)
+    lp := x86.Here(mut c)
+    xFeSqrW(mut e, mut c, 0, 0)
+    x86.MovRegMem(mut c, x86.Rax, x86.Rsp, 40)
+    x86.SubRegImm(mut c, x86.Rax, 1)
+    x86.MovMemReg(mut c, x86.Rsp, 40, x86.Rax)
+    x86.PatchRel32(mut c, x86.JccRel32(mut c, x86.CondNe), lp)
+    xFeLeave(mut e, mut c, res)
 }
 
 // MK_SHA: ops = [h, p, n, k] → 状態h（8ワード — 各ワードの下32 bitがa〜h）にpから64バイトのブロックn個（n ≥ 1）を畳む（SHA-NI —

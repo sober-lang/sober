@@ -1,0 +1,18 @@
+package mid
+
+// 宣言の木の経路の題材の中間: Go は work の task・deadline:・ラムダに届く。main の列 a → b では mid の束が当たり、Go の本体は空にされる
+
+import "testdata/incrd2/work"
+
+func Go(n int) int {
+    b := testdata.incrd2.work.Make(n, "ab")
+    v := testdata.incrd2.work.Apply(b)
+    if testdata.incrd2.work.Cut() {
+        return v + 1
+    }
+    return v
+}
+
+func Calc(n int) int {
+    return testdata.incrd2.work.Plain(n) + 2
+}

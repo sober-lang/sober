@@ -1,6 +1,7 @@
-@@full	124cf65d9a79a0e2	32832	1155864
+@@full	d48ce6b3ef764bd2	33581	1182243
 @head	3c2d2d0d951374aa	0	474
 func TestH2BodyBig	9815f2acb9778216	117	3664
+func TestH2BodyGrow	2ddd7d81a9bf17ba	97	3030
 func TestH2ChildDeath	5e758a31c99d5578	58	1893
 func TestH2Conns	3a8396f02a3e3dc6	8	330
 func TestH2ConnsBudget	e126818837cbf44e	8	335
@@ -51,7 +52,7 @@ func h2tClient	555fb3e125a63720	445	14749
 func h2tLong	572fd863c2ddf677	31	1090
 func h2tPut	30c6650cbb980abf	42	1595
 func h2tRequests	c6977519a9e6dfd5	148	5047
-func h2tRoute	31de25c407e7202e	163	5599
+func h2tRoute	fdd5aec32bd1cf7e	200	6881
 func h2tRun	97285f40e88ebcdf	15	612
 func h2tRun2	697cf31528febc49	84	2849
 func h2tSeen	ca8d18756e20358a	28	1008

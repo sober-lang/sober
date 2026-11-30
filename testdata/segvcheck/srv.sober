@@ -1,0 +1,80 @@
+package main
+
+// rt.segvの判定の検査（scripts/segvcheck.sh ④）: Serveの接続のtaskの題材。/sleep は深くスリープする（ワーカーはそのtaskの持っていたエリアを受け取る —
+// 帯の要素なら対のエリアで、ガードはその交換で初めて置く）・/deep は本体より下で枠の大きい再帰（ワーカーのエリアの上 — StackExceededでそのtaskだけが死ぬ）・
+// /ok は答えるだけ。平文のHTTPを127.0.0.1の空きのポートで受け、"ready <port>" を出して止められるまで走る
+
+import "std/http/server"
+import "std/io"
+import "std/net"
+import "std/os"
+
+type B4 struct {
+    a int
+    b int
+    c int
+    d int
+}
+
+type B16 struct {
+    a B4
+    b B4
+    c B4
+    d B4
+}
+
+type B64 struct {
+    a B16
+    b B16
+    c B16
+    d B16
+}
+
+type B256 struct {
+    a B64
+    b B64
+    c B64
+    d B64
+}
+
+type B1024 struct {
+    a B256
+    b B256
+    c B256
+    d B256
+}
+
+func pick(x B1024, n int) int {
+    return x.a.a.a.a.a + x.d.d.d.d.d + n
+}
+
+func deep(n int) int {
+    mut x := B1024{}
+    x.a.a.a.a.a = n
+    x.d.d.d.d.d = n + 1
+    if n < 0 {
+        return pick(x, n)
+    }
+    return deep(n + 1) + pick(x, n)
+}
+
+func route(r http.server.Request) http.server.Response {
+    if r.path == "/sleep" {
+        os.Sleep(300)
+        return http.server.Text("slept")
+    }
+    if r.path == "/deep" {
+        return http.server.Text("${deep(1)}")
+    }
+    return http.server.Text("ok")
+}
+
+func main() {
+    e := net.Listen("127.0.0.1:0", (l) => {
+        _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
+        _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route))
+    })
+    if e != nil {
+        println("listen failed")
+    }
+}

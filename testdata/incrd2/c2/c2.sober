@@ -1,0 +1,14 @@
+package c2
+
+// 予測の拡張の題材の鎖の2つ目: c1.H だけを呼ぶ（c1 が移されると、H を呼ぶこの package も移される — 閉包を2段たどる）
+
+import "std/iter"
+import "testdata/incrd2/c1"
+
+func K(n int) int {
+    mut s := 1
+    for i <- iter.Range(0, n % 3 + 2) {
+        s = (s * 7 + testdata.incrd2.c1.H(n + i)) % 1000003
+    }
+    return s
+}

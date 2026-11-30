@@ -2,6 +2,7 @@ package mux
 
 // 遅延task化（配置のフラグの行き先-2の子は、待つ点でtaskへ昇格する）: 昇格の前後で子のregionと親のregionが壊れない・返った子と昇格した子が混ざる
 
+import "std/io"
 import "std/os"
 import "std/task"
 
@@ -29,6 +30,48 @@ func lzTouch(n int, k int) int {
     s0 := lzSum(b)
     below := if k > 0 { lzTouch(n, k - 1) } else { 0 }
     return if lzSum(b) == s0 && below >= 0 { s0 } else { 0 - 1 }
+}
+
+// 常駐のバイト数（/proc/self/statmの2番目の数 × 4096・読めなければ-1）
+func lzRss() int {
+    b := io.ReadFile("/proc/self/statm") catch return 0 - 1
+    mut i := 0
+    while i < len(b) && b[i] != ' ' {
+        i += 1
+    }
+    i += 1
+    mut v := 0
+    while i < len(b) && b[i] >= '0' && b[i] <= '9' {
+        v = v * 10 + int(b[i]) - '0'
+        i += 1
+    }
+    return v * 4096
+}
+
+// 返った子のスロットの控え: 上げ幅がmin(WM_ADOPT_MAX, W_MADV)を越えた深度は控えに置かずに返す（W_MADVを越えたページを返す）。
+// 子がregionに8 MiBを作って返った後、親から見た常駐の増えは、既定のW_MADV（1 MiB）の程度に戻る
+func TestLazyCarryBig() {
+    r, e := task.Run((s task.Scope) => {
+        _ = sysNetOp(5, 0 - 2, 0, 0)
+        h0 := task.Spawn(s, () => lzSum(pat(2, 4096)))
+        _ = task.Join(h0)
+        r0 := lzRss()
+        mut worst := 0
+        mut i := 0
+        while i < 4 {
+            _ = sysNetOp(5, 0 - 2, 0, 0)
+            h := task.Spawn(s, () => len(pat(1, 8 << 20)))
+            _ = task.Join(h)
+            dr := lzRss() - r0
+            if dr > worst {
+                worst = dr
+            }
+            i += 1
+        }
+        if r0 > 0 { worst } else { 1 << 40 }
+    })
+    assert(e == nil)
+    assert(r < 6 << 20)
 }
 
 func TestLazyRegion() {

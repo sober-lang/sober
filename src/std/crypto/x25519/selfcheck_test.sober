@@ -49,3 +49,53 @@ func feSelfCheck(seed int, rounds int) int {
     }
     return bad
 }
+
+func TestFeStepSelfCheck() {
+    assert(feStepSelfCheck(7, 3000) == 0)
+}
+
+// ladderの1段のチャンク festep と Sober の ladderStep、n 回の 2 乗のチャンク fesqrn と fmulS の繰り返しの照合。
+// 乱数の状態（limb < 2^51 + 2^13 — carry の出力の上界の寄り）と mask 0 / −1 で、作業域の全部のワードを比べる。2 乗は n = 1〜5 と 50。食い違いの数を返す
+func feStepSelfCheck(seed int, rounds int) int {
+    mut x := seed
+    mut bad := 0
+    blk := make0(2 * fWords)
+    mut w := leaseView(blk, 0, 2 * fWords)
+    wa := addrn(blk)
+    for r <- iter.Range(0, rounds) {
+        for i <- iter.Range(0, fWords) {
+            x = x * 6364136223846793005 + 1442695040888963407
+            top := if r % 3 == 0 { mask51 + 0x1fff } else { mask51 }
+            v := if r % 5 == 4 { top } else { (x >> 11) & mask51 }
+            w[i] = v
+            w[fWords + i] = v
+        }
+        for i <- iter.Range(0, 5) {
+            w[fK + i] = 0
+            w[fWords + fK + i] = 0
+        }
+        w[fK] = 121665
+        w[fWords + fK] = 121665
+        m := if (x >> 20) & 1 == 1 { -1 } else { 0 }
+        if cpumulx() == 1 {
+            _ = festep(wa, m)
+        } else {
+            ladderStep(mut w, m)
+        }
+        mut v := leaseView(blk, fWords, fWords)
+        ladderStep(mut v, m)
+        n := if r % 7 == 6 { 50 } else { 1 + r % 5 }
+        fsqrn(mut w, wa, fR, fX2, n)
+        mut q := 0
+        while q < n {
+            fmulS(mut v, fR, if q == 0 { fX2 } else { fR }, if q == 0 { fX2 } else { fR })
+            q += 1
+        }
+        for i <- iter.Range(0, fWords) {
+            if w[i] != w[fWords + i] {
+                bad += 1
+            }
+        }
+    }
+    return bad
+}

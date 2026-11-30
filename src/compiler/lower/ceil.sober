@@ -214,6 +214,7 @@ func buildCeilNeed(st mut St) {
     lockGiveFence(mut st, mn, MN_CLK)
     // 待つ間は期限をrdlの走査に見せる（呼び手は本文の受けの外で期限を外しているので、戻る前に0へ戻す）
     store(mut st, me, TC_RDL, dl)
+    rdlFix(mut st, me, dl)
     atomicXadd(mut st, mn, MN_CWN, one)
     store(mut st, wk, WK_NETW, urAdd(mut st, load(mut st, wk, WK_NETW), 1))
     call(mut st, st.rtTaskWait, list0(mut st))

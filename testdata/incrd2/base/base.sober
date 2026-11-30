@@ -1,0 +1,26 @@
+package base
+
+// 予測の拡張の題材の根: 列の編集は F の本体を変え、次に P の vt.V の呼び出しを値の参照に変える。c1 は F を、side は G を呼ぶ
+
+import "std/iter"
+import "testdata/incrd2/vt"
+
+func F(n int) int {
+    mut acc := n
+    for i <- iter.Range(0, n % 7 + 3) {
+        acc = (acc * 31 + i + 1) % 1000003
+    }
+    return acc
+}
+
+func G(n int) int {
+    mut acc := n
+    for i <- iter.Range(0, n % 5 + 2) {
+        acc = (acc * 17 + i + 3) % 1000033
+    }
+    return acc
+}
+
+func P(n int) int {
+    return testdata.incrd2.vt.V(n) + 1
+}

@@ -46,8 +46,8 @@ import)
         mapfile -t f < <(awk -F'\t' '{ for (i = 1; i <= NF; i++) print $i }' <<< "$row")
         rev=${f[1]:-}
         why=
-        if [ "$nf" -ne 11 ] && [ "$nf" -ne 12 ]; then why="列の数が ${nf}（sel= と root= を持つ 11〜12 列の行だけを受ける）"
-        elif [ "${f[2]}" != clean ] || [ "${f[3]}" != release ] || [ "${f[5]}" != "ALL PASS" ]; then why="clean・release・ALL PASS の行でない（${f[2]}・${f[3]}・${f[5]}）"
+        if [ "$nf" -lt 11 ] || [ "$nf" -gt 13 ]; then why="列の数が ${nf}（sel= と root= を持つ 11〜13 列の行だけを受ける。12 = spot=・13 = carry= が後から足された列）"
+        elif [ "${f[2]}" != clean ] || { [ "${f[3]}" != release ] && [ "${f[3]}" != "lv=4" ]; } || [ "${f[5]}" != "ALL PASS" ]; then why="clean・lv=4（旧名 release）・ALL PASS の行でない（${f[2]}・${f[3]}・${f[5]}）"
         elif ! git cat-file -e "$rev^{commit}" 2> /dev/null; then why="コミット ${rev:0:12} がこのリポジトリに無い（先に fetch する）"
         else
             want=$(relsel "$rev")

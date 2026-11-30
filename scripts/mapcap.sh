@@ -7,6 +7,8 @@
 #   ③ 写像の数: SOBER_MAPCAP なしで3,000本を保持したとき、サーバーの写像（/proc/<pid>/maps の行）の増えが100未満（task のチャンクとエリアは
 #      アリーナから切り出し、ガードは MADV_GUARD_INSTALL で置くので、写像は接続の数に依らない）。カーネルが MADV_GUARD_INSTALL を持たない（6.13 より前）なら
 #      ③ は飛ばす。自己点検: ミュータント121（ガードを常に mprotect で置く）では増えが3,000以上
+#   ④ ページテーブル: ③と同じ3,000本で、VmPTEの増えが1本あたり512 B未満。全部を閉じて張り直した後も。自己点検: ミュータント184（帯の対のエリアにいつもガードを置く）・
+#      185（taskの終わりが未ガードのエリアの上を走る）で越える（③と同じくMADV_GUARD_INSTALLのあるカーネルだけ）
 #   scripts/mapcap.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -44,30 +46,51 @@ read -r _ h _ s _ r <<< "$got"
 if [ -n "${r:-}" ] && [ "$r" = "$h" ]; then
     echo "mapcap: FAIL mutant 120 not caught: $got"; fail=1
 fi
-# vmas <bin>: SOBER_MAPCAP なしで3,000本を保持したときの写像の行の増え
+# vmas <bin>: SOBER_MAPCAP なしで3,000本を保持したときの写像の行の増えと、ページテーブル（VmPTE）の増えの1本あたりのバイト数。
+# ページテーブルは、全部を閉じて3,000本を張り直した後（チャンクの再利用 — taskの終わりの道）にももう一度見る
 vmas() {
     SOBER_WORKERS=4 "$1" > "$W/srv.out" 2>&1 &
-    local p=$! port="" m0 m1
+    local p=$! port="" m0 m1 t0 t1 t2 h out=""
     for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.1; done
     m0=$(wc -l < /proc/$p/maps)
-    mkfifo "$W/in"
-    node --experimental-strip-types --no-warnings scripts/mapcap.ts "$port" hold 3000 < "$W/in" > "$W/hold.out" 2>&1 &
-    local h=$!
-    exec 7> "$W/in"
-    for _ in $(seq 600); do grep -q held "$W/hold.out" && break; sleep 0.1; done
-    m1=$(wc -l < /proc/$p/maps)
-    exec 7>&-
-    wait $h; kill $p 2> /dev/null; wait $p 2> /dev/null; rm -f "$W/in"
-    echo "$(cat "$W/hold.out") maps +$((m1 - m0))"
+    t0=$(awk '/^VmPTE/ {print $2}' /proc/$p/status)
+    for round in 1 2; do
+        mkfifo "$W/in"
+        node --experimental-strip-types --no-warnings scripts/mapcap.ts "$port" hold 3000 < "$W/in" > "$W/hold.out" 2>&1 &
+        h=$!
+        exec 7> "$W/in"
+        for _ in $(seq 600); do grep -q held "$W/hold.out" && break; sleep 0.1; done
+        if [ $round = 1 ]; then
+            m1=$(wc -l < /proc/$p/maps); t1=$(awk '/^VmPTE/ {print $2}' /proc/$p/status); out=$(cat "$W/hold.out")
+        else
+            t2=$(awk '/^VmPTE/ {print $2}' /proc/$p/status)
+        fi
+        exec 7>&-
+        wait $h; rm -f "$W/in"
+        # 閉じた接続のtaskが終わるのを待つ（Serveが読みの0を見てから）
+        sleep 1
+    done
+    kill $p 2> /dev/null; wait $p 2> /dev/null
+    echo "$out maps +$((m1 - m0)) pte/conn $(((t1 - t0) * 1024 / 3000)) churn $(((t2 - t0) * 1024 / 3000))"
 }
 guard=$(uname -r | awk -F. '{print ($1 > 6 || ($1 == 6 && $2 >= 13)) ? 1 : 0}')
 if [ "$guard" = 1 ]; then
-    "$S2" build testdata/mapcap/main.sober --emit=elf --passes --rt-mutant=121 -o "$W/m121" > "$W/b.log" 2>&1 || { echo "mapcap: FAIL build mutant 121"; exit 1; }
+    for m in 121 184 185; do
+        "$S2" build testdata/mapcap/main.sober --emit=elf --passes --rt-mutant=$m -o "$W/m$m" > "$W/b.log" 2>&1 || { echo "mapcap: FAIL build mutant $m"; exit 1; }
+    done
     va=$(vmas "$W/ok"); vm=$(vmas "$W/m121")
-    da=$(echo "$va" | sed -n 's/.*maps +\([0-9]*\)/\1/p'); dm=$(echo "$vm" | sed -n 's/.*maps +\([0-9]*\)/\1/p')
+    da=$(echo "$va" | sed -n 's/.*maps +\([0-9]*\).*/\1/p'); dm=$(echo "$vm" | sed -n 's/.*maps +\([0-9]*\).*/\1/p')
     [[ "$va" == "held 3000 "* ]] && [ "${da:-999999}" -lt 100 ] || { echo "mapcap: FAIL vmas: $va (want held 3000 and maps +< 100)"; fail=1; }
     [ "${dm:-0}" -ge 3000 ] || { echo "mapcap: FAIL mutant 121 not caught: $vm"; fail=1; }
-    echo "  vmas: $va · mutant 121: $vm" >> "$W/sum"
+    # ページテーブル（task.sober bandNew — 接続のtaskのページ0は帯に密に並び、対のエリアのガードはその上で初めて走るときまで置かない）: 1本あたり512 B未満・張り直しの後も。
+    # 自己点検: ミュータント184（対のエリアにいつもガードを置く）は張ったときに、185（taskの終わりが未ガードのエリアの上を走る）は張り直しの後に越える
+    pa=$(echo "$va" | sed -n 's/.*pte\/conn \([0-9-]*\) churn \([0-9-]*\)/\1 \2/p'); read -r pa1 pa2 <<< "$pa"
+    [ "${pa1:-99999}" -lt 512 ] && [ "${pa2:-99999}" -lt 512 ] || { echo "mapcap: FAIL page tables: $va (want pte/conn and churn < 512)"; fail=1; }
+    v184=$(vmas "$W/m184"); v185=$(vmas "$W/m185")
+    p184=$(echo "$v184" | sed -n 's/.*pte\/conn \([0-9-]*\) .*/\1/p'); p185=$(echo "$v185" | sed -n 's/.*churn \([0-9-]*\)/\1/p')
+    [ "${p184:-0}" -ge 512 ] || { echo "mapcap: FAIL mutant 184 not caught: $v184"; fail=1; }
+    [ "${p185:-0}" -ge 512 ] || { echo "mapcap: FAIL mutant 185 not caught: $v185"; fail=1; }
+    echo "  vmas: $va · mutant 121: $vm · mutant 184: $v184 · mutant 185: $v185" >> "$W/sum"
 else
     echo "  vmas: skipped (kernel $(uname -r) < 6.13 — no MADV_GUARD_INSTALL)" >> "$W/sum"
 fi

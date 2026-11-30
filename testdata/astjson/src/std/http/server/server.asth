@@ -1,4 +1,4 @@
-@@full	7de7f6ffe001fd6f	81022	2793000
+@@full	d18f901c32a8ad5c	81012	2792503
 @head	8316562a22836768	19	1876
 const ceilMin	242b0693da82d323	1	51
 const chunkHole	df5153f8b8d5ed97	1	73
@@ -45,7 +45,7 @@ func Text	58fc6741a4103f54	10	540
 func accepts	4f7d6f5bcf948127	195	6204
 func acceptsGzip	999f7b70bf025f78	8	363
 func allowOf	f61c814162449c56	82	2829
-func armSend	e0173f9668092667	20	703
+func armSend	25954d1ae6d1ff03	18	636
 func attrOk	3dd6809a39c05f6c	40	1369
 func badField	4d0d87e9944d59c6	161	5217
 func bodyHead	5af98b6a3974e7b8	278	8810
@@ -136,7 +136,7 @@ func sendGather	24248e7b42273c0e	60	2006
 func sendTimed	5a37d832406ddda7	34	1179
 func sendUnder	60a0a6a1d772209b	114	3936
 func serveBuf	11856165a685fe42	783	25006
-func serveCore	d19db37b3eb9ab99	554	17938
+func serveCore	fa91726c9f718be9	554	17918
 func sharedValue	21a976707c73f749	36	1255
 func singleField	12e365b788b4d6c0	36	1332
 func skipOWS	45b22e7ba5dafd85	28	1061

@@ -94,7 +94,7 @@ PY
     if [ $mode = both ] && command -v curl > /dev/null; then
         # 同じ接続の2本: /fast が /slow より先に終わる（curl -Z は同じ接続に多重化する）
         out=$(curl -s --http2-prior-knowledge -Z --parallel-max 2 "http://127.0.0.1:$PORT/slow" "http://127.0.0.1:$PORT/fast" -w '%{http_version} %{url_effective}\n')
-        first=$(echo "$out" | grep -m1 '^2 ' | cut -d' ' -f2)
+        first=$(grep -m1 '^2 ' <<< "$out" | cut -d' ' -f2)
         case "$first" in
         */fast) echo "ok   curl: /fast ended before /slow on one connection" ;;
         *) echo "FAIL curl: /slow blocked /fast (first: $first)"; echo "$out" | head -4; fail=1 ;;
@@ -162,7 +162,7 @@ for w in 1 2; do
         fi
         timeout 300 "$H" -h 127.0.0.1 -p "$tport" -t -k -P /big -o 3 > "$W/h2spec12.$w.txt" 2>&1
         last=$(tail -1 "$W/h2spec12.$w.txt")
-        if echo "$last" | grep -q '^146 tests, 146 passed, 0 skipped, 0 failed'; then
+        if grep -q '^146 tests, 146 passed, 0 skipped, 0 failed' <<< "$last"; then
             echo "ok   h2spec tls12 (SOBER_WORKERS=$w): $last"
         else
             echo "FAIL h2spec tls12 (SOBER_WORKERS=$w): $last"; grep -B3 '×' "$W/h2spec12.$w.txt" | head -12; fail=1

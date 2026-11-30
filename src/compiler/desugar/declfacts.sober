@@ -1,0 +1,325 @@
+package desugar
+
+// 宣言の木で渡す経路（SOBER_PKG_DECL=1）の事実の控え: 関数の本体を歩いて決まる全体の事実のうち、package ごとに閉じる分。
+// 本体を外した package（宣言の package）は、前のビルドの全体の経路が作った控えからこれらを引く。lower が束の格納場所へ書く（lower/declfacts.sober）。
+// 関数と package の番号はロードの順に依るので控えに入れない: 関数は package の中の名前（名前の解決と同じく package の中で一意 —
+// 省略可の関数型の仮引数の変種 `Z$z…` も名前を持つ）、package はパスで表す。使うときは名前の解決（fnIn）で今の関数へ戻す
+//
+// 控えの語: [版, tcSrc ×2, 0（予約）, 文字列の数, 文字列…（長さ, バイト…）, 関数の行の数, 関数の行…]
+//   関数の行 = [名前の文字列の番号, 参照先の数, 参照先…（package のパスの文字列の番号, 名前の文字列の番号）] — FnRefs（束の呼び手の判定が根から歩く本体の参照）。参照の無い関数は載せない
+// 本体を空にした木は節の配列を共有し本体のブロックの文の列の長さだけを 0 にするので、節の配列を平らに舐める答え（task の到達・main からの到達・
+// domain・Open・PkgReach の修飾参照）は全体の木と同じになり、控えに入れない。deadline: は task.Run の本体のラムダ（値の位置のラムダ — 囲む関数は
+// 本体を残す）の中にしか書けないので、ParCheckTyped の歩きの印も落ちない
+
+import "ast"
+import "std/iter"
+import "std/table"
+
+const DF_VER = 5
+
+// package p の控えの語（全体の木で — 全体の経路の型付けと ParCheckTyped の後）
+func DeclFacts(st mut S, p int) []int {
+    mut strs := mut []string{}
+    mut six := mut map[string]int{}
+    mut did := mut []int{}
+    for _ <- iter.Range(0, st.nfn) {
+        did = append(did, -2)
+    }
+    s1 := st.ty.ch1
+    s2 := st.ty.ch2
+    tcSrc(mut st, p)
+    t1 := st.ty.ch1
+    t2 := st.ty.ch2
+    st.ty.ch1 = s1
+    st.ty.ch2 = s2
+    fr := dfFnRefRows(mut st, p, mut strs, mut six, mut did)
+    mut out := mut []int{DF_VER, t1, t2, 0, len(strs)}
+    for s <- strs {
+        b := bytes(s)
+        out = append(out, len(b))
+        for c <- b {
+            out = append(out, int(c))
+        }
+    }
+    for w <- fr {
+        out = append(out, w)
+    }
+    return freeze(out)
+}
+
+// 関数の行（package p の関数の FnRefs を宣言の番号で）
+func dfFnRefRows(st mut S, p int, strs mut []string, six mut map[string]int, did mut []int) []int {
+    mut out := mut []int{0}
+    mut n := 0
+    for i <- iter.Range(0, st.nfn) {
+        // 本体の節が package p のファイルにある関数だけ（p の名前で作られる合成の関数〔本体の節が呼び手のファイル〕はプログラムごとに変わる）
+        nd := fnNode(mut st, i)
+        if fnPkg(mut st, i) == p && isTreeNode(int(nd)) && FilePkg(mut st, refFile(int(nd))) == p {
+            mut ts := mut []int{}
+            for g <- FnRefs(mut st, i) {
+                ts = append(ts, dfStr(mut strs, mut six, dfStrOf(mut st, PkgPath(mut st, fnPkg(mut st, g)))) * DF_SX + dfName(mut st, mut strs, mut six, mut did, g))
+            }
+            if len(ts) > 0 {
+                out = append(out, dfName(mut st, mut strs, mut six, mut did, i))
+                out = append(out, len(ts))
+                for x <- ts {
+                    out = append(out, x / DF_SX)
+                    out = append(out, x % DF_SX)
+                }
+                n += 1
+            }
+        }
+    }
+    out[0] = n
+    return freeze(out)
+}
+
+// 控えの語の関数の行の数の位置
+func DfFnRows(w []int) int {
+    mut at := 5
+    for _ <- iter.Range(0, w[4]) {
+        at += 1 + w[at]
+    }
+    return at
+}
+
+// 控えの語の文字列の表
+func DfStrs(w []int) []string {
+    mut out := mut []string{}
+    mut at := 5
+    for _ <- iter.Range(0, w[4]) {
+        mut b := mut []byte{}
+        for q <- iter.Range(0, w[at]) {
+            b = append(b, byte(w[at + 1 + q]))
+        }
+        out = append(out, string(freeze(b)) catch "")
+        at += 1 + w[at]
+    }
+    return freeze(out)
+}
+
+// 文字列 s の番号（strs の添字 — 初めてなら足す）
+func dfStr(strs mut []string, six mut map[string]int, s string) int {
+    i := six[s]
+    n := if i != nil { i } else { len(strs) }
+    if i == nil {
+        strs = append(strs, s)
+        six[s] = n
+    }
+    return n
+}
+
+// ヒープの文字列 r の中身
+func dfStrOf(st mut S, r StrRef) string {
+    mut b := mut []byte{}
+    for q <- iter.Range(0, slen(mut st, r)) {
+        b = append(b, byte(sat(mut st, r, q)))
+    }
+    return string(freeze(b)) catch ""
+}
+
+// 関数 i の宣言の番号（package の中の最上位の宣言の通し番号 — 宣言の節でなければ -1）
+func DeclOrd(st mut S, i int) int {
+    return DeclOrdAt(mut st, fnNode(mut st, i))
+}
+
+// ファイルごとの、package の中の最初の宣言の番号（DeclOrdIn の fb）
+func DeclFileBase(st mut S) []int {
+    mut out := mut []int{}
+    for f <- iter.Range(0, len(st.trees)) {
+        out = append(out, 0)
+    }
+    for p <- iter.Range(0, st.npkg) {
+        mut base := 0
+        for f <- iter.Range(PkgFlo(mut st, p), PkgFhi(mut st, p)) {
+            out[f] = base
+            t := st.trees[f]
+            base += ast.ListLen(t, t.nodes[t.file].d)
+        }
+    }
+    return freeze(out)
+}
+
+// 木の参照 r の宣言の番号（最上位の宣言の節でなければ -1。trees・fb = DeclFileBase は desugar の表を組んだときの値 — lower の後に表を引かない）
+func DeclOrdIn(trees []ast.Tree, fb []int, r int) int {
+    if !isTreeNode(r) {
+        return -1
+    }
+    f := refFile(r)
+    n := refIdx(r)
+    t := trees[f]
+    ds := t.nodes[t.file].d
+    for k <- iter.Range(0, ast.ListLen(t, ds)) {
+        if ast.ListAt(t, ds, k) == n {
+            return fb[f] + k
+        }
+    }
+    return -1
+}
+
+// 宣言の節 nd の宣言の番号（最上位の宣言の節でなければ -1）
+func DeclOrdAt(st mut S, nd NodeRef) int {
+    if !isTreeNode(int(nd)) {
+        return -1
+    }
+    f := refFile(int(nd))
+    n := refIdx(int(nd))
+    pk := FilePkg(mut st, f)
+    mut base := 0
+    for g <- iter.Range(PkgFlo(mut st, pk), f) {
+        t := st.trees[g]
+        base += ast.ListLen(t, t.nodes[t.file].d)
+    }
+    t := st.trees[f]
+    ds := t.nodes[t.file].d
+    for k <- iter.Range(0, ast.ListLen(t, ds)) {
+        if ast.ListAt(t, ds, k) == n {
+            return base + k
+        }
+    }
+    return -1
+}
+
+// 関数 i の名前の文字列の番号（did は関数ごとの覚え — -2 = まだ）
+func dfName(st mut S, strs mut []string, six mut map[string]int, did mut []int, i int) int {
+    if did[i] == -2 {
+        did[i] = dfStr(mut strs, mut six, dfStrOf(mut st, fnName(mut st, i)))
+    }
+    return did[i]
+}
+
+
+
+// 参照の行の組の符号: 持ち主 × 2^40 + 文字列の番号 × 2^20 + 宣言の番号（持ち主 < 2^22・番号 < 2^20）
+const DF_SX = 1048576
+
+
+
+
+
+// package のパス → package
+func dfPkgIx(st mut S) map[string]int {
+    mut px := mut map[string]int{}
+    for p <- iter.Range(0, st.npkg) {
+        px[dfStrOf(mut st, PkgPath(mut st, p))] = p
+    }
+    return freeze(px)
+}
+
+
+
+// 検証: 全 package の控え fs（package の順）の FnRefs が、全体の経路の値と同じか（違えば理由・同じなら ""）
+func DeclFactsCheck(st mut S, fs [][]int) string {
+    mut all := mut []bool{}
+    for p <- iter.Range(0, st.npkg) {
+        all = append(all, true)
+    }
+    fr := DeclFnRefs(mut st, fs, freeze(all), DfFnIx(mut st))
+    for i <- iter.Range(0, st.nfn) {
+        nd := fnNode(mut st, i)
+        if isTreeNode(int(nd)) && FilePkg(mut st, refFile(int(nd))) == fnPkg(mut st, i) {
+            want := FnRefs(mut st, i)
+            g := fr[i]
+            got := if g != nil { g } else { []int{} }
+            if len(want) != len(got) {
+                return "fnrefs ${dfStrOf(mut st, fnName(mut st, i))} facts=${len(got)} whole=${len(want)}"
+            }
+            for k <- iter.Range(0, len(want)) {
+                if want[k] != got[k] {
+                    return "fnrefs ${dfStrOf(mut st, fnName(mut st, i))} at ${k}"
+                }
+            }
+        }
+    }
+    return ""
+}
+
+
+// 控えの FnRefs（関数の添字 → 参照する関数の添字 — decl の立つ package の関数だけ。fx = DfFnIx）
+func DeclFnRefs(st mut S, fs [][]int, decl []bool, fx []map[string]int) map[int][]int {
+    px := dfPkgIx(mut st)
+    mut out := mut map[int][]int{}
+    for p <- iter.Range(0, st.npkg) {
+        if decl[p] {
+            declFnRefsPkg(fs[p], p, px, fx, mut out)
+        }
+    }
+    return freeze(out)
+}
+
+// package ごとの、名前 → 関数の添字（名前の解決 fnIn と同じ関数 — 同じ名前なら添字の小さい方 — を引く。控えの行ごとに名前をヒープの文字列にして引かない）
+func DfFnIx(st mut S) []map[string]int {
+    mut by := mut [][]int{}
+    for _ <- iter.Range(0, st.npkg) {
+        by = append(by, []int{})
+    }
+    // fnIn の索引にある関数だけ（索引を組んだ後に足された関数を fnIn は引かない）
+    n := if table.Len(mut st.fnBucket) == 0 { st.nfn } else { table.Len(mut st.fnNext) }
+    for i <- iter.Range(0, n) {
+        q := fnPkg(mut st, i)
+        if q >= 0 && q < st.npkg {
+            by[q] = append(by[q], i)
+        }
+    }
+    mut out := mut []map[string]int{}
+    for q <- iter.Range(0, st.npkg) {
+        mut m := mut map[string]int{}
+        for i <- by[q] {
+            k := dfStrOf(mut st, fnName(mut st, i))
+            if m[k] == nil {
+                m[k] = i
+            }
+        }
+        out = append(out, freeze(m))
+    }
+    return freeze(out)
+}
+
+// 参照の行の相手（パス, 名前）の関数の添字（無ければ -1）
+func dfRefAt(px map[string]int, fx []map[string]int, path string, name string) int {
+    tp := px[path]
+    if tp == nil {
+        return -1
+    }
+    g := fx[tp][name]
+    return if g != nil { g } else { -1 }
+}
+
+// package p の控えの語 w の FnRefs を out へ足す（px = package のパス → 添字・fx = DfFnIx）
+func declFnRefsPkg(w []int, p int, px map[string]int, fx []map[string]int, out mut map[int][]int) {
+    strs := DfStrs(w)
+    fa := DfFnRows(w)
+    // 相手の組（パスの番号, 名前の番号）ごとに1回だけ引く（行の間で同じ相手が繰り返し現れる）
+    mut seen := mut map[int]int{}
+    mut at := fa + 1
+    for _ <- iter.Range(0, w[fa]) {
+        n := w[at + 1]
+        mut gs := mut []int{}
+        for q <- iter.Range(0, n) {
+            pk := w[at + 2 + 2 * q] * DF_SX + w[at + 3 + 2 * q]
+            s0 := seen[pk]
+            g := if s0 != nil { s0 } else { dfRefAt(px, fx, strs[w[at + 2 + 2 * q]], strs[w[at + 3 + 2 * q]]) }
+            if s0 == nil {
+                seen[pk] = g
+            }
+            if g >= 0 {
+                gs = append(gs, g)
+            }
+        }
+        f0 := fx[p][strs[w[at]]]
+        fi := if f0 != nil { f0 } else { -1 }
+        if fi >= 0 {
+            out[fi] = freeze(gs)
+        }
+        at += 2 + 2 * n
+    }
+}
+
+
+// package k の K0 の材料のソースの要約（TyPkgKeys の KSKS）を控えの値へ（宣言の package — 型付けは本体を空にした木で走るので γ の鍵は実際の木のまま）
+func SetPkgSrcKey(st mut S, k int, a int, b int) {
+    if st.ty.kst != 0 && k >= 0 && k < st.npkg {
+        ksSet(mut st, KSKS, k * 2, a)
+        ksSet(mut st, KSKS, k * 2 + 1, b)
+    }
+}

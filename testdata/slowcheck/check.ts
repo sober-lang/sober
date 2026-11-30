@@ -12,6 +12,9 @@ import tls from "node:tls";
 const port = +process.argv[2];
 const useTls = process.argv.includes("--tls");
 const full = process.argv.includes("--full");
+// --early <ms>: サーバーの頭の期限がms（SLOW_HEAD_MS — 本文の期限2秒より長い）。期限の輪で、頭の期限の区画に居る接続の本文の期限
+// （頭の期限より前）が効くことと、頭の期限より前に切らないことだけを見る
+const early = process.argv.includes("--early") ? +process.argv[process.argv.indexOf("--early") + 1] : 0;
 // --host: 繋ぐ先の番地（既定 127.0.0.1。::1 で srv の SLOW_V6=1〔[::1] の listener〕を見る）
 const host = process.argv.includes("--host") ? process.argv[process.argv.indexOf("--host") + 1] : "127.0.0.1";
 const SLACK = 2500;
@@ -494,6 +497,35 @@ async function idleBorrow() {
   check("idle-borrowed", b <= Math.min(w, 4) * 65536, `borrowed=${b} workers=${w}`);
   for (const s of ss) s.destroy();
   await sleep(200);
+}
+
+// 頭の期限が長い構成: 頭を送った後に本文を少しずつ送る接続は、本文の期限（頭の期限より前）で切られる。何も送らない接続は、
+// 頭の期限より前には切られず、頭の期限 + 許す遅れの内に切られる
+// 頭は張った直後の訪問（区画 e + 2 — 約2秒以内）の後に送る: 本文の期限を書いた時点で、接続は頭の期限の区画に居る
+async function earlyDeadlines() {
+  const b = await connect();
+  const ss = await Promise.all([0, 1].map(() => connect()));
+  const ws = ss.map((s) => closedWithin(s, early + SLACK + 1000));
+  await sleep(2500);
+  b.write("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n");
+  const wb = closedWithin(b, early + SLACK + 1000);
+  let stop = false;
+  (async () => { while (!stop && !b.destroyed) { await sleep(200); if (!b.destroyed) b.write("a"); } })();
+  const rb = await wb;
+  stop = true;
+  b.destroy();
+  check("early-body", rb.ms >= BODY - 50 && rb.ms <= BODY + SLACK && rb.bytes === 0, `${rb.ms}ms/${rb.bytes}B (head ${early}ms)`);
+  const rs = await Promise.all(ws);
+  for (const s of ss) s.destroy();
+  check("early-idle", rs.every((r) => r.ms >= early && r.ms <= early + SLACK && r.bytes === 0), rs.map((r) => `${r.ms}ms/${r.bytes}B`).join(" ") + ` (head ${early}ms)`);
+}
+
+if (early > 0) {
+  await normal("normal-before");
+  await earlyDeadlines();
+  await normal("normal-after");
+  console.log(`check: ${passed} passed, ${failed} failed`);
+  process.exit(failed > 0 ? 1 : 0);
 }
 
 if (full) {

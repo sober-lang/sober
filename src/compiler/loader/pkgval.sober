@@ -445,11 +445,14 @@ type PvHead struct {
     depA int
     depB int
     raw []byte
+    // 速い経路が使った値の鍵（符号には入れない — fastHeads が置く・0, 0 = 無し）
+    vkA int
+    vkB int
 }
 
 // 値 v とその符号 b の頭
 func pvHeadOf(v PkgVal, b []byte) PvHead {
-    return PvHead{v.path, v.files, v.stds, v.imports, v.ozOutZ, v.ozOutM, v.stubA, v.stubB, v.embed, v.depA, v.depB, b}
+    return PvHead{v.path, v.files, v.stds, v.imports, v.ozOutZ, v.ozOutM, v.stubA, v.stubB, v.embed, v.depA, v.depB, b, 0, 0}
 }
 
 // 符号の頭を読み戻して hs へ足す（壊れていれば false）。大きな構造体は返さずに呼び手の表へ足す（return ごとに全フィールドの移しが要るため）
@@ -486,7 +489,7 @@ func pvHeadAppend(b []byte, hs mut []PvHead) bool {
     if r.bad || r.at != r.end || len(om) != len(oz) {
         return false
     }
-    hs = append(hs, PvHead{path, freeze(files), freeze(stds), freeze(ims), oz, om, sa, sb, em, pvU64(b, 16), pvU64(b, 24), b})
+    hs = append(hs, PvHead{path, freeze(files), freeze(stds), freeze(ims), oz, om, sa, sb, em, pvU64(b, 16), pvU64(b, 24), b, 0, 0})
     return true
 }
 

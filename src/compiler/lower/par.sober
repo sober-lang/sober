@@ -855,6 +855,7 @@ func parSpawn(st mut St, pk int, tt SpawnTy, args desugar.ListRef, at desugar.No
     // SpawnIn（段階6 P5-4）: 枠を作る前にプールの天井へ入場（rt.task_new_in — 入れなければ0 = shedのパスst.parInShedへ）
     mut tcbIn := -1
     mut siteIn := -1
+    mut kidIn := FnRef(-1)
     if inn {
         px := expr(mut st, latN(mut st, args, 1))?
         if isTag(mut st, px.t, TNever) {
@@ -866,7 +867,8 @@ func parSpawn(st mut St, pk int, tt SpawnTy, args desugar.ListRef, at desugar.No
         budIn := budgetArg(mut st, latN(mut st, args, na - 1))?
         scIn := iconstTag(mut st, (siteIn + st.numOff) * 4, CT_SITE)
         lsEv(mut st, EV_SITE, int(irBlkITail(mut st, st.cur)), 0, 0, 0)
-        tcbIn = call(mut st, st.rtTaskNewIn, list3(mut st, scIn, budIn, load(mut st, px.v, 0)))
+        kidIn = kidAlloc(mut st)
+        tcbIn = call(mut st, st.rtTaskNewIn, list4(mut st, scIn, budIn, load(mut st, px.v, 0), funcaddr(mut st, kidIn)))
         bGo := newBlock(mut st)
         st.parInShed = newBlock(mut st)
         condbr(mut st, cmp(mut st, CNe, ptoi(mut st, tcbIn), iconst(mut st, 0)), bGo, -1, st.parInShed, -1)
@@ -974,7 +976,7 @@ func parSpawn(st mut St, pk int, tt SpawnTy, args desugar.ListRef, at desugar.No
         }
     }
     desugar.HeapSet(mut st.d, cs, ncl * 6)
-    kid := kidFunc(mut st, lam, tt, cn, ct, at, cs)
+    kid := kidFunc(mut st, lam, tt, cn, ct, at, cs, kidIn)
     store(mut st, frame, FR_STATE, iconst(mut st, 0))
     store(mut st, frame, FR_SREC, ptoi(mut st, rec))
     store(mut st, frame, FR_JOINER, iconst(mut st, 0))
@@ -1300,7 +1302,15 @@ func sealMaps(st mut St, p int, off int, t int, fuel int) {
 }
 
 // 子の本体（ラムダ lam・結果の型 t・捕獲の名前 cn と型 ct）を持ち上げた関数 kid#N を作業列に積む（本体は funcBody が下ろす — 捕獲は kidParams）
-func kidFunc(st mut St, lam desugar.NodeRef, tt SpawnTy, cn desugar.ListRef, ct desugar.ListRef, at desugar.NodeRef, cs int) FnRef {
+// 子の関数の記録（名前 kid#N）を足す。SpawnInは入場の前に番地をrt.task_new_inへ渡すので、本体を組む前に先に取る
+func kidAlloc(st mut St) FnRef {
+    key := strCat(mut st, strLit(mut st, "kid#"), decimal(mut st, st.nkid))
+    st.nkid = st.nkid + 1
+    return addFunc(mut st, int(key), desugar.ListRef(list1(mut st, TyPtr)), -1)
+}
+
+// irf0 = kidAllocで取った記録（-1 = ここで取る）
+func kidFunc(st mut St, lam desugar.NodeRef, tt SpawnTy, cn desugar.ListRef, ct desugar.ListRef, at desugar.NodeRef, cs int, irf0 FnRef) FnRef {
     np := lenL(mut st, cn)
     params := listN(mut st, np)
     for i <- iter.Range(0, np) {
@@ -1324,9 +1334,7 @@ func kidFunc(st mut St, lam desugar.NodeRef, tt SpawnTy, cn desugar.ListRef, ct 
     }
     blk := node(mut st, ast.KBlock, at, stmtsL, 0, 0, 0)
     decl := desugar.NodeRef(desugar.SynNode(mut st.d, ast.Node{kind: ast.KFuncDecl, tok: tokN(mut st, at), a: int(strLit(mut st, "kid")), b: list0(mut st), c: params, d: list0(mut st), e: blk, f: -1}, at))
-    key := strCat(mut st, strLit(mut st, "kid#"), decimal(mut st, st.nkid))
-    st.nkid = st.nkid + 1
-    irf := addFunc(mut st, int(key), desugar.ListRef(list1(mut st, TyPtr)), -1)
+    irf := if irf0 != FnRef(-1) { irf0 } else { kidAlloc(mut st) }
     fi := table.Len(mut st.infos)
     res := if tt.e >= 0 { list2(mut st, tt.t, tt.e) } else { list1(mut st, tt.t) }
     table.Push(mut st.infos, FnInfo{fn: -1, pkg: st.curPkg, ir: irf, params: ct, results: desugar.ListRef(res), next: st.work, decl: decl, env: st.tenv, transp: false})

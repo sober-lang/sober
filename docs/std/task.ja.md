@@ -412,7 +412,7 @@ type LedgerView struct {
 - `parkDeepWin` — シャロースリープできる点だったがエリアのウィンドウに中身があってディープスリープした回数の累計（parkDeepの内数 — 受けのregionに途中のリクエストを持って待つ等）
 - `parkSwap` — シャロースリープする前に所有エリアとワーカーのエリアを入れ替えた回数の累計（parkShallowの内数 — ディープスリープの後の受け）
 - `domains` — domain の合計の行
-- `streamChunks` — HTTP/2のストリームの応答を置く溜め（全体で1つ・16 KiBのチャンク）の、使っているチャンクの数
+- `streamChunks` — HTTP/2のストリームの応答を置くバッファ（全体で1つ・512 B〜16 KiBの6組のチャンク）の使っている量を、16 KiBのチャンクの数に換算した値
 - `streamChunksPeak` — その最大
 - `ceilWaiting` — プールの節か根の天井の空きを今待っているtaskの数（net.Serveの接続の本文の受け — [language.md 11 節](../language.md)「天井で待つ」）
 - `ceilWait` — 天井の空きを待った回数の累計

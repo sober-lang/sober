@@ -147,11 +147,14 @@
 @std/crypto/x25519.Shared
 @std/crypto/x25519.cswap
 @std/crypto/x25519.carry
+@std/crypto/x25519.carryTop
 @std/crypto/x25519.fadd
 @std/crypto/x25519.fsub
 @std/crypto/x25519.fmul
 @std/crypto/x25519.fmulS
+@std/crypto/x25519.fsqrn
 @std/crypto/x25519.invert
+@std/crypto/x25519.ladderStep
 @std/crypto/x25519.unpack
 @std/crypto/x25519.pack
 @std/tls.Serve

@@ -80,7 +80,13 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route, headWait: 1000 * task.MS, bodyWait: 2000 * task.MS, sendWait: 1000 * task.MS)
+    return http.server.ServeConn(c, route, headWait: headMs() * task.MS, bodyWait: 2000 * task.MS, sendWait: 1000 * task.MS)
+}
+
+// 頭の期限（ms）: SLOW_HEAD_MSがあればその値（期限の精度の検査 — 本文の期限が頭の期限より前に来る形）。既定1000
+func headMs() int {
+    h := os.Getenv("SLOW_HEAD_MS") catch nil
+    return if h == nil { 1000 } else { convert.ParseInt(h) catch 1000 }
 }
 
 // 天井に空きがある構成は /big の応答（1 MiB）を覆う 2 MiB。天井が埋まる構成（SLOW_FULL）と一斉の到着の試し（SLOW_CONNS — 箱から導いた入場の上限を
@@ -106,7 +112,7 @@ func plain() error? {
 }
 
 func tlsConn(c net.Conn) error? {
-    return http.server.ServeConn(c, route, headWait: 1000 * task.MS, bodyWait: 2000 * task.MS, sendWait: 1000 * task.MS)
+    return http.server.ServeConn(c, route, headWait: headMs() * task.MS, bodyWait: 2000 * task.MS, sendWait: 1000 * task.MS)
 }
 
 func run() error? {

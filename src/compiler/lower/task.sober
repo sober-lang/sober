@@ -73,7 +73,7 @@ const TC_WORDS = TC_FLEN + 5
 // 自前の深度の [スロットの基底, bump] の退避（深度k → TC_SAVE + 2k・+1）。2 × (MAX_DEPTH + 1) ワード = 16 KiBの列なので記録の末尾に置く —
 // 毎回のioのフィールド（TC_FLEN〜TC_SLOTSZ・TC_FDS / TC_CHS / TC_DL = ワード27〜34）をTC_NEXT等と同じ先頭のページに収め、完了1本でTCBの2ページを
 // 触らないため（退避の列の後ろに置くとioのフィールドが5ページ目に来て、4096接続のringでdTLBの取りこぼし12 / リクエストのうち
-// 3.6がrt.uring_pollのTC_IORESになる）。TC_SAVEはTC_DL・TC_LEASE（ワード35）・孤児の登録簿のTC_ORG（ワード36 — orphan.sober）・TC_NSLOT（ワード37）・計上済みの上限のワード（TC_HW〜TC_SNEG = 60〜63）・TC_CELL（ワード64）・TC_BOR（ワード65）・子の死の印TC_DNEXT / TC_DIE（ワード66・67）・要求の塊の持ち主TC_BNEXT / TC_BLOB（ワード68・69）より後ろ・TC_END × 8 = 16,960 B < 予約ページの始まり（WIN_OFF = 18,432 — チャンクの末尾の4ページは浅いregionの予約ページ）
+// 3.6がrt.uring_pollのTC_IORESになる）。TC_SAVEはTC_DL・TC_LEASE（ワード35）・孤児の登録簿のTC_ORG（ワード36 — orphan.sober）・TC_NSLOT（ワード37）・計上済みの上限のワード（TC_HW〜TC_SNEG = 60〜63）・TC_CELL（ワード64）・TC_BOR（ワード65）・子の死の印TC_DNEXT / TC_DIE（ワード66・67）・要求の塊の持ち主TC_BNEXT / TC_BLOB（ワード68・69）・期限の輪のTC_RBK / TC_RNXT / TC_RPRV（ワード70〜72 — rdl.sober。73は空き）より後ろ・TC_END × 8 = 16,992 B < 予約ページの始まり（WIN_OFF = 18,432 — チャンクの末尾の4ページは浅いregionの予約ページ）
 // 次のspawn 1回のスロットの大きさのフラグ（バイト — 0 = フラグなし。rt.netop 6が今のtaskに書き、rt.task_newが親のこのワードを読んで消す — std/netのServeのregion:）
 const TC_NSLOT = 37
 // TC_PREV = 溢れの列の1つ古い側（実行待ちの列の環から溢れたtaskだけ）。TC_WAKE = 積んだ時刻（TSC。LedgerのmaxWaitが読む）。
@@ -124,7 +124,9 @@ const TC_DIE = 67
 // rt.task_new / task_new_inが子のTC_BLOBへ写して消す。縮退した子はrt.task_inlineが読んで消す）・TC_BLOB = このtaskが持つ塊（0 = 無し。taskの終わりが溜めへ返す）
 const TC_BNEXT = 68
 const TC_BLOB = 69
-const TC_SAVE = 70
+// 帯の要素の対のエリアの頂上（bandNewが作るときに1回書く。rtは読まない — areacheckが要素ごとの「自分のエリア」を知るため）
+const TC_PAIR = 73
+const TC_SAVE = 74
 const TC_END = TC_SAVE + 2 * (MAX_DEPTH + 1)
 // 開いたfdのチェーンの頭（fd + 1・0 = 空 — 登録簿rt.soberのneedOpen）。sysOpenを使うプログラムでだけ使うワード（TC_WORDSの外）。mainの記録
 // （rt.main_task）は退避の列の末尾まで（TC_END）なので、TC_FDS / TC_CHS / TC_DLはどのプログラムでも中にある。子のチャンクの記録はTASK_HEADのページの中
@@ -159,6 +161,13 @@ const SLOT_SMH = MAX_DEPTH + 8
 // 前の持ち主の値で持ち越さず、先頭 + WM_STEPに戻す（前の持ち主が上げた上限を、別のtaskが自分の計上に数えて借りない — taskの中で深度の命を
 // またぐ持ち越しは残す）
 const SLOT_SPTK = SLOT_SMH + DP_MASK + 1
+// 遅延の子のスロットの控え（lazy.sober。ワーカーごと・深度ごとに1つ）: 項目r = SLOT_CY + (k & (CY_N − 1))は、昇格しないで返った子の深度kの
+// 表のフィールド（計上済みの上限 − 大きさ）にkを足した値（0 = 空）。フィールドの下位12ビットは0（先頭は大きさ〔2の冪・1ページ以上〕に揃い、上限は先頭 + ページの倍数）
+// なのでkを置ける。置くのは既定の大きさのスロットで、上げ幅（上限 − 先頭）がmin(WM_ADOPT_MAX, W_MADV)以下の深度だけ（越えた深度は今までどおり返す。
+// slot_newの予備の持ち越しの決まりと同じ）。次の遅延の子はspawnの点でd0 + 1から続く項目を表へ戻し、その深度ではslot_newを呼ばない
+const SLOT_CY = SLOT_SPTK + 1
+const CY_N = 8
+const CY_DM = 4095
 // 小さいスロットの手元の列（rt.smslots — ワーカーごと・深度ごとの列 r に SM_CAP 本）と共有の列（rt.ssm = [数の和, 列 r の数 × 32, 列 r の基底 × SSM_CAP × 32]
 // — 鍵SSM_L〔既定のスロットのMN_RLOCKと別〕・溢れは手元の下半分をまとめて移す・全列の和がSSM_CAP本まで・越えたらmunmap）。既定のスロットの深度ごとのプール（WK_DPS / rt.sdp — mn.sober）と同じ形。基底には大きさのフラグ
 // （smTag — 下位12ビット）を足して積み、取りはフラグが合うものだけ
@@ -238,7 +247,7 @@ func needTaskRt(st mut St) {
     st.rtTaskStart = addFunc(mut st, int(strLit(mut st, "rt.task_start")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtTaskSwitch = addFunc(mut st, int(strLit(mut st, "rt.task_switch")), desugar.ListRef(list2(mut st, TyPtr, TyPtr)), -1)
     st.sigG = addGlobalInit(mut st, int(strLit(mut st, "rt.sig")), SIG_WORDS, -1)
-    st.slotsG = addWorkerGlobal(mut st, int(strLit(mut st, "rt.slots")), SLOT_SPTK + 1)
+    st.slotsG = addWorkerGlobal(mut st, int(strLit(mut st, "rt.slots")), SLOT_CY + CY_N)
     st.slotFreeG = addWorkerGlobal(mut st, int(strLit(mut st, "rt.slot_free")), 3 + SLOT_FREE_CAP)
     st.rtSlotNew = addFunc(mut st, int(strLit(mut st, "rt.slot_new")), desugar.ListRef(list1(mut st, TyI64)), -1)
     st.rtWmAlloc = addFunc(mut st, int(strLit(mut st, "rt.wm_alloc")), desugar.ListRef(list2(mut st, TyI64, TyI64)), TyI64)
@@ -326,7 +335,12 @@ func taskInitMain(st mut St, sp int) {
     tmb := envMb(mut st, sp, "SOBER_TASK_REGION_MB=", DEFAULT_TASK_SLOT_MB, false)
     store(mut st, globaladdr(mut st, st.pstatG), PS_MAPCAP, envNum(mut st, sp, "SOBER_MAPCAP=", 0, true, 1 << 40))
     needArena(mut st)
-    store(mut st, globaladdr(mut st, st.arenaG), CA_SINGLE, cmp(mut st, CEq, envNum(mut st, sp, "SOBER_CHUNK_ARENA=", 1, true, 1), iconst(mut st, 0)))
+    csingle := cmp(mut st, CEq, envNum(mut st, sp, "SOBER_CHUNK_ARENA=", 1, true, 1), iconst(mut st, 0))
+    store(mut st, globaladdr(mut st, st.arenaG), CA_SINGLE, csingle)
+    if st.areaOn {
+        needBand(mut st)
+        store(mut st, globaladdr(mut st, st.bandG), CA_SINGLE, csingle)
+    }
     store(mut st, meta, W_SLOT_DEF, imin(mut st, bin(mut st, BShl, ceilPow2(mut st, tmb), iconst(mut st, 20)), ms))
     if dlFn(st.rtD3) != 0 {
         vdsoInit(mut st, sp)
@@ -427,6 +441,10 @@ func buildSegv(st mut St) {
     t := load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
     // taskのチャンクのガード: 頂上 = TCB − R
     mut ov := segvGuard(mut st, cr2, bin(mut st, BSub, t, iconst(mut st, TCB_TOP_ROOM)))
+    if st.areaOn {
+        // 帯の要素のガード（ページ0の直下 — bandNew）: [TCB − R − 4KiB, TCB − R)
+        ov = bin(mut st, BOr, ov, segvGuard(mut st, cr2, bin(mut st, BAdd, t, iconst(mut st, TASK_STACK - TCB_TOP_ROOM))))
+    }
     ov = bin(mut st, BAnd, ov, cmp(mut st, CNe, t, zero))
     if st.areaOn {
         ov = bin(mut st, BOr, ov, segvGuard(mut st, cr2, load(mut st, itop(mut st, t), TC_AREA)))
@@ -509,6 +527,11 @@ func buildTaskRt(st mut St) {
     buildTaskSwitch(mut st)
     if st.rtShLand != -1 && st.areaOn {
         buildShallowLand(mut st)
+    }
+    if st.areaOn {
+        // 宣言もここで（st.areaOnは needTaskRt の後に決まる）
+        st.rtAreaRaw = addFunc(mut st, int(strLit(mut st, "rt.area_raw")), desugar.ListRef(list0(mut st)), -1)
+        buildAreaRaw(mut st)
     }
     buildTaskStart(mut st)
     buildBorGive(mut st)
@@ -982,6 +1005,17 @@ func winArm(st mut St) bool {
     return st.winOn && st.poolOn
 }
 
+// 今のregionの持ち主がmainのtaskか（0 / 1）: TK_CURがmainで、mainの上で昇格前の遅延の子が走っていない（TC_LAZYC = 0）とき。
+// 遅延の子はmainのTCBの上でも子のregionをプールのスロットから取る（mainの深度ごとの固定のスロットを子の大きさで数えると、mainのregionと重なり、子どうしが同じ番地を取る）
+func mainOwn(st mut St, curT int) int {
+    isM := cmp(mut st, CEq, curT, ptoi(mut st, globaladdr(mut st, st.mainTcb)))
+    // ミュータント193（TestH2LazyAllocの自己検査）: 昇格前の遅延の子が走っていてもmainとして扱う（直す前の形）
+    if st.rtTaskLazy == -1 || st.rtMut == 193 {
+        return isM
+    }
+    return bin(mut st, BAnd, isM, cmp(mut st, CEq, load(mut st, globaladdr(mut st, st.mainTcb), TC_LAZYC), iconst(mut st, 0)))
+}
+
 func curTcb(st mut St) int {
     return load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
 }
@@ -1089,6 +1123,8 @@ func winTry(st mut St, meta int, sg int, d int, area bool) {
         no := bin(mut st, BOr, cmp(mut st, CEq, ok, iconst(mut st, 0)), cmp(mut st, CEq, bin(mut st, BAnd, ow, iconst(mut st, 1)), iconst(mut st, 0)))
         condbr(mut st, no, bNo, -1, bA2, -1)
         setCur(mut st, bA2)
+        // 持っているエリアの予約ページへ書く前にガードを置く（エリアへの最初の書き — area.sober areaGuardRaw。ワーカーのエリアの上なら書くのはワーカーのエリア）
+        areaGuardRawIf(mut st, tp, cmp(mut st, CEq, bin(mut st, BAnd, ow, iconst(mut st, AREA_RAW + 2)), iconst(mut st, AREA_RAW)))
         held := load(mut st, tp, TC_AREA)
         onw := bin(mut st, BAnd, bin(mut st, BSar, ow, iconst(mut st, 1)), iconst(mut st, 1))
         atop := bin(mut st, BAdd, held, bin(mut st, BMul, onw, bin(mut st, BSub, load(mut st, globaladdr(mut st, st.wkG), WK_AREA), held)))
@@ -1581,7 +1617,7 @@ func buildSlotNew(st mut St) {
     // スロット）が自前の範囲に入り、退避・終わりの返しで 2 つの task が同じスロットを持つ — 黙った誤りにせず panic の一行を標準エラーへ出して exit 81（深度の読み違いの定義された死）
     bOk := newBlock(mut st)
     bBad := newBlock(mut st)
-    notMain := cmp(mut st, CNe, load(mut st, globaladdr(mut st, st.taskG), TK_CUR), ptoi(mut st, globaladdr(mut st, st.mainTcb)))
+    notMain := cmp(mut st, CEq, mainOwn(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR)), iconst(mut st, 0))
     skip := cmp(mut st, CNe, d, bin(mut st, BAdd, load(mut st, sg, SLOT_OWN), iconst(mut st, 1)))
     condbr(mut st, bin(mut st, BAnd, skip, notMain), bBad, -1, bOk, -1)
     setCur(mut st, bBad)
@@ -1637,7 +1673,7 @@ func buildSlotNew(st mut St) {
     bPop := newBlock(mut st)
     bEnd := newBlock(mut st)
     base := param(mut st, bEnd, TyI64)
-    condbr(mut st, cmp(mut st, CEq, curT, ptoi(mut st, globaladdr(mut st, st.mainTcb))), bMain, -1, bPool, -1)
+    condbr(mut st, mainOwn(mut st, curT), bMain, -1, bPool, -1)
     setCur(mut st, bMain)
     br(mut st, bEnd, list1(mut st, bin(mut st, BAdd, load(mut st, meta, W_SLOTS), bin(mut st, BMul, d, load(mut st, meta, W_SLOT_SIZE)))))
     setCur(mut st, bPool)
@@ -2191,7 +2227,7 @@ func buildSlotTrim(st mut St) {
     bTop := newBlock(mut st)
     bOut0 := newBlock(mut st)
     curT := load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
-    condbr(mut st, cmp(mut st, CEq, curT, ptoi(mut st, globaladdr(mut st, st.mainTcb))), bTop, -1, bOut0, -1)
+    condbr(mut st, mainOwn(mut st, curT), bTop, -1, bOut0, -1)
     setCur(mut st, bOut0)
     ret(mut st, -1)
     setCur(mut st, bTop)
@@ -2667,7 +2703,7 @@ func buildTaskNewFn(st mut St, fnr FnRef, inPool bool) {
     mut mark := -1
     if st.areaOn && inPool {
         pw := load(mut st, parT, TC_ONW)
-        store(mut st, parT, TC_ONW, bin(mut st, BAnd, pw, iconst(mut st, 3)))
+        store(mut st, parT, TC_ONW, bin(mut st, BAnd, pw, iconst(mut st, 3 + AREA_RAW)))
         mark = bin(mut st, BAnd, bin(mut st, BAnd, bin(mut st, BSar, pw, iconst(mut st, 2)), iconst(mut st, 1)), mnOn(mut st))
     }
     if inPool {
@@ -2696,7 +2732,16 @@ func buildTaskNewFn(st mut St, fnr FnRef, inPool bool) {
     if st.areaOn && inPool {
         bA := newBlock(mut st)
         bN := newBlock(mut st)
-        condbr(mut st, cmp(mut st, CNe, mark, iconst(mut st, 0)), bA, -1, bN, -1)
+        bFit := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CNe, mark, iconst(mut st, 0)), bFit, -1, bN, -1)
+        // 本体の枠がページ0の余白に入らない子（遠いパス）は、帯の要素もエリアの要素も引かずに連続のチャンクへ（帯の要素はページ0の下がガードで、
+        // その場の連続の形が取れない）。ミュータント186 = 判定を見ない（areacheckの遠いパスの行が捕まえる）
+        setCur(mut st, bFit)
+        if st.rtMut == 186 {
+            br(mut st, bA, -1)
+        } else {
+            condbr(mut st, bandFits(mut st, 3), bA, -1, bN, -1)
+        }
         setCur(mut st, bA)
         fa := load(mut st, tk, TK_FREEA)
         bAr := newBlock(mut st)
@@ -2716,9 +2761,13 @@ func buildTaskNewFn(st mut St, fnr FnRef, inPool bool) {
         setCur(mut st, bAc)
         hc := mnTcbReserveAt(mut st, TK_FREEA, MN_RTCBAC)
         bAch := newBlock(mut st)
-        condbr(mut st, cmp(mut st, CNe, hc, iconst(mut st, 0)), bAch, -1, bN, -1)
+        bBand := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CNe, hc, iconst(mut st, 0)), bAch, -1, bBand, -1)
         setCur(mut st, bAch)
         br(mut st, bGot, list1(mut st, itop(mut st, hc)))
+        // 予備も冷えたチェーンも空: 帯の新しい要素（連続のチャンクへ落ちない — 帯を密に保つ）
+        setCur(mut st, bBand)
+        br(mut st, bGot, list1(mut st, bandNew(mut st, adm)))
         setCur(mut st, bN)
     }
     f := load(mut st, tk, TK_FREE)
@@ -2816,7 +2865,9 @@ func buildTaskNewFn(st mut St, fnr FnRef, inPool bool) {
     // 普通のspawn（rt.task_new）で入場したtaskには印ADM_PLAINを付ける（終わりの返しがプールの節にtaskの数を返さない — admit.soberのledNodeE）
     store(mut st, got, TC_ADM, if inPool || !st.poolOn { adm.e } else { bin(mut st, BOr, adm.e, bin(mut st, BMul, cmp(mut st, CNe, adm.e, iconst(mut st, 0)), iconst(mut st, ADM_PLAIN))) })
     if st.areaOn {
-        store(mut st, got, TC_ONW, if mark >= 0 { mark } else { iconst(mut st, 0) })
+        // 印AREA_RAWは要素と対のエリアに付く（チャンクと一緒にプールを渡る）ので残す
+        raw := bin(mut st, BAnd, load(mut st, got, TC_ONW), iconst(mut st, AREA_RAW))
+        store(mut st, got, TC_ONW, if mark >= 0 { bin(mut st, BOr, mark, raw) } else { raw })
     }
     if winArm(mut st) {
         // 予約ページにしないフラグ（WSP_NOWIN — リクエストごとのregionの深度）はチャンクに残す: 予約ページのページを返すmadviseはチャンクごとに初回の1回だけになる
@@ -3631,12 +3682,98 @@ func needArena(st mut St) {
     }
 }
 
+// 帯の要素（フラグつきの接続のtask — language.md 11 節「接続のtaskのスタック」）: [ガード | ページ0（余白 + TCB）| 頭のAWIN_OFFまで]（BAND_SZ）を
+// @rt.tbandから切り出し、対のエリアを1枚@rt.carenaから切り出す（エリアの数 = チャンクの数 + ワーカーの数のまま）。要素のガードは作るときに置く。
+// 対のエリアのガードは、MADV_GUARD_INSTALLの形なら置かずに印AREA_RAWを立てる（ガードの印はPTEなので、触らないエリアでもページテーブルのページを作る。
+// 平文の接続はエリアの上で走らないので、印は一生消えないことが多い）。エリアの上でrspが走る前にareaGuardRawが置く（不変条件I-RAW — area.sober）。
+// 帯の要素は頭のAWIN_OFFから先を持たない: エリアの予約ページはエリアの頂上からの相対で、TCBからの相対の語はWIN_OFFの予約ページの終わり（= AWIN_OFF）より前。
+// ミュータント184 = 対のエリアにもいつもガードを置く（遅らせない — mapcapのページテーブルの相が捕まえる）。新しいTCBのポインタを返す（失敗はshedして戻らない）
+const BAND_SZ = TASK_GUARD + AWIN_OFF
+
+// 子の本体（関数の番地kid — IRの値）の枠がページ0の余白に入るか（IRの値 0 / 1）。枠はx86が本体とrt.task_start_mnの先頭に置いた `mov ecx, 枠`
+// （B9 imm32 — x86.sober）の即値。式はframestatの @roomと同じ（本体の枠 + 入口の枠 + 72〔入口の実引数・戻り番地・rbp〕+ 16〔本体の戻り番地とrbp〕
+// ≤ TCB_TOP_ROOM）。印が無ければ（先頭のバイトがB9でない）入らない側
+func bandFits(st mut St, kid int) int {
+    kp := itop(mut st, kid)
+    ep := itop(mut st, funcaddr(mut st, st.rtTaskStartMn))
+    mark := iconst(mut st, 185)
+    ok := bin(mut st, BAnd, cmp(mut st, CEq, load8(mut st, kp, 0), mark), cmp(mut st, CEq, load8(mut st, ep, 0), mark))
+    fb := loadN(mut st, 4, gepByte(mut st, kp, iconst(mut st, 1)), 0)
+    fe := loadN(mut st, 4, gepByte(mut st, ep, iconst(mut st, 1)), 0)
+    need := bin(mut st, BAdd, bin(mut st, BAdd, fb, fe), iconst(mut st, 72 + 16))
+    return bin(mut st, BAnd, ok, cmp(mut st, CLe, need, iconst(mut st, TCB_TOP_ROOM)))
+}
+
+func bandNew(st mut St, adm Adm) int {
+    needBand(mut st)
+    zero := iconst(mut st, 0)
+    e := chunkMapIn(mut st, st.bandG, BAND_SZ, iconst(mut st, 1))
+    bad := newBlock(mut st)
+    ok := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CUge, e, iconst(mut st, -4095)), bad, -1, ok, -1)
+    setCur(mut st, bad)
+    mapShed(mut st, adm, -1, 0)
+    setCur(mut st, ok)
+    // SOBER_MAPCAP（開発用）: 連続のチャンクと同じく、新しいチャンクの数が上限に届いていればshed
+    ps := globaladdr(mut st, st.pstatG)
+    mcap := load(mut st, ps, PS_MAPCAP)
+    sim := bin(mut st, BAnd, cmp(mut st, CNe, mcap, zero), cmp(mut st, CGe, load(mut st, ps, PS_TCBMAP), mcap))
+    bSim := newBlock(mut st)
+    okS := newBlock(mut st)
+    condbr(mut st, sim, bSim, -1, okS, -1)
+    setCur(mut st, bSim)
+    // ミュータント120: 連続のチャンクと同じく、SpawnInでも死ぬ（scripts/mapcap.shが捕まえる）
+    if st.rtMut == 120 {
+        memPanic(mut st, PM_VA)
+    } else {
+        mapShed(mut st, adm, e, BAND_SZ)
+    }
+    setCur(mut st, okS)
+    // 遅らせるのは形がMADV_GUARD_INSTALL（1）でチャンクごとの写像でないときだけ（mprotectの形では写像が分かれ、ページテーブルの益が無い）
+    ca := globaladdr(mut st, st.arenaG)
+    mut late := bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, ca, CA_MODE), iconst(mut st, 1)), cmp(mut st, CEq, load(mut st, ca, CA_SINGLE), zero))
+    // ミュータント47は対のエリアの頂上を下げるので、ガードを遅らせない（遅らせたガードはTC_AREAから番地を出す — area.sober areaGuardRawIf）
+    if st.rtMut == 184 || st.rtMut == 47 {
+        late = zero
+    }
+    a := chunkMapIn(mut st, st.arenaG, TASK_GUARD + TASK_STACK + if winArm(mut st) { 4096 + TASK_HEAD } else { 0 }, cmp(mut st, CEq, late, zero))
+    badA := newBlock(mut st)
+    okA := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CUge, a, iconst(mut st, -4095)), badA, -1, okA, -1)
+    setCur(mut st, badA)
+    mapShed(mut st, adm, e, BAND_SZ)
+    setCur(mut st, okA)
+    atomicXadd(mut st, ps, PS_TCBMAP, iconst(mut st, 1))
+    bp := itop(mut st, bin(mut st, BAdd, e, iconst(mut st, TASK_GUARD + TCB_TOP_ROOM)))
+    store(mut st, bp, TC_TOP, ptoi(mut st, bp))
+    store(mut st, bp, TC_ENTRY, funcaddr(mut st, st.rtTaskStart))
+    at := bin(mut st, BAdd, a, iconst(mut st, TASK_GUARD + TASK_STACK))
+    // ミュータント47 = 対のエリアの頂上をTCB_TOP_ROOM + 1ページ下げる（ページ0の下はガードなので、帯ではTC_TOPでなく本体より下の枠が載るエリアを下げる。
+    // stack_hwはTC_PAIRから測るので、エリアに載った枠はどれも上限を越える）
+    store(mut st, bp, TC_AREA, bin(mut st, BSub, at, iconst(mut st, if st.rtMut == 47 { TCB_TOP_ROOM + 4096 } else { 0 })))
+    store(mut st, bp, TC_PAIR, at)
+    store(mut st, bp, TC_ONW, bin(mut st, BMul, late, iconst(mut st, AREA_RAW)))
+    return bp
+}
+
+func needBand(st mut St) {
+    if st.bandG == -1 {
+        st.bandG = addGlobalInit(mut st, int(strLit(mut st, "rt.tband")), 5, -1)
+    }
+}
+
 // アリーナからsizeバイト（ページの倍数）を切り出して先頭の1ページにガードを置き、先頭の番地を返す（失敗は負のerrno）。切り出しは鍵の中（新しいチャンクを
 // 作るときだけ通る遅い経路）。ミュータント121: ガードを常にmprotectで置く（古いカーネルの形 — scripts/mapcap.shの写像の数の検査が捕まえる）
 func chunkMap(st mut St, size int) int {
     needArena(mut st)
+    return chunkMapIn(mut st, st.arenaG, size, iconst(mut st, 1))
+}
+
+// アリーナarg（@rt.carenaか@rt.tband — 同じ並び）からsizeバイトを切り出す。guard（IRの値 0 / 1）が0なら、MADV_GUARD_INSTALLの形のときガードを置かない
+// （帯の対のエリア — 印AREA_RAWを持ち主に立て、その上で初めて走る前にareaGuardRawが置く）。mprotectの形とチャンクごとの写像ではguardに依らず置く
+func chunkMapIn(st mut St, arg int, size int, guard int) int {
     zero := iconst(mut st, 0)
-    ca := globaladdr(mut st, st.arenaG)
+    ca := globaladdr(mut st, arg)
     single := load(mut st, ca, CA_SINGLE)
     bOut := newBlock(mut st)
     out := param(mut st, bOut, TyI64)
@@ -3686,6 +3823,10 @@ func chunkMap(st mut St, size int) int {
     rv := param(mut st, bDone, TyI64)
     condbr(mut st, bin(mut st, BOr, bin(mut st, BOr, cmp(mut st, CEq, mode, iconst(mut st, 2)), single), if st.rtMut == 121 { iconst(mut st, 1) } else { zero }), bProt, -1, bTryG, -1)
     setCur(mut st, bTryG)
+    // 形が決まっていて（1）ガードを遅らせる切り出しなら置かない（形がまだ〔0〕なら試して形を決める — ワーカーのエリアが先に決めるので、帯の対のエリアでは通らない）
+    bTryG2 := newBlock(mut st)
+    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CEq, guard, zero), cmp(mut st, CEq, mode, iconst(mut st, 1))), bDone, list1(mut st, zero), bTryG2, -1)
+    setCur(mut st, bTryG2)
     g := syscall(mut st, list4(mut st, iconst(mut st, 28), at, iconst(mut st, TASK_GUARD), iconst(mut st, 102)))
     bGinv := newBlock(mut st)
     bGset := newBlock(mut st)

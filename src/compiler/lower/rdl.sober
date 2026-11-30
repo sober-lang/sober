@@ -2,23 +2,34 @@ package lower
 
 // Serveの期限（language.md 28節のhttpの項。std/http/serverのheadWait: / bodyWait: / sendWait: とstd/tlsのServeのheadWait:）:
 // 相手が送り終える・受け終えるのを待つ時間の上限。scopeの期限（TC_DL。deadline.sober）とは別のワードで、std/httpとstd/tlsが受けと送りの待ちの前後でだけ置く。
-// - 期限のワードTC_RDL（0 = 無し）: 下位32ビット = 期限（粗い時刻の単位。CLOCK_MONOTONICのnsをRDL_SHIFTビット右へずらした値）・
-//   32〜47ビット = 送りの間隔（単位の数。0 = 受けの期限）。stdがnet_op 14で書き、net_op 15でワーカーの粗い時刻WK_REPOCHを読む（どちらもその場のload / store）
+// - 期限のワードTC_RDL（0 = 無し）: 期限（粗い時刻の単位。CLOCK_MONOTONICのnsをRDL_SHIFTビット右へずらした値）<< RDL_DSH | 送りの間隔（単位の数・16ビット。
+//   0 = 受けの期限）。stdがnet_op 14で書き、net_op 15でワーカーの粗い時刻WK_REPOCH（<< RDL_DSH 済み）を読む（どちらもその場のload / store）。
+//   期限を上位に置くので、区画との比較はワードのままの比較1つで済む（送りの間隔のビットは区画の単位より下）
 // - 期限を張りうるtaskはワーカーごとの配列@WK_RARR（[数, task…]。走り始めたtaskはワーカーに固定なので、入れたワーカーが出るまで持つ）に入る
 //   （net_op 16 = rt.rdl_join・taskの出口のrt.rdl_leave）。TC_RIDX = 配列の添字 | (fd + 1) << 32 | 数えた印RDL_COUNTED
-// - 走査rt.rdl_sweep: ワーカーごとの走査のタイマー（約RDL_PERIOD_NSごと。ringのパスはIORING_OP_TIMEOUT〔user_data = UD_RDL〕・epollのパスはtimerfd〔data = UD_RDL〕）の満了で呼ぶ。
-//   時刻を1回読んでWK_REPOCHを進め、配列を歩いて期限の過ぎたnetの待ちを切る（ringの受けの待ちは -110でウェイクアップ・送りとPOLL_ADDはASYNC_CANCEL・
-//   epollの待ちは -110でウェイクアップ。今の期限のチェーンの走査と同じ動作）。stdは -110を、scopeの期限が過ぎていなければio.Timeoutに読む。
+// - 期限の輪: 配列に居るtaskは、ワーカーごとの輪（期限の単位ごとの区画RDL_NB個）のどれかの区画にも居る。不変条件: TC_RDL ≠ 0 なら
+//   TC_RBK ≤ TC_RDLの期限（どちらも << RDL_DSH の並び。区画は本当の期限より遅くない）。早い区画は訪問で入れ直すだけ（遅延の付け替え）。期限を書く点（net_op 14・天井の待ち・
+//   遅延task化の入れ替えを戻す点）は、期限が区画より前なら付け替える（rdlFix → rt.rdl_move）。stdの期限は要求ごとに後ろへ動くので、ふつうは付け替えない
+// - 処理rt.rdl_sweep: ワーカーごとのタイマー（約RDL_PERIOD_NSごと。ringのパスはIORING_OP_TIMEOUT〔user_data = UD_RDL〕・epollのパスはtimerfd〔data = UD_RDL〕）の満了で呼ぶ。
+//   時刻を1回読んでWK_REPOCHを進め、処理を終えた単位の次から今の単位までの区画を、切り離してから歩く。期限の過ぎたnetの待ちを切る（ringの受けの待ちは -110で
+//   ウェイクアップ・送りとPOLL_ADDはASYNC_CANCEL・epollの待ちは -110でウェイクアップ）。stdは -110を、scopeの期限が過ぎていなければio.Timeoutに読む。
 //   送りの間隔の期限は、切る前にTCP_INFOのtcpi_bytes_ackedを前に見た値と比べ、進んでいれば張り直す（1バイトも進まない間隔の上限）。
-//   配列が空でなければタイマーを張り直す（期限が過ぎたのに待っていないtaskを見たら、短い間隔RDL_SHORT_NSで見直す）。空なら張らない（rt.rdl_joinが張る）
-// - 期限は早くは効かない: stdは期限 = 粗い時刻 + 待ちの単位数（切り上げ）+ 2で置く（粗い時刻の古さは走査の間隔 ≤ 1単位）。遅れは最大で約3単位 + 走査の間隔
-// rtの待ち（受け・送り・閉じ）にもスケジューラの周にも何も足さない。熱いパスに乗るのはstdのload / storeと、完了の振り分けの比較1つだけ
+//   期限の来ていないtaskは期限の区画へ、期限なしは輪の端へ、起こしたtaskは次の単位の区画へ入れ直す。
+//   配列が空でなければタイマーを張り直す（期限が過ぎたのに待っていないtaskを見たら、今の区画へ戻して短い間隔RDL_SHORT_NSで見直す）。空なら張らない（rt.rdl_joinが張る）。
+//   枠の取り戻し（rdlEvict）は入場を待つ者がいる間だけ、満了ごとに配列の全部を見る
+// - 期限は早くは効かない: stdは期限 = 粗い時刻 + 待ちの単位数（切り上げ）+ 2で置く（粗い時刻の古さは満了の間隔 ≤ 1単位）。遅れは最大で約3単位 + 満了の間隔
+// rtの待ち（受け・送り・閉じ）にもスケジューラの周にも何も足さない。熱いパスに乗るのはstdのload / storeと、net_op 14の区画との比較1つと、完了の振り分けの比較1つ
 import "desugar"
 import "std/iter"
 
 const TC_RDL = 40
 const TC_RACK = 41
 const TC_RIDX = 59
+// 期限の輪（ワーカーごと・期限の単位ごとの区画）: TC_RBK = 入っている区画の単位 << RDL_DSH（0 = 輪に居ない）・TC_RNXT = 区画の次のtask・
+// TC_RPRV = 自分を指す連結のワードの番地（区画の頭のワードか、前のtaskのTC_RNXT。0 = 輪に居ない）。期限の列の配列に居るtaskは、輪にも居る
+const TC_RBK = 70
+const TC_RNXT = 71
+const TC_RPRV = 72
 // 1 = 走査のタイマーを張ってある（持ち主のワーカーだけが読み書き）
 const WK_RTMR = WK_HOT + 1
 const WK_REPOCH = WK_HOT + 8
@@ -31,7 +42,7 @@ const RDL_SHORT_NS = 1000000
 const UD_RDL = 8
 // 配列の大きさ（バイト。[数, task × fdの上限]・後ろのワード・枠の取り戻しの作業域〔RDL_CLS・RDL_HIST〕。NORESERVE。触った分だけ常駐）
 const RDL_CAP = FD_CAP
-const RDL_ARR = ((RDL_HIST + 48) * 8 + 4095) / 4096 * 4096
+const RDL_ARR = ((RDL_RING + RDL_NB) * 8 + 4095) / 4096 * 4096
 // 配列の後ろのワード: 走査の間隔と見直しの間隔のtimespec（ringのTIMEOUTが指す。2ワードずつ）・timerfdのitimerspec（4ワード）・timerfd + 1・読みの受け皿
 const RDL_TS = RDL_CAP + 2
 const RDL_TS2 = RDL_CAP + 4
@@ -52,7 +63,15 @@ const RDL_DNAM = RDL_CAP + 23
 const RDL_TRIMT = RDL_CAP + 32
 const RDL_TRIMN = RDL_CAP + 33
 const RDL_TRIM_MAX = 4096
+// 輪の区画の数（2の冪。単位2^29 nsで約69秒の幅）・処理を終えた最後の単位（配列の後ろのワード）。期限の無いtaskは e + RDL_NB − 1 の区画に置く
+const RDL_NB = 128
+const RDL_RCUR = RDL_CAP + 34
+// trimの間隔のつまみ（単位の数。0 = 無効）: 正なら、期限の来ていないtaskを区画 min(期限, e + RDL_TRIM_T) に入れ、少なくともこの間隔で訪問してtrimする
+const RDL_TRIM_T = 0
 const RDL_LOW = 4294967295
+// 期限のワードの並び: 期限（単位）<< RDL_DSH | 送りの間隔（単位の数・RDL_IVMまで）。粗い時刻WK_REPOCHとTC_RBKも << RDL_DSH で持つ
+const RDL_DSH = 16
+const RDL_IVM = 65535
 const RDL_COUNTED = 4611686018427387904
 // プールの節の期限で切った数（admit.soberのPL_* の続き。Ledgerのtimeout）
 const PL_TOUT = SR_LED + 8
@@ -69,6 +88,7 @@ func needRdl(st mut St) {
     st.rtRdlJoin = addFunc(mut st, int(strLit(mut st, "rt.rdl_join")), desugar.ListRef(list1(mut st, TyI64)), TyI64)
     st.rtRdlLeave = addFunc(mut st, int(strLit(mut st, "rt.rdl_leave")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtRdlSweep = addFunc(mut st, int(strLit(mut st, "rt.rdl_sweep")), desugar.ListRef(list0(mut st)), -1)
+    st.rtRdlMove = addFunc(mut st, int(strLit(mut st, "rt.rdl_move")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtCeilNeed = addFunc(mut st, int(strLit(mut st, "rt.ceil_need")), desugar.ListRef(list2(mut st, TyI64, TyI64)), TyI64)
     st.rtCeilWake = addFunc(mut st, int(strLit(mut st, "rt.ceil_wake")), desugar.ListRef(list0(mut st)), -1)
 }
@@ -76,8 +96,8 @@ func needRdl(st mut St) {
 // net_opのop 14（期限のワードをaにする）・15（ワーカーの粗い時刻）・16（今のtaskをワーカーの期限の列へ入れる。a = fd・負ならfdなし）・
 // 17（ワーカーのDateの行の番地。期限の列の配列が無ければ0。入れた後のtaskはワーカーに固定なので、番地は出るまで変わらない）・18（番地aの1ワード。17の行を読む）。
 // opは定数のときだけここへ来る
-// 19（天井の空きの頼み: a = あと要るバイト・b = 待ちの期限 — ceil.sober）
-func rdlOp(st mut St, op int, a int, b int) int {
+// 19（天井の空きの頼み: a = あと要るバイト・b = 待ちの期限 — ceil.sober）。az = aが定数0
+func rdlOp(st mut St, op int, a int, b int, az bool) int {
     if !st.taskUse {
         return iconst(mut st, 0)
     }
@@ -85,10 +105,15 @@ func rdlOp(st mut St, op int, a int, b int) int {
     if op == 14 {
         me := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
         store(mut st, me, TC_RDL, a)
+        if !az {
+            rdlFix(mut st, me, a)
+        }
         return iconst(mut st, 0)
     }
     if op == 15 {
-        return load(mut st, globaladdr(mut st, st.wkG), WK_REPOCH)
+        // ミュータント181: 粗い時刻を単位のまま返す（<< RDL_DSHの漏れ — stdの期限が全部過去になる）
+        ep := load(mut st, globaladdr(mut st, st.wkG), WK_REPOCH)
+        return if st.rtMut == 181 { bin(mut st, BSar, ep, iconst(mut st, RDL_DSH)) } else { ep }
     }
     if op == 17 {
         arr := load(mut st, globaladdr(mut st, st.wkG), WK_RARR)
@@ -101,6 +126,70 @@ func rdlOp(st mut St, op int, a int, b int) int {
         return call(mut st, st.rtCeilNeed, list2(mut st, a, b))
     }
     return call(mut st, st.rtRdlJoin, list1(mut st, a))
+}
+
+// 期限のワードにrを書いた後の輪の検査: 期限が入っている区画より前なら、rt.rdl_moveで前の区画へ移す（輪に居ないtaskはTC_RBK = 0で偽。
+// r = 0は期限なしで、区画が遅くてよいので移さない — 0 <u TC_RBKで呼んでも、rt.rdl_moveが何もしない）
+func rdlFix(st mut St, tp int, r int) {
+    // ミュータント180: 検査しない（区画より前の期限が区画の処理まで効かない — slowcheckのearly-body）
+    if st.rtMut == 180 {
+        return
+    }
+    b := load(mut st, tp, TC_RBK)
+    bM := branchIf(mut st, cmp(mut st, CUlt, r, b))
+    call(mut st, st.rtRdlMove, list1(mut st, tp))
+    br(mut st, bM, -1)
+    setCur(mut st, bM)
+}
+
+// 期限のワードrの期限（単位）と送りの間隔（単位の数）。ミュータント182: 2つを取り違える
+func rdlDl(st mut St, r int) int {
+    if st.rtMut == 182 {
+        return bin(mut st, BAnd, r, iconst(mut st, RDL_IVM))
+    }
+    return bin(mut st, BSar, r, iconst(mut st, RDL_DSH))
+}
+
+func rdlIv(st mut St, r int) int {
+    if st.rtMut == 182 {
+        return bin(mut st, BAnd, bin(mut st, BSar, r, iconst(mut st, RDL_DSH)), iconst(mut st, RDL_IVM))
+    }
+    return bin(mut st, BAnd, r, iconst(mut st, RDL_IVM))
+}
+
+// 単位uの区画の頭のワードの番地
+func rdlSlot(st mut St, ap int, u int) int {
+    return gepWord(mut st, ap, bin(mut st, BAdd, bin(mut st, BAnd, u, iconst(mut st, RDL_NB - 1)), iconst(mut st, RDL_RING)))
+}
+
+// tpを単位uの区画の頭へ入れる（tpは輪に居ないか、外した後。連結の欄を全部書く）
+func rdlLink(st mut St, ap int, tp int, u int) {
+    h := rdlSlot(mut st, ap, u)
+    n := load(mut st, h, 0)
+    store(mut st, tp, TC_RNXT, n)
+    store(mut st, tp, TC_RPRV, ptoi(mut st, h))
+    store(mut st, tp, TC_RBK, bin(mut st, BShl, u, iconst(mut st, RDL_DSH)))
+    bN := branchIf(mut st, cmp(mut st, CNe, n, iconst(mut st, 0)))
+    store(mut st, itop(mut st, n), TC_RPRV, ptoi(mut st, gepWord(mut st, tp, iconst(mut st, TC_RNXT))))
+    br(mut st, bN, -1)
+    setCur(mut st, bN)
+    store(mut st, h, 0, ptoi(mut st, tp))
+}
+
+// 輪に居るtpを区画から外す（連結の欄はそのまま — 呼び手がrdlLinkで書き直すか消す）
+func rdlUnlink(st mut St, tp int) {
+    prv := load(mut st, tp, TC_RPRV)
+    n := load(mut st, tp, TC_RNXT)
+    store(mut st, itop(mut st, prv), 0, n)
+    bN := branchIf(mut st, cmp(mut st, CNe, n, iconst(mut st, 0)))
+    store(mut st, itop(mut st, n), TC_RPRV, prv)
+    br(mut st, bN, -1)
+    setCur(mut st, bN)
+}
+
+// uを[lo, hi]に切り詰める
+func rdlClamp(st mut St, u int, lo int, hi int) int {
+    return imax(mut st, lo, imin(mut st, u, hi))
 }
 
 // taskの出口（fdDrainCallの前）: 期限の列に居れば外す（valueのtcbは出口の関数の仮引数）
@@ -274,6 +363,7 @@ func buildRdlRt(st mut St) {
     buildRdlJoin(mut st)
     buildRdlLeave(mut st)
     buildRdlSweep(mut st)
+    buildRdlMove(mut st)
     buildCeilRt(mut st)
 }
 
@@ -316,7 +406,10 @@ func buildRdlJoin(st mut St) {
     setCur(mut st, bFull)
     // 列が空から始まる: 粗い時刻を今に（走査が止まっていた間に古くなっている）・タイマーが張られていなければ張る
     bFirst := branchIf(mut st, cmp(mut st, CEq, n, zero))
-    store(mut st, wk, WK_REPOCH, bin(mut st, BSar, clockNs(mut st), iconst(mut st, RDL_SHIFT)))
+    e0 := bin(mut st, BSar, clockNs(mut st), iconst(mut st, RDL_SHIFT))
+    store(mut st, wk, WK_REPOCH, bin(mut st, BShl, e0, iconst(mut st, RDL_DSH)))
+    // 輪は空: 処理を終えた単位を今の1つ前に（次の走査が区画eから処理する）
+    store(mut st, ap, RDL_RCUR, urAdd(mut st, e0, -1))
     rdlDate(mut st, ap)
     bArm := branchIf(mut st, cmp(mut st, CEq, load(mut st, wk, WK_RTMR), zero))
     rdlArm(mut st, wk, ap, RDL_TS)
@@ -329,6 +422,15 @@ func buildRdlJoin(st mut St) {
     store(mut st, ap, 0, n2)
     store(mut st, tp, TC_RIDX, bin(mut st, BOr, n2, fdw))
     store(mut st, tp, TC_RACK, zero)
+    // 輪へ: 区画 e + 2（張った直後に一度訪問して、握手で触ったページをtrimする機会を作る）。期限がそれより前ならその区画
+    // （遅延task化の子が昇格前に書いた期限 — 輪に居ない間の書き込みは検査を通らない）
+    e := bin(mut st, BSar, load(mut st, wk, WK_REPOCH), iconst(mut st, RDL_DSH))
+    t2 := urAdd(mut st, e, 2)
+    r := rdlDl(mut st, load(mut st, tp, TC_RDL))
+    early := bin(mut st, BAnd, cmp(mut st, CNe, r, zero), cmp(mut st, CLt, r, t2))
+    tgt := bin(mut st, BSub, t2, bin(mut st, BMul, bin(mut st, BSub, t2, r), early))
+    rc := load(mut st, ap, RDL_RCUR)
+    rdlLink(mut st, ap, tp, rdlClamp(mut st, tgt, urAdd(mut st, rc, 1), urAdd(mut st, rc, RDL_NB - 1)))
     ret(mut st, zero)
 }
 
@@ -353,6 +455,27 @@ func buildRdlLeave(st mut St) {
     store(mut st, ap, 0, urAdd(mut st, n, -1))
     store(mut st, tcb, TC_RIDX, zero)
     store(mut st, tcb, TC_RDL, zero)
+    rdlUnlink(mut st, tcb)
+    store(mut st, tcb, TC_RNXT, zero)
+    store(mut st, tcb, TC_RPRV, zero)
+    store(mut st, tcb, TC_RBK, zero)
+    ret(mut st, -1)
+}
+
+// rt.rdl_move(tcb)（遅い道 — rdlFixの検査が偽でないとき）: 期限が入っている区画より前なら、期限の区画（輪の幅に切り詰める）へ付け替える
+func buildRdlMove(st mut St) {
+    begin(mut st, st.rtRdlMove)
+    tcb := 0
+    zero := iconst(mut st, 0)
+    r := rdlDl(mut st, load(mut st, tcb, TC_RDL))
+    b := bin(mut st, BSar, load(mut st, tcb, TC_RBK), iconst(mut st, RDL_DSH))
+    bGo := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CNe, r, zero), cmp(mut st, CUlt, r, b)))
+    ap := itop(mut st, load(mut st, globaladdr(mut st, st.wkG), WK_RARR))
+    rc := load(mut st, ap, RDL_RCUR)
+    rdlUnlink(mut st, tcb)
+    rdlLink(mut st, ap, tcb, rdlClamp(mut st, r, urAdd(mut st, rc, 1), urAdd(mut st, rc, RDL_NB - 1)))
+    br(mut st, bGo, -1)
+    setCur(mut st, bGo)
     ret(mut st, -1)
 }
 
@@ -370,7 +493,7 @@ func buildRdlSweep(st mut St) {
     ret(mut st, -1)
     setCur(mut st, bRun)
     e := bin(mut st, BSar, clockNs(mut st), iconst(mut st, RDL_SHIFT))
-    store(mut st, wk, WK_REPOCH, e)
+    store(mut st, wk, WK_REPOCH, bin(mut st, BShl, e, iconst(mut st, RDL_DSH)))
     rdlDate(mut st, ap)
     trim := rdlTrimOn(mut st)
     me := if trim { load(mut st, globaladdr(mut st, st.taskG), TK_CUR) } else { zero }
@@ -389,22 +512,42 @@ func buildRdlSweep(st mut St) {
     // 期限が過ぎたのに待っていないtask（起こされて実行待ちの列にいる）を見たか。見たら短い間隔で見直す
     again := newSlotAddr(mut st, 1)
     store(mut st, again, 0, zero)
-    sl := newBlock(mut st)
-    i := param(mut st, sl, TyI64)
-    sb := newBlock(mut st)
+    // 区画を処理する単位: 処理を終えた最後の単位の次から e まで（区画 e は毎回 — 枠の取り戻しで切ったtaskを入れる）。長く止まった後でも輪の1周まで
+    e1 := urAdd(mut st, e, 1)
+    cur0 := load(mut st, ap, RDL_RCUR)
+    u0 := imax(mut st, imin(mut st, urAdd(mut st, cur0, 1), e), urAdd(mut st, e, 1 - RDL_NB))
+    ul := newBlock(mut st)
+    u := param(mut st, ul, TyI64)
+    ub := newBlock(mut st)
     se := newBlock(mut st)
+    br(mut st, ul, list1(mut st, u0))
+    setCur(mut st, ul)
+    condbr(mut st, cmp(mut st, CLe, u, e), ub, -1, se, -1)
+    setCur(mut st, ub)
+    // 区画を切り離してから歩く（歩く間に入れ直したtaskを同じ区画で二度訪問しない）
+    h := rdlSlot(mut st, ap, u)
+    l0 := load(mut st, h, 0)
+    store(mut st, h, 0, zero)
+    sl := newBlock(mut st)
+    t := param(mut st, sl, TyI64)
+    sb := newBlock(mut st)
+    su := newBlock(mut st)
+    // 訪問の終わり: tgt = 入れ直す単位
     sn := newBlock(mut st)
-    br(mut st, sl, list1(mut st, iconst(mut st, 1)))
+    tgt := param(mut st, sn, TyI64)
+    br(mut st, sl, list1(mut st, l0))
     setCur(mut st, sl)
-    condbr(mut st, cmp(mut st, CLe, i, n), sb, -1, se, -1)
+    condbr(mut st, cmp(mut st, CNe, t, zero), sb, -1, su, -1)
+    setCur(mut st, su)
+    br(mut st, ul, list1(mut st, urAdd(mut st, u, 1)))
     setCur(mut st, sb)
-    t := load(mut st, gepWord(mut st, ap, i), 0)
     tp := itop(mut st, t)
+    nx := load(mut st, tp, TC_RNXT)
     if trim {
         rdlTrim(mut st, ap, t, me)
     }
     r := load(mut st, tp, TC_RDL)
-    due := bin(mut st, BAnd, cmp(mut st, CNe, r, zero), cmp(mut st, CLe, bin(mut st, BAnd, r, iconst(mut st, RDL_LOW)), e))
+    due := bin(mut st, BAnd, cmp(mut st, CNe, r, zero), cmp(mut st, CLe, rdlDl(mut st, r), e))
     ior := load(mut st, tp, TC_IORES)
     pr := cmp(mut st, CEq, ior, iconst(mut st, PEND_RT))
     ps := cmp(mut st, CEq, ior, iconst(mut st, PEND_SEND))
@@ -425,10 +568,16 @@ func buildRdlSweep(st mut St) {
     condbr(mut st, bin(mut st, BAnd, due, waiting), bDue, -1, bNw, -1)
     setCur(mut st, bNw)
     store(mut st, again, 0, bin(mut st, BOr, load(mut st, again, 0), due))
-    br(mut st, sn, -1)
+    // 期限が来たのに待っていない = 区画 e（短い間隔で見直す）・来ていない = 期限の区画・期限なし = 輪の端
+    eH := urAdd(mut st, e, RDL_NB - 1)
+    mut tn := bin(mut st, BAdd, eH, bin(mut st, BMul, bin(mut st, BSub, rdlDl(mut st, r), eH), cmp(mut st, CNe, r, zero)))
+    if RDL_TRIM_T > 0 {
+        tn = imin(mut st, tn, urAdd(mut st, e, RDL_TRIM_T))
+    }
+    br(mut st, sn, list1(mut st, bin(mut st, BSub, tn, bin(mut st, BMul, bin(mut st, BSub, tn, e), due))))
     setCur(mut st, bDue)
     // 送りの間隔の期限: 送りが進んでいれば（tcpi_bytes_ackedが前に見た値と違えば）張り直す
-    iv := bin(mut st, BAnd, bin(mut st, BSar, r, iconst(mut st, 32)), iconst(mut st, 65535))
+    iv := rdlIv(mut st, r)
     ri := load(mut st, tp, TC_RIDX)
     fd1 := bin(mut st, BAnd, bin(mut st, BSar, ri, iconst(mut st, 32)), iconst(mut st, 1073741823))
     bFire := newBlock(mut st)
@@ -443,8 +592,8 @@ func buildRdlSweep(st mut St) {
     condbr(mut st, moved, bRe, -1, bFire, -1)
     setCur(mut st, bRe)
     store(mut st, tp, TC_RACK, ack)
-    store(mut st, tp, TC_RDL, bin(mut st, BOr, bin(mut st, BAdd, e, iv), bin(mut st, BShl, iv, iconst(mut st, 32))))
-    br(mut st, sn, -1)
+    store(mut st, tp, TC_RDL, bin(mut st, BOr, bin(mut st, BShl, bin(mut st, BAdd, e, iv), iconst(mut st, RDL_DSH)), iv))
+    br(mut st, sn, list1(mut st, bin(mut st, BAdd, e, iv)))
     setCur(mut st, bFire)
     // 数える（taskごとに1回。プールの節のtimeout。名前つきプールで入場したtaskだけ: poolDiedと同じ範囲の検査）
     bCnt := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, ri, iconst(mut st, RDL_COUNTED)), zero))
@@ -467,7 +616,7 @@ func buildRdlSweep(st mut St) {
         condbr(mut st, pg, bSg, -1, bNsg, -1)
         setCur(mut st, bSg)
         signExpire(mut st, t)
-        br(mut st, sn, -1)
+        br(mut st, sn, list1(mut st, e1))
         setCur(mut st, bNsg)
     }
     bCl := newBlock(mut st)
@@ -475,7 +624,7 @@ func buildRdlSweep(st mut St) {
     condbr(mut st, pc, bCl, -1, bNcl, -1)
     setCur(mut st, bCl)
     ceilCasWake(mut st, t)
-    br(mut st, sn, -1)
+    br(mut st, sn, list1(mut st, e1))
     setCur(mut st, bNcl)
     // scopeの期限の待ちのチェーンにも居れば外す（今の走査が同じ待ちを2度ウェイクアップしない）
     if dlFn(st.rtD3) != 0 {
@@ -487,7 +636,7 @@ func buildRdlSweep(st mut St) {
         condbr(mut st, pd, bMx, -1, bNm, -1)
         setCur(mut st, bMx)
         muxCasWake(mut st, t, iconst(mut st, -110))
-        br(mut st, sn, -1)
+        br(mut st, sn, list1(mut st, e1))
         setCur(mut st, bNm)
     }
     // 受けの待ち（rtが直にウェイクアップする待ち）は -110でウェイクアップ
@@ -496,7 +645,7 @@ func buildRdlSweep(st mut St) {
     condbr(mut st, pr, bNr, -1, bOt, -1)
     setCur(mut st, bNr)
     epWake(mut st, t, iconst(mut st, -110))
-    br(mut st, sn, -1)
+    br(mut st, sn, list1(mut st, e1))
     setCur(mut st, bOt)
     if ringCode {
         // ringのパス（今のワーカーがnetのringを持つ）: 送りとPOLL_ADDは取り消す（完了で -110としてウェイクアップする）
@@ -509,18 +658,22 @@ func buildRdlSweep(st mut St) {
         setCur(mut st, bRg)
         tag := bin(mut st, BAdd, iconst(mut st, UDT_POLL), bin(mut st, BMul, ps, iconst(mut st, TAG_SEND - UDT_POLL)))
         urSqe(mut st, rec, iconst(mut st, 14), bin(mut st, BOr, t, tag), zero, iconst(mut st, UD_CANCEL), zero)
-        br(mut st, sn, -1)
+        br(mut st, sn, list1(mut st, e1))
         setCur(mut st, bEp)
     }
     // epollのパス: epollの待ち（IO_PENDING）は -110でウェイクアップ（待ち手が登録を外す）
     bW := newBlock(mut st)
-    condbr(mut st, pp, bW, -1, sn, -1)
+    condbr(mut st, pp, bW, -1, sn, list1(mut st, e1))
     setCur(mut st, bW)
     epWake(mut st, t, iconst(mut st, -110))
-    br(mut st, sn, -1)
+    br(mut st, sn, list1(mut st, e1))
+    // 起こしたtaskは次の単位の区画へ（走った後の期限で入れ直すか、まだ走っていなければ待っていない形で見直す）
     setCur(mut st, sn)
-    br(mut st, sl, list1(mut st, urAdd(mut st, i, 1)))
+    rdlLink(mut st, ap, tp, rdlClamp(mut st, tgt, e, urAdd(mut st, e, RDL_NB - 1)))
+    br(mut st, sl, list1(mut st, nx))
     setCur(mut st, se)
+    // 見直すなら区画 e をもう一度処理する
+    store(mut st, ap, RDL_RCUR, bin(mut st, BSub, e, load(mut st, again, 0)))
     bAg := newBlock(mut st)
     bPd := newBlock(mut st)
     bEnd := newBlock(mut st)
@@ -585,6 +738,8 @@ func rdlTrim(st mut St, ap int, t int, me int) {
 // 枠の取り戻しの作業域（期限の列の配列の後ろ — 配列は NORESERVE なので触った分だけ常駐）: 段階（RDL_CLS + 添字）・段階の表（48 段）
 const RDL_CLS = RDL_CAP + 64
 const RDL_HIST = 2 * RDL_CAP + 68
+// 輪の区画の頭の表（RDL_NBワード。区画の頭 = taskの番地・0 = 空）
+const RDL_RING = RDL_HIST + 48
 
 // 入場を待つ接続があるとき（受け付けのループが入場を待って接続を手に持っている — held > 0）、このワーカーの期限の列から
 // k = ⌈(q + held) ÷ ワーカーの数⌉ 本を切る（q = 全 listener のランタイムの列の本数の和）:
@@ -647,7 +802,7 @@ func rdlEvict(st mut St, ap int, n int, e int, info int, lenp int) {
     setCur(mut st, b1)
     tp := itop(mut st, load(mut st, gepWord(mut st, ap, i1), 0))
     r := load(mut st, tp, TC_RDL)
-    iv := bin(mut st, BAnd, bin(mut st, BSar, r, iconst(mut st, 32)), iconst(mut st, 65535))
+    iv := rdlIv(mut st, r)
     ior1 := load(mut st, tp, TC_IORES)
     // HTTP/2の接続はmuxの待ち（PEND_DOM）で受ける。受けの期限を張っているのは走っているストリームも待っているストリームも無い間だけ（遊んでいる接続）
     pr0 := bin(mut st, BOr, cmp(mut st, CEq, ior1, iconst(mut st, PEND_RT)), bin(mut st, BAnd, epw, cmp(mut st, CEq, ior1, iconst(mut st, IO_PENDING))))
@@ -668,7 +823,7 @@ func rdlEvict(st mut St, ap int, n int, e int, info int, lenp int) {
     store(mut st, tp, TC_RACK, rv)
     fresh := bin(mut st, BOr, cmp(mut st, CEq, base, zero), cmp(mut st, CLt, rv, base))
     d := bin(mut st, BAdd, bin(mut st, BMul, fresh, rv), bin(mut st, BMul, bin(mut st, BSub, one, fresh), bin(mut st, BSub, rv, base)))
-    rem := bin(mut st, BSub, bin(mut st, BAnd, r, iconst(mut st, RDL_LOW)), e)
+    rem := bin(mut st, BSub, rdlDl(mut st, r), e)
     mut ci := zero
     for b <- iter.Range(0, 7) {
         ci = bin(mut st, BAdd, ci, cmp(mut st, CGe, rem, iconst(mut st, 1 << b)))
@@ -719,7 +874,10 @@ func rdlEvict(st mut St, ap int, n int, e int, info int, lenp int) {
     cut := bin(mut st, BAnd, bin(mut st, BOr, cmp(mut st, CLt, cl2, thr), atT), cmp(mut st, CLt, cl2, iconst(mut st, 48)))
     bX := branchIf(mut st, cut)
     cp := itop(mut st, load(mut st, gepWord(mut st, ap, i2), 0))
-    store(mut st, cp, TC_RDL, e)
+    store(mut st, cp, TC_RDL, bin(mut st, BShl, e, iconst(mut st, RDL_DSH)))
+    // 区画 e へ（下の区画の処理がふつうの期限切れと同じ道で起こす）
+    rdlUnlink(mut st, cp)
+    rdlLink(mut st, ap, cp, e)
     // 期限で切った数（プールの節の timeout）には入れない: 数えた印を先に置き、プールの節の evicted へ（名前つきプールで入場したtaskだけ — timeoutと同じ範囲の検査）
     store(mut st, cp, TC_RIDX, bin(mut st, BOr, load(mut st, cp, TC_RIDX), iconst(mut st, RDL_COUNTED)))
     if st.poolOn {

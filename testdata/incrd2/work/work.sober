@@ -1,0 +1,38 @@
+package work
+
+// 宣言の木の経路（D2）の題材の葉: 本体の歩きで決まる全体の答え（task の到達・deadline:・値の位置のラムダの形）に効く関数。
+// 呼ぶのは mid.Go だけ（main から見ると、本体を空にされる mid.Go の先にある）
+
+import "std/os"
+import "std/task"
+
+type Gen func(n int) int
+
+type Box struct {
+    k int
+    gen Gen
+}
+
+// 捕捉つきの値の位置のラムダ
+func Make(k int, tag string) Box {
+    return Box{k: k, gen: (n int) => n + k + len(bytes(tag))}
+}
+
+func Apply(b Box) int {
+    return b.gen(b.k)
+}
+
+// 期限つきの scope（deadline: — rt.dl_expired を組むかの判定）
+func Cut() bool {
+    c, _ := task.Run((s task.Scope) => os.SleepExpired(10000), deadline: 50 * task.MS)
+    return c
+}
+
+// 関数型の仮引数を持つ関数（呼び出し点で本体を展開する — 宣言の木の経路の残す規則が本体を残す）
+func Twice(f func(int) int, n int) int {
+    return f(f(n))
+}
+
+func Plain(n int) int {
+    return n * 3 + 1
+}

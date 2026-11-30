@@ -84,8 +84,26 @@ func signPush(st mut St, tk int, t int) {
 }
 
 // 署名の列の先頭を取って bGot（[task, 種類1]）へ。空なら bFail へ。取ったtaskのTC_IORESは0（順番が来た）
-func signPop(st mut St, tk int, bGot BlkRef, bFail BlkRef) {
+// 署名は1本が約0.7 msの長い走り。取る前に、未提出のSQEがあれば頭の取り込み（提出と取り込み）をする: 走りの間、先に積んだ応答の送りが
+// SQに留まらないように。取り込みでは期限の走査が署名の列のtaskを外しうるので、先頭は取り込みの後に読み直す。
+// bBusy ≥ 0（実行待ちの列が空のときの取り出し）: 取り込みで実行待ちの列が空でなくなったら、署名を取らずにbBusyへ（取るのは次の間引きの周 — 署名の列の保証）
+func signPop(st mut St, tk int, bGot BlkRef, bFail BlkRef, bBusy BlkRef) {
     zero := iconst(mut st, 0)
+    if netOn(mut st) {
+        bH0 := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, load(mut st, tk, TK_SGH), zero), bFail, -1, bH0, -1)
+        setCur(mut st, bH0)
+        wk := globaladdr(mut st, st.wkG)
+        bF := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CNe, load(mut st, wk, WK_RING), zero), cmp(mut st, CNe, load(mut st, wk, WK_IOSUB), zero)))
+        call(mut st, st.rtUpoll, list1(mut st, iconst(mut st, 2)))
+        if int(bBusy) >= 0 {
+            bQ := newBlock(mut st)
+            condbr(mut st, cmp(mut st, CNe, load(mut st, tk, TK_READY), zero), bBusy, -1, bQ, -1)
+            setCur(mut st, bQ)
+        }
+        br(mut st, bF, -1)
+        setCur(mut st, bF)
+    }
     h := load(mut st, tk, TK_SGH)
     bH := newBlock(mut st)
     condbr(mut st, cmp(mut st, CEq, h, zero), bFail, -1, bH, -1)

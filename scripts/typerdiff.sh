@@ -21,57 +21,89 @@ trap 'rm -rf "$tmp"' EXIT
 : > "$tmp/abs"
 : > "$tmp/absat"
 tm=0; tx=0; ta=0; ts=0
-run() {
-    local e=$1 dir=$2
-    if ! (cd "$dir" && ulimit -s unlimited && "$SOBER" build "$e" --typer-diff) > "$tmp/o" 2> "$tmp/err"; then
-        [ $verbose = 1 ] && echo "$dir/$e: rejected: $(head -n 1 "$tmp/err")"
-        return 0
-    fi
-    read -r _ m x a s < <(head -n 1 "$tmp/o" | tr '=' ' ' | awk '{print $1, $3, $5, $7, $9}')
-    tm=$((tm + m)); tx=$((tx + x)); ta=$((ta + a)); ts=$((ts + s))
-    [ $verbose = 1 ] && echo "$dir/$e: match=$m mismatch=$x absent=$a skip=$s"
-    grep '^  absent kind=' "$tmp/o" >> "$tmp/abs" || true
-    tail -n +2 "$tmp/o" | grep -v '^  absent kind=' | grep -v ' y=-' >> "$tmp/mis" || true
-    tail -n +2 "$tmp/o" | grep ' y=-' >> "$tmp/absat" || true
-}
 # check の経路（desugar の exprSty × 表）: `sober check --typer-diff` の合計。loss（exprSty だけ分かる）と mismatch は位置つきで
 csame=0; cgain=0; closs=0; cmis=0; cskip=0; ctsame=0; ctdiff=0; ctunb=0
 : > "$tmp/cmis"
 : > "$tmp/unb"
-runc() {
-    local e=$1 dir=$2
-    if ! (cd "$dir" && ulimit -s unlimited && "$SOBER" check "$e" --typer-diff) > "$tmp/o" 2> "$tmp/err"; then
-        [ $verbose = 1 ] && echo "$dir/$e: check rejected: $(head -n 1 "$tmp/err")"
-        return 0
-    fi
-    read -r a b c d f g h u < <(head -n 1 "$tmp/o" | tr '=' ' ' | awk '{print $3, $5, $7, $9, $11, $13, $15, $17}')
-    csame=$((csame + a)); cgain=$((cgain + b)); closs=$((closs + c)); cmis=$((cmis + d)); cskip=$((cskip + f))
-    ctsame=$((ctsame + g)); ctdiff=$((ctdiff + h)); ctunb=$((ctunb + u))
-    [ "$u" = 0 ] || { if [ "$dir" = "$root" ]; then echo "$e: $u"; else echo "self ($e): $u"; fi; } >> "$tmp/unb"
-    tail -n +2 "$tmp/o" >> "$tmp/cmis"
-}
 root=$(pwd)
 SOBER=$(realpath "$SOBER")
 # 型引数の突き合わせから外した下見の数の期待値（全 entry と自己適用の和）
 TARGS_UNBOUND_WANT=5
-# check の経路（runc — 型引数の照合を含む）から外す entry（FLEDGER F-dom1 — task.Run の本体の総称ラムダの捕獲で inferTs の下見が外の変数を見失う既存の穴。
+# check の経路（型引数の照合を含む）から外す entry（FLEDGER F-dom1 — task.Run の本体の総称ラムダの捕獲で inferTs の下見が外の変数を見失う既存の穴。
 # domain_handoff は形 2〔本体の末尾の総称呼び出し task.Read が本体の局所を引く〕・直したら外す）・domain_arg も形 2〔Run の本体の末尾の task.Read〕・domain_requeue も形 2（domain_handoff と同じ形）
 TARGS_SKIP=" examples/domain_neg_nested.sober examples/domain_neg_effect.sober examples/domain_handoff.sober examples/domain_arg.sober examples/domain_scope_place.sober examples/iter_region_domain_mut.sober examples/domain_slots.sober examples/domain_mutarg.sober examples/domain_requeue.sober "
-for e in $(scripts/irtext.sh --list); do
-    if [[ "$TARGS_SKIP" == *" $e "* ]]; then
-        run "$e" "$root"
-        continue
-    fi
-    run "$e" "$root"
-    runc "$e" "$root"
-done
 # 自己適用（compiler/ のimportはcompiler/ 相対 — stdはcompiler/stdにコピーする）
 w="$tmp/self"
 mkdir -p "$w"
 cp -r src/compiler "$w/compiler"
 cp -r src/std "$w/compiler/std"
-run app "$w/compiler"
-runc app "$w/compiler"
+# 仕事の単位（1行 = entry・ディレクトリ・check の経路も回すか）。entry の順のまま、最後に自己適用
+: > "$tmp/units"
+for e in $(scripts/irtext.sh --list); do
+    c=1
+    [[ "$TARGS_SKIP" == *" $e "* ]] && c=0
+    printf '%s\t%s\t%s\n' "$e" "$root" "$c" >> "$tmp/units"
+done
+printf '%s\t%s\t%s\n' app "$w/compiler" 1 >> "$tmp/units"
+# 単位を決まった数で並べて回す（機械のコア数に依らせない — 1本ずつだと、ゲートの並びの中でほかのゲートの混みに wall が引きずられ、線が二峰になる）。
+# 単位ごとの出力と終了の状態を $tmp/u/<番号>/ に置き、足し合わせは番号の順に1本で行う（合計の行・一覧の並びは逐次と同じ）
+TD_PAR=8
+unit() { # $1 = 単位の番号（$tmp/units の行）
+    local i=$1 e dir c d=$tmp/u/$1
+    IFS=$'\t' read -r e dir c < <(sed -n "${i}p" "$tmp/units")
+    mkdir -p "$d"
+    (cd "$dir" && ulimit -s unlimited && "$SOBER" build "$e" --typer-diff) > "$d/o.b" 2> "$d/err.b"
+    echo $? > "$d/rc.b"
+    if [ "$c" = 1 ]; then
+        (cd "$dir" && ulimit -s unlimited && "$SOBER" check "$e" --typer-diff) > "$d/o.c" 2> "$d/err.c"
+        echo $? > "$d/rc.c"
+    fi
+}
+export -f unit
+export tmp SOBER
+n=$(wc -l < "$tmp/units")
+# 単位の実行そのもの（コンパイラの拒否ではなく、単位を回す側）が落ちたら全体を失敗にする
+if ! seq 1 "$n" | xargs -P "$TD_PAR" -I{} bash -c 'unit "$1"' _ {}; then
+    echo "error: a unit of the parallel run failed"
+    exit 1
+fi
+tally() { # build の経路の1単位（拒否 = 突き合わせから外す）
+    local e=$1 dir=$2 d=$3 m x a s b c d2 f g h u
+    if [ "$(cat "$d/rc.b")" != 0 ]; then
+        [ $verbose = 1 ] && echo "$dir/$e: rejected: $(head -n 1 "$d/err.b")"
+        return 0
+    fi
+    read -r _ m x a s < <(head -n 1 "$d/o.b" | tr '=' ' ' | awk '{print $1, $3, $5, $7, $9}')
+    tm=$((tm + m)); tx=$((tx + x)); ta=$((ta + a)); ts=$((ts + s))
+    [ $verbose = 1 ] && echo "$dir/$e: match=$m mismatch=$x absent=$a skip=$s"
+    grep '^  absent kind=' "$d/o.b" >> "$tmp/abs" || true
+    tail -n +2 "$d/o.b" | grep -v '^  absent kind=' | grep -v ' y=-' >> "$tmp/mis" || true
+    tail -n +2 "$d/o.b" | grep ' y=-' >> "$tmp/absat" || true
+}
+tallyc() { # check の経路の1単位
+    local e=$1 dir=$2 d=$3 m x a s b c d2 f g h u
+    if [ "$(cat "$d/rc.c")" != 0 ]; then
+        [ $verbose = 1 ] && echo "$dir/$e: check rejected: $(head -n 1 "$d/err.c")"
+        return 0
+    fi
+    read -r a b c d2 f g h u < <(head -n 1 "$d/o.c" | tr '=' ' ' | awk '{print $3, $5, $7, $9, $11, $13, $15, $17}')
+    csame=$((csame + a)); cgain=$((cgain + b)); closs=$((closs + c)); cmis=$((cmis + d2)); cskip=$((cskip + f))
+    ctsame=$((ctsame + g)); ctdiff=$((ctdiff + h)); ctunb=$((ctunb + u))
+    [ "$u" = 0 ] || { if [ "$dir" = "$root" ]; then echo "$e: $u"; else echo "self ($e): $u"; fi; } >> "$tmp/unb"
+    tail -n +2 "$d/o.c" >> "$tmp/cmis"
+}
+for i in $(seq 1 "$n"); do
+    IFS=$'\t' read -r e dir c < <(sed -n "${i}p" "$tmp/units")
+    d=$tmp/u/$i
+    if [ ! -f "$d/rc.b" ] || { [ "$c" = 1 ] && [ ! -f "$d/rc.c" ]; }; then
+        echo "error: unit $i ($e) left no exit status"
+        exit 1
+    fi
+    tally "$e" "$dir" "$d"
+    if [ "$c" = 1 ]; then
+        tallyc "$e" "$dir" "$d"
+    fi
+done
 echo "typer total: match=$tm mismatch=$tx absent=$ta skip=$ts"
 echo "typer-sty total: same=$csame gain=$cgain loss=$closs mismatch=$cmis skip=$cskip targs-same=$ctsame targs-diff=$ctdiff targs-unbound=$ctunb"
 if [ $verbose = 1 ] && [ -s "$tmp/cmis" ]; then

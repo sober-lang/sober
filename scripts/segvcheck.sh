@@ -5,6 +5,7 @@
 #   ② mainのtaskの深い再帰は `panic: StackExceeded{}` で102（プロセスのスタックの下端の判定）
 #   ③ 計測用のミュータント97（罠の中で番地8を読む子）は、巻き戻らずにSIGSEGVで終わり（終了状態139）、標準エラーの1行目が
 #      `fatal: invalid memory access at 0x0000000000000008 (pc 0x…)`、2行目が処理系の不具合の文面（ワーカー1と8の両方）
+#   ④ Serveの接続のtaskの深い再帰（ディープスリープの後 — ワーカーのエリアが帯の要素の対のエリア）: 下の④の注記
 #   scripts/segvcheck.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -44,5 +45,35 @@ for w in 1 8; do
     fi
     [ -s "$W/o" ] && { echo "segvcheck: FAIL W$w mutant 97: the program kept running ($(head -c 100 "$W/o"))"; fail=1; }
 done
-echo "segvcheck: stack overflow of a child task and of main = StackExceeded, invalid access (mutant 97) = SIGSEGV with the fatal line, W1 and W8, fail=$fail"
+# ④ Serveの接続のtask（帯の要素 — 対のエリアのガードは、そのエリアがワーカーへ移る交換で初めて置く。task.sober bandNew・area.sober areaGuardRaw）:
+#    深くスリープする接続8本（/sleep — 各ワーカーがその接続の対のエリアを受け取る）の後に、ワーカーのエリアの上で深く再帰する接続4本（/deep）。
+#    通常のビルドでは/deepの接続だけがStackExceededで死に、サーバーは/sleepと/okに答え続ける。自己点検: ミュータント183（交換で印を見ずにガードの
+#    無いエリアを渡す）では、溢れが他のエリアへ届いて不正なアクセスで終わる（ワーカー2 — M:Nの形のときだけ接続のtaskはエリアを使う）
+srv=testdata/segvcheck/srv.sober
+"$S2" build "$srv" -o "$W/srv" > "$W/bs.log" 2>&1 || { echo "segvcheck: FAIL build $srv: $(tail -c 300 "$W/bs.log")"; exit 1; }
+"$S2" build "$srv" --rt-mutant=183 -o "$W/srv183" > "$W/bs.log" 2>&1 || { echo "segvcheck: FAIL build $srv mutant 183: $(tail -c 300 "$W/bs.log")"; exit 1; }
+# conn <bin> → "slept <答えた/sleepの数> ok <答え> alive|dead <終了状態>"
+conn() {
+    SOBER_WORKERS=2 "$1" > "$W/so" 2> "$W/se" &
+    local p=$! port="" k cps=()
+    for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/so"); [ -n "$port" ] && break; sleep 0.1; done
+    for k in 1 2 3 4 5 6 7 8; do curl -s -m 5 "http://127.0.0.1:$port/sleep" > "$W/c$k" & cps+=($!); done
+    sleep 0.1
+    for k in 1 2 3 4; do curl -s -m 5 "http://127.0.0.1:$port/deep" > /dev/null; done
+    sleep 0.4
+    local ok
+    ok=$(curl -s -m 5 "http://127.0.0.1:$port/ok")
+    wait "${cps[@]}"
+    local alive=dead
+    kill -0 $p 2> /dev/null && alive=alive
+    { kill $p; wait $p; } 2> /dev/null
+    echo "slept $(cat "$W"/c[1-8] | grep -o slept | wc -l) ok ${ok:-none} $alive $(head -c 80 "$W/se" | tr '\n' ' ')"
+}
+for k in 1 2 3; do
+    r=$(conn "$W/srv")
+    [[ "$r" == "slept 8 ok ok alive "* ]] || { echo "segvcheck: FAIL connection tasks (run $k): $r"; fail=1; }
+done
+r183=$( { conn "$W/srv183"; } 2> /dev/null)
+[[ "$r183" == *" dead fatal: invalid memory access"* ]] || { echo "segvcheck: FAIL mutant 183 not caught: $r183"; fail=1; }
+echo "segvcheck: stack overflow of a child task and of main = StackExceeded, invalid access (mutant 97) = SIGSEGV with the fatal line, W1 and W8; connection tasks after deep sleeps × 3 runs (mutant 183: ${r183:0:60}), fail=$fail"
 exit $fail

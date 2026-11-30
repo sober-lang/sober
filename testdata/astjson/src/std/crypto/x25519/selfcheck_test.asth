@@ -1,4 +1,6 @@
-@@full	d51331ec7874ccb6	1278	44583
+@@full	86438e5be8fbe96c	2732	96405
 @head	eda3f04c5e46f8aa	0	185
 func TestFeSelfCheck	095667b05767b4c7	18	612
+func TestFeStepSelfCheck	66ebae3a352ae1f9	9	365
 func feSelfCheck	14a09f8282410b5c	208	6289
+func feStepSelfCheck	5444120979fb8d2d	250	7807

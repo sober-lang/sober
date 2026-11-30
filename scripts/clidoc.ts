@@ -79,6 +79,11 @@ const VACANT: Record<number, string> = {
     132: "使われなかった番号（同上）",
     133: "使われなかった番号（同上）",
     169: "計画したが実装しなかった番号（親を積む時刻を昇格の時刻にする変異。計測でしか見えない性質で、gatemutの対象外）",
+    188: "使われなかった番号（並走の枝との衝突を避けて、F-lzp1の変異は193から足した — e8e1ff5f2）",
+    189: "使われなかった番号（同上）",
+    190: "使われなかった番号（同上）",
+    191: "並走の枝slotcap-local（未取り込み）が使う番号。取り込みのときにこの行を消す",
+    192: "並走の枝slotcap-local（未取り込み）が使う番号。取り込みのときにこの行を消す",
 };
 const allow = new Set<number>(spec.commands.find((c: any) => c.name === "build").flags.find((f: any) => f.name === "rt-mutant").allow);
 const lowerFiles = walk("src/compiler/lower");

@@ -1,0 +1,9 @@
+@@full	8daaafa84ea6bf42	528	12250
+@head	61a2d75c08624297	0	94
+func Apply	89dbf7ce5986ced3	8	358
+func Cut	ff93023cb7939a60	18	705
+func Make	9735568e90fae816	17	743
+func Plain	96042a4ac7110ba7	8	344
+func Twice	40f983f80a9e234b	11	464
+type Box	a5072d2497edd5dd	3	158
+type Gen	a25196da1ac830db	3	146

@@ -513,6 +513,7 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
     capAll := fastOn(m, pc)
     mut fastP := Program{}
     mut fastOk := false
+    mut fastVk := mut []PcPut{}
     if capAll {
         fp, fok := fastLoad(m, fsm, sm, pc, mut sink)
         if fok && !pc.vfy {
@@ -522,6 +523,11 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
         // 格納場所の同じ鍵の値と違えば lower の書き込みの検証が stale として止める
         fastP = fp
         fastOk = fok
+        for x <- PcList(mut sink) {
+            if x.st == PC_VKEY {
+                fastVk = append(fastVk, x)
+            }
+        }
         sink = PcSink{}
     }
     // ── ファイル集合（未ロードの import を読み足して繰り返す — Zig の linkLoop）──
@@ -715,6 +721,10 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
         if why != "" {
             _ = io.WriteStderr(bytes("cache: stale finished packages (fastload ≠ the whole finish: ${why})\n"))
             panic(InvariantBroken{})
+        }
+        // 同じ結果なので、速い経路の値の鍵をそのまま使う（宣言の木の経路の控えの照合 — lower/declfacts.sober）
+        for x <- fastVk {
+            table.Push(mut sink.t, x)
         }
     }
     Stage("f-fin")

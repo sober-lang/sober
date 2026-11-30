@@ -1,0 +1,14 @@
+package c1
+
+// 予測の拡張の題材の鎖の1つ目: base.F を呼ぶ（base の編集で束の計画が全部を下ろす側へ移す）
+
+import "std/iter"
+import "testdata/incrd2/base"
+
+func H(n int) int {
+    mut s := 0
+    for i <- iter.Range(0, n % 4 + 2) {
+        s = (s + testdata.incrd2.base.F(n + i)) % 1000003
+    }
+    return s
+}

@@ -26,6 +26,13 @@ func h2tRoute(r Request) Response {
         }
         return Response{status: http.OK, contentType: "text/plain", body: freeze(b)}
     }
+    if r.path == "/mid" {
+        mut b := mut []byte{}
+        while len(b) < 4000 {
+            b = append(b, byte(97 + len(b) % 26))
+        }
+        return Response{status: http.OK, contentType: "text/plain", body: freeze(b)}
+    }
     if r.path == "/panic" {
         xs := []int{1}
         return Text("x${xs[len(bytes(r.path))]}")
@@ -235,6 +242,26 @@ func TestH2BodyBig() {
         }
         if r[i] == 3 {
             assert(r[i + 1] == 200 && r[i + 2] == 3000)
+            seen += 1
+        }
+        i += 3
+    }
+    assert(seen == 2)
+}
+
+// 送りのバッファの最初の大きさを越える応答（HEADERSの後の4000バイトのDATA）: 伸ばすときに積んだHEADERSを写し落とさない
+func TestH2BodyGrow() {
+    r := h2tRun(h2tRequests([]string{"/mid", "/a"}, []byte{}), 2)
+    assert(len(r) == 6)
+    mut i := 0
+    mut seen := 0
+    while i < 6 {
+        if r[i] == 1 {
+            assert(r[i + 1] == 200 && r[i + 2] == 4000)
+            seen += 1
+        }
+        if r[i] == 3 {
+            assert(r[i + 1] == 200 && r[i + 2] == len(bytes("hello /a")))
             seen += 1
         }
         i += 3

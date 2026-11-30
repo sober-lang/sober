@@ -2,6 +2,25 @@
 
 This file records user-facing changes per public release. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/) (no backward-compatibility promise while on 0.x).
 
+## v0.7.8 (2026-11-30)
+
+A performance release. No language or API changes. Fixes three HTTP/2 bugs.
+
+### Performance
+
+- Cut per-request CPU of the HTTP/2 server by 18% for small responses (A/B on the benchmark server: 7,462 -> 6,105 cycles/request). The work: workers now keep the slot of a child that returned without waiting and hand it to the next child; the runtime mux call was split into per-operation entry points, removing frame spills; dynamic-table entries in HPACK carry a "validated" flag so per-byte checks are skipped from the second use; the Huffman table is read directly instead of through hex decoding
+- Raised JSON-over-HTTP/2 (h2c) throughput by about 38% and more than halved peak RSS (local measurement: 855K -> 1.18M requests/s; 590 -> 250 MB at 1,024 connections; 2,275 -> 979 MB at 4,096). The work: plaintext sends write into the connection send buffer by index; responses that add only Vary: Accept-Encoding take the fast header path; staging chunks come in six power-of-two sizes, each with a per-worker cache
+- Shortened the TLS handshake by about 160 microseconds (benchmark server: ECDSA signing 509 -> 455 microseconds; x25519 Shared 53.5 -> 32.9 microseconds)
+- TLS now ingests already-received request heads before computing the signature, bringing p99 down from 2.87 to 0.38 ms when heads arrive in bursts (benchmark server; -3 ms on JSON-over-TLS p99)
+- Holding one million connections: a reworked timer wheel cuts idle CPU by 99% (18% under TLS), and dense placement of connection chunks cuts plaintext resident memory by 20% and page tables from 2.19 to 0.09 KB per connection
+- Runtime: when taking another task's spare slot, the charged ceiling is carried over if the previous owner raised it by at most 64 KiB, reducing per-request instructions
+
+### Fixed
+
+- HTTP/2: in programs that call `http.server.ServeConn` directly on the main task (without `net.Serve`, as in-memory round-trip examples and tests do), values a handler built before waiting, and the request head, could be corrupted after the wait (introduced in v0.7.7). A child of another stream on the same connection took its region at the same address as the waiting child. Connections accepted through `net.Serve` were not affected
+- HTTP/2: when the peer lowered the HPACK table ceiling below 4096 via SETTINGS, headers were encoded without sending a table size update. nghttp2-based clients (such as h2load with `--header-table-size`) failed every request with COMPRESSION_ERROR. A table size update is now sent at the head of every HEADERS block (RFC 7541 4.2)
+- HTTP/2 + TLS: at the empty end of a stream with a declared length, truncation to the TLS per-record limit could go negative, writing a DATA header with a negative length; the peer would close the whole connection with FRAME_SIZE_ERROR
+
 ## v0.7.7 (2026-11-27)
 
 This release rebuilds the performance of the HTTP/2 server. No language or API changes.

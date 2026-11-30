@@ -1459,9 +1459,9 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
     mut line := mut []byte{}
     // レスポンスのgzipの動的の木の記録（接続ごと — 出力は接続のリクエストの列の決定的な関数。最初に圧縮したレスポンスで確保 — 接続あたりページ1枚 = 4 KB・圧縮しない接続は0 B）
     mut hist := compress.gzip.History{}
-    // 受けと送りの期限（粗い時刻の単位。waitUnits）。dl = 次の受けの期限・body = 持ち越しのリクエストの頭が揃い本文を待っている
-    hu := waitUnits(if headWait != nil { headWait } else { 30000 * task.MS })
-    bu := waitUnits(if bodyWait != nil { bodyWait } else { 60000 * task.MS })
+    // 受けと送りの期限（期限のワードの並び = 期限 << 16 | 送りの間隔。hu・buは << 16 済み・suは間隔の単位数）。dl = 次の受けの期限・body = 本文を待っている
+    hu := waitUnits(if headWait != nil { headWait } else { 30000 * task.MS }) * 65536
+    bu := waitUnits(if bodyWait != nil { bodyWait } else { 60000 * task.MS }) * 65536
     su := imin(waitUnits(if sendWait != nil { sendWait } else { 60000 * task.MS }), 65535)
     cs.bu = bu
     _ = sysNetOp(16, fd, 0, 0)
@@ -1500,14 +1500,14 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
         }
         if tms > 0 && tsend != nil {
             // 時刻つきの送り（epollのパスではrtの中でms眠ってから送る）: 送りの間隔の期限は待ちの分だけ後ろへ
-            _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + su + waitUnits(tms * task.MS) + su * 4294967296, 0, 0)
+            _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + su * 65537 + waitUnits(tms * task.MS) * 65536, 0, 0)
             tsend(out, tms)?
         } else if len(out) > 0 {
             if fsend != nil && shut == 0 {
                 // 送信バッファリングの送り（送信バッファに積んで待たない）: 期限の値は受けの期限 dl のまま（keep-aliveのリクエストごとの送りに時刻の読みを足さない）、
                 // 送りの間隔のビットを足す。送り場に入らずに今の送りへ倒れて待つと、dl を過ぎた後は送りの進み（相手が受け取ったバイト）を見て張り直す —
                 // 読み続ける遅い相手を切らない（dl はリクエストの前から数えるので、大きいレスポンスでは送りの途中で過ぎうる）。進まなければ送りの間隔で切る
-                _ = sysNetOp(14, dl + su * 4294967296, 0, 0)
+                _ = sysNetOp(14, dl + su, 0, 0)
                 fsend(out)?
             } else {
                 armSend(su)
@@ -1517,7 +1517,7 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
         if shut != 0 {
             // 閉じる前の後始末（linger・閉じの送りの片付け）も相手の待ちで止まらないように、頭の期限をもう1回分だけ置く。送りの間隔のビットも足す —
             // 閉じは送信バッファリングの送りの残りの完了を待つので、読み続ける相手は送りの進みで張り直す（読まない相手は送りの間隔で切る）
-            _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + hu + su * 4294967296, 0, 0)
+            _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + hu + su, 0, 0)
         }
         if shut == 2 {
             linger(recv)
@@ -1528,7 +1528,7 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
         // 次の受けの期限: この切片でリクエストが1件以上済んだら、次のリクエストの頭を今から数える（Delayedの送りを積んだら満了の後から）。
         // 済んでいなければ前の期限のまま（本文の期限は上のcarryOutの後で置いた）
         if used > 0 {
-            dl = sysNetOp(15, 0, 0, 0) + hu + (if tms > 0 { waitUnits(tms * task.MS) } else { 0 })
+            dl = sysNetOp(15, 0, 0, 0) + hu + (if tms > 0 { waitUnits(tms * task.MS) * 65536 } else { 0 })
             body = false
             cs.dl = 0
             if cs.pin {
@@ -1539,7 +1539,7 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
         _ = sysNetOp(14, dl, 0, 0)
     }
     // 相手が送りを閉じた（受けが終わった）: 閉じの後始末の期限（上の shut ≠ 0 と同じ形 — 送信バッファリングの送りの残りを、読み続ける相手には送り切る）
-    _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + hu + su * 4294967296, 0, 0)
+    _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + hu + su, 0, 0)
     return nil
 }
 
@@ -1559,9 +1559,9 @@ func imin(a int, b int) int {
     return if a < b { a } else { b }
 }
 
-// 送りの間隔の期限を置く（rtの期限のワード: 下位32ビット = 粗い時刻 + 間隔・32ビットから = 間隔。送りが進めばrtが張り直す）
+// 送りの間隔の期限を置く（rtの期限のワード: (粗い時刻 + 間隔) << 16 | 間隔。送りが進めばrtが張り直す）
 func armSend(su int) {
-    _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + su + su * 4294967296, 0, 0)
+    _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + su * 65537, 0, 0)
 }
 
 // 送りの期限を外す（routeとstreamの利用者のコードは期限の外で走る）

@@ -566,3 +566,158 @@ func TestDirectSlot() {
     assert(e == nil && r == 0)
     assert(PoolUse() == 0)
 }
+
+// 溜めの組の境目: 中身が組の上限ちょうどと1バイト越えの合図（組は512 B〜16 KiBの2の冪）。同じ大きさの合図を8本同時に持ってから
+// 中身を照合する（小さすぎる組から取ると、隣のチャンクの頭か中身を書き潰す）
+func TestPoolClassEdge() {
+    sizes := []int{0, 1, 480, 481, 992, 993, 2016, 2017, 4064, 4065, 8160, 8161, Max - 1, Max}
+    mut bad := 0
+    mut si := 0
+    while si < len(sizes) {
+        n := sizes[si]
+        rec := fresh()
+        m := Of(rec)
+        mut i := 0
+        while i < 8 {
+            assert(Post(m, Resp, si * 16 + i, pat(si * 16 + i, n), -1) == Ok)
+            i += 1
+        }
+        mut held := mut []Sig{}
+        while len(held) < 8 {
+            sg := Take(m)
+            assert(!None(sg))
+            held = append(held, sg)
+        }
+        mut j := 0
+        while j < len(held) {
+            sg := held[j]
+            if Len(sg) != n || !same(Bytes(sg), pat(Sid(sg), n)) {
+                bad += 1
+            }
+            j += 1
+        }
+        j = 0
+        while j < len(held) {
+            Free(m, held[j])
+            j += 1
+        }
+        si += 1
+    }
+    assert(bad == 0)
+    assert(PoolUse() == 0)
+}
+
+// 溜めの予算は全部の組で分け合う: 上限1チャンク（16 KiB = 最小の組32本分）に、組0〜4の合図6本（1 + 1 + 2 + 4 + 8 + 16 = 32単位）が
+// ちょうど同時に収まる（大きすぎる組から取ると収まらず、受け手が6本を待ったまま期限になる）。満ちている間は最大の組の合図が待ち、
+// 小さい組の返しで起きる
+func TestPoolClassShare() {
+    SetPoolCap(1)
+    rec := fresh()
+    m := Of(rec)
+    sizes := []int{100, 200, 481, 993, 2017, 4065}
+    r, e := task.Run((s task.Scope) => {
+        mut i := 0
+        while i < len(sizes) {
+            sid := i
+            _ = task.Spawn(s, () => {
+                _ = Post(m, Resp, sid, pat(sid, sizes[sid]), -1)
+                0
+            })
+            i += 1
+        }
+        mut held := mut []Sig{}
+        while len(held) < len(sizes) {
+            sg := Take(m)
+            if None(sg) {
+                assert(WaitSig(m) == Ok)
+            } else {
+                held = append(held, sg)
+            }
+        }
+        mut bad := 0
+        mut j := 0
+        while j < len(held) {
+            if !same(Bytes(held[j]), pat(Sid(held[j]), sizes[Sid(held[j])])) {
+                bad += 1
+            }
+            j += 1
+        }
+        _ = task.Spawn(s, () => {
+            _ = Post(m, Resp, 9, pat(9, 8161), -1)
+            0
+        })
+        os.Sleep(5)
+        early := !None(Take(m))
+        j = 0
+        while j < len(held) {
+            Free(m, held[j])
+            j += 1
+        }
+        mut big := Take(m)
+        while None(big) {
+            assert(WaitSig(m) == Ok)
+            big = Take(m)
+        }
+        if Sid(big) != 9 || !same(Bytes(big), pat(9, 8161)) {
+            bad += 1
+        }
+        Free(m, big)
+        if early {
+            bad += 100
+        }
+        len(held) * 1000 + bad
+    }, deadline: 5000 * task.MS)
+    assert(e == nil)
+    assert(r == len(sizes) * 1000)
+    assert(PoolPeak() <= 1)
+    assert(PoolUse() == 0)
+}
+
+// ワーカーごとのキャッシュのあふれと補充: 全部の組の合図を一度に多く持ってから返す（組ごとの本数の上限を越えて溜めへ一括で返る）。
+// 2周目は溜めから一括で取ってキャッシュへ積む。中身が合い、溜めが全部戻る（キャッシュの分は使っている量の報告から引く）
+func TestPoolCacheSpill() {
+    sizes := []int{100, 900, 1900, 4000, 8000, 16000}
+    mut round := 0
+    mut bad := 0
+    while round < 2 {
+        rec := fresh()
+        m := Of(rec)
+        n := 360
+        r, e := task.Run((s task.Scope) => {
+            mut i := 0
+            while i < n {
+                sid := i
+                _ = task.Spawn(s, () => {
+                    _ = Post(m, Resp, sid, pat(sid, sizes[sid % len(sizes)]), -1)
+                    0
+                })
+                i += 1
+            }
+            mut held := mut []Sig{}
+            while len(held) < n {
+                sg := Take(m)
+                if None(sg) {
+                    assert(WaitSig(m) == Ok)
+                } else {
+                    held = append(held, sg)
+                }
+            }
+            mut b := 0
+            mut j := 0
+            while j < len(held) {
+                sg := held[j]
+                if !same(Bytes(sg), pat(Sid(sg), sizes[Sid(sg) % len(sizes)])) {
+                    b += 1
+                }
+                Free(m, sg)
+                j += 1
+            }
+            b
+        }, deadline: 5000 * task.MS)
+        assert(e == nil)
+        bad += r
+        round += 1
+    }
+    assert(bad == 0)
+    assert(PoolUse() == 0)
+}

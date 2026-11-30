@@ -1,0 +1,19 @@
+package main
+
+// incrbuild の列 testdata/incrd2（a → b を格納場所を共有して順に — 宣言の木の経路 SOBER_PKG_DECL=1）: a が共有の package（mid・work）の値・控え・予測を書き、
+// b は mid・work を宣言の package として本体を空にした木で組む
+
+import "testdata/incrd2/base"
+import "testdata/incrd2/c2"
+import "testdata/incrd2/mid"
+import "testdata/incrd2/side"
+import "testdata/incrd2/work"
+
+func main() {
+    println(testdata.incrd2.mid.Go(3))
+    println(testdata.incrd2.mid.Calc(4))
+    println(testdata.incrd2.work.Twice((x int) => x * 2 + 1, 3))
+    println(testdata.incrd2.c2.K(6))
+    println(testdata.incrd2.side.S(8))
+    println(testdata.incrd2.base.P(4))
+}

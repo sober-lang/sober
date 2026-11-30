@@ -1,22 +1,25 @@
-@@full	bd74b8294080f0ed	39159	1448338
-@head	a529f1a74d8b7156	0	380
+@@full	7d3f3b8de03270af	42993	1570934
+@head	a246c5a3395c7002	0	425
 const h2gAuths	28beb14fa28dd5e4	1	130
 const h2gMethods	c218ce6d1d7be287	1	105
 const h2gNames	a81fbad9e457b073	1	262
 const h2gPaths	15f617f8c1519224	1	133
 const h2gValues	2b48411452799407	1	251
 func TestH2Alloc	16b17c86901985a6	174	5781
+func TestH2CkTwice	6da5b154b029bd2c	284	9153
 func TestH2ComposeGolden	53b30890ff1a8efe	726	23091
 func TestH2FuseGolden	fe741083dbfab4f5	1106	35821
 func TestH2Head	43ec5314fa269226	134	4914
-func TestH2PlainSame	ba9dc08c709e14b3	108	3835
+func TestH2PlainSame	13e37e3f3ba19117	117	4118
 func TestH2PutReq	415948d2c163cda5	369	11846
 func TestH2Request	6c689824f348c9a5	128	4184
 func TestH2RequestBad	d2829190608fedf3	300	9903
 func TestH2RequestCookieBody	dde1d4a24c5250f0	177	5885
+func TestH2TableUpdate	b891cabc42711dc8	187	6703
 func TestH2Take	1119f72746c6c8ee	332	10517
 func h1Expect	8e94caece5478ad1	130	4179
 func h2Blob	ba4edc4ed8936fc8	33	1227
+func h2CkBlock	d161a5cc5d5d8047	78	2640
 func h2Compose	bf2b64c4e10456ed	539	16989
 func h2ConnName	e8186fc9dcd3256c	40	1378
 func h2CookieLineRef	7a6776755f57d9a8	141	4682
@@ -24,6 +27,7 @@ func h2CookiesRef	e1a816feada6f906	216	6939
 func h2Cp	c9532b82409a464d	32	1227
 func h2Decode	9034b1e3563608b2	119	3972
 func h2Fields	cdef1316cf205f55	100	3314
+func h2FuseSeq	0295c9d2d354a615	102	3993
 func h2Grow	0c242af97f3430a5	17	676
 func h2Hex	c611a760dc840656	20	693
 func h2LineRef	970b695ee0a7bceb	86	3051
@@ -43,6 +47,6 @@ func h2SameMut	4e7b315b8a71cac5	42	1440
 func h2SameReq	28b74647032c5eb9	107	3652
 func h2Split	92a0b1823df4aac6	59	2017
 func h2ValueOk	0bd00c7b6c3c3534	76	2542
-func h2ViaText	e5b4ff0363beffc2	53	1870
+func h2ViaText	60d8d95665d68158	54	1939
 func sameStrs	5260d4b48dd4c67e	40	1365
 func strOr	02403b4df45332a2	14	525

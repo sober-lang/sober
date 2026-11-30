@@ -94,6 +94,9 @@ func fastLoad(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut Pc
         }
         p.contract_files = freeze(cf)
         p.std_src = sm
+        for h <- vals {
+            table.Push(mut sink.t, PcPut{PC_VKEY, h.vkA, h.vkB, []byte{}, h.path})
+        }
     } else if why != "-" && finEnv("SOBER_PKG_FIN_STAT") == 1 {
         _ = io.WriteStderr(bytes("#pkgcache fallback ${why}\n"))
     }
@@ -249,6 +252,8 @@ func fastHeads(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut P
         }
         cks[k] = ck
         lks[k] = lk
+        vals[k].vkA = ck.a
+        vals[k].vkB = ck.b
     }
     // optfn: 下流の package からの要る組があれば、その組で仕上げた値を使う（下流が先 — 変種の本体が上流へ出す要求を足すので）。
     // 変種は宣言の木を変えない（変われば全体の経路へ — 依存する側の鍵が変わるため）
@@ -264,6 +269,8 @@ func fastHeads(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut P
             mut cv := mut []PvHead{}
             if flHeadAt(pc, cz, ps[k].path, len(ps[k].files), mut cv) && cv[0].depA == dk.a && cv[0].depB == dk.b && cv[0].embed == 0 && cv[0].stubA == sa && cv[0].stubB == sb {
                 vals[k] = cv[0]
+                vals[k].vkA = cz.a
+                vals[k].vkB = cz.b
             } else {
                 if !flRebuild(m, fsm, sm, pc, k, mut ps, mut raws, mut vals, lks[k], zr, zm, dk, mut sink) || vals[k].stubA != sa || vals[k].stubB != sb {
                     return false
@@ -273,6 +280,8 @@ func fastHeads(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut P
                     _ = io.WriteStderr(bytes("#pkgcache rebuild-optfn ${ps[k].path} n=${len(zr)}\n"))
                 }
                 table.Push(mut sink.t, PcPut{5, cz.a, cz.b, vals[k].raw, ps[k].path})
+                vals[k].vkA = cz.a
+                vals[k].vkB = cz.b
             }
         }
         j -= 1

@@ -30,6 +30,48 @@ func areaOwn(st mut St, t int) int {
     return cmp(mut st, CEq, load(mut st, t, TC_AREA), bin(mut st, BSub, ptoi(mut st, t), iconst(mut st, TCB_TOP_ROOM)))
 }
 
+// task tの持っているエリア（TC_AREA）にガードをまだ置いていなければ（印AREA_RAW — wはtのTC_ONWの値）置いて印を消す。不変条件I-RAW: 未ガードのエリアは
+// 持ち主のTC_AREAにだけ居て、その上でrspが走ることは無い。エリアへrspが入る点（交換でワーカーへ渡す・遠いパスで所有エリアの頂上へ移る）と、エリアへの
+// 最初の書き（エリアの予約ページ）の前にこれを通る。taskの終わり（areaExit）は未ガードのエリアへ移らず、ワーカーのエリアで終わる。
+// 置けない（MADV_GUARD_INSTALLの失敗はページテーブルのページの確保の失敗だけ）ときは走っている接続を断れないのでVAの予約の尽きと同じに止まる
+func areaGuardRaw(st mut St, t int, w int) {
+    areaGuardRawIf(mut st, t, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, AREA_RAW)), iconst(mut st, 0)))
+}
+
+// 条件cond（IRの値 0 / 1 — 印AREA_RAWを含む判定）が立っていれば、tの持っているエリアにガードを置いて印を消す
+func areaGuardRawIf(st mut St, t int, cond int) {
+    bG := newBlock(mut st)
+    bJ := newBlock(mut st)
+    condbr(mut st, cond, bG, -1, bJ, -1)
+    setCur(mut st, bG)
+    g := bin(mut st, BSub, load(mut st, t, TC_AREA), iconst(mut st, TASK_STACK + TASK_GUARD))
+    r := syscall(mut st, list4(mut st, iconst(mut st, 28), g, iconst(mut st, TASK_GUARD), iconst(mut st, 102)))
+    bInv := newBlock(mut st)
+    bR := newBlock(mut st)
+    rv := param(mut st, bR, TyI64)
+    condbr(mut st, cmp(mut st, CEq, r, iconst(mut st, -22)), bInv, -1, bR, list1(mut st, r))
+    setCur(mut st, bInv)
+    br(mut st, bR, list1(mut st, syscall(mut st, list4(mut st, iconst(mut st, 10), g, iconst(mut st, TASK_GUARD), iconst(mut st, 0)))))
+    setCur(mut st, bR)
+    bBad := newBlock(mut st)
+    bOk := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, rv, iconst(mut st, 0)), bBad, -1, bOk, -1)
+    setCur(mut st, bBad)
+    memPanic(mut st, PM_VA)
+    setCur(mut st, bOk)
+    store(mut st, t, TC_ONW, bin(mut st, BAnd, load(mut st, t, TC_ONW), iconst(mut st, -1 - AREA_RAW)))
+    br(mut st, bJ, -1)
+    setCur(mut st, bJ)
+}
+
+// rt.area_raw()（本体のprologueの遠いパス — x86.sober xAreaProlog。所有エリアが自分のスタックの領域でないtaskが所有エリアの頂上へ移る前に、印が立っているときだけ呼ぶ）
+func buildAreaRaw(st mut St) {
+    begin(mut st, st.rtAreaRaw)
+    t := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
+    areaGuardRaw(mut st, t, load(mut st, t, TC_ONW))
+    ret(mut st, -1)
+}
+
 // 切り替える task from がワーカーのエリアの上で走っていたら、所有エリアとワーカーのエリアを入れ替える（rt.task_switchの頭）
 func areaSwap(st mut St, from int) {
     w := load(mut st, from, TC_ONW)
@@ -38,6 +80,27 @@ func areaSwap(st mut St, from int) {
     condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, 2)), iconst(mut st, 0)), bS, -1, bJ, -1)
     setCur(mut st, bS)
     wk := globaladdr(mut st, st.wkG)
+    // 未ガードのエリアを持つtask（AREA_RAW）: 終わったtaskの最後の切り替え（fromが今のワーカーのWK_ZOMBIE — mn.sober taskEndMn）なら交換しない。本体より下の枠は
+    // 死んでいて、ワーカーは自分のエリアのまま、チャンクは未ガードのエリアを持ったまま返る（平文の接続が閉じるたびにガードを置く費用とページテーブルの増えを避ける。
+    // ミュータント185 = 終わりでも交換する — mapcapの張り直しの後のページテーブルの相が捕まえる）。そうでなければ、ワーカーへ渡すエリアは常にガード済み
+    // （ミュータント183 = 印を見ずに渡す — segvcheckの初めてのディープスリープの後の相が捕まえる）
+    bR := newBlock(mut st)
+    bG := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, AREA_RAW)), iconst(mut st, 0)), bR, -1, bG, -1)
+    setCur(mut st, bR)
+    bZ := newBlock(mut st)
+    bNz := newBlock(mut st)
+    zomb := if st.rtMut == 185 { iconst(mut st, 0) } else { cmp(mut st, CEq, load(mut st, wk, WK_ZOMBIE), ptoi(mut st, from)) }
+    condbr(mut st, zomb, bZ, -1, bNz, -1)
+    setCur(mut st, bZ)
+    store(mut st, from, TC_ONW, bin(mut st, BAnd, w, iconst(mut st, -3)))
+    br(mut st, bJ, -1)
+    setCur(mut st, bNz)
+    if st.rtMut != 183 {
+        areaGuardRawIf(mut st, from, iconst(mut st, 1))
+    }
+    br(mut st, bG, -1)
+    setCur(mut st, bG)
     a := load(mut st, from, TC_AREA)
     // ミュータント63 / 64 = 交換の片側だけ（taskの側だけ / ワーカーの側だけ — areacheckの保存則が捕まえる）
     if st.rtMut != 64 {
@@ -46,7 +109,7 @@ func areaSwap(st mut St, from int) {
     if st.rtMut != 63 {
         store(mut st, wk, WK_AREA, a)
     }
-    store(mut st, from, TC_ONW, bin(mut st, BAnd, w, iconst(mut st, -3)))
+    store(mut st, from, TC_ONW, bin(mut st, BAnd, w, iconst(mut st, -3 - AREA_RAW)))
     store(mut st, wk, WK_PDEEP, bin(mut st, BAdd, load(mut st, wk, WK_PDEEP), iconst(mut st, 1)))
     br(mut st, bJ, -1)
     setCur(mut st, bJ)
@@ -61,7 +124,12 @@ func areaExit(st mut St, t int) {
     condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, 1)), iconst(mut st, 0)), bE, -1, bJ, -1)
     setCur(mut st, bE)
     held := load(mut st, t, TC_AREA)
-    onw := bin(mut st, BAnd, bin(mut st, BSar, w, iconst(mut st, 1)), iconst(mut st, 1))
+    // 持っているエリアが未ガード（AREA_RAW）ならワーカーのエリアで終わる（本体より下の枠は死んでいて、ワーカーのエリアを使う者は他にいない）。
+    // 平文の接続が閉じるたびにガードを置く費用とページテーブルの増えを避ける。ミュータント185 = 印を見ない（未ガードのエリアの上で終わりを走る）
+    mut onw := bin(mut st, BAnd, bin(mut st, BSar, w, iconst(mut st, 1)), iconst(mut st, 1))
+    if st.rtMut != 185 {
+        onw = bin(mut st, BOr, onw, bin(mut st, BAnd, bin(mut st, BSar, w, iconst(mut st, 8)), iconst(mut st, 1)))
+    }
     sp := bin(mut st, BAdd, held, bin(mut st, BMul, onw, bin(mut st, BSub, load(mut st, globaladdr(mut st, st.wkG), WK_AREA), held)))
     areaSp(mut st, sp)
     br(mut st, bJ, -1)
@@ -78,6 +146,7 @@ func areaPark(st mut St, from int) int {
     bS := newBlock(mut st)
     bX := newBlock(mut st)
     bY := newBlock(mut st)
+    wy := param(mut st, bY, TyI64)
     bD := newBlock(mut st)
     bJ := newBlock(mut st)
     sv := param(mut st, bJ, TyPtr)
@@ -89,17 +158,21 @@ func areaPark(st mut St, from int) int {
     shm := if st.rtMut == 78 || !winArm(mut st) { sh } else { iconst(mut st, shv + AREA_FULL) }
     condbr(mut st, cmp(mut st, CEq, bin(mut st, BAnd, w, shm), sh), bS, -1, bD, -1)
     setCur(mut st, bS)
-    condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, 2)), iconst(mut st, 0)), bY, -1, bX, -1)
+    condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, 2)), iconst(mut st, 0)), bY, list1(mut st, w), bX, -1)
     setCur(mut st, bX)
+    if st.rtMut != 183 {
+        areaGuardRaw(mut st, from, w)
+    }
     a := load(mut st, from, TC_AREA)
     store(mut st, from, TC_AREA, load(mut st, wk, WK_AREA))
     store(mut st, wk, WK_AREA, a)
     store(mut st, wk, WK_PSWAP, bin(mut st, BAdd, load(mut st, wk, WK_PSWAP), iconst(mut st, 1)))
-    br(mut st, bY, -1)
+    // AREA_RAWはareaGuardRawが消した（立っていなければ元から0）
+    br(mut st, bY, list1(mut st, bin(mut st, BAnd, w, iconst(mut st, -1 - AREA_RAW))))
     setCur(mut st, bY)
     // ミュータント70 = bit 1を立てない（ディープスリープの後の受けから浅くスリープして起きた本体が、ワーカーのエリアの上なのに次のディープスリープで交換しない — areacheckのdeep-againの相）
     on := if st.rtMut == 70 { iconst(mut st, AREA_SPARK) } else { iconst(mut st, AREA_SPARK + 2) }
-    store(mut st, from, TC_ONW, bin(mut st, BOr, w, on))
+    store(mut st, from, TC_ONW, bin(mut st, BOr, wy, on))
     store(mut st, wk, WK_PSHAL, bin(mut st, BAdd, load(mut st, wk, WK_PSHAL), iconst(mut st, 1)))
     br(mut st, bJ, list1(mut st, gepWord(mut st, wk, iconst(mut st, WK_SJUNK))))
     setCur(mut st, bD)
@@ -231,7 +304,10 @@ func areaSpCheck(st mut St, from int, to int) {
         return
     }
     spark := iconst(mut st, AREA_SPARK)
-    bF := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, load(mut st, from, TC_ONW), spark), iconst(mut st, 0)))
+    // 終わったtaskが未ガードのエリアを持ったまま最後の切り替えをする（areaSwap — 交換しない）ときは、rspはワーカーのエリアにある。照合から外す
+    fw := load(mut st, from, TC_ONW)
+    deadRaw := bin(mut st, BAnd, cmp(mut st, CNe, bin(mut st, BAnd, fw, iconst(mut st, AREA_RAW)), iconst(mut st, 0)), cmp(mut st, CEq, load(mut st, globaladdr(mut st, st.wkG), WK_ZOMBIE), ptoi(mut st, from)))
+    bF := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CEq, bin(mut st, BAnd, fw, spark), iconst(mut st, 0)), cmp(mut st, CEq, deadRaw, iconst(mut st, 0))))
     areaSpIn(mut st, from, ptoi(mut st, newSlotAddr(mut st, 1)))
     br(mut st, bF, -1)
     setCur(mut st, bF)

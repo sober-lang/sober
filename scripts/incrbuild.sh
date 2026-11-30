@@ -38,6 +38,10 @@ W=$(mktemp -d "$ROOT/out/tmp/incrbuild.XXXXXX")
 trap '[ -n "${EXP:-}" ] && kill "$EXP" 2> /dev/null; rm -rf "$W"' EXIT
 # gatesのSOBER_VERIFY=each（ステージごとのIRの検証器）はキャッシュのパスに入らない — 検査はキャッシュのパスそのものを見るので外す
 unset SOBER_SELF_KEY SOBER_CACHE_VERIFY SOBER_BUILD_CACHE SOBER_VERIFY
+# 宣言の木の経路（D2 — lower/declfacts.sober）: INCR_PKG_DECL=1 なら格納場所を使うビルドを速い経路 + 宣言の木の経路 + 照合（全体の経路と出力をバイトで比べる）で回す
+if [ "${INCR_PKG_DECL:-0}" = 1 ]; then
+    export SOBER_PKG_FIN=1 SOBER_PKG_DECL=1 SOBER_PKG_DECL_CHECK=1
+fi
 # 基準（off）のbuildは切のパス（キャッシュは既定on — 配置先のbuildはSOBER_BUILD_CACHE=1を明示する）
 export SOBER_BUILD_CACHE=0
 ulimit -s unlimited
@@ -264,7 +268,8 @@ constck() {
         return
     fi
     echo "  const $(echo "$l" | sed 's/^cache: const //')"
-    if ! echo "$l" | grep -q " bad=0 " || ! echo "$l" | grep -q " k0diff=0 "; then
+    # 判定は here-string で（pipefail の下の `echo | grep -q` は、grep が先に抜けると echo の残りの書き込みが SIGPIPE で落ち、一致しても偽になる）
+    if ! grep -q " bad=0 " <<< "$l" || ! grep -q " k0diff=0 " <<< "$l"; then
         bad=1
         echo "  FAIL const (a fact read from the summary differs from this build, or the early K0 differs)"
         grep -m5 "^cache: const \(mismatch\|k0 differs\)" "$1" | sed 's/^/  /'
@@ -272,13 +277,71 @@ constck() {
     # 模擬用の列の照合（当たった束の模擬用の列 ≡ このビルドの列）: 比べた関数の数を表示し、食い違いは落とす
     l=$(grep "^cache: replay fns=" "$1")
     echo "  replay $(echo "$l" | sed 's/^cache: replay //')"
-    if [ -z "$l" ] || ! echo "$l" | grep -q " bad=0$"; then
+    if [ -z "$l" ] || ! grep -q " bad=0$" <<< "$l"; then
         bad=1
         echo "  FAIL replay (the replay column of a hit bundle differs from this build, or no result)"
         grep -m5 "^cache: replay mismatch" "$1" | sed 's/^/  /'
     fi
 }
+# 宣言の木の経路の列（INCR_D2CHAIN=1 — D2・lower/declfacts.sober。INCR_PKG_DECL=1 の照合の口と組む）: 題材 testdata/incrd2 を写した木で、1つの格納場所に
+# a を3回（3回目 = 変更の無いビルド: 宣言の木の経路が動き、回し直しが無いこと）→ work の本体を編集して a（予測の拡張が、束の計画の移す mid と
+# main を先に宣言から外し、回し直さない）→ a（変更の無いビルド）→ base.F を編集して a（鎖 c1 → c2 を外し、G だけを呼ぶ side は宣言のまま）→ a →
+# base.P が vt.W を値で使う編集で a（予測の外 — 回し直しが拾う）→ a → b を2回（2回目 = 変更の無いビルド）。
+# 各ビルドの出力は格納場所を使わないビルドとバイトで比べる（照合の口が宣言の木の経路と全体の経路も比べる）
+d2chain() {
+    local R=$W/d2 st=0
+    mkdir -p "$R/testdata"
+    cp -r "$ROOT/testdata/incrd2" "$R/testdata/incrd2"
+    d2b() { # $1 = 段の名前・$2 = main のディレクトリ・$3 = 変更の無いビルドか（1 = 宣言の木の経路が動き回し直しが無いこと）
+        ( cd "$R" && SOBER_BUILD_CACHE=0 "$C" build "testdata/incrd2/$2/main.sober" --emit=elf --passes -o "$W/d2off.elf" > /dev/null 2>&1 ) || { echo "incrbuild: FAIL testdata/incrd2 $1: off build"; bad=1; return; }
+        ( cd "$R" && SOBER_CACHE=$W/d2c SOBER_BUILD_CACHE=1 SOBER_PKG_DECL_STAT=1 SOBER_WORKERS=8 "$C" build "testdata/incrd2/$2/main.sober" --emit=elf --passes -o "$W/d2.elf" > /dev/null 2> "$W/d2.err" )
+        local ec=$? r=same
+        cmp -s "$W/d2off.elf" "$W/d2.elf" || r=DIFF
+        [ "$ec" != 0 ] && r=EXIT$ec
+        local dl rt mv
+        dl=$(grep -m1 '^#pkgdecl decl packages=' "$W/d2.err" | sed 's/^#pkgdecl decl //')
+        rt=$(grep -m1 '^#pkgdecl retry ' "$W/d2.err" | sed 's/^#pkgdecl //')
+        mv=$(grep -m1 '^#pkgdecl predict ' "$W/d2.err" | sed 's/^#pkgdecl predict //')
+        echo "incrbuild d2 $1 elf=$r ${dl:-decl=-} ${rt:-retry=0} ${mv:-predict=-}"
+        if [ "$r" != same ]; then bad=1; echo "incrbuild: FAIL testdata/incrd2 $1: $(grep -v '^#' "$W/d2.err" | grep -m1 .)"; fi
+        if [ "$3" = 1 ] && { [ -n "$rt" ] || ! grep -q '^packages=[1-9]' <<< "$dl"; }; then
+            bad=1; echo "incrbuild: FAIL testdata/incrd2 $1: a build without changes must use the declaration trees and not redo (${dl:-no decl} ${rt:-})"
+        fi
+        # 編集の段（$4 = 予測が宣言から外す package の数）: 予測の拡張（lower/declsrc.sober）が束の計画の移す package を先に外し、回し直さないこと。
+        # 外す数は、変わった関数を呼ぶ package だけを外すこと（変わらない関数だけを呼ぶ package は宣言のまま）の見張り
+        # $4 = redo: 予測の外（値の参照の変化と新しく届く関数 — 前のビルドで下ろしていない本体）を回し直しが拾うこと
+        if [ "${4:-}" = redo ] && [ -z "$rt" ]; then
+            bad=1; echo "incrbuild: FAIL testdata/incrd2 $1: an edit outside the prediction must be caught by the redo (${mv:-no predict})"
+        fi
+        if [ -n "${4:-}" ] && [ "$4" != redo ] && { [ -n "$rt" ] || ! grep -q " moved=$4\$" <<< "$mv"; }; then
+            bad=1; echo "incrbuild: FAIL testdata/incrd2 $1: the prediction must take out exactly $4 packages and not redo (${mv:-no predict} ${rt:-})"
+        fi
+    }
+    d2b a-cold a 0
+    d2b a-2 a 0
+    d2b a-steady a 1
+    sed -i 's|^    return n \* 3 + 1$|    return n * 3 + 2|' "$R/testdata/incrd2/work/work.sober"
+    grep -q 'n \* 3 + 2' "$R/testdata/incrd2/work/work.sober" || { echo "incrbuild: FAIL testdata/incrd2: the edit did not apply"; bad=1; }
+    d2b a-edit a 0 2
+    d2b a-steady2 a 1
+    sed -i 's|^        acc = (acc \* 31 + i + 1) % 1000003$|        acc = (acc * 31 + i + 2) % 1000003|' "$R/testdata/incrd2/base/base.sober"
+    grep -q 'i + 2) % 1000003' "$R/testdata/incrd2/base/base.sober" || { echo "incrbuild: FAIL testdata/incrd2: the edit of base did not apply"; bad=1; }
+    d2b a-edit-root a 0 3
+    d2b a-steady3 a 1
+    sed -i 's|^    return testdata.incrd2.vt.V(n) + 1$|    f := testdata.incrd2.vt.W\n    return f(n) + testdata.incrd2.vt.V(n) + 1|' "$R/testdata/incrd2/base/base.sober"
+    grep -q 'f := testdata.incrd2.vt.W' "$R/testdata/incrd2/base/base.sober" || { echo "incrbuild: FAIL testdata/incrd2: the edit of base.P did not apply"; bad=1; }
+    d2b a-edit-addr a 0 redo
+    d2b a-steady4 a 1
+    d2b b-1 b 0
+    d2b b-steady b 1
+}
 main() {
+# 宣言の木の経路の列だけ（ミューテーションの検査 — INCR_D2CHAIN=1）
+if [ "${INCR_D2CHAIN:-0}" = 1 ]; then
+    d2chain
+    echo "incrbuild: d2 chain fail=$bad"
+    exit $bad
+fi
 # 題材だけのオプション（ミューテーションの検査 — INCR_ONLY_FILES = 例題の列: 配置先は題材で1つ・自己のチェーンとprogenを外す）
 if [ -n "${INCR_ONLY_FILES:-}" ]; then
     n=0

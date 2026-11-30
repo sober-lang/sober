@@ -1,5 +1,5 @@
-@@full	83f0b35879268551	66547	1354302
-@globals	42498d3f215f3828	239	4254
+@@full	1f6eda41bec5d1e5	66772	1358643
+@globals	e6f1339f3080e3f1	241	4276
 kid~95ed4c5d	29ac061bf16e7fd8	23	429
 kid~d10bf5bf	6cab33a292752de8	23	428
 kid~f2485c92	ae6b4a8f8cad81c0	77	1614
@@ -17,6 +17,7 @@ main.retryRecv	2a91b082441f08a3	1326	28394
 main.run	e4b5e1311dfb165e	986	20544
 main.waitAccept	1fc1f215b4582f8c	736	14839
 main.waitRecv	70a1ddba0ac4bbf7	2132	43681
+rt.area_raw	bd2a84b82e74118d	45	759
 rt.bor_give	21e20467bcb824fe	114	2252
 rt.cancel_check	9e0cc309bdd5780a	23	361
 rt.cat8	d7763d59e08dbc55	20	361
@@ -51,7 +52,7 @@ rt.mn_kick	443173b9ac8fd91e	64	1112
 rt.mn_llc	92f745d62b26da00	415	8659
 rt.mn_next	a46822482c991d5c	643	12122
 rt.mn_pin	1d33874926e5dabc	262	5410
-rt.mn_start	63c19cd4314acd60	1600	35883
+rt.mn_start	0312bb77e9cadba4	1614	36163
 rt.mn_steal	e9fb83a3815174aa	96	1715
 rt.mn_trace	68041914cc5bfcd9	44	868
 rt.mn_wake	9c522a61b381f698	111	1999
@@ -77,7 +78,7 @@ rt.print_char	f0f6cef3bb58342b	24	373
 rt.print_int	a3a50fa4912ac202	49	851
 rt.print_str	add35a04ff35b7b4	20	299
 rt.pstat_dump	21a8dd1952cb69fb	581	12939
-rt.pstat_end	b46c4091602383a1	102	1865
+rt.pstat_end	89ee3e65d3522ef0	139	2576
 rt.pstat_spawn	3478ad0d382f13cc	19	290
 rt.read_args	65032fae48852161	60	1087
 rt.read_dir	b78d56121e99eee9	119	2097
@@ -90,7 +91,7 @@ rt.region_enter	dbf495569f9b42ff	56	1021
 rt.region_relocate	cb6c7cf77a9aac7b	26	477
 rt.region_relocate8	bc1f33bf969b05c8	25	450
 rt.sched_pick	36ebdc7ea822c724	92	1651
-rt.segv	8188ec21a5b4512f	596	12965
+rt.segv	d9c4c6753602a1c0	609	13262
 rt.shallow_land	3dc8dfe88fa4e828	86	1552
 rt.sigint	ed5df01ba2a21679	7	94
 rt.sigterm	b7f34580d246066a	7	95
@@ -98,7 +99,7 @@ rt.sleep	14080185db3acdf3	430	8650
 rt.slice_grow	6b9dee0accd8b3b2	105	1919
 rt.slice_grow8	03e3320d207e1962	103	1869
 rt.slot_give	9348484634748134	79	1383
-rt.slot_new	a82ea5e992c7e3f6	445	9012
+rt.slot_new	92bd8a506476d0f6	447	9052
 rt.slot_take	9968a2748e481315	144	2710
 rt.slot_trim	28ae53681f8e5766	227	4260
 rt.sres_take	3faa1de3435c2b3c	47	822
@@ -106,12 +107,12 @@ rt.str_eq	ea768efa2e69786d	91	1599
 rt.task_go	ff00f6aebfb940db	308	5717
 rt.task_go_mn	1bb13b3505e48f50	438	8365
 rt.task_inline	0240fd58df5acbbc	104	2063
-rt.task_new	5dd32acec9d98ef0	510	10058
+rt.task_new	2fa6f9873cd05497	519	10252
 rt.task_pop	f09a6c41b4053f66	169	2838
 rt.task_rerun	df7a2c49a967535f	38	722
 rt.task_start	675f5af3a08f9e46	494	9678
-rt.task_start_mn	6112da16733dad5e	400	7787
-rt.task_switch	31fc3ee13499103a	263	5108
+rt.task_start_mn	4b28788c92aa5e3b	405	7892
+rt.task_switch	ce06cec592199f3b	354	6867
 rt.task_wait	af726aeb650b59e8	530	10245
 rt.task_wait_k	977e55c1dd381810	470	8918
 rt.tcb_free	952e76eafcf95057	137	2341
@@ -123,7 +124,7 @@ rt.tmr_push	56b3d1be5b735516	80	1419
 rt.uio	028592d7cc29bbf2	191	3742
 rt.unmap	8e392fa8a6de1ef5	6	88
 rt.uring_init	ae3b5970192a1a53	1668	34047
-rt.uring_poll	18e522cba46d9169	2379	50337
+rt.uring_poll	1ebea1ca90aff84b	2384	50456
 rt.wm_alloc	7bbdb6d92cd3320e	320	6741
 rt.wm_alloc_s	ced4501160dcb748	5	90
 rt.wm_raise	dd4791c811cf67cb	313	6591
@@ -133,7 +134,7 @@ rt.worker_main	1ee309314aa9467e	54	977
 rt.write_all	055ce3041b682336	37	563
 rt.write_fd	650cbe941e563845	8	152
 rt.write_file	b2142671293018de	47	830
-sober_entry	17cf832bab03c9f8	4027	85441
+sober_entry	4d20137de5d39b35	4029	85496
 std/convert.FormatInt	bf91678d431f60d1	68	1294
 std/convert.decWord	976a0481e914d2ba	119	2161
 std/convert.formatUint	ed0e780c3aa2ec79	375	7379

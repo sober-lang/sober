@@ -79,6 +79,7 @@ type St struct {
     rtTaskWait FnRef
     rtTaskWaitK FnRef
     rtShLand FnRef
+    rtAreaRaw FnRef
     // rt.netwait（codegenの群の子へもコピーする — x86.sober xParCfg）
     xNWait FnRef
     rtTaskPop FnRef
@@ -220,9 +221,9 @@ type St struct {
     dieOn bool           // 子の死の印（rt.mux op 69 — mux.soberのmuxDieMark）を使う。rt.task_new・taskの終わりが印を写す・読む（rtの本体より前の下ろしで立つ）
     muxUse bool          // rt.muxを使う（mux.sober — 期限の走査がdomainと同じ規約の待ち手を扱う。rtの本体より前の下ろしで立つ）
     rtMux FnRef
+    muxOps []int         // opごとのrt.mux_<op>（[op, 関数]の組。mux.soberのmuxOpFn）
     rtMuxRoom FnRef
     muxG int
-    muxSG int
     muxWG int
     domUse bool          // 入口からtask.NewDomainに届く（domain.sober — 本体で死んだtaskの毒のパスをtaskの終わりに組む）
     // 孤児の待ち（orphan.sober）: orphOn = 組む（std/task のプログラムで wait_fd を使う）・@rt.orphgen・rt.orph_*
@@ -549,11 +550,12 @@ type St struct {
     rtOpen FnRef   // rt.open / rt.close / rt.fd_drain（std/io の sysOpen / sysClose。fd_drain は std/task のプログラムの task の死の出口）
     rtClose FnRef
     rtFdDrain FnRef
-    // Serveの期限（rdl.sober。net_op 14〜16を使うstd/taskのプログラムだけ）: rdlOn = 組む・rt.rdl_join / rt.rdl_leave / rt.rdl_sweep
+    // Serveの期限（rdl.sober。net_op 14〜16を使うstd/taskのプログラムだけ）: rdlOn = 組む・rt.rdl_join / rt.rdl_leave / rt.rdl_sweep / rt.rdl_move
     rdlOn bool
     rtRdlJoin FnRef
     rtRdlLeave FnRef
     rtRdlSweep FnRef
+    rtRdlMove FnRef
     // 天井の空き待ち（ceil.sober。rdlOnと同じプログラム）: rt.ceil_need（net_op 19）・rt.ceil_wake（台帳を返した点）
     rtCeilNeed FnRef
     rtCeilWake FnRef
@@ -567,6 +569,7 @@ type St struct {
                     // Stのフィールド1つに畳む — フィールドはStを組む箇所ごとに自己checkの核の節を足す）
     fdregG int     // rt.fdreg（開いたfdの登録簿のチェーン — fdごとに1ワード。std/taskのプログラムだけ）
     arenaG int     // rt.carena（taskのチャンクとエリアを切り出すアリーナ — task.sober chunkMap）
+    bandG int      // rt.tband（フラグつきのtaskのページ0と頭の帯 — task.sober bandNew）
     statbuf int    // rt.statbuf（stat(2) の struct stat — 18ワード）
     rtPanic FnRef     // rt.panic(点の番号) / rt.panic_mem(種類) — panic の観測性（panic.sober）
     rtPanicMem FnRef
@@ -693,7 +696,6 @@ func initScalars(st mut St) {
     st.rtMux = -1
     st.rtMuxRoom = -1
     st.muxG = -1
-    st.muxSG = -1
     st.muxWG = -1
     st.rtMode = -1
     st.rtMkdir = -1
@@ -713,6 +715,7 @@ func initScalars(st mut St) {
     st.rtTaskPromote = -1
     st.waitSelfFn = -1
     st.rtShLand = -1
+    st.rtAreaRaw = -1
     st.xNWait = -1
     st.rtOpen = -1
     st.rtClose = -1
@@ -720,6 +723,7 @@ func initScalars(st mut St) {
     st.rtRdlJoin = -1
     st.rtRdlLeave = -1
     st.rtRdlSweep = -1
+    st.rtRdlMove = -1
     st.rtCeilNeed = -1
     st.rtCeilWake = -1
     st.rtSignWait = -1
@@ -728,6 +732,7 @@ func initScalars(st mut St) {
     st.rtFrameNew = -1
     st.fdregG = -1
     st.arenaG = -1
+    st.bandG = -1
     st.rtCh = -1
     st.rtCstr = -1
     st.rtPanic = -1

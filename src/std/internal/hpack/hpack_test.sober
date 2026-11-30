@@ -832,7 +832,7 @@ func TestSiDynamic() {
 func TestHuffTable() {
     hc := bytes(huffCodes)
     ft := bytes(huffFast)
-    assert(len(ft) == 4096 * 5)
+    assert(len(ft) == 4096 * 4)
     for p <- iter.Range(0, 4096) {
         s1, l1 := huffFirst(hc, p, 12)
         mut e := 0
@@ -846,7 +846,7 @@ func TestHuffTable() {
                 }
             }
         }
-        assert(hex5(ft, p * 5) == e)
+        assert(fast4(ft, p * 4) == e)
     }
 }
 
@@ -859,4 +859,105 @@ func huffFirst(hc []byte, bits int, n int) (int, int) {
         }
     }
     return 0 - 1, 0
+}
+
+// 名前の字（RFC 9110 5.6.2のtcharのうち大文字を除く）
+func ckNameChar(c byte) bool {
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' || c == '*' || c == '+' || c == '-' || c == '.' || c == '^' || c == '_' || c == '`' || c == '|' || c == '~'
+}
+
+func ckValueOk(v []byte) bool {
+    n := len(v)
+    if n > 0 && (v[0] == ' ' || v[0] == '\t' || v[n - 1] == ' ' || v[n - 1] == '\t') {
+        return false
+    }
+    for c <- v {
+        if c == 0 || c == '\r' || c == '\n' {
+            return false
+        }
+    }
+    return true
+}
+
+// 静的表の印（staticCk・emitIndexedのCkValue）が、名前と値の字ごとの検査の結果と同じ
+func TestStaticCk() {
+    for i <- iter.Range(1, 62) {
+        nm := bytes(staticName(i))
+        mut ok := len(nm) > 0
+        for c <- nm {
+            ok = ok && ckNameChar(c)
+        }
+        assert(ok == (staticCk(i) == CkName))
+        assert(ckValueOk(bytes(staticValue(i))))
+    }
+}
+
+// 印は、Markを受けた動的表の項目から来た側にだけ立つ
+func TestMarkCk() {
+    mut d := Dec{}
+    setup(mut d, 4096)
+    mut blk := mut []byte{}
+    // 足す形の字句（印を付ける）・足す形の字句（付けない）・動的63・動的62・名前が動的63の足さない字句・静的2・静的16
+    blk = append(blk, byte(0x40))
+    putStr(mut blk, bytes("x-a"), false)
+    putStr(mut blk, bytes("v"), false)
+    blk = append(blk, byte(0x40))
+    putStr(mut blk, bytes("x-b"), false)
+    putStr(mut blk, bytes("w"), false)
+    blk = append(blk, byte(0x80 | 63))
+    blk = append(blk, byte(0x80 | 62))
+    blk = append(blk, byte(0x0f))
+    blk = append(blk, byte(63 - 15))
+    putStr(mut blk, bytes("z"), false)
+    blk = append(blk, byte(0x82))
+    blk = append(blk, byte(0x80 | 16))
+    b := freeze(blk)
+    mut out := mut []byte{}
+    Begin(mut d, 1 << 20)
+    mut p := 0
+    mut cks := mut []int{}
+    while p < len(b) {
+        q, k, w := Next(mut d, b, p, mut out, len(out), bytes(""))
+        assert(k == Got)
+        cks = append(cks, d.Ck)
+        if len(cks) == 1 {
+            Mark(mut d, CkName | CkValue)
+        }
+        p = q
+    }
+    assert(len(cks) == 7)
+    assert(cks[0] == 0 && cks[1] == 0 && cks[2] == CkName | CkValue && cks[3] == 0 && cks[4] == CkName && cks[5] == CkValue && cks[6] == CkName | CkValue)
+}
+
+// 表の項目の字にエスケープの字（0x5C）があるものの記号を、Huffmanで符号化した値として解く（表の文字列のエスケープの境界）
+func TestHuffFastEscape() {
+    ft := bytes(huffFast)
+    mut v := mut []byte{}
+    mut n := 0
+    for p <- iter.Range(0, 4096) {
+        mut bs := false
+        for k <- iter.Range(0, 4) {
+            bs = bs || ft[p * 4 + k] == byte(0x5c)
+        }
+        e := fast4(ft, p * 4)
+        if bs && e & 15 != 0 {
+            n += 1
+            v = append(v, byte(e >> 12))
+            if (e >> 4) & 255 != 0 {
+                v = append(v, byte((e >> 4) & 255))
+            }
+        }
+    }
+    assert(n > 0)
+    val := freeze(v)
+    mut blk := mut []byte{}
+    Field(mut blk, bytes("x"), val, true)
+    mut d := Dec{}
+    setup(mut d, 4096)
+    mut out := mut []byte{}
+    mut fs := mut []int{}
+    assert(Decode(mut d, freeze(blk), mut out, mut fs, 1 << 20) == Ok)
+    o := freeze(out)
+    f := Fields(d, freeze(fs))
+    assert(len(f) == 4 && eqb(o[f[2]:f[2] + f[3]], val))
 }

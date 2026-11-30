@@ -101,17 +101,20 @@ std/crypto/sha256/sha256.sober:167:6: secret std/crypto/sha256.cat
 std/crypto/sha256/sha256.sober:181:6: secret std/crypto/sha256.load
 std/crypto/sha256/sha256.sober:189:6: secret std/crypto/sha256.compress
 std/crypto/sha256/sha256.sober:232:6: secret std/crypto/sha256.rotr
-std/crypto/x25519/x25519.sober:63:6: secret std/crypto/x25519.Base
-std/crypto/x25519/x25519.sober:74:6: secret std/crypto/x25519.Shared
-std/crypto/x25519/x25519.sober:132:6: secret std/crypto/x25519.cswap
-std/crypto/x25519/x25519.sober:142:6: secret std/crypto/x25519.carry
-std/crypto/x25519/x25519.sober:161:6: secret std/crypto/x25519.fadd
-std/crypto/x25519/x25519.sober:166:6: secret std/crypto/x25519.fsub
-std/crypto/x25519/x25519.sober:171:6: secret std/crypto/x25519.fmul
-std/crypto/x25519/x25519.sober:182:6: secret std/crypto/x25519.fmulS
-std/crypto/x25519/x25519.sober:212:6: secret std/crypto/x25519.invert
-std/crypto/x25519/x25519.sober:228:6: secret std/crypto/x25519.unpack
-std/crypto/x25519/x25519.sober:240:6: secret std/crypto/x25519.pack
+std/crypto/x25519/x25519.sober:70:6: secret std/crypto/x25519.Base
+std/crypto/x25519/x25519.sober:81:6: secret std/crypto/x25519.Shared
+std/crypto/x25519/x25519.sober:125:6: secret std/crypto/x25519.ladderStep
+std/crypto/x25519/x25519.sober:149:6: secret std/crypto/x25519.cswap
+std/crypto/x25519/x25519.sober:159:6: secret std/crypto/x25519.carry
+std/crypto/x25519/x25519.sober:164:6: secret std/crypto/x25519.carryTop
+std/crypto/x25519/x25519.sober:183:6: secret std/crypto/x25519.fadd
+std/crypto/x25519/x25519.sober:188:6: secret std/crypto/x25519.fsub
+std/crypto/x25519/x25519.sober:193:6: secret std/crypto/x25519.fmul
+std/crypto/x25519/x25519.sober:205:6: secret std/crypto/x25519.fmulS
+std/crypto/x25519/x25519.sober:235:6: secret std/crypto/x25519.invert
+std/crypto/x25519/x25519.sober:262:6: secret std/crypto/x25519.fsqrn
+std/crypto/x25519/x25519.sober:274:6: secret std/crypto/x25519.unpack
+std/crypto/x25519/x25519.sober:286:6: secret std/crypto/x25519.pack
 std/http/client/link.sober:325:6: secret std/http/client.putConn
 std/pg/pg.sober:197:6: secret std/pg.startup
 std/pg/transport.sober:337:6: secret std/pg.putConn
@@ -305,4 +308,4 @@ std/internal/p256/p256.sober:35:6: field fe.l1 from the @secret parameter 'key' 
 std/internal/p256/p256.sober:35:6: field fe.l2 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
 std/internal/p256/p256.sober:35:6: field fe.l3 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
 std/internal/cbcrec/cbcrec.sober:33:6: field Keys.mac from the @secret parameter 'mac' of 'std/internal/cbcrec.New'
-summary atoms=87 secret-fns=269 secret-fields=38 violations=0 walks=4348
+summary atoms=87 secret-fns=272 secret-fields=38 violations=0 walks=4373

@@ -182,9 +182,9 @@ func emptyConfig() Config {
 @effects(block, io, panic, nondet, Handler)
 func Serve(addr string, cfg Config, k Handler, budget int?, conns int?, reject string?, region int?, headWait int?) error? {
     wk := workNew()
-    hu := waitUnits(if headWait != nil { headWait } else { 30000 * 1000000 })
+    hu := waitUnits(if headWait != nil { headWait } else { 30000 * 1000000 }) * 65536 // 期限のワードの並び（単位数 << 16 | 送りの間隔）
     // 閉じの送りの期限の送りの間隔のビット（headWaitと同じ単位の数。上限は16ビット）。分岐は accept（定数時間の検査の対象 — ctcheck）の外で
-    hiv := (if hu < 65535 { hu } else { 65535 }) * 4294967296
+    hiv := (if hu < 65535 * 65536 { hu / 65536 } else { 65535 })
     for l <- net.Listen(addr)? {
         // 接続ごとのhandshakeとk。本体（ページ0の余白）に展開して、接続の状態をkの間ずっとエリアの上の枠に置かない。
         // TLSの接続はkの中で深く待つので、エリアの上の枠の分だけ待っている接続のスタックが深くなる。ラムダの中のreturnは囲むServeから返る（非局所return）ので、

@@ -345,9 +345,23 @@ func FnSrcKey(st mut S, fi int) []int {
     return cpkSrc(t, st.descs, i, t.nodes[i].tok, 0, 0)
 }
 
+// 木 t の宣言の節 ns ごとのソースのハッシュ（FnSrcKey の1語目と同じ値 — desugar の表を組む前の木で使う）
+func DeclSrcKeys(t ast.Tree, ns []int) []int {
+    ds := descTable()
+    mut out := mut []int{}
+    for i <- ns {
+        out = append(out, cpkSrc(t, ds, i, t.nodes[i].tok, 0, 0)[0])
+    }
+    return freeze(out)
+}
+
 // ファイル f の木のハッシュ（節と列を並びのまま混ぜる — 位置に依る。ファイルが前回と同じかの判定だけに使う）
 func FileTreeKey(st mut S, f int) int {
-    t := st.trees[f]
+    return TreeKey(st.trees[f])
+}
+
+// 木 t のハッシュ（FileTreeKey と同じ値 — desugar の表を組む前の木で使う）
+func TreeKey(t ast.Tree) int {
     mut a := cpkM(0, len(t.nodes), CPK_M1)
     for x <- t.nodes {
         a = cpkM(cpkM(cpkM(cpkM(a, x.kind ^ (x.tok << 8), CPK_M1), x.a, CPK_M1), x.b ^ (x.c << 21), CPK_M1), x.d ^ (x.e << 21) ^ (x.f << 42), CPK_M1)

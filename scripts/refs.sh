@@ -288,7 +288,7 @@ case "${1:-}" in
             got=$(corpus | "$BIN" refs "$sym" 2> /dev/null | grep -v '^TEXT\|^COMPILER-LIT' | grep 'testdata/refs/neg/' || true)
             [ -n "${REFS_REGEN:-}" ] && printf '%s\n' "$got" > "$exp"   # 期待のTSVを作り直す（分類を目で確認してから）
             if [ "$got" != "$(cat "$exp")" ]; then
-                echo "FAIL: refs $sym — 負例の振り分けが $exp と違う"; diff <(printf '%s\n' "$got") "$exp" | head -20; rc=1
+                echo "FAIL: refs $sym — 負例の振り分けが $exp と違う"; { diff <(printf '%s\n' "$got") "$exp" | head -20 || true; }; rc=1
             fi
         done
         # フィールド・仮引数（R3）: 同綴りのフィールドの持ち主の別・jsonのwire警告の有無・名前つき実引数のcalleeの別（testdata/refs/member）
@@ -300,7 +300,7 @@ case "${1:-}" in
             got=$(corpus | "$BIN" refs "$sym" --typed "$T/typed" 2> /dev/null | grep -av '^TEXT\|^COMPILER-LIT' | grep -a 'testdata/refs/member/\|^WARN' || true)
             [ -n "${REFS_REGEN:-}" ] && printf '%s\n' "$got" > "$exp"   # 期待のTSVを作り直す（分類を目で確認してから）
             if [ "$got" != "$(cat "$exp")" ]; then
-                echo "FAIL: refs $sym — 欄・仮引数の振り分けが $exp と違う"; diff <(printf '%s\n' "$got") "$exp" | head -20; rc=1
+                echo "FAIL: refs $sym — 欄・仮引数の振り分けが $exp と違う"; { diff <(printf '%s\n' "$got") "$exp" | head -20 || true; }; rc=1
             fi
         done
         for sym in std/task.MarkFailed std/os.SleepExpired std/sort.OrderUnstable std/http/server.ServeWith; do

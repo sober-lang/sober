@@ -4,6 +4,7 @@ package server
 // （HTTP/1.1の頭と同じ欄・送れない欄を落とす）
 
 import "std/http"
+import "std/internal/h2frame"
 import "std/internal/hpack"
 import "std/internal/mux"
 import "std/iter"
@@ -244,8 +245,8 @@ func TestH2Head() {
     }
 }
 
-// HTTP/1.1の頭のテキストを解き直す形（h2Block）で作ったrのブロック
-func h2ViaText(r Response, n int) []byte {
+// HTTP/1.1の頭のテキストを解き直す形（h2Block）で作ったrのブロック（enc = putHeadの符号化の印）
+func h2ViaText(r Response, enc int, n int) []byte {
     mut h := mut []byte{}
     put := (p []byte) => {
         for x <- p {
@@ -255,12 +256,13 @@ func h2ViaText(r Response, n int) []byte {
     put1 := (b byte) => {
         h = append(h, b)
     }
-    putHead(put, put1, r, true, false, 0, n)
+    putHead(put, put1, r, true, false, enc, n)
     h = sysAppendDate(h)
     return h2Block(freeze(h))
 }
 
-// 早道（h2Plain）のブロックが、h2Blockの形とバイト単位で同じ（早道に乗らない方針のNoStoreも並べる）
+// 早道（h2Plain）のブロックが、h2Blockの形とバイト単位で同じ（早道に乗らない方針のNoStoreも並べる）。
+// enc 1（圧縮せずに返す・Vary: Accept-Encoding）も早道に乗る
 func TestH2PlainSame() {
     // 長さ130（前置きが2バイトになる）
     long := "abcdefghijklmabcdefghijklmabcdefghijklmabcdefghijklmabcdefghijklmabcdefghijklmabcdefghijklmabcdefghijklmabcdefghijklmabcdefghijklm"
@@ -271,11 +273,13 @@ func TestH2PlainSame() {
         for k <- iter.Range(0, len(ns) * len(caches)) {
             n := ns[k / len(caches)]
             r := Response{status: http.OK, contentType: ct, body: bytes("x"), cache: caches[k % len(caches)]}
-            old := h2ViaText(r, n)
-            got := h2Head(r, 0, n)
-            assert(len(got) == len(old))
-            for i <- iter.Range(0, len(old)) {
-                assert(got[i] == old[i])
+            for enc <- iter.Range(0, 2) {
+                old := h2ViaText(r, enc, n)
+                got := h2Head(r, enc, n)
+                assert(len(got) == len(old))
+                for i <- iter.Range(0, len(old)) {
+                    assert(got[i] == old[i])
+                }
             }
         }
     }
@@ -1270,4 +1274,111 @@ func h2SameMut(a mut []byte, b mut []byte, n int) bool {
         }
     }
     return true
+}
+
+// 1つの接続の復号の状態でブロックを順に解き、h2Fuseの印（< 0 = 形の誤り）を返す
+func h2FuseSeq(blks [][]byte) []int {
+    mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cs, 0, 0, 0)
+    cs.mh = 1 << 20
+    mut d := internal.hpack.Dec{}
+    internal.hpack.Init(mut d)
+    mut ms := mut []int{}
+    for b <- blks {
+        cs.pv = mut []byte{}
+        cs.ab = mut []byte{}
+        w, meta := h2Fuse(mut cs, mut d, b, 0)
+        assert(w >= 0)
+        ms = append(ms, meta)
+    }
+    return freeze(ms)
+}
+
+// :method GET・:scheme http・:path / の後に、足す形の字句の欄（名前・値）か、表の添字ix（> 0のとき）
+func h2CkBlock(name string, value string, ix int) []byte {
+    mut b := mut []byte{}
+    b = append(b, byte(0x82))
+    b = append(b, byte(0x86))
+    b = append(b, byte(0x84))
+    if ix > 0 {
+        b = append(b, byte(0x80 | ix))
+    } else {
+        b = append(b, byte(0x40))
+        internal.hpack.Str(mut b, bytes(name))
+        internal.hpack.Str(mut b, bytes(value))
+    }
+    return freeze(b)
+}
+
+// 検査済みの印: 表から2回目に来た欄も、1回目と同じ受け入れ・拒否になる（印は検査を通した欄にだけ付く）
+func TestH2CkTwice() {
+    cases := [][]string{
+        []string{"x", "v", "ok"},
+        []string{"x", "a\nb", "bad"},
+        []string{"X", "v", "bad"},
+        []string{"x", " v", "bad"},
+        []string{"connection", "close", "bad"},
+        []string{"te", "gzip", "bad"},
+        []string{"te", "trailers", "ok"},
+    }
+    for c <- cases {
+        ms := h2FuseSeq([][]byte{h2CkBlock(c[0], c[1], 0), h2CkBlock("", "", 62), h2CkBlock("", "", 62)})
+        want := c[2] == "ok"
+        for m <- ms {
+            assert((m >= 0) == want)
+        }
+    }
+    // 疑似ヘッダの値: 足す形の:path（名前は静的4）の後に、その項目を:pathとして添字で引く
+    mut b1 := mut []byte{}
+    b1 = append(b1, byte(0x82))
+    b1 = append(b1, byte(0x86))
+    b1 = append(b1, byte(0x44))
+    internal.hpack.Str(mut b1, bytes("/p"))
+    mut b2 := mut []byte{}
+    b2 = append(b2, byte(0x82))
+    b2 = append(b2, byte(0x86))
+    b2 = append(b2, byte(0x80 | 62))
+    ms2 := h2FuseSeq([][]byte{freeze(b1), freeze(b2)})
+    assert(ms2[0] >= 0 && ms2[1] >= 0)
+    // 値の誤りの:authorityは2回とも形の誤り
+    mut b3 := mut []byte{}
+    b3 = append(b3, byte(0x82))
+    b3 = append(b3, byte(0x86))
+    b3 = append(b3, byte(0x84))
+    b3 = append(b3, byte(0x41))
+    internal.hpack.Str(mut b3, bytes("a\rb"))
+    mut b4 := mut []byte{}
+    b4 = append(b4, byte(0x82))
+    b4 = append(b4, byte(0x86))
+    b4 = append(b4, byte(0x84))
+    b4 = append(b4, byte(0x80 | 62))
+    ms3 := h2FuseSeq([][]byte{freeze(b3), freeze(b4)})
+    assert(ms3[0] < 0 && ms3[1] < 0)
+}
+
+// 相手のSETTINGS_HEADER_TABLE_SIZEが4096より下がったら、次のヘッダのブロックの頭に表の大きさの更新（0）を1回だけ付ける（RFC 7541 4.2）
+func TestH2TableUpdate() {
+    vs := []int{0, 100, 4096, 65536}
+    for v <- vs {
+        mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+        h2Init(mut cs, 0, 0, 0)
+        mut sb := mut []byte{}
+        internal.h2frame.PutSettings(mut sb, []int{internal.h2frame.HeaderTableSize}, []int{v})
+        b := freeze(sb)
+        f := internal.h2frame.Head(b, 0)
+        mut ctl := mut []byte{}
+        h2Settings(mut cs, f, b, internal.h2frame.HeadLen, internal.h2frame.Len(f), mut ctl)
+        want := h2Decode(h2Head(Status(http.ServiceUnavailable), 0, 0))
+        mut k := 0
+        while k < 2 {
+            mut o := mut []byte{}
+            h2DirectOut(mut cs, mut o, 1, 503)
+            oo := freeze(o)
+            blk := oo[internal.h2frame.HeadLen:len(oo)]
+            assert(internal.h2frame.Len(internal.h2frame.Head(oo, 0)) == len(blk))
+            assert((blk[0] == byte(0x20)) == (v < 4096 && k == 0))
+            assert(sameStrs(h2Decode(blk), want))
+            k += 1
+        }
+    }
 }

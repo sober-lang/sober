@@ -1,5 +1,5 @@
-@@full	813c017926f238f1	8782	250454
-@head	78e0f9dbd62425aa	17	1199
+@@full	8a55b14aa31a11bb	9865	269302
+@head	4019137b4bd5e859	24	1673
 const fA	a01a8dd62f8a11e5	1	43
 const fAA	54cc9a808f0195c2	1	44
 const fB	92e7c34a4db85e4d	1	43
@@ -21,14 +21,17 @@ const fZ3	53e3d894313c49ff	1	44
 const mask51	f5b0b0e1ebd63382	1	72
 const mask52	68bf44c57aa8606c	1	72
 func Base	6522439779fab581	31	1096
-func Shared	5a34bfc14f29d9bf	342	10024
-func carry	f58eed942b22e42c	99	3545
+func Shared	a6b941320ff92171	211	6629
+func carry	3eb847cfd7e5d9ef	19	853
+func carryTop	00c63411903aa60a	102	3671
 func cswap	f36a920137bc7f90	53	1819
 func fadd	b0e1aeba2b8c3154	61	1920
 func fmul	68716055257bbd71	39	1401
-func fmulS	df6371b2fb9971dd	454	14405
+func fmulS	b7adc0034538b10c	441	13988
+func fsqrn	9d8ecd1841ecfe2b	50	1717
 func fsub	173c40b8d86628ad	71	2340
-func invert	2b63e51d363db1d7	70	2309
+func invert	4c2b5bce20a0f597	189	5196
+func ladderStep	f13f8c484c2cad7a	143	3976
 func make0	c529dd87a33d5fd6	24	890
 func pack	ebdc1eb4472b0b55	200	6362
 func unpack	50b0de738388f30e	63	2122

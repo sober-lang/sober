@@ -27,6 +27,13 @@ func cpumulx() int
 @intrinsic("femul")
 func femul(d int, a int, b int) int
 
+// ladderの1段のチャンク（MK_FESTEP — 作業域wの番地にladderStepとlimbごとに同じ値）・n回の2乗のチャンク（MK_FESQRN — fmulSのn回と同じ値）
+@intrinsic("festep")
+func festep(w int, m int) int
+
+@intrinsic("fesqrn")
+func fesqrn(d int, a int, n int) int
+
 @intrinsic("addrn")
 func addrn(b []int) int
 
@@ -92,33 +99,18 @@ func Shared(k []byte, u []byte) []byte {
     }
     w[fZ3] = 1
     w[fK] = 121665
+    chunk := cpumulx() == 1
     mut swap := 0
     for i <- iter.Range(0, 255) {
         t := 254 - i
         kt := (s[t / 8] >> (t % 8)) & 1
         swap = swap ^ kt
-        m := -swap
-        cswap(mut w, fX2, fX3, m)
-        cswap(mut w, fZ2, fZ3, m)
+        if chunk {
+            _ = festep(wa, -swap)
+        } else {
+            ladderStep(mut w, -swap)
+        }
         swap = kt
-        fadd(mut w, fA, fX2, fZ2)
-        fmul(mut w, wa, fAA, fA, fA)
-        fsub(mut w, fB, fX2, fZ2)
-        fmul(mut w, wa, fBB, fB, fB)
-        fsub(mut w, fE, fAA, fBB)
-        fadd(mut w, fC, fX3, fZ3)
-        fsub(mut w, fD, fX3, fZ3)
-        fmul(mut w, wa, fDA, fD, fA)
-        fmul(mut w, wa, fCB, fC, fB)
-        fadd(mut w, fT, fDA, fCB)
-        fmul(mut w, wa, fX3, fT, fT)
-        fsub(mut w, fT, fDA, fCB)
-        fmul(mut w, wa, fT, fT, fT)
-        fmul(mut w, wa, fZ3, fX1, fT)
-        fmul(mut w, wa, fX2, fAA, fBB)
-        fmul(mut w, wa, fT, fK, fE)
-        fadd(mut w, fT, fAA, fT)
-        fmul(mut w, wa, fZ2, fE, fT)
     }
     m := -swap
     cswap(mut w, fX2, fX3, m)
@@ -126,6 +118,31 @@ func Shared(k []byte, u []byte) []byte {
     invert(mut w, wa, fR, fZ2)
     fmul(mut w, wa, fR, fX2, fR)
     return pack(w, fR)
+}
+
+// ladderの1段（RFC 7748 5 節）: m = −1 なら (X2, Z2) と (X3, Z3) を入れ替えてから、差分の加算と2倍を区画に。Soberの形（チャンクの無いパス・
+// MK_FESTEPの照合の相手）
+func ladderStep(w mut []int, m int) {
+    cswap(mut w, fX2, fX3, m)
+    cswap(mut w, fZ2, fZ3, m)
+    fadd(mut w, fA, fX2, fZ2)
+    fmulS(mut w, fAA, fA, fA)
+    fsub(mut w, fB, fX2, fZ2)
+    fmulS(mut w, fBB, fB, fB)
+    fsub(mut w, fE, fAA, fBB)
+    fadd(mut w, fC, fX3, fZ3)
+    fsub(mut w, fD, fX3, fZ3)
+    fmulS(mut w, fDA, fD, fA)
+    fmulS(mut w, fCB, fC, fB)
+    fadd(mut w, fT, fDA, fCB)
+    fmulS(mut w, fX3, fT, fT)
+    fsub(mut w, fT, fDA, fCB)
+    fmulS(mut w, fT, fT, fT)
+    fmulS(mut w, fZ3, fX1, fT)
+    fmulS(mut w, fX2, fAA, fBB)
+    fmulS(mut w, fT, fK, fE)
+    fadd(mut w, fT, fAA, fT)
+    fmulS(mut w, fZ2, fE, fT)
 }
 
 // m = -1 なら区画 x と y を入れ替え、0 なら何もしない（mask の xor — 分岐なし）
@@ -140,6 +157,11 @@ func cswap(w mut []int, x int, y int, m int) {
 // r0〜r4（各 2^63 未満の非負）を 51 bit に繰り上げて区画 d に書く（r4 の溢れは 19 倍して r0 へ — 2^255 ≡ 19。最後に r0 → r1 をもう 1 回 —
 // 書いた limb は r1 だけ 2^51 + 2^13 未満・他は 2^51 未満）
 func carry(w mut []int, d int, r0 int, r1 int, r2 int, r3 int, r4 int) {
+    carryTop(mut w, d, r0, r1, r2, r3, r4, 0)
+}
+
+// carry に、2^255 の位の加数 e（19 倍して r0 へ足す分 — 19 × (r4 の溢れ + e) が 2^63 未満）を足した形
+func carryTop(w mut []int, d int, r0 int, r1 int, r2 int, r3 int, r4 int, e int) {
     c0 := r0 >> 51
     s1 := r1 + c0
     c1 := s1 >> 51
@@ -148,7 +170,7 @@ func carry(w mut []int, d int, r0 int, r1 int, r2 int, r3 int, r4 int) {
     s3 := r3 + c2
     c3 := s3 >> 51
     s4 := r4 + c3
-    c4 := s4 >> 51
+    c4 := (s4 >> 51) + e
     s0 := (r0 & mask51) + 19 * c4
     w[d] = s0 & mask51
     w[d + 1] = (s1 & mask51) + (s0 >> 51)
@@ -177,8 +199,9 @@ func fmul(w mut []int, wa int, d int, a int, b int) {
 }
 
 // fmulのSoberの形（チャンクの無い出力のパス・チャンクの照合の相手）。dはa / bと同じでよい — 入力を全部読んでから書く。limb < 2^52の前提で、乗数x = a × 2^12 < 2^64・
-// 相手 y = b か 19b < 2^57: 積 < 2^109 → 上 < 2^57。列 k の和 = l_k + h_k × 2^52（5 項 — l < 2^55・h < 2^60）。h_k × 2 を列 k + 1 へ、
-// h_4 × 2 は 19 倍して列 0 へ（2^61 × 19 は溢れるので 51 bit で割って列 0 と列 1 に分ける）。どの列の和も 2^62 未満で carry に渡せる
+// 相手 y = b か 19b < 2^57: 積 < 2^109 → 上 < 2^57。列 k の和 = l_k + h_k × 2^52（5 項 — l < 2^55・h < 2^60）。h_k × 2 を列 k + 1 へ。
+// h_4 × 2 は 2^255 の位で、列 4 の溢れに足してから 19 倍する（列の和を正確に繰り上げる donna-c64 の形 — チャンクは 128 bit の列の和を
+// 繰り上げて同じ値を出す）。列 4 の積は 19 を含まないので h_4 < 2^54.4・溢れ < 2^55.4 で、19 倍しても 2^60 未満
 func fmulS(w mut []int, d int, a int, b int) {
     x0 := w[a] << 12
     x1 := w[a + 1] << 12
@@ -204,23 +227,46 @@ func fmulS(w mut []int, d int, a int, b int) {
     h3 := mulhi(x0, b3) + mulhi(x1, b2) + mulhi(x2, b1) + mulhi(x3, b0) + mulhi(x4, t4)
     l4 := (((x0 * b4) >> 12) & mask52) + (((x1 * b3) >> 12) & mask52) + (((x2 * b2) >> 12) & mask52) + (((x3 * b1) >> 12) & mask52) + (((x4 * b0) >> 12) & mask52)
     h4 := mulhi(x0, b4) + mulhi(x1, b3) + mulhi(x2, b2) + mulhi(x3, b1) + mulhi(x4, b0)
-    g := 2 * h4
-    carry(mut w, d, l0 + 19 * (g & mask51), l1 + 2 * h0 + 19 * (g >> 51), l2 + 2 * h1, l3 + 2 * h2, l4 + 2 * h3)
+    carryTop(mut w, d, l0, l1 + 2 * h0, l2 + 2 * h1, l3 + 2 * h2, l4 + 2 * h3, 2 * h4)
 }
 
-// 区画 d = z^(p-2)（p - 2 = 2^255 - 21 — 指数は公開の値なので普通の二乗と掛け算。d と z は別の区画）
+// 区画 d = z^(p-2)（p - 2 = 2^255 - 21。指数は公開の値。ref10 の fe_invert と同じ加算鎖: 254 回の 2 乗と 11 回の掛け算）。
+// d と z は別の区画。作業に ladder の区画 fA・fB・fC・fD・fE・fDA・fCB・fT を使う（呼び手の Shared では ladder の後で空いている）
 func invert(w mut []int, wa int, d int, z int) {
-    for i <- iter.Range(0, 5) {
-        w[d + i] = 0
+    fmul(mut w, wa, fA, z, z)
+    fmul(mut w, wa, fT, fA, fA)
+    fmul(mut w, wa, fT, fT, fT)
+    fmul(mut w, wa, fB, fT, z)
+    fmul(mut w, wa, fC, fB, fA)
+    fmul(mut w, wa, fT, fC, fC)
+    fmul(mut w, wa, fD, fT, fB)
+    fsqrn(mut w, wa, fT, fD, 5)
+    fmul(mut w, wa, fE, fT, fD)
+    fsqrn(mut w, wa, fT, fE, 10)
+    fmul(mut w, wa, fDA, fT, fE)
+    fsqrn(mut w, wa, fT, fDA, 20)
+    fmul(mut w, wa, fT, fT, fDA)
+    fsqrn(mut w, wa, fT, fT, 10)
+    fmul(mut w, wa, fDA, fT, fE)
+    fsqrn(mut w, wa, fT, fDA, 50)
+    fmul(mut w, wa, fCB, fT, fDA)
+    fsqrn(mut w, wa, fT, fCB, 100)
+    fmul(mut w, wa, fT, fT, fCB)
+    fsqrn(mut w, wa, fT, fT, 50)
+    fmul(mut w, wa, fT, fT, fDA)
+    fsqrn(mut w, wa, fT, fT, 5)
+    fmul(mut w, wa, d, fT, fC)
+}
+
+// 区画 d = a^(2^n)（n ≥ 1 回の 2 乗。d は a と同じでよい）
+func fsqrn(w mut []int, wa int, d int, a int, n int) {
+    if cpumulx() == 1 {
+        _ = fesqrn(wa + 8 * d, wa + 8 * a, n)
+        return
     }
-    w[d] = 1
-    for i <- iter.Range(0, 255) {
-        bit := 254 - i
-        fmul(mut w, wa, d, d, d)
-        // p - 2 のビット: 254..5 は 1・4 は 0・3..0 = 1011
-        if bit >= 5 || bit == 3 || bit == 1 || bit == 0 {
-            fmul(mut w, wa, d, d, z)
-        }
+    fmulS(mut w, d, a, a)
+    for i <- iter.Range(1, n) {
+        fmulS(mut w, d, d, d)
     }
 }
 

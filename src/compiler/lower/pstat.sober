@@ -136,18 +136,38 @@ func buildPstatEnd(st mut St) {
     atomicMax(mut st, sp, 1, acc)
     // スタックの最深: [TCB − PS_STACK_SCAN, TCB) を下から上へ、非0の最初のワードまで（新しいチャンクのスタックは0のページ — 書かれた所だけ非0）
     tcb := ptoi(mut st, 0)
+    mut lo := bin(mut st, BSub, tcb, iconst(mut st, PS_STACK_SCAN))
+    mut hw := 0
+    if st.areaOn {
+        // 帯の要素（TC_PAIR ≠ 0 — task.sober bandNew）はページ0の下がガード: TCBからの走査はページ0の中だけで、本体より下の枠が載る対のエリアは
+        // その頂上（TC_PAIR）から別に走査する。最深 = 2つの深さの大きい方（対のエリアはチャンクと一緒に巡るので、前に載った枠の最深も含む）
+        pair := load(mut st, 0, TC_PAIR)
+        band := cmp(mut st, CNe, pair, iconst(mut st, 0))
+        lo = imax(mut st, lo, bin(mut st, BMul, band, bin(mut st, BSub, tcb, iconst(mut st, TCB_TOP_ROOM))))
+        ptop := bin(mut st, BAdd, bin(mut st, BMul, band, pair), bin(mut st, BMul, bin(mut st, BSub, iconst(mut st, 1), band), tcb))
+        plo := bin(mut st, BSub, ptop, bin(mut st, BMul, band, iconst(mut st, PS_STACK_SCAN)))
+        hw = stackDepth(mut st, ptop, plo)
+        hw = imax(mut st, hw, stackDepth(mut st, tcb, lo))
+    } else {
+        hw = stackDepth(mut st, tcb, lo)
+    }
+    atomicMax(mut st, ps, PS_STACKHW, hw)
+    ret(mut st, -1)
+}
+
+// [lo, hi) を下から上へ、非0の最初のワードまで走査し、hiからの深さ（B）を返す（lo = hiなら0）
+func stackDepth(st mut St, hi int, lo int) int {
     sl := newBlock(mut st)
     a := param(mut st, sl, TyI64)
     sb := newBlock(mut st)
     sd := newBlock(mut st)
-    br(mut st, sl, list1(mut st, bin(mut st, BSub, tcb, iconst(mut st, PS_STACK_SCAN))))
+    br(mut st, sl, list1(mut st, lo))
     setCur(mut st, sl)
-    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CLt, a, tcb), cmp(mut st, CEq, load(mut st, itop(mut st, a), 0), iconst(mut st, 0))), sb, -1, sd, -1)
+    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CLt, a, hi), cmp(mut st, CEq, load(mut st, itop(mut st, a), 0), iconst(mut st, 0))), sb, -1, sd, -1)
     setCur(mut st, sb)
     br(mut st, sl, list1(mut st, bin(mut st, BAdd, a, iconst(mut st, 8))))
     setCur(mut st, sd)
-    atomicMax(mut st, ps, PS_STACKHW, bin(mut st, BSub, tcb, a))
-    ret(mut st, -1)
+    return bin(mut st, BSub, hi, a)
 }
 
 // スロットをn本予約したフラグ（slotRefillのmmapのパス — フラグのときだけ）

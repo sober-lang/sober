@@ -9,6 +9,7 @@ package lower
 // 事象の列の正準形 = [種類, 関数の安定な鍵 ×2, 大域の安定な鍵 ×2, x, y, z]（記録は安定な鍵のハッシュ・ファイルはパスのハッシュ・
 // ラベルは綴りのハッシュ・命令の番地は持たない — 番号は札と後埋めで機械語の外）
 
+import "ast"
 import "desugar"
 import "std/binary"
 import "std/io"
@@ -73,6 +74,22 @@ type Bx struct {
     sp [][]int            // package ごとの宣言のソースのハッシュ（bxCSrcPkg の形・事前の引きで求めた package だけ — 束を書くときに使い回す）
     pr [][]byte           // 前の周の全部の後の境の要約（package の添字・空 = 無い — やり直しの周の投機が前回の束の索引より先に使う）。この周の分は bxCKeep が置く
     rc BxReach            // PkgReach の結果（事前の引きと計画で2回使う。木と名前の解決だけで決まり、下ろす間に変わらない）
+    vk []int              // package ごとの値の鍵（loader.Program の pkg_vkey — 宣言の木で渡す経路の控えの鍵の材料・declfacts.sober）
+    df bool               // 宣言の木で渡す経路の控えを作るか（SOBER_PKG_DECL=1）
+    lw table.Table[int]   // 直のパスで本体を下ろした FnInfo（df のときだけ積む — 予測）
+    dfw [][]int           // package ごとの書く控えの語（空 = 書かない — dfPrep）
+    dfk []int             // package ごとの控えの鍵（0, 0 = 無し — dfPrep）
+    dtr []ast.Tree        // desugar の木と、ファイルごとの package の中の最初の宣言の番号（dfPrep — 予測の宣言の番号を lower の後に求める）
+    dfb []int
+    // 宣言の木の経路（dfDecide / dfAnswers）: 使うか・宣言の package・その控えの語・本体を空にした宣言の節・控えの FnRefs・回し直しの旗・使わない周か
+    dmode bool
+    dcl []bool
+    dff [][]int
+    cut map[int]int
+    frs map[int][]int
+    retry bool
+    nodecl bool
+    paths []string        // package のパス（lower の後の印字 — desugar の表を引かない）
 }
 
 // PkgReach の結果（rch が空 = まだ求めていない）
@@ -1993,7 +2010,7 @@ func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []in
                             }
                             if walk {
                                 f0 := frm[g]
-                                fs := if f0 != nil { f0 } else { desugar.FnRefs(mut st.d, g) }
+                                fs := if f0 != nil { f0 } else { dfFnRefs(mut st, g) }
                                 if f0 == nil {
                                     frm[g] = fs
                                 }

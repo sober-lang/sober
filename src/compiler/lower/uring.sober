@@ -400,8 +400,8 @@ func buildUio(st mut St) {
 
 // uring_pollのnetのringの関門（curはrec ≠ 0の側）: 記録がnetのringでwaitでなければ返る（D2）・netのringのスリープなら
 // 期限の過ぎた待ち手をチェーンから外してASYNC_CANCELを積み（待ち手は取り消しの完了〔-125 → -110〕で起きる）、残りの最小の期限をUR_TS / UR_GEAに置いて1を返す
-// （期限つきの待ち手がいなければ0 — enterは期限なしでスリープする）
-func urNetGate(st mut St, rec int, wait int) int {
+// （期限つきの待ち手がいなければ0 — enterは期限なしでスリープする）。frc ≠ 0なら、未提出がUR_POKEに届いていなくても頭の取り込みをする（sign.sober signPop）
+func urNetGate(st mut St, rec int, wait int, frc int) int {
     rp := itop(mut st, rec)
     zero := iconst(mut st, 0)
     unet := cmp(mut st, CNe, load(mut st, rp, UR_NET), zero)
@@ -412,7 +412,7 @@ func urNetGate(st mut St, rec int, wait int) int {
     // ワーカーはfutexでスリープしない）
     // ミュータント89（検査一式 — scripts/delaylat.sh）: 満了で積んだSENDも数える（連鎖の形）
     pk := if chF(mut st, NETF_RECV) != -1 { bin(mut st, BAdd, bin(mut st, BSub, load(mut st, globaladdr(mut st, st.wkG), WK_IOSUB), if st.rtMut == 89 { zero } else { load(mut st, rp, UR_TFP) }), load(mut st, rp, UR_TPK)) } else { load(mut st, globaladdr(mut st, st.wkG), WK_IOSUB) }
-    bRet := branchIf(mut st, bin(mut st, BAnd, bin(mut st, BAnd, unet, cmp(mut st, CEq, wait, zero)), cmp(mut st, CLt, pk, iconst(mut st, UR_POKE))))
+    bRet := branchIf(mut st, bin(mut st, BAnd, bin(mut st, BAnd, unet, cmp(mut st, CEq, wait, zero)), bin(mut st, BAnd, cmp(mut st, CLt, pk, iconst(mut st, UR_POKE)), cmp(mut st, CEq, frc, zero))))
     ret(mut st, -1)
     setCur(mut st, bRet)
     if chF(mut st, NETF_RECV) != -1 && st.pstatG != -1 {
@@ -578,9 +578,11 @@ func buildUpoll(st mut St) {
         setCur(mut st, bRg)
     }
     wait := if net { bin(mut st, BAnd, 0, cmp(mut st, CEq, ep, zero)) } else { 0 }
+    // 引数2 = 頭の取り込みを強いる（長い走りの前の提出 — sign.sober signPop）。waitの側は0（2 & 1）
+    frc := if net { cmp(mut st, CEq, 0, iconst(mut st, 2)) } else { zero }
     // netのring（UR_NET）: スリープ（wait）のときだけenterする（D2 — 走れるtaskが尽きたら提出・取り込み・スリープを1回に。完了はenterでしか載らない）。
     // 期限の過ぎた待ち手はチェーンから外してASYNC_CANCELを積み、残りの最小の期限をenterのtimeout（EXT_ARG）に
-    ext0 := if net { urNetGate(mut st, rec, wait) } else { zero }
+    ext0 := if net { urNetGate(mut st, rec, wait, frc) } else { zero }
     // 送信バッファリング（netring.sober）: スリープのenterは積んだ送信バッファリングのSENDの完了（提出の中で必ず載る）の数 + 1を待つ。数え違い（提出されなかったSQE）の保険にtimeoutをFUSE_BACKSTOP_NS以下へ
     fuse := net && chF(mut st, NETF_RECV) != -1
     fq := if fuse { load(mut st, wk, WK_FUSEQ) } else { zero }
@@ -600,7 +602,7 @@ func buildUpoll(st mut St) {
     condbr(mut st, bin(mut st, BOr, cmp(mut st, CNe, n, zero), cmp(mut st, CNe, wait, zero)), bE, -1, bReap, -1)
     setCur(mut st, bE)
     // io_uring_enter(fd, n, wait, wait〔IORING_ENTER_GETEVENTS = 1〕| ext〔IORING_ENTER_EXT_ARG = 8 — 期限の timeout〕, arg, 24)
-    fl := if net { bin(mut st, BOr, bin(mut st, BOr, wait, cmp(mut st, CGe, n, iconst(mut st, UR_POKE))), bin(mut st, BShl, bin(mut st, BMul, ext, wait), iconst(mut st, 3))) } else { wait }
+    fl := if net { bin(mut st, BOr, bin(mut st, BOr, bin(mut st, BOr, wait, cmp(mut st, CGe, n, iconst(mut st, UR_POKE))), frc), bin(mut st, BShl, bin(mut st, BMul, ext, wait), iconst(mut st, 3))) } else { wait }
     ga := if net { bin(mut st, BMul, bin(mut st, BMul, ext, wait), urAdd(mut st, rec, UR_GEA * 8)) } else { zero }
     gs := if net { bin(mut st, BMul, bin(mut st, BMul, ext, wait), iconst(mut st, 24)) } else { zero }
     // 期限の走査が待ち手をウェイクアップしたらスリープしない（覗くだけ — ウェイクアップしたtaskを走らせる）

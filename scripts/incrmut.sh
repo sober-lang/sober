@@ -114,6 +114,19 @@
 #   m79 = 控えの鍵からファイルの中身を落とす — 鳴らす編集shift（字句が同じで行がずれたファイルに古い行・列が当たる — ELF の不一致と検証モードの stale）
 # 束の単位の規則 (b) の緩め（展開の組1の実体は要求する関数を1つだけ下ろす — lower/bxsim.sober）:
 #   m80 = 型の埋まらない仮の記録を後回しにせず、その場で下ろす（program）— 題材 testdata/incrm80（型の無い記録の下ろしで落ちる — use の失敗）
+# 宣言の木の経路（D2 — lower/declfacts.sober）: incrbuild の宣言の木の経路の列（INCR_D2CHAIN=1 + INCR_PKG_DECL=1 — 題材 testdata/incrd2 を写した木で
+# a ×3 → work の本体の編集 → a ×2 → base.F の編集 → a ×2 → base.P が vt.W を値で使う編集 → a ×2 → b ×2。出力は格納場所を使わないビルドと照合の口の両方で比べ、変更の無いビルドは宣言の木の経路が動き回し直しが無いこと）:
+#   m81 = FnRefs を控えから引かない（本体を空にした木で cpkDecl）— 編集の段（呼び手の判定が mid.Calc を落とし、古い Plain を写した束が当たる）
+#   m82 = 回し直しをしない（dfRetry が旗を立てない）— a-edit-addr（予測に無い vt.W の空の本体を下ろす — 照合の口の `decl path differs`）
+#   m83 = K0 の材料のソースの要約を控えにしない（本体を空にした木の tcSrc）— 変更の無い段（宣言の package の束が当たらず回し直す）。
+#         出力は回し直しが守るので、出力でなく当たりの退行（変更の無いビルドの回し直し）で鳴らす
+#   m84 = 展開される関数の本体を残さない（残す規則から keepN を落とす）— 変更の無い段（main の work.Twice の展開で空の本体に当たり回し直す）
+# 予測の拡張（D2-3 — lower/declsrc.sober。同じ列の編集の段 a-edit・a-edit-root: 回し直しが無く、予測が外す package の数が決まった数であること）:
+#   m85 = 予測の閉包を回さない（移す見込みの package を宣言から外さない）— 編集の段（mid・c1 が宣言のまま束の計画に移され、srcpkg で回し直す）
+#   m86 = 移す見込みの package の関数を、ほかの package の参照の行と照らせない名前で変わった関数の集合に足す（閉包を1段で止める — 足さない形はループが止まらない）— a-edit-root（c1.H を呼ぶ c2 が残り、回し直す）
+#   m87 = 関数のソースのハッシュを比べず、変わったファイルの関数を全部変わったとみる — a-edit-root（base.G だけを呼ぶ side まで外す — 外す数が増える）
+#   m88 = パスで引くソースのハッシュの控えを書かない — a-edit-root（控えが無いので base の関数を全部変わったとみて side まで外す）
+#         m87・m88 は出力でなく速さの退行（外す package の数）で鳴らす。m84（当たりの数）と同じ形
 #   m72 = 投機の package の変わった関数を求めない（bxCSrcChanged が何もしない）— 鳴らす編集listat-sem（ast の上の package が投機の外れで
 #         2周目に入る — FAIL use の ROUNDS）
 #   m73 = 番地取りの変化を見積もらない（bxCAddrNew を呼ばない）— 鳴らす編集fnval（std/strings の上からの事実が外れて2周目に入る — FAIL use の ROUNDS）
@@ -135,6 +148,8 @@
 # 検証モードの `cache: stale entry … @<関数>`）
 # 使い方: scripts/incrmut.sh [m1 … m6]（既定は全部）・INCR_PAR = 同時に回すミュータントの数（既定5）
 #   scripts/incrmut.sh --memo-selftest   ミュータント単位の記録の鍵の感度の検査（数秒 — 下の「ミュータント単位の記録」）
+#   INCR_MUT_TO = 1つのミュータントの時間の上限（秒・既定2700）。越えたら FAIL でミュータントの名前を出す。
+#   目的は止まらない変異を切ることだけ。冷の全件（level 4・16並列の幅の借り）ではm38・m39が900秒を越える（実発2026-11-29）ので、既定は負荷込みの遅さに余裕を持たせる
 # ミュータント単位の記録（柱3 R1）: INCRMUT_MEMO_DIR があれば（gates.sh が記録の再利用の有効な回 = レベル1・2・--gate にだけ渡す。冷のレベル3・4と
 # --no-cache では渡さない）、caught の判定をミュータントごとの鍵で記録し、同じ鍵のミュータントは検査を走らせずに記録の判定を出す。
 # 鍵 = 焼くコンパイラのビルドの入力（変異を当てた木の中身 + stage2 のハッシュ）‖ 題材の木（src/compiler + src/std の中身）‖ 道具（この本文からミュータントの定義の行を除いた残り・
@@ -157,7 +172,7 @@ unset SOBER_SELF_KEY SOBER_VERIFY
 MS=("$@")
 selftest=0
 [ "${1:-}" = --memo-selftest ] && { selftest=1; MS=(); }
-[ "${#MS[@]}" = 0 ] && MS=(m1 m2 m3 m4 m5 m6 m27 m24 m25 m26 m7 m8 m10 m11 m12 m13 m14 m15 m17 m18 m19 m20 m21 m23 m28 m29 m30 m31 m32 m33 m35 m36 m37 m38 m39 m40 m41 m42 m43 m44 m45 m46 m47 m48 m49 m50 m51 m52 m53 m54 m55 m56 m57 m59 m60 m61 m62 m63 m64 m65 m66 m67 m68 m69 m70 m71 m72 m73 m74 m75 m76 m77 m78 m79 m80)
+[ "${#MS[@]}" = 0 ] && MS=(m1 m2 m3 m4 m5 m6 m27 m24 m25 m26 m7 m8 m10 m11 m12 m13 m14 m15 m17 m18 m19 m20 m21 m23 m28 m29 m30 m31 m32 m33 m35 m36 m37 m38 m39 m40 m41 m42 m43 m44 m45 m46 m47 m48 m49 m50 m51 m52 m53 m54 m55 m56 m57 m59 m60 m61 m62 m63 m64 m65 m66 m67 m68 m69 m70 m71 m72 m73 m74 m75 m76 m77 m78 m79 m80 m81 m82 m83 m84 m85 m86 m87 m88)
 fail=0
 # ミュータントを当てる（$1 = ミュータント・$2 = 木のcompiler/）。当たらなければ1
 mutate() {
@@ -216,6 +231,14 @@ mutate() {
         m78) f=$T/loader/fastload.sober; sed -i 's|^        s = s + "${zr\[i\]} ${zm\[i\]}\\n"$|        s = s + ""|' "$f" ;;
         m79) f=$T/lower/panic.sober; sed -i 's|^        n := len(src)$|        n := 0|' "$f" ;;
         m80) f=$T/lower/lower.sober; sed -i 's|^                later = append(later, fi)$|                funcBody(mut st, fi)?|' "$f" ;;
+        m81) f=$T/lower/declfacts.sober; sed -i '/^func dfFnRefs(/,/^}$/s|^    if st.bx.dmode {$|    if false {|' "$f" ;;
+        m82) f=$T/lower/declfacts.sober; sed -i 's|^    st.bx.retry = true$|    st.bx.retry = false|' "$f" ;;
+        m83) f=$T/lower/declfacts.sober; sed -i 's|^            desugar.SetPkgSrcKey(mut st.d, q, st.bx.dff\[q\]\[1\], st.bx.dff\[q\]\[2\])$|            _ = q|' "$f" ;;
+        m84) f=$T/lower/declfacts.sober; sed -i 's|keepN\[f \* desugar.FW + d\] == nil \&\& pm|pm|' "$f" ;;
+        m85) f=$T/lower/declsrc.sober; sed -i 's|^    if ns > 0 \|\| nall > 0 {$|    if false {|' "$f" ;;
+        m86) f=$T/lower/declsrc.sober; sed -i 's|^                            own := "${path} ${name}"$|                            own := "${path}  ${name}"|' "$f" ;;
+        m87) f=$T/lower/declsrc.sober; sed -i 's|^                            if !(y != nil \&\& y == ks\[k\]) {$|                            if true {|' "$f" ;;
+        m88) f=$T/lower/declsrc.sober; sed -i '/^func dfsWrite(/,/^}$/s|^    if st.bcv.vfy {$|    if true {|' "$f" ;;
         m74) f=$T/lower/rflow.sober; sed -i 's|^                        if cj != nil \&\& !isRtF\[cj\] \&\& (frs\[cj\] == -9 \|\| frs\[cj\] == -2) {$|                        if cj != nil \&\& !isRtF[cj] \&\& frs[cj] == -9 {|' "$f" ;;
         m71) f=$T/lower/irinl.sober; sed -i 's|^        v := if len(sv\[i\]) > 0 \&\& irFnBHead(mut st, FnRef(fr\[i\])) == -1 { (sv\[i\]\[2\] >> 3) \& 1 } else if|        v := if false { 0 } else if|' "$f" ;;
         m57) f=$T/lower/bundle.sober; sed -i '/^func bxSelfAll(/,/^}$/{/^                        if code == BX_RFE {$/{n;s|^                            sec = append(sec, table.Get(mut st.bx.ev, at + 4))$|                            sec = append(sec, 0)|}}' "$f" ;;
@@ -455,12 +478,13 @@ one() {
                 m78) ed="optfn-def optfn-site"; vf="optfn-site" ;;
                 m79) ed="shift"; vf="shift" ;;
                 m80) ed=""; vf=""; fs="testdata/incrm80/main.sober" ;;
+                m81|m82|m83|m84|m85|m86|m87|m88) ed=""; vf="" ;;
                 m64|m65|m67) ed="dead"; vf="" ;;
                 m66) ed=""; vf=""; fs="examples/type_recursive_fnret.sober" ;;
                 m59) ed=""; vf=""; fs="examples/abstraction_dict.sober examples/alias_expanded.sober examples/alias_neg_dup.sober examples/alias_neg_shadow.sober examples/alias_pkg.sober examples/annot.sober examples/assert_outside.sober examples/binary_load64_oob.sober examples/bits.sober examples/block_return.sober examples/borrow_cross_f.sober examples/borrow_mut_count.sober examples/borrow_mut_neg_frozen.sober examples/borrow_mut_store.sober examples/borrow_neg_spawn.sober examples/borrow_pend.sober examples/build_diag_other_decl.sober examples/builder_string.sober examples/builtin_rebind_fn.sober examples/byte_cond.sober examples/byte_mapkey.sober examples/byte_range.sober examples/bytes_scalar.sober examples/c1_view_keep.sober" ;;
                 m60) ed=""; vf=""; fs="examples/net_region_mix.sober" ;;
             esac
-            SOBER_PKG_FIN=$(case "$m" in m75|m76|m77|m78) echo 1 ;; *) echo 0 ;; esac) INCR_COMPILER=$D/$m INCR_SRC=$D/t INCR_EDITS="$ed" INCR_VFY="$vf" INCR_REJECTS="$rj" INCR_ONLY_FILES="$fs" INCR_SWAP=$([ "$m" = m6 ] || [ "$m" = m27 ] && echo 1 || echo 0) INCR_SELF_ONLY=1 \
+            SOBER_PKG_FIN=$(case "$m" in m75|m76|m77|m78) echo 1 ;; *) echo 0 ;; esac) INCR_PKG_DECL=$(case "$m" in m81|m82|m83|m84|m85|m86|m87|m88) echo 1 ;; *) echo 0 ;; esac) INCR_D2CHAIN=$(case "$m" in m81|m82|m83|m84|m85|m86|m87|m88) echo 1 ;; *) echo 0 ;; esac) INCR_COMPILER=$D/$m INCR_SRC=$D/t INCR_EDITS="$ed" INCR_VFY="$vf" INCR_REJECTS="$rj" INCR_ONLY_FILES="$fs" INCR_SWAP=$([ "$m" = m6 ] || [ "$m" = m27 ] && echo 1 || echo 0) INCR_SELF_ONLY=1 \
                 scripts/incrbuild.sh > "$D/r.out" 2>&1
             ec=$?
             hit=$(grep -E 'warm=DIFF|warm=EXIT|warm=SUMDEP|vfy=DIFF|vfy=DROP|FAIL drop|stale=[1-9]|cache: stale entry|cache: bad gamma|cache: parse readback|diag=DIFF|warm=exit0|FAIL examples/|FAIL testdata/|FAIL k0leak|FAIL const|FAIL replay|FAIL use' "$D/r.out" | head -2 | tr '\n' ' ')
@@ -489,6 +513,9 @@ one() {
     rm -rf "$D"
 }
 PAR=${INCR_PAR:-5}
+MTO=${INCR_MUT_TO:-2700}
+# pid とその子孫を止める（ミュータントの時間の上限）
+killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -9 "$1" 2> /dev/null; return 0; }
 # 空いた幅を借りる（柱3 R2）: gates.sh の中（GATES_WIDTH_FILE がある回）では、ほかのゲートが空けた幅（CPU のスレッドの数）を1本 MUT_W ずつ借りて
 # 並びを PAR より増やす。上限 = 空きメモリ（1本 約 2 GB — 床 8 GB を残す）と PAR_MAX。借りた幅は $GATES_WIDTH_FILE.incrmut に書き、gates.sh は
 # ほかのゲートを始める判定に足す。並びの数は判定に効かない（ミュータントごとに独立）
@@ -520,7 +547,17 @@ for m in "${MS[@]}"; do
     # 借りている幅 = 並びの PAR を越えた分（始める1本を含めて数える）
     n=$(( $(jobs -rp | wc -l) + 1 )); borrow $(( n > PAR ? (n - PAR) * MUT_W : 0 )); [ "$n" -gt "$maxpar" ] && maxpar=$n
     {
-        if one "$m" > "$W/$m.out" 2>&1; then
+        # 1つのミュータントの時間の上限（INCR_MUT_TO 秒）: 変異がコンパイラを止まらない形にしても列全体が止まらないように、道具の側で切る
+        ( one "$m" ) > "$W/$m.out" 2>&1 &
+        op=$!
+        ( sleep "$MTO"; [ -e "/proc/$op" ] && { touch "$W/$m.to"; killtree "$op"; } ) &
+        wp=$!
+        wait "$op"; ec=$?
+        killtree "$wp"
+        if [ -e "$W/$m.to" ]; then
+            echo "incrmut: FAIL $m: timed out after ${MTO}s (the mutated compiler may not terminate — make the mutation terminate)" >> "$W/$m.out"
+            touch "$W/$m.fail"
+        elif [ "$ec" = 0 ]; then
             # 走らせて caught になったミュータントの判定を記録する（鍵ごとに1ファイル・tmp + rename）
             if [ -n "$MEMO" ] && [ -s "$W/$m.key" ] && [ ! -e "$W/$m.hit" ]; then
                 k=$(cat "$W/$m.key"); mkdir -p "$MEMO/$m"

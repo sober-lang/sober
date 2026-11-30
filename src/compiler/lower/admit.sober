@@ -83,7 +83,7 @@ func needPoolRt(st mut St) {
     }
     st.poolOn = true
     st.poolG = addGlobalInit(mut st, int(strLit(mut st, "rt.pools")), 1 + POOL_MAX * POOL_W, -1)
-    st.rtTaskNewIn = addFunc(mut st, int(strLit(mut st, "rt.task_new_in")), desugar.ListRef(list3(mut st, TyI64, TyI64, TyI64)), TyPtr)
+    st.rtTaskNewIn = addFunc(mut st, int(strLit(mut st, "rt.task_new_in")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), TyPtr)
     st.rtPoolNew = addFunc(mut st, int(strLit(mut st, "rt.pool_new")), desugar.ListRef(list2(mut st, TyI64, TyI64)), TyI64)
     st.rtLedger = addFunc(mut st, int(strLit(mut st, "rt.ledger")), desugar.ListRef(list1(mut st, TyI64)), TyI64)
     needSmallRt(mut st)
@@ -771,7 +771,7 @@ func ledWakeG(st mut St) int {
         // rtの組み立てのときに組む返しの点（taskの終わり・縮退の終わり）では必ず効く。spawnの点で先に下ろした返し（SpawnInのshed）は知らせないことがある
         // （他の返しが知らせる）
         bR := branchIf(mut st, cmp(mut st, CNe, load(mut st, mn, MN_MROOM), iconst(mut st, 0)))
-        _ = needMux(mut st)
+        needMuxBase(mut st)
         call(mut st, st.rtMuxRoom, list0(mut st))
         br(mut st, bR, -1)
         setCur(mut st, bR)

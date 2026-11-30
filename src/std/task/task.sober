@@ -396,7 +396,7 @@ type LedgerView struct {
     parkSwap int // シャロースリープする前に所有エリアとワーカーのエリアを入れ替えた回数の累計（parkShallowの内数 — ディープスリープの後の受け）
     pools []PoolView
     domains DomainView // domain の合計の行
-    streamChunks int // HTTP/2のストリームの応答を置く溜め（全体で1つ・16 KiBのチャンク）の、使っているチャンクの数
+    streamChunks int // HTTP/2のストリームの応答を置くバッファ（全体で1つ・512 B〜16 KiBの6組のチャンク）の使っている量を、16 KiBのチャンクの数に換算した値
     streamChunksPeak int // その最大
     ceilWaiting int // プールの節か根の天井の空きを今待っているtaskの数（net.Serveの接続の本文の受け — language.md 11 節「天井で待つ」）
     ceilWait int // 天井の空きを待った回数の累計

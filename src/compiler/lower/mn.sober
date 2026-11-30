@@ -193,11 +193,12 @@ const WK_SJUNK = WK_HOT + 14 // シャロースリープするtaskの退避の�
 const WK_PSWAP = WK_HOT + 15
 const WK_DPC = WK_HOT + 16
 const WK_DPS = WK_DPC + DP_MASK + 1
-// muxの溜めの小さい組の空きのキャッシュ（mux.sober）。持ち主だけが読み書きする行: WK_MXC = チェーンの頭（MXC_NEXTで繋ぐ・0 = 空）・WK_MXN = 本数
+// muxの溜めの組ごとの空きのキャッシュ（mux.sober・組k = 0〜MUX_NCLS - 1）。持ち主だけが読み書きする行: WK_MXC + k = チェーンの頭（MXC_NEXTで繋ぐ・
+// 0 = 空）・WK_MXN + k = 本数
 const WK_MXC = WK_DPS + (DP_MASK + 1) * DP_CAP
-const WK_MXN = WK_MXC + 1
+const WK_MXN = WK_MXC + MUX_NCLS
 // 待ちの台帳の縮めのうち、まだ台帳へ反映していない量（admit.sober parkShrink / parkFlush — このワーカーだけが書く）: 属する節（0 = 根だけ）と量（バイト・0以上で PARK_Q 未満）
-const WK_PNODE = WK_MXC + 8
+const WK_PNODE = WK_MXN + MUX_NCLS
 const WK_PDEBT = WK_PNODE + 1
 const WK_WORDS = WK_PDEBT + 1
 // @rt.sdp = [数の和, 列 r の数 × 32, 列 r の基底 × SRES_CAP × 32]
@@ -1419,7 +1420,7 @@ func buildMnNext(st mut St) {
     // ミュータント124（署名の列の検査の自己検査 — 123の照合つき）: 間引きの周を待たずに、毎周まず署名の列から取る
     if st.rtMut == 124 && st.signOn {
         bNs := newBlock(mut st)
-        signPop(mut st, tk, bGot, bNs)
+        signPop(mut st, tk, bGot, bNs, BlkRef(-1))
         setCur(mut st, bNs)
     }
     // 間引きの周（周の数の下位ビットがMN_BACKLOG_EVERY − 1の周）だけ、受け箱と未着手の子の列を見る。ほかの周は比較1回で実行待ちの列へ
@@ -1441,7 +1442,7 @@ func buildMnNext(st mut St) {
     // 署名の列（sign.sober）: 同じ間引きの周に、未着手の子の列より先に1本。列が空なら未着手の子の列へ
     if st.signOn {
         bOwnB := newBlock(mut st)
-        signPop(mut st, tk, bGot, bOwnB)
+        signPop(mut st, tk, bGot, bOwnB, BlkRef(-1))
         setCur(mut st, bOwnB)
     }
     if st.rtMut != 99 && st.rtMut != 158 {
@@ -1539,7 +1540,7 @@ func buildMnNext(st mut St) {
     ckind := param(mut st, bChain, TyI64)
     // 署名の列（sign.sober）: 実行待ちの列と自分の未着手の子の列が空なら、盗む前に1本
     if st.signOn {
-        signPop(mut st, tk, bGot, bStl)
+        signPop(mut st, tk, bGot, bStl, loop)
     } else {
         br(mut st, bStl, -1)
     }
@@ -2382,7 +2383,7 @@ func taskEndMn(st mut St, frame int, r int) {
     if st.rtMut == 4 {
         mAdd(mut st, 10, iconst(mut st, -1))
     }
-    admitEnd(mut st, 0, slotReleaseMn(mut st, 0))
+    admitEnd(mut st, 0, slotReleaseMn(mut st, 0, false))
     nx := lazyNextOf(mut st, true)
     // 前に終わったチャンクを返し、自分を次に返す側へ（自分のスタックの上では返さない）
     wk := globaladdr(mut st, st.wkG)
@@ -2400,8 +2401,9 @@ func taskEndMn(st mut St, frame int, r int) {
 }
 
 // 終わる task（tcb）の自前のスロットをプールへ返す（M:N — 返す深度の bump を 0 にして世代を進める: このワーカーの表の古い先端が
-// 他の task に渡ったスロットの番地と一致して先端の伸長・幾何成長の照合に当たらないように）
-func slotReleaseMn(st mut St, tcb int) int {
+// 他の task に渡ったスロットの番地と一致して先端の伸長・幾何成長の照合に当たらないように）。
+// carry（昇格しないで返った遅延の子。lazy.sober）: 置ける深度は返さずにワーカーの控えSLOT_CYへ置く（task.soberのSLOT_CYの注記）
+func slotReleaseMn(st mut St, tcb int, carry bool) int {
     meta := globaladdr(mut st, st.meta)
     sg := globaladdr(mut st, st.slotsG)
     loop := newBlock(mut st)
@@ -2423,6 +2425,9 @@ func slotReleaseMn(st mut St, tcb int) int {
     bDef := newBlock(mut st)
     bGo := newBlock(mut st)
     sz := load(mut st, meta, W_SLOT_SIZE)
+    if carry {
+        slotCarryPut(mut st, meta, sg, k, s, sz, bGo)
+    }
     // 既定より小さいスロット（task.sober smallRel）はワーカーの小さいスロットのチェーンへ
     smallRel(mut st, meta, k, s, used, sz, bBig, bDef, bGo, tcb)
     setCur(mut st, bBig)
@@ -2467,6 +2472,25 @@ func slotReleaseMn(st mut St, tcb int) int {
     br(mut st, loop, list2(mut st, bin(mut st, BAdd, k, iconst(mut st, 1)), bin(mut st, BAdd, acc, used)))
     setCur(mut st, done)
     return dacc
+}
+
+// 深度kのスロット（本物の先頭s・大きさsz）を控えSLOT_CYへ置けるなら置いてbGoへ（bumpを0にして世代を進めるのはbGoで、返す経路と同じ）。
+// 置けるのは、既定の大きさで、上げ幅（計上済みの上限 − 先頭）がmin(WM_ADOPT_MAX, W_MADV)以下で、項目が空のときだけ。上げ幅がW_MADV以下なので、
+// どの命の高水位も先頭 + W_MADV以下（返すページは無く、返す経路のmadviseと同じ結果）。置けなければ返す経路へ続く
+func slotCarryPut(st mut St, meta int, sg int, k int, s int, sz int, bGo BlkRef) {
+    f := load(mut st, gepWord(mut st, sg, k), 0)
+    ep := gepWord(mut st, sg, bin(mut st, BAdd, bin(mut st, BAnd, k, iconst(mut st, CY_N - 1)), iconst(mut st, SLOT_CY)))
+    lim := imin(mut st, iconst(mut st, WM_ADOPT_MAX), load(mut st, meta, W_MADV))
+    // ミュータント187（持ち越しの決まり。TestLazyCarryBig）: 上げ幅を見ずに置く（大きく上げた深度のページを返さずに次の子へ渡す）
+    small := if st.rtMut == 187 { iconst(mut st, 1) } else { cmp(mut st, CLe, bin(mut st, BSub, bin(mut st, BAdd, f, sz), s), lim) }
+    ok := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CEq, sz, load(mut st, meta, W_SLOT_DEF)), small), cmp(mut st, CEq, load(mut st, ep, 0), iconst(mut st, 0)))
+    bPut := newBlock(mut st)
+    bNo := newBlock(mut st)
+    condbr(mut st, ok, bPut, -1, bNo, -1)
+    setCur(mut st, bPut)
+    store(mut st, ep, 0, bin(mut st, BAdd, f, k))
+    br(mut st, bGo, -1)
+    setCur(mut st, bNo)
 }
 
 // 記録が有効なときだけrt.mn_trace(kind, id)を呼ぶ（フラグの判定を呼び手で）

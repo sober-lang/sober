@@ -180,6 +180,16 @@ func h2lRoute(r Request) Response {
         }
         return Response{status: 200, contentType: "text/plain", body: bytes("ok"), headers: Headers{list: []http.Field{http.Field{name: "X-Pad", value: v}}}}
     }
+    if r.path == "/clen" {
+        // 長さを宣言したstream（40,000バイトを1回のemitで）: 本文のチャンクの後に、最後の合図として空のRespEndを積む
+        return Response{status: 200, contentType: "text/plain", length: 40000, stream: (out, emit) => {
+            mut b := mut []byte{}
+            while len(b) < 40000 {
+                b = append(b, byte(97 + len(b) % 26))
+            }
+            emit(mut out, freeze(b))
+        }}
+    }
     if r.path == "/stream" || r.path == "/badlen" {
         return h2sRoute(r)
     }
@@ -282,6 +292,16 @@ func TestH2TlsHeadCap() {
     r := h2lServe(false, (port) => {
         got := h2lPeer(port, h2lWide([]string{"/hdr", "/hdr", "/hdr", "/hdr"}), 4)
         if strings.Count(got, ":200:2,") == 4 { 1 } else { 0 }
+    })
+    assert(r == 1)
+}
+
+// 長さを宣言したstreamの最後の空のRespEndが、ほかのストリームのDATAで1周の上限近くまで埋まった周に当たっても、長さ0のDATA（END_STREAM）で閉じる
+// （切り詰めの残りが負のまま頭を書くと、相手が読めない長さの枠になり、期限で落ちる）
+func TestH2TlsEmptyEnd() {
+    r := h2lServe(true, (port) => {
+        got := h2lPeer(port, h2lWide([]string{"/huge", "/clen", "/clen", "/clen", "/clen", "/clen", "/clen"}), 7)
+        if strings.Count(got, ":200:40000,") == 6 && strings.Contains(got, "1:200:1048576,") { 1 } else { 0 }
     })
     assert(r == 1)
 }

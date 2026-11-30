@@ -1,0 +1,239 @@
+package lower
+
+// 宣言の木の経路（SOBER_PKG_DECL=1）の予測の拡張: 根の変更で、束の計画（bxCLowerCallers）が変わった関数を呼ぶ宣言の package を
+// 全部を下ろす側へ移すと、その package の本体は空なので回し直しになる。ビルドの頭で同じ閉包を予測し、移る見込みの package を
+// 宣言の package から外す（全体の木で組む）。予測が外れても回し直しが拾うので、予測は速さだけに効く。
+// 変わった関数は、package のパスで引くソースのハッシュの控え（束の BX_SRCX と同じ形 — bxSrcBytes）と、頭の木で求めた値を比べて決める。
+// 値の鍵で引く控えは、変わった package では鍵が変わるので引けない。束の索引は bxFlags（型付けの後に決まる）が鍵に入るので頭では引けない
+
+import "desugar"
+import "loader"
+import "std/io"
+import "std/iter"
+
+const DFS_TAG = 5270498306774157604   // パスで引くソースのハッシュの控えの鍵の種
+
+// package のパス path の控えの枠 n の鍵
+func dfsKey(path string, n int) []int {
+    mut ph := mut []int{}
+    ckBytesTo(mut ph, bytes(path))
+    return []int{ckM1(ckM1(ckM1(CK_S1, DFS_TAG), ph[0]), n), ckM2(ckM2(ckM2(CK_S2, DFS_TAG), ph[1]), n)}
+}
+
+// 最後の枠の項目（無ければ -1）と、空いた最初の枠
+func dfsSlot(st mut St, path string) (int, int) {
+    mut slot := 0
+    mut prev := -1
+    mut going := true
+    while going && slot < DFP_SLOTS {
+        k := dfsKey(path, slot)
+        e := bcFindS(mut st, BC_P, k[0], k[1])
+        if e < 0 {
+            going = false
+        } else {
+            prev = e
+            slot += 1
+        }
+    }
+    return prev, slot
+}
+
+// 最後の枠の控えの語（[ファイルの数, (序数, ファイルの木のハッシュ)…, 関数の数, (名前のハッシュ, ソースのハッシュ)…] — 無ければ空）
+func dfsLast(st mut St, path string) []int {
+    e, _ := dfsSlot(mut st, path)
+    if e < 0 {
+        return []int{}
+    }
+    v, ok := bcVal(mut st, e)
+    if !ok {
+        return []int{}
+    }
+    ws, wok := loader.Unvarints(v, 0, len(v))
+    if !wok || len(ws) < 2 {
+        return []int{}
+    }
+    return ws
+}
+
+// ビルドの終わり（束の書き込みの後）: 書いた束の package のソースのハッシュを、最後の枠と違えば空いた最初の枠へ（書いた数）
+func dfsWrite(st mut St, pl BxPlan) int {
+    if st.bcv.vfy {
+        return 0
+    }
+    mut nw := 0
+    for b <- iter.Range(0, len(pl.src)) {
+        if len(pl.src[b]) > 0 && b < len(pl.names) {
+            path := string(pl.names[b]) catch ""
+            if path != "" {
+                vb := bxSrcBytes(pl.src[b])
+                e, slot := dfsSlot(mut st, path)
+                if slot < DFP_SLOTS && (e < 0 || !bcSameS(mut st, e, vb)) {
+                    k := dfsKey(path, slot)
+                    bcPutV(mut st, BC_P, k[0], k[1], vb)
+                    nw += 1
+                }
+            }
+        }
+    }
+    return nw
+}
+
+// 名前の変種の印 `$` の前（変種の無い名前はそのまま）
+func dfsBase(s string) string {
+    b := bytes(s)
+    for i <- iter.Range(0, len(b)) {
+        if b[i] == '$' {
+            return string(b[0:i]) catch s
+        }
+    }
+    return s
+}
+
+// ビルドの頭（dfDecide の中）: 宣言の package（dcl）のうち、束の計画が全部を下ろす側へ移す見込みのものの印。
+// dff = 宣言の package の控えの語（参照の行 — 名前で表す）
+func dfPredict(st mut St, p loader.Program, dcl []bool, dff [][]int) []bool {
+    np := len(p.pkg_path)
+    vk := st.bx.vk
+    mut pix := mut map[string]int{}
+    for q <- iter.Range(0, np) {
+        pix[p.pkg_path[q]] = q
+    }
+    mut fof := mut map[int][]int{}
+    mut g := mut map[string]int{}
+    mut all := mut map[string]int{}
+    mut hp := mut []bool{}
+    mut mv := mut []bool{}
+    for _ <- iter.Range(0, np) {
+        hp = append(hp, false)
+        mv = append(mv, false)
+    }
+    mut ns := 0
+    mut nall := 0
+    for q <- iter.Range(0, np) {
+        if !dcl[q] && 2 * q + 1 < len(vk) && (vk[2 * q] != 0 || vk[2 * q + 1] != 0) {
+            path := p.pkg_path[q]
+            r := dfsLast(mut st, path)
+            if len(r) == 0 {
+                all[path] = 1
+                hp[q] = true
+                nall += 1
+            } else {
+                if len(fof) == 0 {
+                    for k <- iter.Range(0, len(p.fn_file)) {
+                        f := p.fn_file[k]
+                        l0 := fof[f]
+                        mut l := mut []int{}
+                        if l0 != nil {
+                            for x <- l0 {
+                                l = append(l, x)
+                            }
+                        }
+                        l = append(l, p.fn_node[k])
+                        fof[f] = freeze(l)
+                    }
+                }
+                mut ofl := mut map[int]int{}
+                nf := r[0]
+                for k <- iter.Range(0, nf) {
+                    ofl[r[1 + 2 * k]] = r[2 + 2 * k]
+                }
+                at := 1 + 2 * nf
+                mut ofn := mut map[int]int{}
+                if at < len(r) {
+                    for k <- iter.Range(0, r[at]) {
+                        if at + 2 + 2 * k < len(r) {
+                            ofn[r[at + 1 + 2 * k]] = r[at + 2 + 2 * k]
+                        }
+                    }
+                }
+                lo := p.pkg_lo[q]
+                for f <- iter.Range(lo, p.pkg_hi[q]) {
+                    t := p.trees[f]
+                    o := ofl[f - lo]
+                    tk := desugar.TreeKey(t)
+                    same := o != nil && o == tk
+                    fl0 := fof[f]
+                    fl := if fl0 != nil { fl0 } else { []int{} }
+                    if !same && len(fl) > 0 {
+                        ks := desugar.DeclSrcKeys(t, fl)
+                        for k <- iter.Range(0, len(fl)) {
+                            name := loader.Name(t, t.nodes[fl[k]].a)
+                            mut nh := mut []int{}
+                            ckBytesTo(mut nh, bytes("${path}.${name}"))
+                            y := ofn[nh[0]]
+                            if !(y != nil && y == ks[k]) {
+                                g["${path} ${name}"] = 1
+                                hp[q] = true
+                                ns += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mut nm := 0
+    if ns > 0 || nall > 0 {
+        mut imps := mut [][]int{}
+        for _ <- iter.Range(0, np) {
+            imps = append(imps, []int{})
+        }
+        for k <- iter.Range(0, len(p.imp_pkg)) {
+            q := p.imp_pkg[k]
+            d := pix[p.imp_path[k]]
+            if d != nil && q >= 0 && q < np && d != q {
+                imps[q] = append(imps[q], d)
+            }
+        }
+        mut more := true
+        while more {
+            more = false
+            for q <- iter.Range(0, np) {
+                if dcl[q] && len(dff[q]) > 0 {
+                    mut near := mv[q] && hp[q]
+                    for d <- imps[q] {
+                        if hp[d] {
+                            near = true
+                        }
+                    }
+                    if near {
+                        w := dff[q]
+                        strs := desugar.DfStrs(w)
+                        fa := desugar.DfFnRows(w)
+                        path := p.pkg_path[q]
+                        mut at := fa + 1
+                        for _ <- iter.Range(0, w[fa]) {
+                            name := strs[w[at]]
+                            n := w[at + 1]
+                            own := "${path} ${name}"
+                            if g[own] == nil {
+                                mut hit := false
+                                for j <- iter.Range(0, n) {
+                                    tp := strs[w[at + 2 + 2 * j]]
+                                    tn := strs[w[at + 3 + 2 * j]]
+                                    if !hit && (all[tp] != nil || g["${tp} ${tn}"] != nil || g["${tp} ${dfsBase(tn)}"] != nil) {
+                                        hit = true
+                                    }
+                                }
+                                if hit {
+                                    g[own] = 1
+                                    hp[q] = true
+                                    more = true
+                                    if !mv[q] {
+                                        mv[q] = true
+                                        nm += 1
+                                    }
+                                }
+                            }
+                            at += 2 + 2 * n
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if lsEnvInt("SOBER_PKG_DECL_STAT") == 1 {
+        _ = io.WriteStderr(bytes("#pkgdecl predict changed-fns=${ns} unknown-pkgs=${nall} moved=${nm}\n"))
+    }
+    return freeze(mv)
+}

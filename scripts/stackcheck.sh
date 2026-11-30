@@ -7,6 +7,7 @@
 # TLSの経路は往復の後に接続を開いたまま待たせ、エリアの死んだページを返す走査（rdl.sober rdlTrim。#par tasksのtrim）が通ったことと、そのときの
 # 待ちの深さ（park_hw。エリアの頂上からのB）が1ページ − 64 B以下（待っているTLSの接続のスタックはTCBのページとエリアの1ページ）かを見る。
 # --mutants: ミューテーション47（新しいチャンクのスタックの頂上をTCB_TOP_ROOM + 1ページ下げる = どのパスも上限を越える深さ。素の深さに依らず決定的）で落ちることを検証する。
+#   帯の要素（Serveの接続のtask — ページ0の下はガード）では、stack_hwはページ0と対のエリア（TC_PAIRから）の深さの大きい方で、ミューテーション47は対のエリアの頂上を下げる。
 #   ミューテーション118（死んだページを返さない）でtrimが0になることも
 #   scripts/stackcheck.sh [--mutants]
 set -uo pipefail
@@ -27,7 +28,7 @@ cat >> "$W/arena.sober" <<'SRC'
 
 func main() int {
     tp := os.Getenv("STACKCHECK_TLS_PORT") catch nil
-    _, _ = task.Run((s task.Scope) => run("0", if tp == nil { "0" } else { tp }, "0"), deadline: 4000 * task.MS)
+    _, _ = task.Run((s task.Scope) => run("0", if tp == nil { "0" } else { tp }, "0", "0"), deadline: 4000 * task.MS)
     return 0
 }
 SRC

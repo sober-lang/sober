@@ -1,4 +1,4 @@
-@@full	15a8af9d62c51964	14238	547495
+@@full	afdcd376aa6642f2	17909	694732
 @head	6760b504e8f81b23	0	213
 func TestBlobOwn	9d7933a435e164a7	217	6631
 func TestChildren	4c6802310d6bd76b	176	5563
@@ -9,7 +9,10 @@ func TestDirectPromote	baece414fbed7442	27	993
 func TestDirectSlot	c570665796807c2a	236	7207
 func TestExpire	c8338d168eef554b	32	1165
 func TestOrder	a799623440846794	189	5576
+func TestPoolCacheSpill	54da3aaf95a94d49	185	5928
 func TestPoolCapBox	1ad6ff370114f64e	32	1168
+func TestPoolClassEdge	08b366ada834a352	172	5402
+func TestPoolClassShare	c4cc29de1352deae	290	8972
 func TestPoolWait	d7b57f95b26118bf	180	5671
 func TestPoolWaitWake	d1e32781a708458d	136	4368
 func TestSlotWait	ca93df19f146a07f	186	5823

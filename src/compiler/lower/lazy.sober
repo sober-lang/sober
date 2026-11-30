@@ -99,6 +99,11 @@ func lazySwap(st mut St, p int, c int) {
 func lazyUndo(st mut St, p int, c int) {
     store(mut st, p, TC_LAZYC, iconst(mut st, 0))
     lazySwap(mut st, p, c)
+    // Pの期限の区画: 子が走る間の走査（子のチャンクの読みの提出がringの完了を取り込む）は、子の期限でPを入れ直しうる。
+    // 戻したPの期限が区画より前なら付け替える（ミュータント179: 付け替えない）
+    if st.rdlOn && st.rtMut != 179 {
+        rdlFix(mut st, p, load(mut st, p, TC_RDL))
+    }
     store(mut st, p, TC_WSP, load(mut st, c, TC_LRUN))
     if st.areaOn {
         store(mut st, p, TC_ONW, bin(mut st, BOr, load(mut st, p, TC_ONW), load(mut st, c, TC_INEXT)))
@@ -174,6 +179,9 @@ func buildTaskLazy(st mut St) {
     lazySwap(mut st, p, c)
     // 子の間は子のスロットの大きさ（子が取るのはd0より深い深度だけ — taskの切り替えと同じくmetaへ）
     store(mut st, meta, W_SLOT_SIZE, load(mut st, p, TC_SLOTSZ))
+    if st.rtMut != 176 {
+        slotCarryTake(mut st, meta, sg, d0)
+    }
     store(mut st, p, TC_LAZYC, ptoi(mut st, c))
     tstart(mut st, p, itop(mut st, load(mut st, c, TC_TOP)), funcaddr(mut st, st.rtTaskLazyRun), ptoi(mut st, c))
     // Pへ戻った（子が返ったか、昇格した後でPが再開された）: 返った子のチャンクを返す（子のスタックの上では返さない）
@@ -184,6 +192,34 @@ func buildTaskLazy(st mut St) {
     br(mut st, bZ, -1)
     setCur(mut st, bZ)
     ret(mut st, -1)
+}
+
+// 子の自前の範囲を、控えSLOT_CY（task.sober）のd0 + 1から続く項目で埋める（その深度で子はslot_newを呼ばない）。今の表のownはd0。
+// 採るのは既定の大きさの子だけで、予備（SLOT_SPLO, SLOT_SPHI]のフィールドに重なる深度の手前で止める（予備は今の表のフィールドのまま）。
+// 項目の上限は返した子のもの（上げ幅はmin(WM_ADOPT_MAX, W_MADV)以下。slot_newが別のtaskの予備を採るときの持ち越しと同じ）
+func slotCarryTake(st mut St, meta int, sg int, d0 int) {
+    isDef := cmp(mut st, CEq, load(mut st, meta, W_SLOT_SIZE), load(mut st, meta, W_SLOT_DEF))
+    loop := newBlock(mut st)
+    k := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    kd := param(mut st, done, TyI64)
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, d0, iconst(mut st, 1))))
+    setCur(mut st, loop)
+    ep := gepWord(mut st, sg, bin(mut st, BAdd, bin(mut st, BAnd, k, iconst(mut st, CY_N - 1)), iconst(mut st, SLOT_CY)))
+    e := load(mut st, ep, 0)
+    lo := load(mut st, sg, SLOT_SPLO)
+    notSp := bin(mut st, BOr, cmp(mut st, CLe, k, lo), cmp(mut st, CGe, lo, load(mut st, sg, SLOT_SPHI)))
+    hit := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CEq, bin(mut st, BAnd, e, iconst(mut st, CY_DM)), k), notSp), isDef)
+    condbr(mut st, hit, body, -1, done, list1(mut st, k))
+    setCur(mut st, body)
+    store(mut st, gepWord(mut st, sg, k), 0, bin(mut st, BSub, e, k))
+    store(mut st, ep, 0, iconst(mut st, 0))
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
+    setCur(mut st, done)
+    own := bin(mut st, BSub, kd, iconst(mut st, 1))
+    store(mut st, sg, SLOT_OWN, own)
+    store(mut st, sg, SLOT_SPLO, imax(mut st, load(mut st, sg, SLOT_SPLO), own))
 }
 
 // rt.task_lazy_run(c)（子のスタックの底）: 罠を張って子を呼ぶ。昇格した子（TK_CUR = c）はtaskの終わり（taskEndMn）へ。昇格していない子は、
@@ -228,7 +264,7 @@ func buildTaskLazyRun(st mut St) {
     admitReturn(mut st, c)
     pstatCall(mut st, st.rtPstatEnd, list1(mut st, c))
     // 子のスロット(d0, own]を返し、隠したPの(d0, ownP]を戻す
-    _ = slotReleaseMn(mut st, c)
+    _ = slotReleaseMn(mut st, c, true)
     sg := globaladdr(mut st, st.slotsG)
     meta := globaladdr(mut st, st.meta)
     d0 := load(mut st, c, TC_DEPTH)

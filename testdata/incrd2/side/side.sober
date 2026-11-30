@@ -1,0 +1,14 @@
+package side
+
+// 予測の拡張の題材: base の変わらない関数 G だけを呼ぶ（F の編集では宣言の package のまま残る）
+
+import "std/iter"
+import "testdata/incrd2/base"
+
+func S(n int) int {
+    mut s := 2
+    for i <- iter.Range(0, n % 3 + 2) {
+        s = (s * 5 + testdata.incrd2.base.G(n + i)) % 1000033
+    }
+    return s
+}
