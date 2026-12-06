@@ -1,5 +1,5 @@
-@@full	c8503f4c7351ec4f	186557	3877079
-@globals	38eb87cad8ddb541	676	22140
+@@full	893994c2f3018546	186259	3870332
+@globals	22af9c7f78d54859	676	22140
 kid~9b54f21a	e4ccc01b15de71b6	61	1148
 kid~bf392641	49346df9c506f5c1	1375	30403
 lambda~0c1fe878	04534a5bd2f995ad	228	4503
@@ -14,7 +14,7 @@ main.body	4e78d5b430bf8498	23	423
 main.main	789f7eba8a0ae638	66	1242
 main.route	d87f39b72c205c43	661	14364
 main.run	a1bbfd4dfa66c7d6	3834	83484
-main.serveOne	b145925653725f2a	12934	295543
+main.serveOne	d6b6dd958ff22a6e	12681	289601
 rt.admit_wake	74498d1b586bf86e	84	1423
 rt.area_raw	bd2a84b82e74118d	45	759
 rt.bor_give	aef68b26a56d3ad2	125	2462
@@ -513,7 +513,7 @@ std/internal/ip.groups	3c014298ba7412b4	418	8534
 std/internal/ip.hex16	3dbdf7e31bd94111	179	2987
 std/internal/ip.parsePort	efe9bcfe715fcda6	148	2522
 std/internal/mux.AdmitRoom	8a4dd67d3a6a320a	13	235
-std/internal/mux.AppendAt	f41d6d4bcfc77d9b	154	2868
+std/internal/mux.AppendAt	64fc19125bc52ca7	109	2063
 std/internal/mux.Bytes	9161d0c17fc8d328	173	3362
 std/internal/mux.CopyAt	ed6c8c3b19b92e29	31	573
 std/internal/mux.CountShed	870230bcfdc6da84	12	205

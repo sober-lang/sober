@@ -6,6 +6,7 @@
 #   scripts/contractok.sh [コミット（既定 HEAD）] [N（既定 = 記録にある割り方。無ければ3）] [--from=<基点>:<枝の先端>,…]
 # --from = 列車の契約（チェックレベル2 — gates.sh --level 2 --from=…・旧名 --carry=）: 組の欄 lv=2・lv=2:i/N の行を数え、scripts/carry.ts の条件がいまも成り立つことを確かめる
 # （枝の先端の記録が後で変わった・条件が崩れた場合に、古い持ち越しを数えない）。持ち越しを断られた行（全部を走らせた行）も同じ組として数える
+# 行が揃わないときは、レベル1の各ゲートの鍵の記録が揃っていれば、割らないレベル1を回して（全部 HIT・抜き打ちあり）その行で数える（下の「合成」— ゲートの方針 Y-1）。
 # 出力: OK なら part ごとの日時・wall と wall の合計。NG なら、落ちた part のゲートと落ちたログの場所（<木>/scripts/.gatecache/failed/）、
 # 足りない part を回すコマンド。終了コード 0 = OK・1 = NG・2 = 引数の誤り
 set -u
@@ -82,12 +83,30 @@ done
 if [ "$ok" = 1 ]; then
     echo "contractok: OK — ${rev:0:12} で $setarg の $n 個の part が全部 ALL PASS（wall 合計 ${sum}秒）"
     printf '%s\n' "${out[@]}"
-    # 総量の線（柱4 — scripts/gatewall.txt の注）: part の wall の合計が 3600 秒を超えたら WARN。工程(e)とR1が入って枝の組が縮んだら FAIL へ上げる
-    [ "$sum" -gt 3600 ] && echo "contractok: WARN — part の wall の合計 ${sum}秒 > 3600秒（総量の線 — いまは WARN。scripts/gatewall.txt の注）"
     exit 0
+fi
+# 合成（ゲートの方針 Y-1）: 1回の実行の行が揃っていなくても、レベル1の各ゲートに、いまの木の鍵（gatememo の鍵）の記録があれば合成できる（gates.sh --level 1 --compose —
+# 契約は HIT を含む普段の gates.sh と同じ形なので、冷の印と日数は問わない。@nondet・@always は同じコミットの記録だけ）。全部が揃ったら、割らないレベル1を1回回す
+# （全部が HIT になり、普段の回と同じ抜き打ち〔HIT から1本の走らせ直しとミュータントの回〕が走って、全件の行が記録に残る — 合成だけで普段の回の検査を省かない）。
+# 鍵は作業木から計算するので、作業木が rev に居て綺麗なときだけ見る。列車の契約（--from）は持ち越しの条件が要るので合成しない。CONTRACTOK_COMPOSE=0 で切る
+co=""
+if [ -z "$carry" ] && [ "${CONTRACTOK_COMPOSE:-1}" = 1 ] && [ "$(git rev-parse HEAD)" = "$rev" ] && [ -z "$(git status --porcelain --untracked-files=no)" ]; then
+    co=$(scripts/gates.sh --level 1 --compose 2> /dev/null | grep -E '^(OK|MISS) ')
+    if [ -n "$co" ] && ! grep -q '^MISS ' <<< "$co"; then
+        echo "contractok: 合成 — $setarg の $(grep -c '^OK ' <<< "$co") 本に鍵の同じ記録がある。抜き打ちのために割らないレベル1を回す（全部 HIT の見込み）"
+        lg=$(mktemp)
+        scripts/gates.sh --level 1 > "$lg" 2>&1
+        grep -E '^gates: (memo|ALL PASS|FAIL)|^  FAIL' "$lg" | head -12 | sed 's/^/  /'
+        rm -f "$lg"
+        exec env CONTRACTOK_COMPOSE=0 "$0" "$@"
+    fi
 fi
 echo "contractok: NG — ${rev:0:12} で $setarg の part が揃っていない（N = $n）"
 printf '%s\n' "${out[@]}"
+if [ -n "$co" ]; then
+    echo "  合成では $(grep -c '^MISS ' <<< "$co") 本が足りない（足りないゲートだけを回せば合成できる: scripts/gates.sh --level 1 --gate $(awk '$1 == "MISS" { print $2 }' <<< "$co" | tr '\n' ' ')）:"
+    grep '^MISS ' <<< "$co" | head -10 | sed 's/^/    /'
+fi
 echo "  次にすること: 落ちたゲートを直してコミットし直すか、足りない part を回す（clean な木）:"
 printf '    %s\n' "${todo[@]}"
 echo "  （サーバーでは .pair/tools/gqfull.sh <レーン> が part を待ち行列に順に並べる）"

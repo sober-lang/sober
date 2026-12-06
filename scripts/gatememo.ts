@@ -8,6 +8,8 @@
 //   node scripts/gatememo.ts selftest              M1 鍵の感度: 宣言・共通の各成分の中の 1 ファイルを 1 バイト変えた上書きで成分のハッシュが変わること + lint
 //                                                  + 木をまたぐ鍵（別の場所のコピーで同じ鍵・@localは違う鍵・コピーの1バイトの変更で違う鍵）
 //   node scripts/gatememo.ts keys [gate…]         鍵を 1 行ずつ（pending に書かない）
+//   node scripts/gatememo.ts mutok <gate…>         gatemut の ok を記録する（宣言・入口のハッシュと日時 — scripts/gatemut.sh が呼ぶ。冷の合成の守り）
+//   node scripts/gatememo.ts compose [--warm] <日数> <コミット> <gate…>  ゲートごとの合格の合成（冷の印つき・日数以内の記録 — releaseok.sh・--warm は印と日数を問わない — contractok.sh）
 //   node scripts/gatememo.ts extract [gate…]       宣言の下書き（抽出 + ディレクトリ単位の丸め）
 //
 // 成分のハッシュはファイルの中身（sha256）から。stat の表（パス → size・mtime・ino・ctime → sha256）で、変わっていないファイルは読まない。
@@ -380,7 +382,7 @@ function allGates(): string[] {
 // ── 記録 ──
 
 // meas = 線との比較の実測（@lines のゲート）・lv = 記録したときの線の値のハッシュ・ec = ゲートの終了コード（線だけ赤の記録は非0）
-type Rec = { key: string; comps: [string, string][]; commit: string; time: string; secs: number; last: string; root?: string; meas?: string[][]; lv?: string; ec?: number };
+type Rec = { key: string; comps: [string, string][]; commit: string; time: string; secs: number; last: string; root?: string; meas?: string[][]; lv?: string; ec?: number; cold?: boolean; ms?: number };
 // 記録は鍵ごとに 1 ファイル（memo/<gate>/<鍵>.json）・ゲートごとに直近 KEEP 本（mtime で LRU — 当たった記録は mtime を更新）。
 // 編集を戻した木・ブランチや worktree の切り替えでも前の記録に当たる（R2 ①）
 const KEEP = 16; // 共有の格納場所で2つの木の分
@@ -596,8 +598,13 @@ function cmdRecord(g: string, secs: string, log: string, measFile?: string, ecs?
     let commit = "none";
     try { commit = execFileSync("git", ["-C", ROOT, "--no-optional-locks", "rev-parse", "HEAD"], { encoding: "utf8" }).trim(); } catch {}
     const last = txt.split("\n").filter((l) => l.trim() && !l.startsWith("ok")).pop()?.slice(0, 110) ?? "";
-    const rec: Rec = { key: p.key, comps: p.comps, commit, time: new Date().toLocaleString("sv").slice(0, 16), secs: Number(secs), last, root: ROOT };
+    const rec: Rec = { key: p.key, comps: p.comps, commit, time: new Date().toLocaleString("sv").slice(0, 16), secs: Number(secs), last, root: ROOT, ms: Date.now() };
     if (meas) { rec.meas = meas; rec.lv = linesHash(); rec.ec = ec; }
+    // 冷の印（ゲートの方針 Y-1）: 記録の再利用・道具の再利用を切った回（gates.sh の冷 — レベル3・4・--no-cache）の PASS。同じ鍵の記録が冷なら、暖の回で上書きしても印を保つ
+    // （鍵が同じなら結果も同じ — 冷で通した事実は消えない）。合成（compose）が数えるのは冷の印のある記録だけ
+    let prevCold = false;
+    try { prevCold = JSON.parse(fs.readFileSync(recFile(g, p.key), "utf8")).cold === true; } catch {}
+    if (process.env.GATEMEMO_COLD === "1" || prevCold) rec.cold = true;
     writeAtomic(recFile(g, p.key), JSON.stringify(rec));
     for (const f of recs(g).slice(KEEP)) fs.rmSync(f, { force: true });
 }
@@ -835,6 +842,62 @@ function cmdExtract(gates: string[]) {
     for (const g of gates.length ? gates : allGates()) console.log(`${g}: ${extracted(g).join(" ")}`);
 }
 
+// gatemut の ok の記録（合成の守り — ゲートの方針 Y-1・ナビ決定 2026-12-06 案A）: memo/gatemut.json にゲートごとの「宣言のハッシュ・入口のハッシュ・日時」。
+// 宣言 = gatedeps.txt のそのゲートの宣言のパスの列（免除の ~ を含む）・入口 = 入口のスクリプトの中身。どちらかが変われば鍵の網羅を確かめ直す
+const mutFile = path.join(SHARED, "gatemut.json");
+type MutOk = { decl: string; entry: string; ms: number };
+function mutSig(g: string, d: Deps): { decl: string; entry: string } {
+    return { decl: sha(JSON.stringify(d.paths.get(g) ?? DEFAULT_DEPS)), entry: sha(entryOf(g).map((p) => `${p}=${compHash(p)}`).join("\n")) };
+}
+function cmdMutOk(gates: string[]) {
+    const d = loadDeps();
+    let m: Record<string, MutOk> = {};
+    try { m = JSON.parse(fs.readFileSync(mutFile, "utf8")); } catch {}
+    for (const g of gates) m[g] = { ...mutSig(g, d), ms: Date.now() };
+    writeAtomic(mutFile, JSON.stringify(m));
+    saveHstat();
+}
+const MUT_DAYS = 30;
+
+// 合成（ゲートの方針 Y-1 — releaseok.sh・contractok.sh が gates.sh --compose を通して読む）: 各ゲートについて、いまの木で計算した鍵の記録があれば OK。
+// 冷（既定 — リリース）: 記録が冷の印つきで maxDays 日以内のときだけ。暖（--warm — 契約）: 印と日数を問わない（契約は HIT を含む普段の gates.sh と同じ形）。
+// @nondet・@always のゲートは記録のコミットが rev と同じときだけ（@nondet は観測に揺れがある・@always は HIT で飛ばさない札 — 別のコミットの結果を合成しない）。
+// @lines のゲートは記録の実測をいまの線で判定し直して通るときだけ。出力 = `OK <ゲート> <コミット> <日時>` か `MISS <ゲート> <理由>` を1行ずつ。全部 OK なら終了0
+function cmdCompose(args: string[]): number {
+    const warm = args[0] === "--warm";
+    const [maxDays, rev, ...gates] = warm ? args.slice(1) : args;
+    const d = loadDeps();
+    const stale = new Set(lint(d).map((l) => l.split(":")[0]));
+    let muts: Record<string, MutOk> = {};
+    try { muts = JSON.parse(fs.readFileSync(mutFile, "utf8")); } catch {}
+    let miss = 0;
+    const now = Date.now();
+    for (const g of gates) {
+        if (stale.has(g)) { console.log(`MISS ${g} declaration is stale (gatememo lint)`); miss++; continue; }
+        const key = keyOf(gateComps(g, d));
+        let rec: Rec | null = null;
+        try { rec = JSON.parse(fs.readFileSync(recFile(g, key), "utf8")); } catch {}
+        const m = (why: string) => { console.log(`MISS ${g} ${why}`); miss++; };
+        if (!rec) { m(`no record for the key ${key.slice(0, 12)}`); continue; }
+        if (!warm && rec.cold !== true) { m(`the record for the key is not cold (${rec.commit.slice(0, 12)} ${rec.time})`); continue; }
+        if (!warm && (!rec.ms || now - rec.ms > Number(maxDays) * 86400000)) { m(`the cold record is older than ${maxDays} days (${rec.time})`); continue; }
+        const tag = d.always.has(g) ? "@always" : d.nondet.has(g) ? "@nondet" : "";
+        if (tag && rec.commit !== rev) { m(`${tag} and the record is from another commit (${rec.commit.slice(0, 12)})`); continue; }
+        // 冷（リリース）の合成の守り: 別のコミットの記録を使うゲートは、宣言と入口が今と同じで MUT_DAYS 日以内の gatemut の ok が要る（鍵の宣言の漏れがリリースの穴にならないように）
+        if (!warm && !tag && rec.commit !== rev) {
+            const mo = muts[g];
+            const sig = mutSig(g, d);
+            if (!mo) { m(`no gatemut ok (scripts/gatemut.sh ${g} — or run it cold at this commit)`); continue; }
+            if (mo.decl !== sig.decl || mo.entry !== sig.entry) { m(`the declaration or the entry script changed since the last gatemut ok (scripts/gatemut.sh ${g})`); continue; }
+            if (now - mo.ms > MUT_DAYS * 86400000) { m(`the last gatemut ok is older than ${MUT_DAYS} days (scripts/gatemut.sh ${g})`); continue; }
+        }
+        if (rec.meas && judge(rec.meas).fail.length > 0) { m("the recorded measurements exceed the current lines"); continue; }
+        console.log(`OK ${g} ${rec.commit.slice(0, 12)} ${rec.time}`);
+    }
+    saveHstat();
+    return miss ? 1 : 0;
+}
+
 loadHstat();
 const [cmd, ...rest] = process.argv.slice(2);
 switch (cmd) {
@@ -848,8 +911,10 @@ switch (cmd) {
     case "pick": cmdPick(Number(rest[0]), rest.slice(1)); break;
     case "pickmut": cmdPickMut(rest); break;
     case "verified": cmdVerified(rest[0]); break;
+    case "mutok": cmdMutOk(rest); break;
     case "last": cmdLast(rest); break;
     case "keys": cmdKeys(rest); break;
+    case "compose": process.exit(cmdCompose(rest));
     case "meas": cmdMeas(rest); break;
     case "cover": console.log(coverOf(rest[0]).join("\n")); break;
     // 置き場所の表: place <train|nightly> = その場所の札のゲート（1行に1つ）・place regen = @regen のパス・place always / lines = @always / @lines のゲート（列車で持ち越さない）

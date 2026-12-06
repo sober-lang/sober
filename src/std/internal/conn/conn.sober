@@ -646,17 +646,20 @@ func serveDone(fd int, r error?) error? {
     return r
 }
 
-// 閉じる前の後始末（lingering close）: 送りを閉じて（FIN — 送り残しの完了を待ってから）、相手の閉じか 64 KiB か 2 秒まで受けを読み捨てる。
-// 相手の送りを読み残したまま閉じると、カーネルが RST を返し、相手がまだ読んでいない応答の末尾を失うことがある。送りを閉じられなければ（相手がもういない）すぐ戻る
+// 閉じる前の後始末（lingering close）: 送りを閉じて（FIN — 送り残しの完了を待ってから）、相手の閉じか 64 KiB か約 2 秒まで受けを読み捨てる。
+// 相手の送りを読み残したまま閉じると、カーネルが RST を返し、相手がまだ読んでいない応答の末尾を失うことがある。送りを閉じられなければ（相手がもういない）すぐ戻る。
+// 上限の時間は Serve の受けの期限（net_op 16・14・15）で置く。期限つきの scope（task.Run の deadline:）の中では受けない（その中の受けで scope の記録が壊れる不具合がある）
 func closeGently(fd int) {
     if sysNetOp(33, fd, 0, 0) != 0 {
         return
     }
-    _, _ = task.Run((s task.Scope) => {
-        drainFd(fd)
-        0
-    }, deadline: 2000 * task.MS)
+    _ = sysNetOp(16, fd, 0, 0)
+    _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + lingerUnits * 65536, 0, 0)
+    drainFd(fd)
 }
+
+// 読み捨ての上限の時間（rt の粗い時刻の単位 = 2^29 ns。2 秒を切り上げて + 2 — std/http/server の waitUnits と同じ数え方）
+const lingerUnits = 6
 
 func drainFd(fd int) {
     mut n := 0

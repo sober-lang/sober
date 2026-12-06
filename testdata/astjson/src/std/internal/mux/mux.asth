@@ -1,5 +1,5 @@
-@@full	34aca5ae1b023195	10098	304072
-@head	1650bfa558092fed	23	1660
+@@full	c5cdc05209b49c9b	10082	303290
+@head	81a111fa72a40581	28	1951
 const End	a5c6b588d5e194c5	1	43
 const Expired	75edc5f0e1f4a600	3	107
 const Full	a475dff16b6195f8	3	103
@@ -17,7 +17,7 @@ const TooLong	576b18ff11c7dda7	3	106
 const Whole	2563d43c0a1ccdbb	1	45
 const Words	8cb2701bdd73cfb3	1	47
 func AdmitRoom	ab80c8196a139075	11	428
-func AppendAt	3b6f14363a9d989a	48	1772
+func AppendAt	364ef18beb1c5203	39	1486
 func Bytes	b9f533bd4273a428	40	1404
 func CopyAt	7103dd149a6b8e46	28	1122
 func CountShed	d90486802525c742	8	322

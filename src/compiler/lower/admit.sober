@@ -19,6 +19,7 @@ import "std/iter"
 
 const LED_TSHIFT = 41                 // taskの数のフィールドの位置
 const LED_OVF = 4611687117939015680   // あふれビット（1 << 40 | 1 << 62）
+const LED_BOVF = 1099511627776        // バイトのフィールドのあふれビット（1 << 40）
 const LED_BMAX = 1099511627775        // バイトのフィールドの最大（2^40 - 1 = 1 TiB）
 const LED_TMAX = 2097151              // taskの数のフィールドの最大（2^21 - 1）
 const LED_ONE = 2199023255552         // task 1 つ（1 << LED_TSHIFT）
@@ -547,7 +548,17 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
     bGive := newBlock(mut st)
     mut bInl := BlkRef(-1)
     if pool >= 0 {
-        // 根であふれた: 節であふれたときと同じく、根とチェーンの節から戻してshed。待つ入場（Serveの受け付けのループ）も根では待たない:
+        // taskの数の天井（VAの上界の見込み — MN_TCAP）だけであふれた: 超過で入場する。Serveの接続は小さいスロットを使い、待つ間は持たないので、
+        // 既定のスロットの大きさで割った天井（64 TiB ÷ 512 MiB ÷ 2 = 65,536）は接続の本数の上界にならない
+        bOver := newBlock(mut st)
+        bShed := newBlock(mut st)
+        tOnly := bin(mut st, BAnd, bin(mut st, BAnd, rOv, cmp(mut st, CEq, bin(mut st, BAnd, rw, iconst(mut st, LED_BOVF)), zero)), cmp(mut st, CEq, f, zero))
+        condbr(mut st, tOnly, bOver, -1, bShed, -1)
+        setCur(mut st, bOver)
+        atomicXadd(mut st, itop(mut st, n0), PL_ADMIT, one)
+        br(mut st, bGive, -1)
+        setCur(mut st, bShed)
+        // 根のバイトであふれた: 節であふれたときと同じく、根とチェーンの節から戻してshed。待つ入場（Serveの受け付けのループ）も根では待たない:
         // 全体の上限は、攻撃の接続が持ち続ける限り空かないので、待つと新しい接続が応答も閉じも無いまま残る。
         // ミュータント220: 戻さずに超過で入場する（conns: のプールの天井が全体の上限を越えて入場する — mapcapの段で鳴る）
         if st.rtMut == 220 {

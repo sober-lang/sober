@@ -628,84 +628,84 @@ std/http/server/server.sober:1521:6: effects std/http/server.sendGather fi=626 b
 std/http/server/server.sober:1547:6: effects std/http/server.sendTimed fi=627 bits=block, io, nondet
 std/http/server/server.sober:1559:6: effects std/http/server.serveCore fi=628 bits=block, io, panic, nondet
 std/http/server/server.sober:1559:6: effects std/http/server.serveCore$z7 fi=629 bits=block, io, panic, nondet
-std/http/server/server.sober:1661:6: effects std/http/server.waitUnits fi=630 bits=none
-std/http/server/server.sober:1671:6: effects std/http/server.imin fi=631 bits=none
-std/http/server/server.sober:1676:6: effects std/http/server.armSend fi=632 bits=block, io
-std/http/server/server.sober:1681:6: effects std/http/server.rdlOff fi=633 bits=block, io
-std/http/server/server.sober:1686:6: effects std/http/server.sendArmed fi=634 bits=block, io
-std/http/server/server.sober:1694:6: effects std/http/server.gzLevel fi=635 bits=panic
-std/http/server/server.sober:1702:6: effects std/http/server.putAt fi=636 bits=none
-std/http/server/server.sober:1719:6: effects std/http/server.growLen fi=637 bits=none
-std/http/server/server.sober:1731:6: effects std/http/server.imax fi=638 bits=none
-std/http/server/server.sober:1736:6: effects std/http/server.pendLim fi=639 bits=none
-std/http/server/server.sober:1772:6: effects std/http/server.ceilNeed fi=640 bits=block, io
-std/http/server/server.sober:1780:6: effects std/http/server.carryIn fi=641 bits=panic
-std/http/server/server.sober:1811:6: effects std/http/server.carryOut fi=642 bits=block, io, panic
-std/http/server/server.sober:1858:6: effects std/http/server.bodyHead fi=643 bits=panic
-std/http/server/server.sober:1912:6: effects std/http/server.withContinue fi=644 bits=none
-std/http/server/server.sober:1928:6: effects std/http/server.unchunkFeed fi=645 bits=panic
-std/http/server/server.sober:2054:6: effects std/http/server.chunkDone fi=646 bits=none
-std/http/server/server.sober:2066:6: effects std/http/server.joined fi=647 bits=none
-std/http/server/server.sober:2081:6: effects std/http/server.linger fi=648 bits=block
-std/http/server/server.sober:2088:6: effects std/http/server.drain fi=649 bits=none
-std/http/server/server.sober:2107:6: effects std/http/server.serveBuf fi=650 bits=block, io, panic, nondet
-std/http/server/server.sober:2107:6: effects std/http/server.serveBuf$z1 fi=651 bits=block, io, panic, nondet
-std/http/server/server.sober:2301:6: effects std/http/server.fr fi=652 bits=none
-std/http/server/server.sober:2306:6: effects std/http/server.lineEnd fi=653 bits=panic
-std/http/server/server.sober:2332:6: effects std/http/server.fieldLine fi=654 bits=panic
-std/http/server/server.sober:2398:6: effects std/http/server.lo32 fi=655 bits=none
-std/http/server/server.sober:2402:6: effects std/http/server.hi32 fi=656 bits=none
-std/http/server/server.sober:2407:6: effects std/http/server.contentEnd fi=657 bits=none
-std/http/server/server.sober:2416:6: effects std/http/server.frameAt fi=658 bits=panic
-std/http/server/server.sober:2603:6: effects std/http/server.fieldLineOk fi=659 bits=none
-std/http/server/server.sober:2616:6: effects std/http/server.chunkedEnd fi=660 bits=panic
-std/http/server/server.sober:2689:6: effects std/http/server.versionErr fi=661 bits=none
-std/http/server/server.sober:2696:6: effects std/http/server.teAdd fi=662 bits=none
-std/http/server/server.sober:2776:6: effects std/http/server.teErr fi=663 bits=none
-std/http/server/server.sober:2783:6: effects std/http/server.hostCheck fi=664 bits=panic
-std/http/server/server.sober:2831:6: effects std/http/server.hostFull fi=665 bits=none
-std/http/server/server.sober:2872:6: effects std/http/server.regChar fi=666 bits=none
-std/http/server/server.sober:2881:6: effects std/http/server.chunkExt fi=667 bits=none
-std/http/server/server.sober:2920:6: effects std/http/server.quotedEnd fi=668 bits=none
-std/http/server/server.sober:2942:6: effects std/http/server.request fi=669 bits=block, panic
-std/http/server/server.sober:2970:6: effects std/http/server.otherForm fi=670 bits=block, panic
-std/http/server/server.sober:3019:6: effects std/http/server.unchunk fi=671 bits=panic
-std/http/server/server.sober:3045:6: effects std/http/server.gzWants fi=672 bits=none
-std/http/server/server.sober:3050:6: effects std/http/server.gzSize fi=673 bits=none
-std/http/server/server.sober:3059:6: effects std/http/server.wire fi=674 bits=panic
-std/http/server/server.sober:3096:6: effects std/http/server.gzFeed fi=675 bits=panic
-std/http/server/server.sober:3112:6: effects std/http/server.sendCounted fi=676 bits=none
-std/http/server/server.sober:3128:6: effects std/http/server.chunkEnd fi=677 bits=none
-std/http/server/server.sober:3140:6: effects std/http/server.chunkOf fi=678 bits=none
-std/http/server/server.sober:3164:6: effects std/http/server.compressible fi=679 bits=none
-std/http/server/server.sober:3176:6: effects std/http/server.acceptsGzip fi=680 bits=none
-std/http/server/server.sober:3181:6: effects std/http/server.accepts fi=681 bits=none
-std/http/server/server.sober:3217:6: effects std/http/server.qOf fi=682 bits=none
-std/http/server/server.sober:3237:6: effects std/http/server.zeroQ fi=683 bits=none
-std/http/server/server.sober:3263:6: effects std/http/server.putHead fi=684 bits=panic
-std/http/server/server.sober:3355:6: effects std/http/server.respHead fi=685 bits=io, panic
-std/http/server/server.sober:3374:6: effects std/http/server.checkField fi=686 bits=panic
-std/http/server/server.sober:3385:6: effects std/http/server.badField fi=687 bits=none
-std/http/server/server.sober:3421:6: effects std/http/server.singleField fi=688 bits=none
-std/http/server/server.sober:3432:6: effects std/http/server.fieldByte fi=689 bits=none
-std/http/server/server.sober:3438:6: effects std/http/server.valueOk fi=690 bits=none
-std/http/server/server.sober:3451:6: effects std/http/server.fieldOk fi=691 bits=none
-std/http/server/server.sober:3464:6: effects std/http/server.cookieOk fi=692 bits=none
-std/http/server/server.sober:3504:6: effects std/http/server.attrOk fi=693 bits=none
-std/http/server/server.sober:3520:6: effects std/http/server.cookieLineIn fi=694 bits=panic
-std/http/server/server.sober:3528:6: effects std/http/server.cookieLine fi=695 bits=panic
-std/http/server/server.sober:3560:6: effects std/http/server.statusLine fi=696 bits=none
-std/http/server/server.sober:3585:6: effects std/http/server.indexIn fi=697 bits=none
-std/http/server/server.sober:3597:6: effects std/http/server.isLit fi=698 bits=none
-std/http/server/server.sober:3613:6: effects std/http/server.lower fi=699 bits=none
-std/http/server/server.sober:3618:6: effects std/http/server.eqFold fi=700 bits=none
-std/http/server/server.sober:3633:6: effects std/http/server.hasToken fi=701 bits=none
-std/http/server/server.sober:3650:6: effects std/http/server.tokenRun fi=702 bits=none
-std/http/server/server.sober:3663:6: effects std/http/server.tchar fi=703 bits=none
-std/http/server/server.sober:3672:6: effects std/http/server.skipOWS fi=704 bits=none
-std/http/server/server.sober:3681:6: effects std/http/server.trimOWS fi=705 bits=none
-std/http/server/server.sober:3690:6: effects std/http/server.digits fi=706 bits=none
-std/http/server/server.sober:3707:6: effects std/http/server.hexVal fi=707 bits=none
+std/http/server/server.sober:1663:6: effects std/http/server.waitUnits fi=630 bits=none
+std/http/server/server.sober:1673:6: effects std/http/server.imin fi=631 bits=none
+std/http/server/server.sober:1678:6: effects std/http/server.armSend fi=632 bits=block, io
+std/http/server/server.sober:1683:6: effects std/http/server.rdlOff fi=633 bits=block, io
+std/http/server/server.sober:1688:6: effects std/http/server.sendArmed fi=634 bits=block, io
+std/http/server/server.sober:1696:6: effects std/http/server.gzLevel fi=635 bits=panic
+std/http/server/server.sober:1704:6: effects std/http/server.putAt fi=636 bits=none
+std/http/server/server.sober:1721:6: effects std/http/server.growLen fi=637 bits=none
+std/http/server/server.sober:1733:6: effects std/http/server.imax fi=638 bits=none
+std/http/server/server.sober:1738:6: effects std/http/server.pendLim fi=639 bits=none
+std/http/server/server.sober:1774:6: effects std/http/server.ceilNeed fi=640 bits=block, io
+std/http/server/server.sober:1782:6: effects std/http/server.carryIn fi=641 bits=panic
+std/http/server/server.sober:1813:6: effects std/http/server.carryOut fi=642 bits=block, io, panic
+std/http/server/server.sober:1860:6: effects std/http/server.bodyHead fi=643 bits=panic
+std/http/server/server.sober:1914:6: effects std/http/server.withContinue fi=644 bits=none
+std/http/server/server.sober:1930:6: effects std/http/server.unchunkFeed fi=645 bits=panic
+std/http/server/server.sober:2056:6: effects std/http/server.chunkDone fi=646 bits=none
+std/http/server/server.sober:2068:6: effects std/http/server.joined fi=647 bits=none
+std/http/server/server.sober:2084:6: effects std/http/server.linger fi=648 bits=block, io
+std/http/server/server.sober:2089:6: effects std/http/server.drain fi=649 bits=none
+std/http/server/server.sober:2108:6: effects std/http/server.serveBuf fi=650 bits=block, io, panic, nondet
+std/http/server/server.sober:2108:6: effects std/http/server.serveBuf$z1 fi=651 bits=block, io, panic, nondet
+std/http/server/server.sober:2302:6: effects std/http/server.fr fi=652 bits=none
+std/http/server/server.sober:2307:6: effects std/http/server.lineEnd fi=653 bits=panic
+std/http/server/server.sober:2333:6: effects std/http/server.fieldLine fi=654 bits=panic
+std/http/server/server.sober:2399:6: effects std/http/server.lo32 fi=655 bits=none
+std/http/server/server.sober:2403:6: effects std/http/server.hi32 fi=656 bits=none
+std/http/server/server.sober:2408:6: effects std/http/server.contentEnd fi=657 bits=none
+std/http/server/server.sober:2417:6: effects std/http/server.frameAt fi=658 bits=panic
+std/http/server/server.sober:2604:6: effects std/http/server.fieldLineOk fi=659 bits=none
+std/http/server/server.sober:2617:6: effects std/http/server.chunkedEnd fi=660 bits=panic
+std/http/server/server.sober:2690:6: effects std/http/server.versionErr fi=661 bits=none
+std/http/server/server.sober:2697:6: effects std/http/server.teAdd fi=662 bits=none
+std/http/server/server.sober:2777:6: effects std/http/server.teErr fi=663 bits=none
+std/http/server/server.sober:2784:6: effects std/http/server.hostCheck fi=664 bits=panic
+std/http/server/server.sober:2832:6: effects std/http/server.hostFull fi=665 bits=none
+std/http/server/server.sober:2873:6: effects std/http/server.regChar fi=666 bits=none
+std/http/server/server.sober:2882:6: effects std/http/server.chunkExt fi=667 bits=none
+std/http/server/server.sober:2921:6: effects std/http/server.quotedEnd fi=668 bits=none
+std/http/server/server.sober:2943:6: effects std/http/server.request fi=669 bits=block, panic
+std/http/server/server.sober:2971:6: effects std/http/server.otherForm fi=670 bits=block, panic
+std/http/server/server.sober:3020:6: effects std/http/server.unchunk fi=671 bits=panic
+std/http/server/server.sober:3046:6: effects std/http/server.gzWants fi=672 bits=none
+std/http/server/server.sober:3051:6: effects std/http/server.gzSize fi=673 bits=none
+std/http/server/server.sober:3060:6: effects std/http/server.wire fi=674 bits=panic
+std/http/server/server.sober:3097:6: effects std/http/server.gzFeed fi=675 bits=panic
+std/http/server/server.sober:3113:6: effects std/http/server.sendCounted fi=676 bits=none
+std/http/server/server.sober:3129:6: effects std/http/server.chunkEnd fi=677 bits=none
+std/http/server/server.sober:3141:6: effects std/http/server.chunkOf fi=678 bits=none
+std/http/server/server.sober:3165:6: effects std/http/server.compressible fi=679 bits=none
+std/http/server/server.sober:3177:6: effects std/http/server.acceptsGzip fi=680 bits=none
+std/http/server/server.sober:3182:6: effects std/http/server.accepts fi=681 bits=none
+std/http/server/server.sober:3218:6: effects std/http/server.qOf fi=682 bits=none
+std/http/server/server.sober:3238:6: effects std/http/server.zeroQ fi=683 bits=none
+std/http/server/server.sober:3264:6: effects std/http/server.putHead fi=684 bits=panic
+std/http/server/server.sober:3356:6: effects std/http/server.respHead fi=685 bits=io, panic
+std/http/server/server.sober:3375:6: effects std/http/server.checkField fi=686 bits=panic
+std/http/server/server.sober:3386:6: effects std/http/server.badField fi=687 bits=none
+std/http/server/server.sober:3422:6: effects std/http/server.singleField fi=688 bits=none
+std/http/server/server.sober:3433:6: effects std/http/server.fieldByte fi=689 bits=none
+std/http/server/server.sober:3439:6: effects std/http/server.valueOk fi=690 bits=none
+std/http/server/server.sober:3452:6: effects std/http/server.fieldOk fi=691 bits=none
+std/http/server/server.sober:3465:6: effects std/http/server.cookieOk fi=692 bits=none
+std/http/server/server.sober:3505:6: effects std/http/server.attrOk fi=693 bits=none
+std/http/server/server.sober:3521:6: effects std/http/server.cookieLineIn fi=694 bits=panic
+std/http/server/server.sober:3529:6: effects std/http/server.cookieLine fi=695 bits=panic
+std/http/server/server.sober:3561:6: effects std/http/server.statusLine fi=696 bits=none
+std/http/server/server.sober:3586:6: effects std/http/server.indexIn fi=697 bits=none
+std/http/server/server.sober:3598:6: effects std/http/server.isLit fi=698 bits=none
+std/http/server/server.sober:3614:6: effects std/http/server.lower fi=699 bits=none
+std/http/server/server.sober:3619:6: effects std/http/server.eqFold fi=700 bits=none
+std/http/server/server.sober:3634:6: effects std/http/server.hasToken fi=701 bits=none
+std/http/server/server.sober:3651:6: effects std/http/server.tokenRun fi=702 bits=none
+std/http/server/server.sober:3664:6: effects std/http/server.tchar fi=703 bits=none
+std/http/server/server.sober:3673:6: effects std/http/server.skipOWS fi=704 bits=none
+std/http/server/server.sober:3682:6: effects std/http/server.trimOWS fi=705 bits=none
+std/http/server/server.sober:3691:6: effects std/http/server.digits fi=706 bits=none
+std/http/server/server.sober:3708:6: effects std/http/server.hexVal fi=707 bits=none
 std/io/io.sober:85:6: effects std/io.errOf fi=708 bits=none
 std/io/io.sober:131:6: effects std/io.Open fi=709 bits=io, nondet declared
 std/io/io.sober:144:6: effects std/io.Close fi=710 bits=io declared
@@ -1747,55 +1747,55 @@ std/internal/fcache/fcache.sober:739:6: effects std/internal/fcache.DataAt fi=17
 std/internal/fcache/fcache.sober:744:6: effects std/internal/fcache.EpochAt fi=1746 bits=io
 std/internal/fcache/fcache.sober:751:6: effects std/internal/fcache.keyOf fi=1747 bits=none
 std/internal/fcache/fcache.sober:764:6: effects std/internal/fcache.Stats fi=1748 bits=none
-std/internal/mux/mux.sober:89:6: effects std/internal/mux.Of fi=1749 bits=none
-std/internal/mux/mux.sober:95:6: effects std/internal/mux.Post fi=1750 bits=block, io
-std/internal/mux/mux.sober:104:6: effects std/internal/mux.PostWhole fi=1751 bits=block, io
-std/internal/mux/mux.sober:115:6: effects std/internal/mux.RefGen fi=1752 bits=block, io
-std/internal/mux/mux.sober:124:6: effects std/internal/mux.PostRef fi=1753 bits=block, io
-std/internal/mux/mux.sober:132:6: effects std/internal/mux.Stale fi=1754 bits=block, io
-std/internal/mux/mux.sober:137:6: effects std/internal/mux.IsRef fi=1755 bits=block, io
-std/internal/mux/mux.sober:142:6: effects std/internal/mux.Take fi=1756 bits=block, io
-std/internal/mux/mux.sober:146:6: effects std/internal/mux.None fi=1757 bits=none
-std/internal/mux/mux.sober:150:6: effects std/internal/mux.Kind fi=1758 bits=block, io
-std/internal/mux/mux.sober:154:6: effects std/internal/mux.Sid fi=1759 bits=block, io
-std/internal/mux/mux.sober:159:6: effects std/internal/mux.Slot fi=1760 bits=block, io
-std/internal/mux/mux.sober:164:6: effects std/internal/mux.HeadLen fi=1761 bits=block, io
-std/internal/mux/mux.sober:168:6: effects std/internal/mux.Len fi=1762 bits=block, io
-std/internal/mux/mux.sober:173:6: effects std/internal/mux.Bytes fi=1763 bits=block, io
-std/internal/mux/mux.sober:186:6: effects std/internal/mux.AppendAt fi=1764 bits=block, io
-std/internal/mux/mux.sober:200:6: effects std/internal/mux.CopyAt fi=1765 bits=block, io
-std/internal/mux/mux.sober:207:6: effects std/internal/mux.Free fi=1766 bits=block, io
-std/internal/mux/mux.sober:214:6: effects std/internal/mux.Send fi=1767 bits=block, io, nondet declared
-std/internal/mux/mux.sober:221:6: effects std/internal/mux.SendFd fi=1768 bits=block, io, nondet declared
-std/internal/mux/mux.sober:231:6: effects std/internal/mux.SendBytes fi=1769 bits=block, io, nondet declared
-std/internal/mux/mux.sober:241:6: effects std/internal/mux.SendRange fi=1770 bits=block, io, nondet declared
-std/internal/mux/mux.sober:249:6: effects std/internal/mux.sendAt fi=1771 bits=block, io, nondet
-std/internal/mux/mux.sober:268:6: effects std/internal/mux.WaitSig fi=1772 bits=block, io
-std/internal/mux/mux.sober:273:6: effects std/internal/mux.PoolUse fi=1773 bits=block, io
-std/internal/mux/mux.sober:277:6: effects std/internal/mux.PoolPeak fi=1774 bits=block, io
-std/internal/mux/mux.sober:281:6: effects std/internal/mux.PoolCap fi=1775 bits=block, io
-std/internal/mux/mux.sober:286:6: effects std/internal/mux.SetPoolCap fi=1776 bits=block, io
-std/internal/mux/mux.sober:294:6: effects std/internal/mux.RecvMux fi=1777 bits=block, io, nondet declared
-std/internal/mux/mux.sober:343:6: effects std/internal/mux.RecvFrom fi=1778 bits=block, io, nondet
-std/internal/mux/mux.sober:390:6: effects std/internal/mux.secOpen fi=1779 bits=block, io, nondet
-std/internal/mux/mux.sober:397:6: effects std/internal/mux.secAfter fi=1780 bits=block, io, nondet
-std/internal/mux/mux.sober:411:6: effects std/internal/mux.RecvAfter fi=1781 bits=block, io, nondet declared
-std/internal/mux/mux.sober:462:6: effects std/internal/mux.secErr fi=1782 bits=none
-std/internal/mux/mux.sober:467:6: effects std/internal/mux.errOf fi=1783 bits=nondet
-std/internal/mux/mux.sober:484:6: effects std/internal/mux.waitErr fi=1784 bits=nondet
-std/internal/mux/mux.sober:493:6: effects std/internal/mux.PutBlob fi=1785 bits=block, io
-std/internal/mux/mux.sober:498:6: effects std/internal/mux.TakeBlob fi=1786 bits=block, io
-std/internal/mux/mux.sober:513:6: effects std/internal/mux.ViewBlob fi=1787 bits=block, io
-std/internal/mux/mux.sober:521:6: effects std/internal/mux.PutBlobFrom fi=1788 bits=block, io
-std/internal/mux/mux.sober:526:6: effects std/internal/mux.FreeBlob fi=1789 bits=block, io
-std/internal/mux/mux.sober:532:6: effects std/internal/mux.AdmitRoom fi=1790 bits=block, io
-std/internal/mux/mux.sober:537:6: effects std/internal/mux.TakeRoom fi=1791 bits=block, io
-std/internal/mux/mux.sober:542:6: effects std/internal/mux.RegRoom fi=1792 bits=block, io
-std/internal/mux/mux.sober:546:6: effects std/internal/mux.UnregRoom fi=1793 bits=block, io
-std/internal/mux/mux.sober:551:6: effects std/internal/mux.Reserve fi=1794 bits=block, io
-std/internal/mux/mux.sober:556:6: effects std/internal/mux.CountShed fi=1795 bits=block, io
-std/internal/mux/mux.sober:563:6: effects std/internal/mux.DieNext fi=1796 bits=block, io
-std/internal/mux/mux.sober:568:6: effects std/internal/mux.TakeDead fi=1797 bits=block, io
+std/internal/mux/mux.sober:93:6: effects std/internal/mux.Of fi=1749 bits=none
+std/internal/mux/mux.sober:99:6: effects std/internal/mux.Post fi=1750 bits=block, io
+std/internal/mux/mux.sober:108:6: effects std/internal/mux.PostWhole fi=1751 bits=block, io
+std/internal/mux/mux.sober:119:6: effects std/internal/mux.RefGen fi=1752 bits=block, io
+std/internal/mux/mux.sober:128:6: effects std/internal/mux.PostRef fi=1753 bits=block, io
+std/internal/mux/mux.sober:136:6: effects std/internal/mux.Stale fi=1754 bits=block, io
+std/internal/mux/mux.sober:141:6: effects std/internal/mux.IsRef fi=1755 bits=block, io
+std/internal/mux/mux.sober:146:6: effects std/internal/mux.Take fi=1756 bits=block, io
+std/internal/mux/mux.sober:150:6: effects std/internal/mux.None fi=1757 bits=none
+std/internal/mux/mux.sober:154:6: effects std/internal/mux.Kind fi=1758 bits=block, io
+std/internal/mux/mux.sober:158:6: effects std/internal/mux.Sid fi=1759 bits=block, io
+std/internal/mux/mux.sober:163:6: effects std/internal/mux.Slot fi=1760 bits=block, io
+std/internal/mux/mux.sober:168:6: effects std/internal/mux.HeadLen fi=1761 bits=block, io
+std/internal/mux/mux.sober:172:6: effects std/internal/mux.Len fi=1762 bits=block, io
+std/internal/mux/mux.sober:177:6: effects std/internal/mux.Bytes fi=1763 bits=block, io
+std/internal/mux/mux.sober:192:6: effects std/internal/mux.AppendAt fi=1764 bits=block, io
+std/internal/mux/mux.sober:202:6: effects std/internal/mux.CopyAt fi=1765 bits=block, io
+std/internal/mux/mux.sober:209:6: effects std/internal/mux.Free fi=1766 bits=block, io
+std/internal/mux/mux.sober:216:6: effects std/internal/mux.Send fi=1767 bits=block, io, nondet declared
+std/internal/mux/mux.sober:223:6: effects std/internal/mux.SendFd fi=1768 bits=block, io, nondet declared
+std/internal/mux/mux.sober:233:6: effects std/internal/mux.SendBytes fi=1769 bits=block, io, nondet declared
+std/internal/mux/mux.sober:243:6: effects std/internal/mux.SendRange fi=1770 bits=block, io, nondet declared
+std/internal/mux/mux.sober:251:6: effects std/internal/mux.sendAt fi=1771 bits=block, io, nondet
+std/internal/mux/mux.sober:270:6: effects std/internal/mux.WaitSig fi=1772 bits=block, io
+std/internal/mux/mux.sober:275:6: effects std/internal/mux.PoolUse fi=1773 bits=block, io
+std/internal/mux/mux.sober:279:6: effects std/internal/mux.PoolPeak fi=1774 bits=block, io
+std/internal/mux/mux.sober:283:6: effects std/internal/mux.PoolCap fi=1775 bits=block, io
+std/internal/mux/mux.sober:288:6: effects std/internal/mux.SetPoolCap fi=1776 bits=block, io
+std/internal/mux/mux.sober:296:6: effects std/internal/mux.RecvMux fi=1777 bits=block, io, nondet declared
+std/internal/mux/mux.sober:345:6: effects std/internal/mux.RecvFrom fi=1778 bits=block, io, nondet
+std/internal/mux/mux.sober:392:6: effects std/internal/mux.secOpen fi=1779 bits=block, io, nondet
+std/internal/mux/mux.sober:399:6: effects std/internal/mux.secAfter fi=1780 bits=block, io, nondet
+std/internal/mux/mux.sober:413:6: effects std/internal/mux.RecvAfter fi=1781 bits=block, io, nondet declared
+std/internal/mux/mux.sober:464:6: effects std/internal/mux.secErr fi=1782 bits=none
+std/internal/mux/mux.sober:469:6: effects std/internal/mux.errOf fi=1783 bits=nondet
+std/internal/mux/mux.sober:486:6: effects std/internal/mux.waitErr fi=1784 bits=nondet
+std/internal/mux/mux.sober:495:6: effects std/internal/mux.PutBlob fi=1785 bits=block, io
+std/internal/mux/mux.sober:500:6: effects std/internal/mux.TakeBlob fi=1786 bits=block, io
+std/internal/mux/mux.sober:515:6: effects std/internal/mux.ViewBlob fi=1787 bits=block, io
+std/internal/mux/mux.sober:523:6: effects std/internal/mux.PutBlobFrom fi=1788 bits=block, io
+std/internal/mux/mux.sober:528:6: effects std/internal/mux.FreeBlob fi=1789 bits=block, io
+std/internal/mux/mux.sober:534:6: effects std/internal/mux.AdmitRoom fi=1790 bits=block, io
+std/internal/mux/mux.sober:539:6: effects std/internal/mux.TakeRoom fi=1791 bits=block, io
+std/internal/mux/mux.sober:544:6: effects std/internal/mux.RegRoom fi=1792 bits=block, io
+std/internal/mux/mux.sober:548:6: effects std/internal/mux.UnregRoom fi=1793 bits=block, io
+std/internal/mux/mux.sober:553:6: effects std/internal/mux.Reserve fi=1794 bits=block, io
+std/internal/mux/mux.sober:558:6: effects std/internal/mux.CountShed fi=1795 bits=block, io
+std/internal/mux/mux.sober:565:6: effects std/internal/mux.DieNext fi=1796 bits=block, io
+std/internal/mux/mux.sober:570:6: effects std/internal/mux.TakeDead fi=1797 bits=block, io
 std/internal/sec/sec.sober:60:6: effects std/internal/sec.New fi=1798 bits=none declared
 std/internal/utf8/utf8.sober:10:6: effects std/internal/utf8.Parse fi=1799 bits=none
 std/internal/jsonw/jsonw.sober:35:6: effects std/internal/jsonw.Grow fi=1800 bits=none
@@ -1833,17 +1833,17 @@ std/internal/conn/conn.sober:592:6: effects std/internal/conn.sndBound fi=1831 b
 std/internal/conn/conn.sober:617:6: effects std/internal/conn.kernelConn fi=1832 bits=io, nondet
 std/internal/conn/conn.sober:636:6: effects std/internal/conn.boxAvail fi=1833 bits=nondet
 std/internal/conn/conn.sober:644:6: effects std/internal/conn.serveDone fi=1834 bits=block, io, nondet
-std/internal/conn/conn.sober:651:6: effects std/internal/conn.closeGently fi=1835 bits=block, io, nondet
-std/internal/conn/conn.sober:661:6: effects std/internal/conn.drainFd fi=1836 bits=block, io, nondet
-std/internal/conn/conn.sober:683:6: effects std/internal/conn.peerGone fi=1837 bits=io
-std/internal/conn/conn.sober:695:6: effects std/internal/conn.boxSplit fi=1838 bits=none
-std/internal/conn/conn.sober:704:6: effects std/internal/conn.somaxconn fi=1839 bits=io, nondet
-std/internal/conn/conn.sober:716:6: effects std/internal/conn.lsnCount fi=1840 bits=nondet
-std/internal/conn/conn.sober:725:6: effects std/internal/conn.regionArg fi=1841 bits=panic
-std/internal/conn/conn.sober:736:6: effects std/internal/conn.backlogArg fi=1842 bits=panic
-std/internal/conn/conn.sober:747:6: effects std/internal/conn.slotBytes fi=1843 bits=none
-std/internal/conn/conn.sober:756:6: effects std/internal/conn.Give fi=1844 bits=none
-std/internal/conn/conn.sober:761:6: effects std/internal/conn.WaitCounts fi=1845 bits=nondet
+std/internal/conn/conn.sober:652:6: effects std/internal/conn.closeGently fi=1835 bits=block, io, nondet
+std/internal/conn/conn.sober:664:6: effects std/internal/conn.drainFd fi=1836 bits=block, io, nondet
+std/internal/conn/conn.sober:686:6: effects std/internal/conn.peerGone fi=1837 bits=io
+std/internal/conn/conn.sober:698:6: effects std/internal/conn.boxSplit fi=1838 bits=none
+std/internal/conn/conn.sober:707:6: effects std/internal/conn.somaxconn fi=1839 bits=io, nondet
+std/internal/conn/conn.sober:719:6: effects std/internal/conn.lsnCount fi=1840 bits=nondet
+std/internal/conn/conn.sober:728:6: effects std/internal/conn.regionArg fi=1841 bits=panic
+std/internal/conn/conn.sober:739:6: effects std/internal/conn.backlogArg fi=1842 bits=panic
+std/internal/conn/conn.sober:750:6: effects std/internal/conn.slotBytes fi=1843 bits=none
+std/internal/conn/conn.sober:759:6: effects std/internal/conn.Give fi=1844 bits=none
+std/internal/conn/conn.sober:764:6: effects std/internal/conn.WaitCounts fi=1845 bits=nondet
 std/internal/pgwire/scram.sober:54:6: effects std/internal/pgwire.ScramStart fi=1846 bits=none declared
 std/internal/pgwire/scram.sober:82:6: effects std/internal/pgwire.ScramMech fi=1847 bits=none
 std/internal/pgwire/scram.sober:89:6: effects std/internal/pgwire.ScramContinue fi=1848 bits=none declared
@@ -2180,4 +2180,4 @@ std/internal/sec/sec.sober:36:6: ftype RecvFn union=block, io, nondet
 std/internal/sec/sec.sober:38:6: ftype CodeFn union=none
 std/internal/sec/sec.sober:40:6: ftype PutFn union=block, io, nondet
 std/internal/sec/sec.sober:42:6: ftype FlushFn union=block, io, nondet
-summary fns=2172 lambdas=99 edges=8428 any=block, io, panic, nondet any-calls=0 fvalues=0 declared=596 violations=0
+summary fns=2172 lambdas=97 edges=8432 any=block, io, panic, nondet any-calls=0 fvalues=0 declared=596 violations=0

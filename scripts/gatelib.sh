@@ -155,6 +155,12 @@ rel_key() {
     (cd "$GATELIB_ROOT" && cache_key "${args[@]}")
 }
 
+# 道具の鍵（gatememo の鍵の #tools の成分 — GATEMEMO_TKEY）: 道具は主のsober（stage2 + stage1の正規バックエンド）でビルドするので、その2つと源で決める。
+# gates.sh と releaseok.sh（合成）が同じ式で鍵を作るために1か所に置く
+gates_tkey() {
+    echo "$(rel_key "$GATELIB_ROOT/src/stage1/zig-out/bin/sober" "$GATELIB_ROOT/out/stage2/sober2" src/compiler src/std) o1=${SOBER_O1:-}"
+}
+
 cache_hit() { # $1 = ゲート名、残り = 入力。一致なら 0（呼び手は SKIP を出して抜ける）。キーは $CACHE_KEY に残す
     [ -n "${GATECACHE:-}" ] || return 1
     local name=$1

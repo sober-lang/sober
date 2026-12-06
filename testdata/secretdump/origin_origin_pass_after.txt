@@ -13,7 +13,7 @@ std/http/server/server.sober:891:6: eff std/http/server.staticOpen
 std/http/server/server.sober:916:6: eff std/http/server.staticOf
 std/http/server/server.sober:1498:6: eff std/http/server.ServeConn
 std/http/server/server.sober:1559:6: eff std/http/server.serveCore$z7
-std/http/server/server.sober:2107:6: eff std/http/server.serveBuf$z1
+std/http/server/server.sober:2108:6: eff std/http/server.serveBuf$z1
 std/http/server/server.sober:37:6: credential field Request.head
 std/http/server/server.sober:72:6: shared-field Response.cache response
 std/http/server/server.sober:538:6: shared-field Route.cache route
@@ -23,4 +23,4 @@ std/http/server/server.sober:760:6: shared Cache the shared cache policy 'Shared
 std/http/server/server.sober:760:6: shared Cache the shared cache policy 'Unstated'
 std/http/server/server.sober:135:6: personal SetCookie
 std/http/server/server.sober:551:6: meet-point std/http/server.Mount
-summary atoms=9 credentials=3 eff-fns=14 shared=3 stored=1 personal=1 shared-fields=2 violations=0 walks=1899
+summary atoms=9 credentials=3 eff-fns=14 shared=3 stored=1 personal=1 shared-fields=2 violations=0 walks=1898

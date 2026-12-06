@@ -1,2 +1,2 @@
 panic: ChildDied{cause: http.BadHeader{…}} at std/net/pair.sober:30:18
-  cause at std/http/server/server.sober:3284:14
+  cause at std/http/server/server.sober:3285:14

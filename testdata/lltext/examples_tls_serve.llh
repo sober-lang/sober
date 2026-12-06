@@ -1,5 +1,5 @@
-@@full	a98d278c0bc9e24d	349105	11752801
-@globals	ba809c7767eca142	658	23031
+@@full	ed9ae3441254fe8b	348577	11735270
+@globals	f4d7bd916162ae4d	658	23031
 kid~24951d5d	4dabd807b9b3ca3f	1747	56258
 kid~3a5d8047	b1b2aff6569438c4	1747	56258
 kid~448818e8	95273f1e23513a19	1046	38879
@@ -137,7 +137,7 @@ rt.task_inline	5b504cfe6fedfb41	333	10296
 rt.task_lazy	0049347322d74bfc	606	20778
 rt.task_lazy_run	df1598821c6881ce	2567	80622
 rt.task_new	c237bf0525f880bc	1571	46001
-rt.task_new_in	e211f151de9104d2	2719	81065
+rt.task_new_in	5b1cddb2d7e278b2	2739	81659
 rt.task_pop	a557b0d847af3ed1	267	6891
 rt.task_promote	91718449d375c302	1081	34649
 rt.task_rerun	ffbb0c7b74691306	74	2358
@@ -330,7 +330,7 @@ std/internal/conn.acceptDiag	bfe07eb4d6889273	398	13403
 std/internal/conn.backlogArg	b017ac5a3ad3e83f	472	16347
 std/internal/conn.boxAvail	e0c5e1ccd115c07e	92	3316
 std/internal/conn.boxSplit	08eeb594ed73faeb	213	6072
-std/internal/conn.closeGently	93e520659d4a01f1	620	20085
+std/internal/conn.closeGently	b9d6052350265101	72	1960
 std/internal/conn.drainFd	a820ba5318be429f	260	7281
 std/internal/conn.kernelConn	916b008c2c34743e	564	17303
 std/internal/conn.loopCode	a9e4685ea8d579a0	69	1562

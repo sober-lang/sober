@@ -59,6 +59,10 @@ func sysAddr(b []byte) int
 @intrinsic("addrn")
 func addrn(b []int) int
 
+// ゼロで初期化しないバッファの拡張（意味はゼロで初期化する拡張と同じ。呼び手は拡張した所を読む前に全部書く — AppendAt）
+@intrinsic("grow_nozero")
+func sysGrowNoZero(b []byte, n int) mut []byte
+
 @intrinsic("read_fd")
 func sysReadFd(fd int, n int) []byte
 
@@ -182,14 +186,12 @@ func Bytes(s Sig) []byte {
     return freeze(out)
 }
 
-// 合図のバイト列の [off, off + n) をdstの尾へ写す（範囲は呼び手が長さの内に収める）
+// 合図のバイト列の [off, off + n) をdstの尾へ写す（範囲は呼び手が長さの内に収める）。
+// 尾はゼロで初期化せずに伸ばす（grow_nozero）。不変条件: (1) 伸ばしたnバイトは、読まれる前にrtのop 53が全部写す（n > 0なら長さnの写し）
+// (2) 参照の合図の範囲が使い回されていた（世代が変わった）ときは、写した後に呼び手がその範囲を0で塗る（std/http/server h2RefStale）
 func AppendAt(dst mut []byte, s Sig, off int, n int) {
     base := len(dst)
-    mut i := 0
-    while i < n {
-        dst = append(dst, 0)
-        i += 1
-    }
+    dst = sysGrowNoZero(dst, n)
     if n > 0 {
         dstAt := sysAddr(dst) + base
         _ = sysNetOp(53, s.at, dstAt, off + n * 4294967296)

@@ -122,6 +122,10 @@ for g in "${gates[@]}"; do
         ENV) fail=$((fail + 1)); grep -a 'FAIL' "$R/$g.ctl" | head -3 | sed 's/^/    /' ;;
     esac
 done
+# ok のゲートを記録する（宣言・入口のハッシュと日時 — releaseok.sh の冷の合成が、別のコミットの記録を使ってよいかの守りに読む。並べた回の後に1回でまとめて書く）
+oks=()
+for g in "${gates[@]}"; do [ "$(cut -d' ' -f1 "$R/$g.st")" = ok ] && oks+=("$g"); done
+[ "${#oks[@]}" -gt 0 ] && NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/gatememo.ts mutok "${oks[@]}"
 [ "$fail" = 0 ] && keep=0
 echo "gatemut: ${#gates[@]} gates, fail=$fail$([ "$keep" = 1 ] && echo " (logs in $R)")"
 [ "$fail" = 0 ]

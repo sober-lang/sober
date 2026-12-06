@@ -2,6 +2,18 @@
 
 This file records user-facing changes per public release. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/) (no backward-compatibility promise while on 0.x).
 
+## v0.7.10 (2026-12-06)
+
+A fix release. A server again holds more than about 65,536 connections. No language or API changes.
+
+### Performance
+
+- HTTP/2 over TLS no longer zero-fills each response body one byte at a time before copying it into the record (the zero-fill took about 2.5% of the cycles of static files over HTTP/2 + TLS)
+
+### Fixed
+
+- `net.Serve` / `tls.Serve` refused every new connection beyond about 65,536 live connections, even with plenty of memory left (introduced in v0.7.9). The process-wide ceiling also counts tasks, as a bound on the address space that task slots take, and v0.7.9 started closing a connection whenever this count overflowed. Connection tasks use small slots and hold none while they wait, so the count is not a bound for them: a connection is now admitted when only the task count overflows, as in v0.7.8. Running out of memory still closes new connections, and the address space is still bounded by the slots actually mapped (connections are refused past 96 TiB). Seen on the HttpArena connections-1m profile: v0.7.9 held 1,024 of 1,000,000 connections and closed connections 6.6 million times in one 10-second window
+
 ## v0.7.9 (2026-12-05)
 
 A release about memory discipline and code generation. A server now stays inside its memory ceiling under hostile load: it refuses new work instead of being killed by the kernel. A new register allocator speeds up compute-heavy code, and HTTP/2 static files are served from memory. It includes incompatible changes.

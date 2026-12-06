@@ -264,11 +264,19 @@ func declSig(t ast.Tree, x ast.Node) string {
     return r
 }
 
+// 組み込みcodeをpackage pkgで宣言してよいか（kp = keyPkg。grow_nozeroだけは2つのpackage）
+func keyPkgOk(code int, kp string, pkg string) bool {
+    if code == IGrowNoZero {
+        return pkg == "std/internal/jsonw" || pkg == "std/internal/mux"
+    }
+    return pkg == kp
+}
+
 // 宣言してよいpackageが1つに限られる組み込みの表（組み込みの番号 → package・限らない組み込みは ""）。限る理由はkeyWhy
 func keyPkg(code int) string {
     return switch code {
     case IFBits: "std/math"
-    case IGrowNoZero: "std/internal/jsonw"
+    case IGrowNoZero: "std/internal/jsonw or std/internal/mux"
     case IAppendDate: "std/http/server"
     case INetPeek: "std/internal/conn"
     case ILeaseAt: "std/tls"
@@ -282,7 +290,7 @@ func keyPkg(code int) string {
 func keyWhy(code int) string {
     return switch code {
     case IFBits: "math.Bits is the one place that reads the bits of a float"
-    case IGrowNoZero: "only the writes of std/internal/jsonw keep the grown bytes written before they are read"
+    case IGrowNoZero: "only the writes of std/internal/jsonw and the copy of std/internal/mux.AppendAt keep the grown bytes written before they are read"
     case IAppendDate: "the Date line of a worker is part of the HTTP response head that std/http/server writes"
     case INetPeek: "only the accept loop of net.Serve and net.Waiting read the listeners of net.Serve"
     case ILeaseAt: "the seat at the word of the storage is the receive carry of a TLS connection, allocated by std/tls"
@@ -312,7 +320,7 @@ func intrinsicAll(trees []ast.Tree, fpkg []string, fstd []bool) error? {
                     return diag.Intrinsic{at: at, kind: 2, key: "", pkg: "", why: ""}
                 }
                 kp := keyPkg(code)
-                if kp != "" && fpkg[f] != kp {
+                if kp != "" && !keyPkgOk(code, kp, fpkg[f]) {
                     return diag.Intrinsic{at: at, kind: 5, key: Name(t, x.b), pkg: kp, why: keyWhy(code)}
                 }
                 if declSig(t, x) != IntrinsicSig(code) {

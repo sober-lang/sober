@@ -1,8 +1,9 @@
-@@full	de059a0c89b5b069	17052	668954
+@@full	1168e6bb1ac59e37	17115	670192
 @head	2e66b4a23517a819	38	2857
 const diagGap	a26f18a57d3c0b6e	7	231
 const evIn	fcb94c623e3303a2	1	44
 const fdCap	917e9d2b14a7d64a	1	51
+const lingerUnits	67eb583dca4eb6aa	1	51
 const loopBudget	f3fa86e097a77371	4	152
 const slabConn	66d5b9a550737f6b	3	110
 func Again	44448fac1357b9ef	37	1279
@@ -21,7 +22,7 @@ func acceptDiag	2669826a3651a61a	44	1782
 func backlogArg	be55cbf90e0afe5f	29	1100
 func boxAvail	cb54eed65d0d4d0b	11	466
 func boxSplit	23fcda684ce4a98c	66	2258
-func closeGently	37b4e33cff5b69d1	32	1094
+func closeGently	f91f1722237da6fa	41	1293
 func drainFd	6bb3b5d33b163240	70	2350
 func kernelConn	b2c5e547da3403f4	122	3770
 func loopCode	b519fb50186fec60	29	1003

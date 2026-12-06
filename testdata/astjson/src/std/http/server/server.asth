@@ -1,4 +1,4 @@
-@@full	f955335831e987c9	84513	2912702
+@@full	7032cc10802036e3	84635	2917609
 @head	040c6dc7b86a32fd	19	1993
 const ceilMin	242b0693da82d323	1	51
 const chunkHole	df5153f8b8d5ed97	1	73
@@ -107,7 +107,7 @@ func isMedia	09104ee8c563bab8	55	1765
 func isSeg	2930ee3a5f5210d3	44	1558
 func joined	6d26a2fb75d5e3bb	41	1514
 func lineEnd	efec9ded8d0fc59b	86	2889
-func linger	0b62298fb6122ecf	27	1012
+func linger	cff66af7f5fc414d	33	1138
 func lo32	09b7ef1749bcedee	6	305
 func lower	0520f64af691887a	22	770
 func lowerName	c984c7d0b7fcd94a	66	2308
@@ -142,7 +142,7 @@ func sendRec	0e7764eb885d5566	139	4694
 func sendTimed	5a37d832406ddda7	34	1179
 func sendUnder	60a0a6a1d772209b	114	3936
 func serveBuf	11856165a685fe42	783	25006
-func serveCore	fa91726c9f718be9	554	17918
+func serveCore	37e559e86ed087b1	571	18396
 func sharedValue	21a976707c73f749	36	1255
 func singleField	12e365b788b4d6c0	36	1332
 func skipOWS	45b22e7ba5dafd85	28	1061

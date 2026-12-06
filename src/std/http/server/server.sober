@@ -1634,6 +1634,8 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
         }
         if shut == 2 {
             linger(recv)
+            // 閉じは送信バッファリングの送りの残りの完了を待つ: 頭の期限と送りの間隔に戻す
+            _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + hu + su, 0, 0)
         }
         if shut != 0 {
             return nil
@@ -2077,12 +2079,11 @@ func joined(pend mut []byte, pn int, b []byte) []byte {
 }
 
 // 閉じる前に相手の残りを読み捨てる（lingering close — 未読を残して閉じるとRSTになり、送ったレスポンスが相手に届かないことがある。
-// 誤りのレスポンスの後・closeのリクエストの後ろに続きがあったとき。上限 = 相手のFINか64 KiBか2秒）
+// 誤りのレスポンスの後・closeのリクエストの後ろに続きがあったとき。上限 = 相手のFINか64 KiBか2秒）。
+// 上限の時間は受けの期限（net_op 14）で置く。期限つきの scope（task.Run の deadline:）の中では受けない（その中の受けで scope の記録が壊れる不具合がある）
 func linger(recv func(k func([]byte)) error?) {
-    _, _ = task.Run((s task.Scope) => {
-        _ = drain(recv)
-        0
-    }, deadline: 2000 * task.MS)
+    _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + waitUnits(2000 * task.MS) * 65536, 0, 0)
+    _ = drain(recv)
 }
 
 func drain(recv func(k func([]byte)) error?) error? {
