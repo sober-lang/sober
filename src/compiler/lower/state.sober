@@ -120,6 +120,8 @@ type St struct {
     rtMnNext FnRef
     rtMnWake FnRef
     rtMnKick FnRef
+    rtMnGrow FnRef
+    rtMnGrowAll FnRef
     rtMnDelay FnRef
     rtLockWait FnRef
     rtSresTake FnRef
@@ -133,6 +135,8 @@ type St struct {
     rtPnum FnRef
     pstatG int
     pbufG int
+    // 要求の最中の深さの印の表（rdl.sober rdlTrim — pstatが有効なときだけ読み書き）
+    ptrimG int
     nsite int
     pestG int
     rtTaskInline FnRef
@@ -150,6 +154,7 @@ type St struct {
     ssmG int
     rtSmGive FnRef
     rtSmTake FnRef
+    rtSmTrim FnRef
     // 浅いregionの予約ページを組むか（std/taskを使いstd/netのServeを持つプログラムだけ — 予約ページを張るtask〔region: の接続〕が無いプログラムは
     // 予約ページのパス・先端の伸長の比較を組まない。下ろしの前に決まる）
     winOn bool
@@ -262,7 +267,7 @@ type St struct {
     covN int
     // 選ばれたミュータントの番号の大域（cover.sober — mutation testing のschemataの読みのインターフェースが使うときだけ）
     covMidG int
-    // 配置の計測ツール（開発用 `sober build --layout=S` = S〔v2〕/ `--layout-v1=S` = 1000 + S〔v1〕— x86.sober xLayPad / xLayInner）。0 = ずらしなし
+    // 配置の計測ツール（開発用 `sober build --layout=S` = S〔v2〕/ `--layout-v1=S` = 1000 + S〔v1〕/ `--layout-v3=S` = 2000 + S〔v3〕— x86.sober xLayPad / xLayInner）。0 = ずらしなし
     xLay int
     // 配置の計測のオプション（開発用 `--layout-save` / `--layout-pin`。place.sober）。xPlKeys = 関数とグローバルのキー（凍結の前に組む）・
     // xPlOut = 保存する番地の表
@@ -290,8 +295,9 @@ type St struct {
     ubCheck FnRef
     ubBound FnRef
     ubStat bool
-    // フレームの内訳の印字（開発のオプション --frame-stat — 1本の経路だけ。x86.sober xFuncが関数ごとに `frame …` をstdoutへ）
-    frStat bool
+    // フレームの内訳の印字（開発のオプション --frame-stat — 1本の経路だけ。x86.sober xFuncが関数ごとに `frame …` をstdoutへ）。
+    // 0 = 印字しない・1 = frameの行・2 = frameの行に加えてspillの頂上の内訳（--frame-spills — xSpillStat）
+    frStat int
     // メモリの上界の報告（開発のオプション --mem-report — memrep.sober。rtlowerの手前で印字して止まる）
     memRep bool
     // スタックの上界の材料（--mem-report）: 関数 [記録, 仮引数の数 × 4 + 戻りのマーク]…・呼び出し [呼び手の番号, 呼び先の記録（-1 = 間接）, 実引数の数, マーク]…・
@@ -303,6 +309,13 @@ type St struct {
     memNm table.Table[string]
     // 割り当ての結果のダンプ（開発用のオプション — SOBER_XDBGの値のバイト列・空 = オプションなし。名前の照合はxdbgMatch）
     xdbgPat []int
+    // 割り当ての検査器（SOBER_RACHECK。racheck.sober）。lowerの頭で読み、x86の群の子へはxParCfgで渡す（鍵にも入る）
+    raChk bool
+    // SOBER_RACHECK=2: 展開後のmem2regの後の死んだ仮引数の除去を飛ばす（使われないブロックの仮引数を割り当てに届け、spill先の共有を検査器に掛ける — scripts/racheck.sh）。
+    // 群の子へはlParCfgの旗（32）で渡す
+    raKeep bool
+    // 割り当ての材料のダンプの書き先（SOBER_RADUMPの値のバイト列・空 = 立っていない。radump.sober）。渡し方はraChkと同じ
+    raDump []int
     // lower の束縛の事実（lower.sober の ubBind — `$k, $e := utf8.Check(b)` の直後の `v := if $e != nil { 脱出 } else { $k }`）: 文の通し番号・
     // 待ちの束縛の文の番号・$k / $e の名前・b の値（スロットの番地）
     ubSeq int
@@ -488,6 +501,7 @@ type St struct {
     // 呼び出しの受け皿と、それらからの定数の gep — 関数ごとに privGen を進めて空にする）。emitCall はここにある番地だけをコピーせずに参照の位置へ渡す
     privT table.Table[int] // 値 → (その値を記録した関数の通し番号 × 2^20 + 受け皿の語数) × 2 + 長寿命のフラグ（通し番号が privGen と等しければ記録あり）
     privGen int
+    idxElem int // immの列の集成値の要素の番地（index が直前に返したもの — 束縛が写さずに使う判定。-1 = 無し）
     tenv int // 型環境（generics.sober — [n, (名前, 型)…]、-1 = 空）
     // レイアウトの入れ子の深さと、slice / map の要素の位置で出会って後回しにした型宣言（types.sober — 要素の大きさは外側の大きさに効かない。
     // 再帰の組〔Dir → []File → File.parent Dir?〕で外側が並べ中の宣言を値で持つ形を外側の後に並べる）
@@ -556,6 +570,8 @@ type St struct {
     rtRdlLeave FnRef
     rtRdlSweep FnRef
     rtRdlMove FnRef
+    // 開発用の出力（SOBER_CONN_DUMP — rdl.sober）: 各ワーカーの期限の列のtaskの状態を標準エラーへ
+    rtConnDump FnRef
     // 天井の空き待ち（ceil.sober。rdlOnと同じプログラム）: rt.ceil_need（net_op 19）・rt.ceil_wake（台帳を返した点）
     rtCeilNeed FnRef
     rtCeilWake FnRef
@@ -593,8 +609,8 @@ type St struct {
     sfree table.Table[int] // 語数 → 空きスロットのチェーンの先頭（記録、無しは -1）
     slast int              // 直前の newSlot の記録
     // 設計整合パスの作業域（opt.sober）
-    optw table.Table[int] // 値ごと
-    optb table.Table[int] // ブロックごと
+    optw mut []int // 値ごと（素のslice — 読みと消去が熱いので、table の頁を引かない）
+    optb mut []int // ブロックごと
     // optDce の作業列（使用の数が 0 になった値 — opnd の mode 1 が積む）
     dcew table.Table[int]
     dceN int
@@ -724,6 +740,7 @@ func initScalars(st mut St) {
     st.rtRdlLeave = -1
     st.rtRdlSweep = -1
     st.rtRdlMove = -1
+    st.rtConnDump = -1
     st.rtCeilNeed = -1
     st.rtCeilWake = -1
     st.rtSignWait = -1

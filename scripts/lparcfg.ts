@@ -25,6 +25,7 @@ const ALLOW: Record<string, string> = {
   taskUse: "cfg",   // SLP（slp.sober）を task のプログラムで外す — lParCfg の 5 番の bit 1
   winOn: "cfg",     // ウィンドウを組むか — 展開の予算の確保の重み（unroll.soberのUR_RALLOCW）— lParCfgの5番のbit 2
   areaOn: "cfg",    // 接続のtaskのスタックの形を組むか — 子の本体の入口のフラグ（lower.sober funcBody）— lParCfgの5番のbit 3
+  raKeep: "cfg",    // SOBER_RACHECK=2: 展開後のmem2regの後の死んだ仮引数の除去を飛ばす（検査器の負荷の形 — ゲートracheck）— lParCfgの5番のbit 5
   ubCheck: "cfg", ubBound: "cfg",
   rtGrow: "cfg", rtGrow8: "cfg", rtRalloc: "cfg", rtAlloc8: "cfg",
   meta: "cfg",

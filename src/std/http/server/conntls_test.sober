@@ -32,7 +32,7 @@ func ctServe(mode int, alpn []string, peer func(port int) int, big bool?) int {
         d := task.NewDomain(s, h2lGot{v: 0 - 1})
         _, e2 := task.Run((s2 task.Scope) => {
             _ = task.Spawn(s2, () => {
-                _ = tls.Serve("127.0.0.1:${port}", cfg, if mode == 1 { ctBoth } else if mode == 2 { ctH2 } else { ctH1 }, budget: if big != nil && big { 4 * 1048576 } else { 64 * 1024 }, conns: 4)
+                _ = tls.Serve("127.0.0.1:${port}", cfg, (c) => if mode == 1 { ctBoth(c) } else if mode == 2 { ctH2(c) } else { ctH1(c) }, budget: if big != nil && big { 4 * 1048576 } else { 64 * 1024 }, conns: 4)
                 0
             })
             _ = task.Spawn(s2, () => {

@@ -4,7 +4,8 @@
 # オプション = `SOBER_TYORDER` rev / pkgrev / shuf:<シード>（typer.soberのtyPlan — InitとTypeAllのpackageの順〔依存の後順の中の選び方〕と
 # package の中の関数・const・ファイルの順・証人 `#tyorder typed=… ord=…`）と
 # `SOBER_TYPADA` / `SOBER_TYPADB`（lower.sober の tyPad — Init の後 / TypeAll の後にヒープへ 0 を積む・証人 `#typad`）。
-# 判定 = 既定の順と 4 つの変種（rev・pkgrev・shuf:7・下駄 777 / 333）で、終了コード・stderr（`#` の証人の行を除く）・ELF がバイト一致。
+# 判定 = 既定の順と 5 つの変種（rev・pkgrev・shuf:7・下駄 777 / 333・脱糖器のメモを切る SOBER_DESUGAR_MEMO=0）で、終了コード・stderr（`#` の証人の行を除く）・ELF がバイト一致。
+# benchの題材のcheckの監査の記録（SOBER_DKAUDIT=1 の A の行）が、脱糖器のメモあり・なしでバイト一致（監査の間はメモを通らない）。
 # pkgrev / shufは段階4 R2（Init / TypeAllのpackage単位の分割 — 区画の中身がpackageの順で変わる）で戻した（report-1225）
 # 母集団: 自己build（compiler/ + std/ の木 — オプションの証人も見る: revのordが出ている・#typadが2行）+ benchの題材 + examples
 # （既定は4本に1本 — 並びの添字mod 4 = 0・拒否の例も含む・`--every` で全数）。gatesではdesugar / lowerの範囲の検査（--fullには入れない —
@@ -43,11 +44,14 @@ for f in examples/*.sober; do
     k=$((k + 1))
 done
 for f in bench/*/main.sober; do entries+=("$f"); done
-VARS=(rev pkgrev shuf:7 pad)
+VARS=(rev pkgrev shuf:7 pad memo)
+# キャッシュを混ぜる段の変種（memo は脱糖器のメモを切るだけで、配置先の当たりの切り口に関わらない）
+CMVARS=(rev pkgrev shuf:7 pad)
 venv() { # $1 = 変種 — env の引数
     case "$1" in
         base) ;;
         pad) echo "SOBER_TYPADA=777 SOBER_TYPADB=333" ;;
+        memo) echo "SOBER_DESUGAR_MEMO=0" ;;
         *) echo "SOBER_TYORDER=$1" ;;
     esac
 }
@@ -83,7 +87,7 @@ one() {
             echo "  $name: $v — the ELF differs ($(cmp "$o.base" "$o.v" | head -1))"
             return 1
         fi
-        [ "$v" = pad ] || grep '^#tyorder' "$o.v.err" | sed "s/^/$v /" >> "$o.wit"
+        [ "$v" = pad ] || [ "$v" = memo ] || grep '^#tyorder' "$o.v.err" | sed "s/^/$v /" >> "$o.wit"
         [ "$v" = pad ] && grep -c '^#typad' "$o.v.err" | sed 's/^/pad /' >> "$o.wit"
     done
     return 0
@@ -118,7 +122,7 @@ n=$((n + 1))
 rm -rf "$W/ed"; cp -r "$W/tree" "$W/ed"
 printf '\nfunc TyOrderEdit(x int) int {\n    return x + 3\n}\n' >> "$W/ed/elf/elf.sober"
 if (cd "$W/ed" && env -u SOBER_VERIFY -u SOBER_CACHE_VERIFY "$S2" build app --emit=elf --passes -o "$W/ed.ref" > "$W/ed.log" 2>&1); then
-    for v in base "${VARS[@]}"; do
+    for v in base "${CMVARS[@]}"; do
         rm -rf "$W/cm"
         (cd "$W/tree" && env -u SOBER_VERIFY -u SOBER_CACHE_VERIFY SOBER_CACHE="$W/cm" SOBER_BUILD_CACHE=1 $(venv "$v") "$S2" build app --emit=elf --passes -o "$W/cm.cold" > "$W/cm.log" 2>&1) || { echo "FAIL: cache mix $v: cold build: $(grep -v '^#' "$W/cm.log" | head -c 200)"; fail=$((fail + 1)); continue; }
         (cd "$W/ed" && env -u SOBER_VERIFY -u SOBER_CACHE_VERIFY SOBER_CACHE="$W/cm" SOBER_BUILD_CACHE=1 SOBER_CACHE_STAT=1 $(venv "$v") "$S2" build app --emit=elf --passes -o "$W/cm.warm" > "$W/cm.log" 2>&1) || { echo "FAIL: cache mix $v: warm build: $(grep -v '^#' "$W/cm.log" | head -c 200)"; fail=$((fail + 1)); continue; }
@@ -131,6 +135,22 @@ if (cd "$W/ed" && env -u SOBER_VERIFY -u SOBER_CACHE_VERIFY "$S2" build app --em
 else
     echo "FAIL: cache mix: the edited tree did not build: $(head -c 200 "$W/ed.log")"; fail=$((fail + 1))
 fi
+# 脱糖器のメモと監査の記録: 監査の口（SOBER_DKAUDIT=1）の間はメモを通らないので、benchの題材のcheckが積む監査の行（A）が
+# メモあり・なし（SOBER_DESUGAR_MEMO=0）でバイト一致する（ワーカー1本 — 並列の範囲の子は行を書く順が揺れる）
+na=0
+nat=0
+for e in bench/*/main.sober; do
+    for m in 1 0; do
+        env SOBER_WORKERS=1 SOBER_BUILD_CACHE=0 SOBER_CHECK_CACHE=0 SOBER_CHECK_REPLAY=0 SOBER_DKAUDIT=1 SOBER_DESUGAR_MEMO=$m "$S2" check "$e" > /dev/null 2> "$W/aud$m.err"
+    done
+    a1=$(grep -c '^A ' "$W/aud1.err")
+    nat=$((nat + a1))
+    if ! cmp -s "$W/aud1.err" "$W/aud0.err"; then echo "FAIL: $e: the audit records differ with the desugar memo on and off ($a1 vs $(grep -c '^A ' "$W/aud0.err") lines)"; fail=$((fail + 1))
+    fi
+    na=$((na + 1))
+done
+# 単独の check が脱糖の誤りで止まる題材（pgstub）は行を出さない。全部で 0 なら監査が効いていない
+[ "$nat" -gt 0 ] || { echo "FAIL: the def-key audit wrote no records on any bench entry"; fail=$((fail + 1)); }
 nm=0
 if [ "$mutants" = 1 ]; then
     # mutant <名前> <ファイル> <sedの式> <grepの形> — ミュータントのコンパイラで自己buildを回して割れる（判定・ELF・証人）なら捕まえた
@@ -158,5 +178,5 @@ if [ "$mutants" = 1 ]; then
     mutant m3-no-decl-phase desugar/typer.sober 's/^            yDeclPre(mut st, hget(mut st, st.ty.ford + 1 + j))$/            _ = j/' '^            yDeclPre(mut st, hget(mut st, st.ty.ford + 1 + j))$'
     mutant m2-port-off desugar/typer.sober 's/^    mode, seed := tyOrderMode()$/    mode, seed := 0, 0/' '^    mode, seed := tyOrderMode()$'
 fi
-echo "tyorder: $n entries × {rev, pkgrev, shuf:7, heap pad} — verdict and ELF identical, $nm mutants, fail=$fail"
+echo "tyorder: $n entries × {rev, pkgrev, shuf:7, heap pad, desugar memo off} — verdict and ELF identical, audit records identical on $na entries, $nm mutants, fail=$fail"
 [ "$fail" = 0 ]

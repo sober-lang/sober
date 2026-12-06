@@ -1,8 +1,9 @@
-@@full	b4b548aee320dfa4	4162	155350
+@@full	24f37a911b4a67b8	4409	162871
 @head	16340509dc0533ff	0	275
 func conds	281bf821f9ef97d2	152	5822
+func errText	05125b3d43c5621a	26	1308
 func exists	f07c9884d1f51d70	12	569
-func main	88835927dc7731b0	21	748
+func main	b2cd66a99b4df50f	24	859
 func mkdir	4edf3167ef79c1bd	21	729
 func removeAll	587e7712509490fc	18	694
 func req	9f161ea4e98e77f7	9	514

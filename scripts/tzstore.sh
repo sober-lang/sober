@@ -15,7 +15,7 @@ D=testdata/tz
 OUT=src/std/time/zones.sober
 SRCS="africa antarctica asia australasia europe northamerica southamerica etcetera backward"
 latest() {
-    curl -sfL https://data.iana.org/time-zones/tzdb/version | tr -d '[:space:]'
+    curl -sSfL --retry 3 --retry-delay 5 https://data.iana.org/time-zones/tzdb/version | tr -d '[:space:]'
 }
 gen() { # $1 = slim の TZif の束 → stdout
     read -r tag date sha zic < "$D/SOURCE"
@@ -30,7 +30,8 @@ case "${1:-}" in
         command -v zic > /dev/null || { echo "tzstore: FAIL — zic not found (the regen needs zic)"; exit 1; }
         W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
         mkdir -p "$W/src" "$W/slim" "$W/fat"
-        curl -sfL -o "$W/tzdata.tar.gz" "https://data.iana.org/time-zones/releases/tzdata$tag.tar.gz" || { echo "tzstore: FAIL fetch tzdata$tag.tar.gz"; exit 1; }
+        u="https://data.iana.org/time-zones/releases/tzdata$tag.tar.gz"
+        curl -sSfL --retry 3 --retry-delay 5 -o "$W/tzdata.tar.gz" "$u" || { echo "tzstore: FAIL fetch tzdata$tag.tar.gz (curl exit $? for $u)"; exit 1; }
         sha=$(sha256sum "$W/tzdata.tar.gz" | cut -d' ' -f1)
         tar -xzf "$W/tzdata.tar.gz" -C "$W/src" $SRCS || { echo "tzstore: FAIL extract"; exit 1; }
         zv=$(zic --version 2>&1 | head -n 1 | tr ' ' '_')

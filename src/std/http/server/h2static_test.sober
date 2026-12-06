@@ -1,0 +1,242 @@
+package server
+
+// HTTP/2の子が置き場の記録から送る応答（Static）: 本文は写さずに範囲の参照で積み、接続のtaskが記録から写す。
+// 窓を広げた相手に、溜めのチャンク（Max）を何個もまたぐファイルを複数のストリームで同時に送り、中身がバイトごとに一致すること
+
+import "std/internal/h2frame"
+import "std/internal/hpack"
+import "std/internal/mux"
+import "std/io"
+import "std/net"
+import "std/os"
+import "std/task"
+
+const h2fsDir = "out/h2static_test"
+
+// ファイルの中身のoff番目のバイト
+func h2fsByte(off int) byte {
+    return byte((off * 7 + 3) % 251)
+}
+
+func h2fsFile(n int) []byte {
+    mut b := mut []byte{}
+    while len(b) < n {
+        b = append(b, h2fsByte(len(b)))
+    }
+    return freeze(b)
+}
+
+func h2fsRoute(r Request) Response {
+    if r.path == "/stale" {
+        // 範囲の持ち主が死んで世代が変わった形: 積む前から世代の語を変えておく（接続のtaskは写した後に確かめて、写した分を0で塗り、RST_STREAM）
+        n := 3 * internal.mux.Max
+        return Response{status: 200, contentType: "text/plain", length: n, stream: (out, emit) => h2fsStale(n, mut out)}
+    }
+    return Dispatch(Static("/s", h2fsDir), r)
+}
+
+// 世代の語を変えた後の参照をn / Max本と、空のRespEndを積む（sendRecのHTTP/2の形と同じ並び）
+func h2fsStale(n int, out mut Out) error? {
+    m := out.rm
+    if m != nil {
+        src := h2fsFile(n)
+        gw := []int{8}
+        internal.mux.RefGen(m, out.rslot, h2fsAddrn(gw) | (7 << 48))
+        mut at := 0
+        while at < n {
+            _ = internal.mux.PostRef(m, out.rsid, sysAddr(src) + at, internal.mux.Max, out.rslot)
+            at += internal.mux.Max
+        }
+        _ = internal.mux.Post(m, internal.mux.RespEnd, out.rsid, []byte{}, out.rslot)
+        out.n = n
+        out.rfin = true
+    }
+    return nil
+}
+
+@intrinsic("addrn")
+func h2fsAddrn(b []int) int
+
+// 前置き・窓を広げるSETTINGS（ストリームの窓）とWINDOW_UPDATE（接続の窓）・pathsごとのGET
+func h2fsRequests(paths []string) []byte {
+    mut out := mut []byte{}
+    for x <- bytes(internal.h2frame.Preface) {
+        out = append(out, x)
+    }
+    internal.h2frame.PutSettings(mut out, []int{internal.h2frame.InitialWindowSize}, []int{16777216})
+    internal.h2frame.PutWindowUpdate(mut out, 0, 16777216)
+    mut i := 0
+    while i < len(paths) {
+        blk := h2tBlock("GET", paths[i])
+        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, i * 2 + 1)
+        for x <- blk {
+            out = append(out, x)
+        }
+        i += 1
+    }
+    return freeze(out)
+}
+
+// 相手の役: want本のストリームが終わるまで読む。結果 = 終わった順の [sid, status, 本文の長さ, 中身の食い違いの数, …]（RST_STREAMはstatus = -誤りの符号）
+func h2fsClient(port int, req []byte, want int) ([]int, error?) {
+    mut res := mut []int{}
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        net.Send(c, req)?
+        mut buf := mut []byte{}
+        mut d := internal.hpack.Dec{}
+        internal.hpack.Init(mut d)
+        mut st := mut []int{}
+        mut bl := mut []int{}
+        mut bad := mut []int{}
+        mut ids := mut []int{}
+        mut done := 0
+        for chunk <- net.Recv(c)? {
+            for x <- chunk {
+                buf = append(buf, x)
+            }
+            mut at := 0
+            b := freeze(buf)
+            while len(b) - at >= 9 && len(b) - at >= 9 + internal.h2frame.Len(internal.h2frame.Head(b, at)) {
+                f := internal.h2frame.Head(b, at)
+                n := internal.h2frame.Len(f)
+                typ := internal.h2frame.Type(f)
+                sid := internal.h2frame.Sid(f)
+                p := at + 9
+                mut k := 0
+                while k < len(ids) && ids[k] != sid {
+                    k += 1
+                }
+                if k == len(ids) && sid != 0 {
+                    ids = append(ids, sid)
+                    st = append(st, 0)
+                    bl = append(bl, 0)
+                    bad = append(bad, 0)
+                }
+                if typ == internal.h2frame.Settings && !internal.h2frame.Has(f, internal.h2frame.Ack) {
+                    mut ack := mut []byte{}
+                    internal.h2frame.PutSettingsAck(mut ack)
+                    net.Send(c, freeze(ack))?
+                } else if typ == internal.h2frame.Headers {
+                    mut ho := mut []byte{}
+                    mut fs := mut []int{}
+                    _ = internal.hpack.Decode(mut d, b[p:p + n], mut ho, mut fs, 65536)
+                    hv := freeze(ho)
+                    st[k] = (int(hv[fs[2]]) - 48) * 100 + (int(hv[fs[2] + 1]) - 48) * 10 + int(hv[fs[2] + 2]) - 48
+                } else if typ == internal.h2frame.Data {
+                    mut j := 0
+                    while j < n {
+                        if b[p + j] != h2fsByte(bl[k] + j) {
+                            bad[k] = bad[k] + 1
+                        }
+                        j += 1
+                    }
+                    bl[k] = bl[k] + n
+                } else if typ == internal.h2frame.RstStream {
+                    res = append(res, sid)
+                    res = append(res, 0 - internal.h2frame.RstCode(b, p))
+                    res = append(res, bl[k])
+                    res = append(res, bad[k])
+                    done += 1
+                }
+                if (typ == internal.h2frame.Headers || typ == internal.h2frame.Data) && internal.h2frame.Has(f, internal.h2frame.EndStream) {
+                    res = append(res, sid)
+                    res = append(res, st[k])
+                    res = append(res, bl[k])
+                    res = append(res, bad[k])
+                    done += 1
+                }
+                at += 9 + n
+            }
+            mut rest := mut []byte{}
+            while at < len(b) {
+                rest = append(rest, b[at])
+                at += 1
+            }
+            buf = rest
+            if done >= want {
+                break
+            }
+        }
+        break
+    }
+    return freeze(res), nil
+}
+
+func h2fsServe(l net.Listener) (int, error?) {
+    for c <- net.Accept(l)? {
+        ServeConn(c, h2fsRoute, proto: Both)?
+        break
+    }
+    return 0, nil
+}
+
+func h2fsRun(req []byte, want int) []int {
+    return h2fsRun2(req, want) catch []int{-2}
+}
+
+func h2fsRun2(req []byte, want int) ([]int, error?) {
+    mut r := mut []int{}
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        v, e := task.Run((s task.Scope) => {
+            h := task.Spawn(s, () => h2fsClient(port, req, want) catch []int{-1})
+            _ = h2fsServe(l) catch -1
+            task.Join(h)
+        }, deadline: 10000 * task.MS)
+        if e == nil {
+            for x <- v {
+                r = append(r, x)
+            }
+        }
+    }
+    return freeze(r), nil
+}
+
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired)
+func h2fsSetup() error? {
+    e := os.Mkdir(h2fsDir)
+    if e != nil {
+        _ = os.Remove(h2fsDir + "/big.bin")
+        _ = os.Remove(h2fsDir + "/odd.bin")
+        _ = os.Remove(h2fsDir + "/zero.bin")
+    }
+    // big: Maxの7倍と少し（参照の合図が8個・最後は端数）・odd: Max + 1・zero: 空
+    io.WriteFile(h2fsDir + "/big.bin", h2fsFile(7 * internal.mux.Max + 123))?
+    io.WriteFile(h2fsDir + "/odd.bin", h2fsFile(internal.mux.Max + 1))?
+    io.WriteFile(h2fsDir + "/zero.bin", []byte{})?
+    return nil
+}
+
+// 同じ接続の4本（big 2本・odd・zero）: どれも200で、長さと中身がファイルと一致する
+func TestH2StaticRef() {
+    assert(h2fsSetup() == nil)
+    r := h2fsRun(h2fsRequests([]string{"/s/big.bin", "/s/odd.bin", "/s/big.bin", "/s/zero.bin"}), 4)
+    assert(len(r) == 16)
+    mut i := 0
+    while i < 16 {
+        sid := r[i]
+        want := if sid == 3 { internal.mux.Max + 1 } else if sid == 7 { 0 } else { 7 * internal.mux.Max + 123 }
+        assert(r[i + 1] == 200 && r[i + 2] == want && r[i + 3] == 0)
+        i += 4
+    }
+    assert(internal.mux.PoolUse() == 0)
+}
+
+// 参照の範囲の世代が変わっていたストリームはRST_STREAM（INTERNAL_ERROR）で取り消し、写した中身は相手へ出さない（0で塗る）。
+// 同じ接続のほかのストリームは続き、溜めは空に戻る
+func TestH2StaticStale() {
+    assert(h2fsSetup() == nil)
+    r := h2fsRun(h2fsRequests([]string{"/stale", "/s/odd.bin"}), 2)
+    assert(len(r) == 8)
+    mut i := 0
+    while i < 8 {
+        if r[i] == 1 {
+            // 最初の参照の分（窓は開いている — Maxバイト）だけDATAが届き、中身はファイルと食い違う（0で塗った）
+            assert(r[i + 1] == 0 - internal.h2frame.InternalError && r[i + 2] == internal.mux.Max && r[i + 3] > 0)
+        } else {
+            assert(r[i] == 3 && r[i + 1] == 200 && r[i + 2] == internal.mux.Max + 1 && r[i + 3] == 0)
+        }
+        i += 4
+    }
+    assert(internal.mux.PoolUse() == 0)
+}

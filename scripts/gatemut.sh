@@ -11,6 +11,29 @@ cd "$(dirname "$0")/.."
 ROOT=$PWD
 P=3
 [ "${1:-}" = -P ] && { P=$2; shift 2; }
+# 作業ディレクトリ（木のコピーは1本数G）: 終わるとき（中断を含む）に木のコピーを消す。mktempで作ったディレクトリは、FAILが無いときと中断のときは全部を消し、
+# FAILがあればログだけを残す（GATEMUT_DIRで渡したディレクトリは、木のコピーだけを消す）。/tmpはユーザーごとのクォータがあり、残すとほかのゲートが落ちる。
+# 中断では、背景のゲートの子孫（rsync・gates.sh）を先に止める（止めずに消すと、走り続ける子孫が消した後のディレクトリに書く）
+S=${GATEMUT_DIR:-}
+own=0
+[ -z "$S" ] && { S=$(mktemp -d); own=1; }
+copies=()
+keep=1
+killtree() { # $1 = pid。子孫から先に止める
+    local c
+    for c in $(pgrep -P "$1"); do killtree "$c"; done
+    kill -TERM "$1" 2> /dev/null
+}
+cleanup() {
+    local c j
+    trap - EXIT INT TERM
+    for j in $(jobs -rp); do killtree "$j"; done
+    wait
+    for c in "${copies[@]}"; do rm -rf "$c"; done
+    if [ "$own" = 1 ] && [ "$keep" = 0 ]; then rm -rf "$S"; fi
+}
+trap cleanup EXIT
+trap 'keep=0; exit 130' INT TERM
 # --lines（節目 — 柱1の再判定の端から端の確認）: 線を読むゲート（gatedeps.txt の @lines）ごとに、木の写しで
 #   ① gates.sh --gate で走らせて記録を作る（一時の格納場所 GATEMEMO_SHARED — 本物の記録に混ぜない）
 #   ② 記録の実測のある線を1行ずつ実測の直下へ下げ、gates.sh --gate が走らせずに FAIL（REJUDGE — 再判定の赤）になること
@@ -21,8 +44,8 @@ if [ "${1:-}" = --lines ]; then
     shift
     gates=("$@")
     [ "${#gates[@]}" = 0 ] && read -ra gates <<< "$(sed -n 's/^@lines:\([^#]*\).*/\1/p' scripts/gatedeps.txt)"
-    S=${GATEMUT_DIR:-$(mktemp -d)}
     c=$S/t-lines
+    copies=("$c")
     fail=0
     rsync -a --delete --exclude /.git --exclude /.pair --exclude /out/bench --exclude /out/inst --exclude /out/rust --exclude /out/skym \
         --exclude /scripts/.gatecache/logs --exclude /scripts/.gatecache/memo --exclude /scripts/.gatecache/failed "$ROOT/" "$c/"
@@ -50,20 +73,21 @@ if [ "${1:-}" = --lines ]; then
         done
         GATES_PREBUILT=1 "$c/scripts/gates.sh" --gate "$g" -j 1 --jobs 4 > "$S/$g.run2" 2>&1 && { echo "FAIL $g: all lines lowered but gates.sh passed"; fail=$((fail + 1)); }
         grep -aq "re-judged red against the lines: $g" "$S/$g.run2" || { echo "FAIL $g: all lines lowered but not re-judged without a run: $(grep -a -m1 'memo:' "$S/$g.run2")"; fail=$((fail + 1)); }
-        rsync -a "$ROOT/bench/ratchet.txt" "$c/bench/ratchet.txt"; rsync -a "$ROOT/scripts/framestat.list" "$c/scripts/framestat.list"
+        rsync -a "$ROOT/bench/ratchet.txt" "$c/bench/ratchet.txt"; rsync -a "$ROOT/scripts/framestat.list" "$c/scripts/framestat.list"; rsync -a "$ROOT/scripts/ragap.list" "$c/scripts/ragap.list"
         GATES_PREBUILT=1 "$c/scripts/gates.sh" --gate "$g" -j 1 --jobs 4 > "$S/$g.run3" 2>&1
         # HIT（抜き打ちに選ばれた回は、HIT から走らせ直した PASS — 要約の memo の行の「HIT re-run」）
         grep -aq "^  HIT  $g " "$S/$g.run3" || { grep -aq "HIT re-run: $g\b" "$S/$g.run3" && grep -aq "^  PASS $g " "$S/$g.run3"; } || { echo "FAIL $g: the restored lines are not HIT: $(grep -a -m1 "^  [A-Z]* *$g " "$S/$g.run3")"; fail=$((fail + 1)); }
         echo "lines $g: ${#rows[@]} lines — each lowered is REJUDGE ($ok), all lowered fails without a run, restored is HIT"
     done
-    echo "gatemut --lines: ${#gates[@]} gates, fail=$fail (logs in $S)"
+    [ "$fail" = 0 ] && keep=0
+    echo "gatemut --lines: ${#gates[@]} gates, fail=$fail$([ "$keep" = 1 ] && echo " (logs in $S)")"
     [ "$fail" = 0 ]; exit
 fi
 gates=("$@")
 if [ "${#gates[@]}" = 0 ]; then
     mapfile -t gates < <(sed -n 's/^ORDER=(\(.*\))$/\1/p' scripts/gates.sh | tr ' ' '\n' | grep -vx 'zigtest\|obs_zig\|hermetic_zig\|ir_roundtrip\|gatememo\|tyorder')
 fi
-S=${GATEMUT_DIR:-$(mktemp -d)}
+for g in "${gates[@]}"; do copies+=("$S/t-$g"); done
 R=$S/res
 mkdir -p "$R"
 copy() { # copy <格納場所> — コピーの木（ゲートの実行に要るビルドの出力out/stage2・道具・zig-out・Leanのsober-checkは含める）
@@ -98,5 +122,6 @@ for g in "${gates[@]}"; do
         ENV) fail=$((fail + 1)); grep -a 'FAIL' "$R/$g.ctl" | head -3 | sed 's/^/    /' ;;
     esac
 done
-echo "gatemut: ${#gates[@]} gates, fail=$fail (logs in $R)"
+[ "$fail" = 0 ] && keep=0
+echo "gatemut: ${#gates[@]} gates, fail=$fail$([ "$keep" = 1 ] && echo " (logs in $R)")"
 [ "$fail" = 0 ]

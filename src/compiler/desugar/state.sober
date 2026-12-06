@@ -25,6 +25,11 @@ import "std/table"
 // 作業スタック（lstk / sstk / jstk）はヒープの添字
 type S struct {
     h table.Table[int]
+    fim table.Table[int]   // fieldIndex のメモ（開番地法の [列, 名前のハッシュ, 位置 + 1] の組。列 0 は空）
+    fin int                // fim に入っている組の数
+    stm table.Table[int]   // splitTy のメモ（開番地法の [鍵のハッシュ, 代表の宣言の参照, r × 2 + point, 型] の組。ハッシュ 0 は空）
+    stn int                // stm に入っている組の数
+    memoOff bool           // 開発用（SOBER_DESUGAR_MEMO=0）: fim・stm のメモを使わない（メモあり ≡ メモなしの照合）
     e2s bool         // E2-S: callM へ上げる（check の経路だけ — e2s.sober）
     e2sExcl []int    // 上げない関数（逃げ — 検査器の判定で Def として落ちたもの）
     // package 単位の検査（check --pkg）: only >= 0 ならこの package の Def だけ本体つき・他の Def は署名だけ（本体 -1 — 部分検査の封筒）。
@@ -77,6 +82,8 @@ type S struct {
     // 追跡のときだけ: 値の位置のクロージャの捕捉の記録（Core.Caps の形 — diag.KindArg の捕捉の行）と、capFlatFill が平たく数えた捕捉の名前の添字
     capDiag table.Table[int]
     capJs table.Table[int]
+    // 追跡のときだけ: 外のmutの値と内側の値を混ぜる束縛（initMixed）を展開しないmut関数へ渡す呼び出しの位置（PackPos — Core.Mix）
+    mixAt table.Table[int]
     tyNext table.Table[int]
     tyBucket table.Table[int]
     tyMemo table.Table[TyMemo]   // 名前付き型の解決の memo（resolve.sober の tyOf — 型環境なしの参照だけ）
@@ -103,6 +110,7 @@ type S struct {
     liftedTail int
     nlifted int
     pcMemo table.Table[int]   // ParCheck の pcHasPar のメモ（parcheck.sober の pcMemoGet / pcMemoPut。空 = 使わない）
+    spBuf table.Table[int]    // 前ふるい（reach.soberのSpawnSkip）が集める名前の置き場（ヒープの末尾は、歩く途中の名前の解決が文字列を積むので使わない）
     pcRoots table.Table[int]  // domain の本体の検査の根の集合（名前の StrRef — parcheck.sober の pcDomBody。今の枠 = pcRB..pcRE）
     pcRB int
     pcRE int
@@ -138,6 +146,9 @@ type S struct {
     cellLast int
     // 同じく関数ごと（関数の添字で引く — 展開しない mut 関数へ mut 実引数を 2 つ以上渡す呼び出しの最後の字句の位置 + 2）
     cellFnLast int
+    // 同じ形で、mut 実引数を 1 つ以上渡す呼び出し（初期値が外の mut 束縛から来る束縛を、1 本だけ渡す形 — initOuterRoot）
+    cellLast1 int
+    cellFnLast1 int
     // structリテラルの行き先のregion + 1（0 = 無し — F-bb）: exprが消費したmutDestをstructリテラル（composite）がフィールドの値へ引き継ぐための受け渡し。
     // compositeが読んでfvDestに移し、fieldValuesInの入口で必ず落とす（入れ子のフィールドの値へはmutDestとして1フィールドずつ渡し直す）
     compDest int

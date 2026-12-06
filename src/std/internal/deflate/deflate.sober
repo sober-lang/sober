@@ -17,7 +17,7 @@ type Work struct {
 
     syms pool.Scratch
     freq pool.Scratch
-    // head はハッシュ h の最新の「下駄つきの位置」（p + 1 + off）・prev[p & wmask] は p と同じハッシュの 1 つ前の下駄つきの位置。
+    // head はハッシュ h の最新の「下駄つきの位置」（p + 1 + off）・prev[(p + 1 + off) & pm] は p と同じハッシュの 1 つ前の下駄つきの位置（pm = pmaskOf(n)）。
     // どちらも 16 ビットの項目（pool の LoadRaw16 / StoreRaw16 — 表の足跡を 1/4 に）で、値は 0〜65535 に収める（下の 2 つの手）。
     // off は符号化ごとに前の入力の長さ + 1 だけ進む走行オフセット（Go の hashOffset の形）: 前の符号化の残り値は
     // 引き算で必ず負になり、`c >= 0` が落とす — 表を符号化ごとに 0 へ戻さない（O(1) renew）。
@@ -54,7 +54,7 @@ func NewWork(w mut Work) {
     pool.NewScratch(mut w.head, (1 << 13) + 2)
 }
 
-// flate.EncodeWith の本体（level は 0〜9 — 範囲の検査と panic(flate.BadLevel) は呼び手の flate。w の中身は入口で捨てる — 結果は w に依らず同じバイト列）
+// flate.EncodeWith の本体（level は 0〜9 — 範囲の検査と panic(arg.OutOfRange) は呼び手の flate。w の中身は入口で捨てる — 結果は w に依らず同じバイト列）
 func EncodeWith(w mut Work, data []byte, level int) []byte {
     mut h := History{}
     return encode(mut w, mut h, false, data, level)
@@ -111,8 +111,9 @@ func encodeIn(w mut Work, h mut History, adapt bool, data []byte, level int) []b
     // head / prev の値は下駄つきの位置（Work の head の注釈）で、前の符号化・前の lease の窓の残り値は引き算で負になり観測に出ない。
     // syms は「走査が 0..nsym−1 を書いてから flush / symbols が読む」・freq はブロックの頭で 0 にする（newBlock）。off の正 = head の末尾の語: この符号化の下駄を読み、
     // 次の下駄（今回の残り値の最大 + 1 = off + n + 1）を先に書き戻す（途中で倒れても次の符号化が必ず越える）。
-    // 高水位 = 前回の消去から使った head の項目の数 — 消去はその範囲だけ。prev は消さない: 鎖が読む prev[c & wmask] の c は
-    // この符号化で足した位置だけ（表の値が今の符号化の書きのときだけ候補になる）で、その項目はこの符号化の insert が書いている
+    // 高水位 = 前回の消去から使った head の項目の数 — 消去はその範囲だけ。prev は消さない: 鎖が読む prev[v & pm] の v は
+    // この符号化で足した位置の下駄つきの値だけ（表の値が今の符号化の書きのときだけ候補になる）で、その項目はこの符号化の insert が書いている。
+    // 添字が重ならないことは pmaskOf の注釈
     hc := pool.Cap(mut w.head)
     w.off = pool.LoadRaw(mut w.head, hc - 1)
     mut hw := pool.LoadRaw(mut w.head, hc - 2)
@@ -159,7 +160,7 @@ const minMatch = 3
 const maxMatch = 258
 const wmask = 32767
 
-// 長さ n の列の鎖（prev）の添字のマスク: 2^k − 1 ≥ n − 1 の最小（3 以上・上限 wmask）。位置は n 未満なので p & pmaskOf(n) = p & wmask。
+// 長さ n の列の鎖（prev）の添字のマスク: 2^k − 1 ≥ n − 1 の最小（3 以上・上限 wmask）。1 回の符号化の下駄つきの値は連続した n − 2 個以下なので、& pmaskOf(n) で重ならない（n > 32768 は窓で巡回し、重なる 2 位置は maxDist より離れる）。
 // 表の大きさの検査を輪の前の 1 回にできる（輪の中の添字はこのマスクで切る。lower の bce は輪の前の検査を根拠に輪の中の検査を外す）
 func pmaskOf(n int) int {
     mut m := 3
@@ -181,9 +182,9 @@ const symMax = 16383
 // 表の値（p + 1 + off）の上限: 走査の 1 歩が足す位置は今の位置 + 257 まで（一致の中の挿入）なので、今の位置の値が offMax 以下なら
 // 項目は 16 ビット（≤ 65535）に収まる
 const offMax = 65277
-// ずらしの幅: offMax に届いた位置からの距離 offMax − shiftBy（33,277）が maxDist（32,506）より大きい — 0 にした項目と、
-// off < 0 のとき 0 が読める位置が、どちらも候補として落ちる距離にある
-const shiftBy = 32000
+// ずらしの幅: offMax に届いた位置からの距離 offMax − shiftBy（32,509）が maxDist（32,506）より大きい — 0 にした項目と、
+// off < 0 のとき 0 が読める位置が、どちらも候補として落ちる距離にある。prev の添字（下駄つきの値 & pm）を保つため、pm + 1（2 の冪 ≤ 32768）の倍数
+const shiftBy = 32768
 // freq の項目の並び（文字・長さの記号 0〜285 の後に距離の符号 0〜29）と語の数（32 ビットの項目 2 つで 1 語）
 const dfOff = 286
 const freqWords = 158
@@ -490,21 +491,26 @@ func freqs(freq mut pool.Scratch, a int, n int) []int {
 // 一致の符号は頭で組む表（xtab — 符号・符号長・extra の mask・総ビット数）から引き、溜め（64 ビット）は局所に持って 64 に届く記号で 8 バイトを書く。
 // シフトの量はどれも 0〜63（符号長 ≤ 15・総ビット ≤ 48・溜めの bn < 64）— `& 63` は値を変えず、量の検査を畳ませるための形
 func symbols(e mut enc, w mut Work, lpz []int, dpz []int) {
-    lt := xtab(lpz, 257, 29, e.ct, lxOff)
-    dt := xtab(dpz, 0, 30, e.ct, dxOff)
+    // 表の添字はマスクで切る（文字 x & 255・長さの記号 x & 63 = 記号 − 256・距離の符号 & 31）。輪の前で各表の最後の添字を 1 回検査すると、
+    // 輪の中の境界検査はこの検査に支配されて外れる（lower の bce）
+    lt := xtab(lpz, 257, 29, e.ct, lxOff, 64, 1)
+    dt := xtab(dpz, 0, 30, e.ct, dxOff, 32, 0)
     mut bb := e.bb
     mut bn := e.bn
+    _ = lpz[255]
+    _ = lt[63]
+    _ = dt[31]
     for i <- iter.Range(0, w.nsym) {
         // 項目の下位 9 ビットが文字・長さの記号（一致の残りの欄は recMatch の注釈 — extra の値は表の mask で extra のビット数に切る）
         x := pool.LoadRaw32(mut w.syms, i)
         mut a := 0
         mut an := 0
         if x < 256 {
-            y := lpz[x]
+            y := lpz[x & 255]
             a = y & 0xffffffff
             an = y >> 32
         } else {
-            y := lt[(x & 511) - 257]
+            y := lt[x & 63]
             z := dt[(x >> 9) & 31]
             l := (y >> 24) & 63
             a = (y & 0xffff) | (((x >> 14) & (y >> 32)) << ((y >> 16) & 63)) | (((z & 0xffff) | (((x >> 19) & (z >> 32)) << ((z >> 16) & 63))) << l)
@@ -527,15 +533,15 @@ func symbols(e mut enc, w mut Work, lpz []int, dpz []int) {
 }
 
 // 符号の表 p（lengths の結果の形）の記号 s0 から n 個の書きの表: 符号 | 符号長 << 16 | 総ビット数（符号長 + extra）<< 24 | extra の mask << 32。
-// extra のビット数は ct[xo + j]
-func xtab(p []int, s0 int, n int, ct []byte, xo int) []int {
+// extra のビット数は ct[xo + j]。表の長さは sz で、記号 s0 + j の項目は at + j 番目（ほかの項目は 0）
+func xtab(p []int, s0 int, n int, ct []byte, xo int, sz int, at int) []int {
     mut t := mut []int{}
-    zero(mut t, n)
+    zero(mut t, sz)
     for j <- iter.Range(0, n) {
         y := p[s0 + j]
         hl := y >> 32
         le := int(ct[xo + j]) & 15
-        t[j] = (y & 0xffff) | (hl << 16) | ((hl + le) << 24) | (((1 << le) - 1) << 32)
+        t[at + j] = (y & 0xffff) | (hl << 16) | ((hl + le) << 24) | (((1 << le) - 1) << 32)
     }
     return freeze(t)
 }
@@ -811,7 +817,8 @@ func pad2(f []int, cnt int) []int {
 // 3 バイトの偽候補が消える分だけ同じ chain 予算で深く探せる。長さ 3 だけの一致は見つけない（字母の大きい入力では 3 文字の
 // リテラルより高いことが多く、捨てた方が縮む面もある — 率の線は flatecheck の check.ts で見る）。
 // 語は 8 バイトの 1 回の読み（末尾の 7 位置だけバイトずつ・末尾 3 バイトの位置は 3 バイトのまま = 鎖の雑音だけで害なし）。
-// 表の値は下駄つき（p + 1 + off — Work の off の注釈）
+// 表の値は下駄つき（p + 1 + off — Work の off の注釈）。prev の添字も下駄つきの値 & pm（鎖を辿る longest が下駄を引かずに次を引ける）。
+// 返りは 1 つ前の下駄つきの値（位置は返り − 1 − off・無ければ位置が負）
 func insert(head mut pool.Scratch, prev mut pool.Scratch, data []byte, p int, hmask int, pm int, off int) int {
     mut u := 0
     if p > len(data) - 8 {
@@ -824,10 +831,11 @@ func insert(head mut pool.Scratch, prev mut pool.Scratch, data []byte, p int, hm
     }
     h := ((u * hmul) >> 49) & hmask
     // head の読みと書きを続けて置く（同じ添字の境界検査とヘッダの読みが 1 回に畳まれる — prev の書きを間に挟むと別の番地の store で読み直しになる）
+    v := p + 1 + off
     old := pool.LoadRaw16(mut head, h)
-    pool.StoreRaw16(mut head, h, p + 1 + off)
-    pool.StoreRaw16(mut prev, p & pm, old)
-    return old - 1 - off
+    pool.StoreRaw16(mut head, h, v)
+    pool.StoreRaw16(mut prev, v & pm, old)
+    return old
 }
 
 // ハッシュの乗数（2^64 / 黄金比の奇数 0x9E3779B97F4A7C15 を符号つきで）
@@ -840,15 +848,15 @@ func rebase(w mut Work, n int) {
         v := pool.LoadRaw16(mut w.head, i)
         pool.StoreRaw16(mut w.head, i, if v > shiftBy { v - shiftBy } else { 0 })
     }
-    for i <- iter.Range(0, if n < wmask + 1 { n } else { wmask + 1 }) {
+    for i <- iter.Range(0, pmaskOf(n) + 1) {
         v := pool.LoadRaw16(mut w.prev, i)
         pool.StoreRaw16(mut w.prev, i, if v > shiftBy { v - shiftBy } else { 0 })
     }
     w.off -= shiftBy
 }
 
-// 位置 p から鎖を cur から辿って、prevLen より長い最長の一致を探す（zlib の longest_match）。
-// 返り = (長さ, 始まり) — prevLen を越えなければ (prevLen を残りで切った値, −1)
+// 位置 p から鎖を cur（下駄つきの値 — insert の返り）から辿って、prevLen より長い最長の一致を探す（zlib の longest_match）。
+// 返り = (長さ, 始まり) — prevLen を越えなければ (min(prevLen, maxl), −1)
 func longest(prev mut pool.Scratch, pm int, off int, data []byte, p int, cur int, prevLen int, good int, nice int, chain int) (int, int) {
     n := len(data)
     la := n - p
@@ -857,20 +865,25 @@ func longest(prev mut pool.Scratch, pm int, off int, data []byte, p int, cur int
     mut nc := if nice > la { la } else { nice }
     mut best := prevLen
     mut start := 0 - 1
+    // 返りの長さは maxl 以下（prevLen は一致の長さ ≤ maxMatch・伸ばしは maxl まで）。maxl ≤ la なので残りで切らなくてよい
     if best >= maxl {
-        return if best > la { la } else { best }, start
+        return maxl, start
     }
-    // 輪の条件を 1 本に: 候補の下限（c ≥ 0 と c > p − maxDist の強い方）。best < maxl は輪の中で常に成り立つ（nc ≤ maxl で、l ≥ nc なら
-    // ch = 0 で抜ける）ので判定しない。p 側の best の位置のバイトは best が変わったときだけ読み直す
+    // 輪は下駄つきの値 v（位置 = v + k0）のまま回す: 下限の比較と prev の添字（v & pm）は下駄を引かない。
+    // 輪の条件を 1 本に: 候補の下限（位置 ≥ 0 と位置 > p − maxDist の強い方）。best < maxl は輪の中で常に成り立つ（nc ≤ maxl で、l ≥ nc なら
+    // ch = 0 で抜ける）ので判定しない。p 側の best の位置のバイトは best が変わったときだけ読み直す。
+    // 本体の大きさは部分インラインの上限（irinl の IL_PANICHOT）の際にある。best を足した添字を輪の変数に持つ形は上限を越えて呼び出しに戻る
     lim := p - maxDist
-    lo := if lim > 0 - 1 { lim } else { 0 - 1 }
+    k0 := 0 - 1 - off
+    lo := (if lim > 0 - 1 { lim } else { 0 - 1 }) - k0
     mut pb := data[p + best]
-    mut c := cur
-    while c > lo && ch > 0 {
+    mut v := cur
+    while v > lo && ch > 0 {
         // 振るいは zlib と同じ 4 バイト（best の位置・その 1 つ前・頭の 2 バイト — 外れの候補の大半はここで落ちる）。通った候補の伸ばしは
         // 一致の長さの核 1 本（binary.MatchLen — x86 の最適化のバックエンドは 16 バイトずつの手書きの本体。c < p なので c + maxl ≤ p + maxl ≤ n・
         // 3 ≤ maxl。旧形 = 8 バイトの xor + 1 バイトずつの末尾）
-        if data[c + best] == pb && data[c + best - 1] == data[p + best - 1] && data[c] == data[p] && data[c + 1] == data[p + 1] {
+        if data[v + k0 + best] == pb && data[v + k0 + best - 1] == data[p + best - 1] && data[v + k0] == data[p] && data[v + k0 + 1] == data[p + 1] {
+            c := v + k0
             l := 2 + binary.MatchLen(data, c + 2, p + 2, maxl - 2)
             if l > best {
                 best = l
@@ -882,10 +895,10 @@ func longest(prev mut pool.Scratch, pm int, off int, data []byte, p int, cur int
                 }
             }
         }
-        c = pool.LoadRaw16(mut prev, c & pm) - 1 - off
+        v = pool.LoadRaw16(mut prev, v & pm)
         ch -= 1
     }
-    return if best > la { la } else { best }, start
+    return best, start
 }
 
 // ブロックの頭（記号の溜めと頻度を空に）
@@ -953,14 +966,15 @@ func greedy(w mut Work, data []byte, level int, p0 int, ct []byte) (int, int) {
         _ = pool.LoadRaw16(mut w.head, hm)
         _ = pool.LoadRaw16(mut w.prev, pm)
         while p < pe {
-            mut hh := 0 - 1
+            // hv = off は位置 −1（候補なし）の下駄つきの値
+            mut hv := off
             if n - p >= minMatch {
-                hh = insert(mut w.head, mut w.prev, data, p, hm, pm, off)
+                hv = insert(mut w.head, mut w.prev, data, p, hm, pm, off)
             }
             mut ml := 0
             mut ms := 0 - 1
-            if hh >= 0 && p - hh <= maxDist {
-                l, st := longest(mut w.prev, pm, off, data, p, hh, minMatch - 1, good, nice, chain)
+            if hv > off && p + 1 + off - hv <= maxDist {
+                l, st := longest(mut w.prev, pm, off, data, p, hv, minMatch - 1, good, nice, chain)
                 ml = l
                 ms = st
             }
@@ -1023,15 +1037,16 @@ func lazy(w mut Work, data []byte, level int, p0 int, ct []byte) (int, int) {
         _ = pool.LoadRaw16(mut w.head, hm)
         _ = pool.LoadRaw16(mut w.prev, pm)
         while p < pe {
-            mut hh := 0 - 1
+            // hv = off は位置 −1（候補なし）の下駄つきの値
+            mut hv := off
             if n - p >= minMatch {
-                hh = insert(mut w.head, mut w.prev, data, p, hm, pm, off)
+                hv = insert(mut w.head, mut w.prev, data, p, hm, pm, off)
             }
             prevLen = ml
             prevMatch = ms
             ml = minMatch - 1
-            if hh >= 0 && prevLen < maxLazy && p - hh <= maxDist {
-                l, st := longest(mut w.prev, pm, off, data, p, hh, prevLen, good, nice, chain)
+            if hv > off && prevLen < maxLazy && p + 1 + off - hv <= maxDist {
+                l, st := longest(mut w.prev, pm, off, data, p, hv, prevLen, good, nice, chain)
                 ml = l
                 ms = st
                 if ml == minMatch && (st < 0 || p - st > tooFar) {
@@ -1102,7 +1117,7 @@ func lazy(w mut Work, data []byte, level int, p0 int, ct []byte) (int, int) {
 //
 // 出力を繋いだ列は 1 つの DEFLATE（gz なら gzip の 1 メンバ）で、Feed の返りまでの接頭辞だけで、そこまでの平文が復号できる（SSE の遅延の約束）。
 // 窓（32 KiB）は emit をまたいで持ち越す — Feed は「窓の残り（32 KiB 以上 64 KiB 未満）‖ p」の列を作って一括の核（greedy / lazy / flush）を p の頭から回す。
-// ずらしは 32768 の倍数（prev の添字 p & wmask を保つ）・ハッシュの表は下駄 off をずらし分だけ進めて使い回す（落とした位置は c >= 0 が落とす）。
+// ずらしは 32768 の倍数（下駄 off も同じだけ進むので、下駄つきの値と prev の添字が変わらない）・ハッシュの表は下駄 off をずらし分だけ進めて使い回す（落とした位置は c >= 0 が落とす）。
 // 一致は emit の終わりを越えない（sync flush の約束）ので、同じ入力でも一括の Encode とは別のバイト列（emit の切り方で変わる・どれも読み戻しは同じ）
 type Stream struct {
     w Work
@@ -1289,7 +1304,7 @@ func gzHead(e mut enc, level int) {
 
 // 直近の動的の木の記録（flate.History / gzip.History の実体）。ゼロ値 = 空。最初の記録で確保する（記録しない呼び手は 0 バイト）。
 // t の語の並び: [0] = 本数 | 新しい順の slot の並び（2 ビット × hK）<< 8・[1] = 直前に作った木の頭のビット数・[2] = 当たりの数・[3] = 外れの数・
-// [hBase + slot × hEnt ..] = 記録 1 本（符号の長さ 316 個を 4 ビットずつ 16 個で 1 語 = hLenW 語 ‖ 頭のビット列 hHdrW 語 ‖ 頭のビット数 1 語）。
+// [hBase + slot × hEnt ..] = 記録 1 本（符号の長さ 316 個を 4 ビットずつ 16 個で 1 語 = hLenW 語 ‖ 頭のビット列 hHdrW 語 ‖ 頭のビット数 1 語 ‖ 長さごとの個数 8 語〔hCnt〕）。
 // 頭のビット列 = 動的のブロックの HLIT から符号の長さの RLE の終わりまで（BFINAL / BTYPE の 3 ビットは含まない）
 type History struct {
     t pool.Scratch
@@ -1298,7 +1313,9 @@ type History struct {
 const hK = 4
 const hLenW = 20
 const hHdrW = 16
-const hEnt = 37
+const hEnt = 45
+// 記録の中の符号の長さごとの個数の位置（hLenW + hHdrW + 1 から 8 語 — 文字・長さの 4 語 ‖ 距離の 4 語。1 語に長さ 4 つ分の 16 ビットの欄）
+const hCnt = 37
 const hBase = 4
 // 率の損の上限（費用 ≤ (1 + hEpsN / hEpsD) × 見積もり のときだけ記録の木を使う）
 const hEpsN = 103
@@ -1414,7 +1431,7 @@ func pick(h mut History, freq mut pool.Scratch, extra int) (int, int, int) {
         while k < nn {
             x := pool.LoadRaw32(mut freq, nzOff + k)
             sy := x & 511
-            l := (pool.LoadRaw(mut h.t, b + (sy >> 4)) >> ((sy & 15) * 4)) & 15
+            l := (pool.LoadRaw(mut h.t, b + (sy >> 4)) >> ((sy << 2) & 60)) & 15
             if l == 0 {
                 c = 0 - 1
                 k = nn
@@ -1455,44 +1472,50 @@ func putHead(e mut enc, h mut History, b int) {
     }
 }
 
-// 記録 b の符号の長さ a〜a + n − 1（a は 16 の倍数か 286）から正準の符号の表（lengths の結果の形）を作り直す。長さの語は 1 回ずつ読む
+// 記録 b の符号の長さ a〜a + n − 1（a は 0 か 286 — 文字・長さか距離の全部）から正準の符号の表（lengths の結果の形）を作り直す。
+// 長さごとの個数は記録の hCnt の欄から読み、長さの語は 1 回ずつ読む（記号の順に符号を割り当てる 1 周）
 func canon(h mut History, b int, a int, n int) []int {
-    mut nc := mut []int{}
-    zero(mut nc, 16)
+    rt := revTab
+    _ = rt[255]
+    cb := b + hCnt + (if a == 0 { 0 } else { 4 })
+    mut next := mut []int{}
+    zero(mut next, 16)
+    mut code := 0
+    mut cw := pool.LoadRaw(mut h.t, cb)
+    for l <- iter.Range(2, 16) {
+        if (l - 1) & 3 == 0 {
+            cw = pool.LoadRaw(mut h.t, cb + ((l - 1) >> 2))
+        }
+        code = (code + ((cw >> (((l - 1) & 3) << 4)) & 0xffff)) << 1
+        next[l] = code
+    }
+    _ = next[15]
     mut out := mut []int{}
     zero(mut out, n)
     mut i := 0
     while i < n {
         sy := a + i
-        mut v := pool.LoadRaw(mut h.t, b + (sy >> 4)) >> ((sy & 15) * 4)
+        mut v := pool.LoadRaw(mut h.t, b + (sy >> 4)) >> ((sy << 2) & 60)
         m := if 16 - (sy & 15) < n - i { 16 - (sy & 15) } else { n - i }
-        // 長さが全部 0 の区間は out が 0 のまま（nc[0] は符号の割り当てに使わない）
+        // 長さが全部 0 の区間は out が 0 のまま
         if v != 0 {
             for r <- iter.Range(0, m) {
                 l := v & 15
-                out[i + r] = l
-                nc[l] = nc[l] + 1
+                if l != 0 {
+                    c := next[l]
+                    next[l] = c + 1
+                    out[i + r] = (l << 32) | ((((rt[c & 255] << 8) | rt[(c >> 8) & 255])) >> (16 - l))
+                }
                 v = v >> 4
             }
         }
         i += m
     }
-    mut next := mut []int{}
-    zero(mut next, 16)
-    mut code := 0
-    for l <- iter.Range(2, 16) {
-        code = (code + nc[l - 1]) << 1
-        next[l] = code
-    }
-    for r <- iter.Range(0, n) {
-        l := out[r]
-        if l > 0 {
-            out[r] = (l << 32) | rev(next[l], l)
-            next[l] = next[l] + 1
-        }
-    }
     return freeze(out)
 }
+
+// 8 ビットの値のビットを逆順にした表
+const revTab = []int{0, 128, 64, 192, 32, 160, 96, 224, 16, 144, 80, 208, 48, 176, 112, 240, 8, 136, 72, 200, 40, 168, 104, 232, 24, 152, 88, 216, 56, 184, 120, 248, 4, 132, 68, 196, 36, 164, 100, 228, 20, 148, 84, 212, 52, 180, 116, 244, 12, 140, 76, 204, 44, 172, 108, 236, 28, 156, 92, 220, 60, 188, 124, 252, 2, 130, 66, 194, 34, 162, 98, 226, 18, 146, 82, 210, 50, 178, 114, 242, 10, 138, 74, 202, 42, 170, 106, 234, 26, 154, 90, 218, 58, 186, 122, 250, 6, 134, 70, 198, 38, 166, 102, 230, 22, 150, 86, 214, 54, 182, 118, 246, 14, 142, 78, 206, 46, 174, 110, 238, 30, 158, 94, 222, 62, 190, 126, 254, 1, 129, 65, 193, 33, 161, 97, 225, 17, 145, 81, 209, 49, 177, 113, 241, 9, 137, 73, 201, 41, 169, 105, 233, 25, 153, 89, 217, 57, 185, 121, 249, 5, 133, 69, 197, 37, 165, 101, 229, 21, 149, 85, 213, 53, 181, 117, 245, 13, 141, 77, 205, 45, 173, 109, 237, 29, 157, 93, 221, 61, 189, 125, 253, 3, 131, 67, 195, 35, 163, 99, 227, 19, 147, 83, 211, 51, 179, 115, 243, 11, 139, 75, 203, 43, 171, 107, 235, 27, 155, 91, 219, 59, 187, 123, 251, 7, 135, 71, 199, 39, 167, 103, 231, 23, 151, 87, 215, 55, 183, 119, 247, 15, 143, 79, 207, 47, 175, 111, 239, 31, 159, 95, 223, 63, 191, 127, 255}
 
 // ws の位置 q（ビット）から v の下位 nb ビット（nb ≤ 16）を書いて次の位置を返す
 func hput(ws mut []int, q int, v int, nb int) int {
@@ -1540,6 +1563,22 @@ func record(h mut History, lp []int, dp []int, nl int, nd int, cp []int, nc int,
     n2 := if cnt < hK { cnt + 1 } else { cnt }
     pool.StoreRaw(mut h.t, 0, n2 | (((((g >> 8) << 2) | slot) & 255) << 8))
     b := hBase + slot * hEnt
+    mut cl := mut []int{}
+    zero(mut cl, 16)
+    mut cd := mut []int{}
+    zero(mut cd, 16)
+    for sy <- iter.Range(0, 286) {
+        l := (lp[sy] >> 32) & 15
+        cl[l] = cl[l] + 1
+    }
+    for sy <- iter.Range(0, 30) {
+        l := (dp[sy] >> 32) & 15
+        cd[l] = cd[l] + 1
+    }
+    for j <- iter.Range(0, 4) {
+        pool.StoreRaw(mut h.t, b + hCnt + j, cl[4 * j] | (cl[4 * j + 1] << 16) | (cl[4 * j + 2] << 32) | (cl[4 * j + 3] << 48))
+        pool.StoreRaw(mut h.t, b + hCnt + 4 + j, cd[4 * j] | (cd[4 * j + 1] << 16) | (cd[4 * j + 2] << 32) | (cd[4 * j + 3] << 48))
+    }
     for j <- iter.Range(0, hLenW) {
         mut v := 0
         for m <- iter.Range(0, 16) {

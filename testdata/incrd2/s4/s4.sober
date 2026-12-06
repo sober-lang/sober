@@ -1,0 +1,19 @@
+package s4
+
+// 状態4の見分けの題材: base の T を、プログラムから届かない関数 D から呼ぶ（T は下ろされず、境の要約に根が無い）。
+// base のソースが変われば、束の事前の引きで K0 が外れて全部を下ろす（状態4）
+
+import "std/iter"
+import "testdata/incrd2/base"
+
+func Q(n int) int {
+    mut s := 1
+    for i <- iter.Range(0, n % 3 + 2) {
+        s = (s * 7 + i + n) % 1000037
+    }
+    return s
+}
+
+func D(n int) int {
+    return testdata.incrd2.base.T(n) + 1
+}

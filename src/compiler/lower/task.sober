@@ -187,6 +187,10 @@ const SSM_L = SSM_S + (DP_MASK + 1) * SSM_CAP + 8   // 共有の列の鍵（数�
 // 先頭のページを触る: 固定の256では手元の和がワーカー数に比例し〔async 24000接続・W12で ≈170本 × 列 × ワーカー〕、本/接続の伸びの一部になる）。
 // W ≤ 8は256のまま（keep-aliveのコストで確認済み）
 const SSM_CW = SSM_L + 8   // 鍵の行と分ける（smallPush が毎回読む — 鍵の書き込みの行を読まない）
+// 返したスロットに残す常駐のワーカーごとの上限と、越えたときに戻す量（8 KiB単位・実行時 — 最初のプールを作るときに根の天井から決める。RES_HIの注記）。
+// SSM_CWと同じ行に置く（smallPushが毎回読む）
+const SSM_RHI = SSM_CW + 1
+const SSM_RLO = SSM_CW + 2
 const SM_TOT = 2048
 const SM_MIN = 16
 const SLOT_FREE_CAP = 4096
@@ -923,12 +927,19 @@ const BOR_UNIT = 65536
 // ワーカーごとに1本。その借りは単位1つに収まる（切り替えて待つtaskはparkで借りを返す — rt.bor_give）。
 // 予約で埋まったプールでも、走っているtaskが借りられるように、std/netのServeが天井にワーカー数 × この値を足す（Ledgerのワード22）
 const WK_WORK = BOR_UNIT
-// 返したスロットに残してよい常駐の上限（バイト・ワーカーごと）: 小さいスロットの手元の列に積むスロットは、先頭からW_MADVまでのページを残す。
-// 列には、parkで縮めた接続の深度を大きさの違う子が押し出したスロットが要求ごとに往復する。和がこの上限の近くにあると、積みのたびのmadvise
-// （プロセス全体のTLBのshootdown）が要求の率に乗るので、往復の分が収まる大きさにする。足りる量は負荷の形に依る
-// 残した量の和をワーカーごとに数え（rt.smslotsのSM_RESワード・8 KiB単位）、越える分は積むときに返す。取るときに引く
-// 根の計上に起動時の定数（ワーカー数 × この値）として入れる（mn.sober — Serveの天井の余白WK_WORKには入れない。入れるとその分を借りられる）
+// 返したスロットに残す常駐（ワーカーごと）: 小さいスロットの手元の列に積むスロットは、先頭からW_MADVまでのページを残す。
+// 残した量の和をワーカーごとに数え（rt.smslotsのSM_RESワード・8 KiB単位）、取るときに引く。和の上限はRES_HI = RES_CAP + RES_SLACK（バイト）。
+// 積みで和がRES_HIを越えるなら、rt.sm_trimが手元の列の底（番号の小さい側）から返して和をRES_CAP以下に戻してから積む。
+// 列は末尾から取るので、要求ごとに往復するスロットは末尾の側に居て常駐のまま残り、返すのは底に沈んだ冷えたスロットだけになる。
+// 越えるたびに積むスロットを返す形は、往復するスロットを毎回返して触り直すので、madvise（プロセス全体のTLBのshootdown）が要求の率に乗る。
+// 1回の返しでRES_SLACK以上を空けるので、返しの回数は積みの量のRES_SLACK分ごとに高々1回の列の走査になる。
+// 実際の上限は、根の天井の1/RES_DIVをワーカーで割った値とRES_HIの小さい方（8 KiBに切り下げ — 返す量の目安は同じ比で縮める）。
+// 天井と比べない定数のままだと、小さい天井ではプールを1つ作っただけで根が天井を越え、以後のspawnが全部縮退する。
+// 根の計上に、最初のプールを作るときの定数（ワーカー数 × 上限）として入れる（admit.sober buildPoolNew — Serveの天井の余白WK_WORKには入れない。入れるとその分を借りられる）
 const RES_CAP = 4194304
+const RES_SLACK = 2097152
+const RES_HI = RES_CAP + RES_SLACK
+const RES_DIV = 16
 
 // big（0 / 1）なら印TC_WBIGをmax(印, d)へ
 func wbigUp(st mut St, tp int, d int, big int) {
@@ -2701,10 +2712,12 @@ func buildTaskNewFn(st mut St, fnr FnRef, inPool bool) {
     mut pwv := -1
     // エリアのフラグ（rt.netop 10 — 親のTC_ONWのbit 2）を読んで消す（入場でshedしても消す）。M:Nのときだけ効かせる（area.sober）
     mut mark := -1
+    mut srvc := -1
     if st.areaOn && inPool {
         pw := load(mut st, parT, TC_ONW)
         store(mut st, parT, TC_ONW, bin(mut st, BAnd, pw, iconst(mut st, 3 + AREA_RAW)))
-        mark = bin(mut st, BAnd, bin(mut st, BAnd, bin(mut st, BSar, pw, iconst(mut st, 2)), iconst(mut st, 1)), mnOn(mut st))
+        srvc = bin(mut st, BAnd, bin(mut st, BSar, pw, iconst(mut st, 2)), iconst(mut st, 1))
+        mark = bin(mut st, BAnd, srvc, mnOn(mut st))
     }
     if inPool {
         // ビット0・1 = 入場のフラグ（rt.netop 20 — スロットの大きさは2の冪なので下位ビットは空き。admitIn の pw）
@@ -2724,6 +2737,10 @@ func buildTaskNewFn(st mut St, fnr FnRef, inPool bool) {
     }
     // 入場（段階6 P5-3 admit.sober — 実引数 = [spawnの点 × 4 + 根だけ × 2 + give（0 = 計上しない〔走らせ直し・ワーカーの起動のチャンク〕）, 宣言の上界（0 = 無し）]。
     // 根だけ = 外の scope の札へ内の budget: の scope の中から spawn する形〔節の寿命が子より短い〕）: 入場できなければ 0（縮退 / shed）
+    // ビット2 = Serve の接続（フラグつきの spawn — epollの経路では入場の量に受信の上界を足す。admitIn）
+    if st.areaOn && inPool {
+        pwv = bin(mut st, BOr, pwv, bin(mut st, BShl, srvc, iconst(mut st, 2)))
+    }
     adm := admitIn(mut st, 0, 1, if inPool { 2 } else { -1 }, pwv)
     bGot := newBlock(mut st)
     got := param(mut st, bGot, TyPtr)
@@ -2952,18 +2969,31 @@ func smallPush(st mut St, sg int, k int, p int, sz int, used int) {
     bDone := newBlock(mut st)
     condbr(mut st, bin(mut st, BAnd, cmp(mut st, CLt, c, load(mut st, globaladdr(mut st, st.ssmG), SSM_CW)), cmp(mut st, CNe, tag, iconst(mut st, 0))), bPut, -1, bGive, -1)
     setCur(mut st, bPut)
-    // ワーカーの和がRES_CAPに収まれば残して数える。収まらなければ残す分も返す（項目の量は0）
+    // ワーカーの和がRES_HIに収まれば残して数える。収まらなければ底から返して（rt.sm_trim）RES_CAP以下に戻し、それでも収まらなければ残す分も返す（項目の量は0）
     rcur := load(mut st, smg, SM_RES)
-    ok := bin(mut st, BAnd, cmp(mut st, CLe, bin(mut st, BAdd, rcur, a8), iconst(mut st, RES_CAP >> 13)), cmp(mut st, CLe, a8, iconst(mut st, SM_RESM)))
+    okM := cmp(mut st, CLe, a8, iconst(mut st, SM_RESM))
+    rhi := load(mut st, globaladdr(mut st, st.ssmG), SSM_RHI)
+    ok := bin(mut st, BAnd, cmp(mut st, CLe, bin(mut st, BAdd, rcur, a8), rhi), okM)
+    bTrim := newBlock(mut st)
     bAdv := newBlock(mut st)
     bKeep := newBlock(mut st)
-    condbr(mut st, bin(mut st, BOr, ok, cmp(mut st, CEq, a8, iconst(mut st, 0))), bKeep, -1, bAdv, -1)
+    kr := param(mut st, bKeep, TyI64)
+    af := param(mut st, bKeep, TyI64)
+    condbr(mut st, bin(mut st, BOr, ok, cmp(mut st, CEq, a8, iconst(mut st, 0))), bKeep, list2(mut st, rcur, a8), bTrim, -1)
+    setCur(mut st, bTrim)
+    bTr := newBlock(mut st)
+    condbr(mut st, okM, bTr, -1, bAdv, list1(mut st, rcur))
+    setCur(mut st, bTr)
+    call(mut st, st.rtSmTrim, list1(mut st, a8))
+    rc2 := load(mut st, smg, SM_RES)
+    ok2 := cmp(mut st, CLe, bin(mut st, BAdd, rc2, a8), rhi)
+    condbr(mut st, ok2, bKeep, list2(mut st, rc2, a8), bAdv, list1(mut st, rc2))
     setCur(mut st, bAdv)
+    rca := param(mut st, bAdv, TyI64)
     syscall(mut st, list4(mut st, iconst(mut st, 28), p, bin(mut st, BShl, a8, iconst(mut st, 13)), iconst(mut st, 4)))
-    br(mut st, bKeep, -1)
+    br(mut st, bKeep, list2(mut st, rca, iconst(mut st, 0)))
     setCur(mut st, bKeep)
-    af := bin(mut st, BMul, a8, ok)
-    store(mut st, smg, SM_RES, bin(mut st, BAdd, rcur, af))
+    store(mut st, smg, SM_RES, bin(mut st, BAdd, kr, af))
     store(mut st, gepWord(mut st, smg, bin(mut st, BAdd, bin(mut st, BMul, r, iconst(mut st, SM_CAP)), c)), 0, bin(mut st, BAdd, bin(mut st, BAdd, p, tag), bin(mut st, BShl, af, iconst(mut st, SM_RESSH))))
     store(mut st, col, SLOT_SMH, bin(mut st, BAdd, c, iconst(mut st, 1)))
     br(mut st, bDone, -1)
@@ -2990,9 +3020,10 @@ func smTag(st mut St, sz int) int {
 // 小さいスロットの列の宣言（名前つきプールを使うプログラムだけ — needPoolRt から）
 func needSmallRt(st mut St) {
     st.smG = addWorkerGlobal(mut st, int(strLit(mut st, "rt.smslots")), SM_RES + 1)
-    st.ssmG = addGlobalInit(mut st, int(strLit(mut st, "rt.ssm")), SSM_CW + 1, -1)
+    st.ssmG = addGlobalInit(mut st, int(strLit(mut st, "rt.ssm")), SSM_RLO + 1, -1)
     st.rtSmGive = addFunc(mut st, int(strLit(mut st, "rt.sm_give")), desugar.ListRef(list3(mut st, TyI64, TyI64, TyI64)), -1)
     st.rtSmTake = addFunc(mut st, int(strLit(mut st, "rt.sm_take")), desugar.ListRef(list3(mut st, TyI64, TyI64, TyI64)), TyI64)
+    st.rtSmTrim = addFunc(mut st, int(strLit(mut st, "rt.sm_trim")), desugar.ListRef(list1(mut st, TyI64)), -1)
     if !st.winOn {
         return
     }
@@ -3119,6 +3150,55 @@ func buildSmGive(st mut St) {
 
 // rt.sm_take(r, tag, c) i64: 手元の列r（数c）に合う小さいスロットが無いときの取り — 共有の列rの末尾がフラグtagなら1本を返し
 // （基底 — フラグを引いた値）、手元が空（c = 0）なら続く同じフラグの分をSM_CAP − 1本まで手元へ移す（鍵を取る回数を減らす）。無ければ0（呼び手は切り出し）
+// rt.sm_trim(need): 手元の列の残した常駐を、底（項目の番号の小さい側）から全列を横に1段ずつ返し、和 + need がRES_CAP以下になったら止める。
+// 底のスロットは列を往復していない冷えた分（列は末尾から取る）。持ち主のワーカーだけが呼ぶ（手元の列とSM_RESは持ち主だけが触る）
+func buildSmTrim(st mut St) {
+    begin(mut st, st.rtSmTrim)
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    smg := globaladdr(mut st, st.smG)
+    sg := globaladdr(mut st, st.slotsG)
+    lo := load(mut st, globaladdr(mut st, st.ssmG), SSM_RLO)
+    bL := newBlock(mut st)
+    li := param(mut st, bL, TyI64)
+    bR := newBlock(mut st)
+    ri := param(mut st, bR, TyI64)
+    bRb := newBlock(mut st)
+    bE := newBlock(mut st)
+    bA := newBlock(mut st)
+    bRn := newBlock(mut st)
+    bNext := newBlock(mut st)
+    bRet := newBlock(mut st)
+    br(mut st, bL, list1(mut st, zero))
+    setCur(mut st, bL)
+    bL1 := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CLt, li, iconst(mut st, SM_CAP)), bL1, -1, bRet, -1)
+    setCur(mut st, bL1)
+    br(mut st, bR, list1(mut st, zero))
+    setCur(mut st, bR)
+    condbr(mut st, cmp(mut st, CLt, ri, iconst(mut st, DP_MASK + 1)), bRb, -1, bNext, -1)
+    setCur(mut st, bRb)
+    cnt := load(mut st, gepWord(mut st, sg, ri), SLOT_SMH)
+    condbr(mut st, cmp(mut st, CLt, li, cnt), bE, -1, bRn, -1)
+    setCur(mut st, bE)
+    qp := gepWord(mut st, smg, bin(mut st, BAdd, bin(mut st, BMul, ri, iconst(mut st, SM_CAP)), li))
+    qx := load(mut st, qp, 0)
+    qr := bin(mut st, BAnd, bin(mut st, BSar, qx, iconst(mut st, SM_RESSH)), iconst(mut st, SM_RESM))
+    condbr(mut st, cmp(mut st, CNe, qr, zero), bA, -1, bRn, -1)
+    setCur(mut st, bA)
+    syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BAnd, qx, iconst(mut st, SM_BASEM)), bin(mut st, BShl, qr, iconst(mut st, 13)), iconst(mut st, 4)))
+    store(mut st, qp, 0, bin(mut st, BSub, qx, bin(mut st, BShl, qr, iconst(mut st, SM_RESSH))))
+    nr := bin(mut st, BSub, load(mut st, smg, SM_RES), qr)
+    store(mut st, smg, SM_RES, nr)
+    condbr(mut st, cmp(mut st, CLe, bin(mut st, BAdd, nr, 0), lo), bRet, -1, bRn, -1)
+    setCur(mut st, bRn)
+    br(mut st, bR, list1(mut st, bin(mut st, BAdd, ri, one)))
+    setCur(mut st, bNext)
+    br(mut st, bL, list1(mut st, bin(mut st, BAdd, li, one)))
+    setCur(mut st, bRet)
+    ret(mut st, -1)
+}
+
 func buildSmTake(st mut St) {
     begin(mut st, st.rtSmTake)
     zero := iconst(mut st, 0)
@@ -3297,10 +3377,6 @@ func buildTaskSwitch(st mut St) {
     begin(mut st, st.rtTaskSwitch)
     shal := st.areaOn && st.rtShLand != -1
     mut save := 0
-    if st.areaOn {
-        // Serve の接続の task（TC_ONW の bit 0）が止まるときは、待ちの形〔シャロー / ディープ〕に依らず予約を縮める（admit.sober parkShrink — 下の parkRestore が足し戻す）
-        parkShrink(mut st, 0)
-    }
     if shal {
         save = areaPark(mut st, 0)
     } else if st.areaOn {
@@ -3308,6 +3384,9 @@ func buildTaskSwitch(st mut St) {
     }
     taskHandover(mut st, 0, 1)
     if st.areaOn {
+        // Serve の接続の task（TC_ONW の bit 0）が止まるときは、待ちの形〔シャロー / ディープ〕に依らず予約を縮める（admit.sober parkShrink — 下の parkRestore が足し戻す）。
+        // 持ち続ける region の量を退避の列から読むので、taskHandover の後に置く
+        parkShrink(mut st, 0)
         areaSpCheck(mut st, 0, 1)
         // 待っている間に縮めた予約を足し戻す（admit.sober parkRestore）
         parkRestore(mut st, 1)

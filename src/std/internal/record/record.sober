@@ -328,7 +328,12 @@ func OpenInto(d mut Dir, r Frame, dst mut []byte, at int) (int, int, error?) {
     nonce := nonceOf(d.iv, d.seq)
     ad := r.b[r.off:r.off + HeadSize]
     room(mut dst, at + body, r)
-    m := openBody(d, nonce, ad, r, mut dst, at)
+    // 本体を開く（tag の不一致なら −1）。呼び出しを1段挟まずにここで開く（受けの連鎖の深さ — 接続のスタックの常駐を1ページに収める）
+    m := if d.suite == AesGcm {
+        crypto.aesgcm.OpenAtInto(d.aes, nonce, ad, r.b, r.off + HeadSize, body, mut dst, at) catch (0 - 1)
+    } else {
+        crypto.chacha20poly1305.OpenAtInto(d.cc, nonce, ad, r.b, r.off + HeadSize, body, mut dst, at) catch (0 - 1)
+    }
     if m < 0 {
         return 0, 0, Alert{desc: AlertBadMac}
     }
@@ -353,15 +358,6 @@ func room(dst mut []byte, need int, r Frame) {
         dst = append(dst, b[z])
         z += 1
     }
-}
-
-// 枠 r の本体を d の鍵で dst[at:] へ開いた内側の平文の長さ（tag の不一致なら −1）
-func openBody(d Dir, nonce []byte, ad []byte, r Frame, dst mut []byte, at int) int {
-    body := r.n - HeadSize
-    if d.suite == AesGcm {
-        return crypto.aesgcm.OpenAtInto(d.aes, nonce, ad, r.b, r.off + HeadSize, body, mut dst, at) catch (0 - 1)
-    }
-    return crypto.chacha20poly1305.OpenAtInto(d.cc, nonce, ad, r.b, r.off + HeadSize, body, mut dst, at) catch (0 - 1)
 }
 
 // 内側の平文 p[a, e) の内容の型と中身の長さ（末尾から 0 でない最初のバイトの a からの位置 — RFC 9846 5.4。無ければ (0, -1)）。末尾 256 バイトは固定回数で

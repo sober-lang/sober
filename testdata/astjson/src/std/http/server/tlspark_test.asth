@@ -1,0 +1,11 @@
+@@full	42d7b5938ed1f14e	9486	688139
+@head	1b26b3818a76df58	0	369
+const tpN	9a7449b751b879a4	1	43
+func TestTlsParkFar	b868d939bf9bfc4f	28	946
+func TestTlsParkShallow	69e447c5008e5ed8	60	1875
+func tpPadOf	d52d719498825f85	484	17330
+func tpPeer	b762ef60e3cdf7b4	154	5438
+func tpServe	34edbdd364e23a8e	229	7555
+func tpSum	24353d9a12e6ba51	482	16059
+type tpGot	63f4302570e82e92	6	308
+type tpPad	c9191d0179937f2e	161	7796

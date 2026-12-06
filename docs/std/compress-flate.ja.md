@@ -13,7 +13,7 @@ DEFLATE（RFC 1951）の符号化（Encode）と復号（Decode — inflate.sobe
 func Encode(data []byte, level int) []byte
 ```
 
-data を DEFLATE（RFC 1951 — 頭も検査和もない生の圧縮列）に符号化する。level は 0〜9（zlib と同じ目盛り — 0 = 圧縮しないstored・1 = 速さ優先・9 = 大きさ優先。gzip / zlib の既定は 6）。範囲外は panic(BadLevel{level}):
+data を DEFLATE（RFC 1951 — 頭も検査和もない生の圧縮列）に符号化する。level は 0〜9（zlib と同じ目盛り — 0 = 圧縮しないstored・1 = 速さ優先・9 = 大きさ優先。gzip / zlib の既定は 6）。範囲外は panic(arg.OutOfRange{name: "level", …}):
 
 ```sober
 z := compress.flate.Encode(bytes(s), 6)
@@ -66,7 +66,7 @@ Encode と同じ符号化を作業域 w で行う（w の中身は入口で捨�
 type History = internal.deflate.History
 ```
 
-直近の符号化で作った動的 Huffman の木の記録（最大 4 本・1 本 ≈ 300 バイト — 最初の記録で確保・ゼロ値 = 空）。EncodeHistory / EncodeWithHistory にmut で渡すと、ブロックの頻度に記録の木で足りる（費用が下限の見積もりの 1.03 倍以内の）ものがあれば木を作らずに使い、なければ作って記録する:
+直近の符号化で作った動的 Huffman の木の記録（最大 4 本・1 本 ≈ 360 バイト — 最初の記録で確保・ゼロ値 = 空）。EncodeHistory / EncodeWithHistory にmut で渡すと、ブロックの頻度に記録の木で足りる（費用が下限の見積もりの 1.03 倍以内の）ものがあれば木を作らずに使い、なければ作って記録する:
 
 ```sober
 mut h := compress.flate.History{}          // 接続ごとなど、似た本文を続けて符号化する列ごとに 1 つ
@@ -92,16 +92,6 @@ func EncodeWithHistory(w mut Work, h mut History, data []byte, level int) []byte
 ```
 
 EncodeHistory を作業域 w で行う（EncodeWith と同じ作業域 — 結果は w に依らない）
-
-## BadLevel
-
-```sober
-type BadLevel panic {
-    level int
-}
-```
-
-Encode の level が 0〜9 の外（呼び手の契約違反 — panic ラベル。[language.md 27 節](../language.md)）
 
 ## Bad
 

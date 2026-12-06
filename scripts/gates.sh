@@ -185,7 +185,7 @@ declare -A GTAG=(
     [doubles]="load desugar analyzer lower backend"
     [jsonsuite]="load lower backend"
     [unittest]="lex parse load desugar check lower backend"
-    [x86enc]="backend"
+    [x86enc]="lower backend"
     [r11lint]="lower"
     [trapprobe]="lower backend"
     [seqpar]="lower backend"
@@ -209,6 +209,8 @@ declare -A GTAG=(
     [strix]="lower"
     [ubfstat]="lower"
     [framestat]="lower"
+    [racheck]="lower backend"
+    [ragap]="lower backend"
     [reqinst]="lower backend"
     [ringinst]="lower backend"
     [sortcheck]="lower backend"
@@ -276,6 +278,7 @@ declare -A GTAG=(
     [gateenv]="all"
     [axes]="all"
     [nextgen]="lower backend"
+    [buildcwd]="lower backend"
     [elfeq]="lex parse load desugar lower backend"
     [sobi]="lex parse fmt load desugar check"
     [refs]="lex parse load"
@@ -287,7 +290,7 @@ declare -A GTAG=(
 # 長いものから（並列の詰め順 — 2026-10-27にR1の実測の札で並べ直した: selfparの並列化〔R0〕で最長の札がincrbuild / leanbatch / hermeticの群に移った）。フェーズ3のキャッシュの検査4本（incrmut / incrbuild / incrrace / cacheaudit — 3〜4分ずつ）はstagesの直後に置く —
 # 後ろに置くと最後に長い札が重なって --full の wall が伸びる（R3 の 766 s — report-1204 3 節）
 # incrmut は単独で最長の札（冷の --full で 900 s 級）— 13 番目に置くと開始が 5 分近く遅れて臨界路になるので先頭に置く
-ORDER=(incrmut zigtest incrbuild_self incrbuild_ex leanbatch hermetic implicitfreeze cachesplit pkgfin splitcache selfhost_check stages nextgen elfeq incrrace iouring selfpar xpar incrcheck_self incrcheck_ex watchcheck testreplay quickfuzz cover mutate guidetest fnpkg modcheck a1oracle memcheck errtrace typerdiff efftrace cachekey streq strix fitcheck profcov numpert sobi obs cacheaudit tyorder selfhost_ll selfhost_e2e selfhost_lower selfhost_fmt selfhost_load toolcheck pkgcheck selfhost_parse io_args passes regionbound checkverdict checksplit checkpos panicmsg optdiff corejson irtext lltext llcheck astjson loaderjson selfhost_lex pool_oracle analyzer_neg secretdump effectsdump fixcheck uniqfreeze sobertest doubles jsonsuite unittest x86enc r11lint trapprobe seqpar lparcfg schedvec schedfuzz parbudget cutstat vecchk mapfuse partinl docsync clidoc outline doclead benchsync confsync maprepr ubfstat framestat reqinst ringinst sortcheck matchlencheck keepcheck jcleancheck jsonmark flatecheck ctcheck cryptocheck tlsfsm tlsfuzz tls12interop h2spec iterregion rflowmeter fnhash tyhash gatememo gateenv httpcheck fdcap mapcap parkres acceptretry slowcheck signprobe starve tschain fusecheck wincheck stackcheck segvcheck areacheck pincheck oversub laypin pid1stop logcheck mdwecheck vaslot refs stdref rootsync tzsync datadce corevec kindwit kindbuild kindexpand kindinfer writeform genmono extract axes obs_zig hermetic_zig ir_roundtrip)
+ORDER=(incrmut zigtest incrbuild_self incrbuild_ex leanbatch hermetic implicitfreeze cachesplit pkgfin splitcache selfhost_check stages nextgen elfeq incrrace iouring selfpar xpar buildcwd incrcheck_self incrcheck_ex watchcheck testreplay quickfuzz cover mutate guidetest fnpkg modcheck a1oracle memcheck errtrace typerdiff efftrace cachekey streq strix fitcheck profcov numpert sobi obs cacheaudit tyorder selfhost_ll selfhost_e2e selfhost_lower selfhost_fmt selfhost_load toolcheck pkgcheck selfhost_parse io_args passes regionbound checkverdict checksplit checkpos panicmsg optdiff corejson irtext lltext llcheck astjson loaderjson selfhost_lex pool_oracle analyzer_neg secretdump effectsdump fixcheck uniqfreeze sobertest doubles jsonsuite unittest x86enc r11lint trapprobe seqpar lparcfg schedvec schedfuzz parbudget cutstat vecchk mapfuse partinl docsync clidoc outline doclead benchsync confsync maprepr ubfstat framestat racheck ragap reqinst ringinst sortcheck matchlencheck keepcheck jcleancheck jsonmark flatecheck ctcheck cryptocheck tlsfsm tlsfuzz tls12interop h2spec iterregion rflowmeter fnhash tyhash gatememo gateenv httpcheck fdcap mapcap parkres acceptretry slowcheck signprobe starve tschain fusecheck wincheck stackcheck segvcheck areacheck pincheck oversub laypin pid1stop logcheck mdwecheck vaslot refs stdref rootsync tzsync datadce corevec kindwit kindbuild kindexpand kindinfer writeform genmono extract axes obs_zig hermetic_zig ir_roundtrip)
 
 auto_tags() { # 変更ファイル → タグ（推定できない変更は all）
     local f
@@ -316,7 +319,7 @@ auto_tags() { # 変更ファイル → タグ（推定できない変更は all�
             src/compiler/analyzer/*|scripts/pool_oracle.sh|scripts/errtrace.sh|scripts/analyzer_neg.sh|scripts/secretdump.sh|testdata/secretdump/*|scripts/effectsdump.sh|testdata/effectsdump/*|scripts/efftrace.sh|scripts/efftrace.ts|scripts/fixcheck.sh|testdata/fix/*|testdata/fixgold/*) echo analyzer ;;
             src/compiler/checker/*|src/compiler/tools/checkdump/*|src/compiler/tools/sobercheck/*) echo check ;;
             scripts/selfpar.sh|testdata/selfpar/*|scripts/checkstats.sh) echo check ;;
-            scripts/nextgen.sh|scripts/xpar.sh) echo lower ;;
+            scripts/nextgen.sh|scripts/xpar.sh|scripts/buildcwd.sh) echo lower ;;
             src/compiler/lower/*|src/compiler/tools/lowerdump/*|src/compiler/tools/lldump/*|src/compiler/app/*) echo lower ;;
             src/compiler/x86/*|src/compiler/elf/*|src/compiler/tools/x86encdump/*) echo backend ;;
             src/compiler/iface/*|scripts/sobi.sh|scripts/frozen/sobi_known.txt) echo fmt; echo load ;;
@@ -327,7 +330,7 @@ auto_tags() { # 変更ファイル → タグ（推定できない変更は all�
             scripts/selfhost_desugar.sh|scripts/corejson.sh) echo desugar ;;
             scripts/selfhost_check.sh|scripts/selfhost_e2e.sh|scripts/checkmut.ts|scripts/corevec.sh) echo check ;;
             scripts/obs.sh|scripts/hermetic.sh|scripts/pkgcheck.sh|scripts/io_args.sh|scripts/x86enc.sh|scripts/elfeq.sh|scripts/elfeq.list) echo backend ;;
-            scripts/selfhost_lower.sh|scripts/lparcfg.sh|scripts/lparcfg.ts|scripts/trapprobe.sh|testdata/trapprobe/*|scripts/seqpar.sh|scripts/seqpar.list|scripts/schedvec.sh|scripts/schedvec.ts|scripts/schedvec.list|scripts/schedfuzz.sh|scripts/schedfuzz.list|testdata/readyspill/*|scripts/parbudget.sh|testdata/parbudget/*|scripts/cutstat.sh|scripts/vecchk.sh|scripts/mapfuse.sh|scripts/partinl.sh|scripts/maprepr.sh|scripts/streq.sh|scripts/strix.sh|scripts/sortcheck.sh|scripts/matchlencheck.sh|testdata/matchlen/*|scripts/keepcheck.sh|testdata/keepcheck/*|scripts/jcleancheck.sh|testdata/jclean/*|scripts/jsonmark.sh|testdata/jsonmark/*|scripts/iterregion.sh|scripts/rflowmeter.sh|testdata/sortcheck/*|scripts/flatecheck.sh|testdata/flatecheck/*|scripts/ctcheck.sh|testdata/ctcheck/*|scripts/cryptocheck.sh|scripts/ubfstat.sh|scripts/ubfstat.list|scripts/framestat.sh|scripts/framestat.list|scripts/reqinst.sh|scripts/reqinst.ts|scripts/ringinst.sh|scripts/fitcheck.sh|scripts/profcov.sh|scripts/profgen.*|scripts/numpert.sh|scripts/tyorder.sh|scripts/cacheaudit.sh|scripts/incrbuild.sh|scripts/incrmut.sh|scripts/incrrace.sh|scripts/iouring.sh|testdata/dlchain/*|scripts/httpcheck.sh|scripts/fdcap.sh|testdata/fdcap/*|scripts/mapcap.sh|scripts/mapcap.ts|testdata/mapcap/*|scripts/parkres.sh|testdata/parkres/*|scripts/acceptretry.sh|testdata/acceptretry/*|testdata/httpcheck/*|scripts/slowcheck.sh|scripts/signprobe.sh|testdata/slowcheck/*|scripts/pid1stop.*|testdata/pid1stop/*|scripts/logcheck.*|testdata/logcheck/*|scripts/mdwecheck.sh|testdata/mdwe/*|scripts/vaslot.sh|testdata/vaslot/*|scripts/starve.sh|testdata/starve/*|scripts/tschain.sh|testdata/delaylat/*|scripts/fusecheck.sh|scripts/wincheck.sh|scripts/stackcheck.*|scripts/segvcheck.sh|testdata/segvcheck/*|scripts/areacheck.*|testdata/areacheck/*|scripts/pincheck.sh|testdata/pin/*|scripts/oversub.sh|testdata/oversub/*|scripts/laypin.*|testdata/wincheck/*|testdata/cutstat/*|scripts/optdiff.sh|scripts/r11lint.sh|scripts/typerdiff.sh|scripts/irtext.sh|scripts/lltext.sh|scripts/llcheck.sh|scripts/selfhost_ll.sh|scripts/stages.sh|scripts/selfhost_cli.sh|scripts/passes.sh|scripts/regionbound.sh|scripts/memcheck.sh|testdata/memcheck/*) echo lower ;;
+            scripts/selfhost_lower.sh|scripts/lparcfg.sh|scripts/lparcfg.ts|scripts/trapprobe.sh|testdata/trapprobe/*|scripts/seqpar.sh|scripts/seqpar.list|scripts/schedvec.sh|scripts/schedvec.ts|scripts/schedvec.list|scripts/schedfuzz.sh|scripts/schedfuzz.list|testdata/readyspill/*|scripts/parbudget.sh|testdata/parbudget/*|scripts/cutstat.sh|scripts/vecchk.sh|scripts/mapfuse.sh|scripts/partinl.sh|scripts/maprepr.sh|scripts/streq.sh|scripts/strix.sh|scripts/sortcheck.sh|scripts/matchlencheck.sh|testdata/matchlen/*|scripts/keepcheck.sh|testdata/keepcheck/*|scripts/jcleancheck.sh|testdata/jclean/*|scripts/jsonmark.sh|testdata/jsonmark/*|scripts/iterregion.sh|scripts/rflowmeter.sh|testdata/sortcheck/*|scripts/flatecheck.sh|testdata/flatecheck/*|scripts/ctcheck.sh|testdata/ctcheck/*|scripts/cryptocheck.sh|scripts/ubfstat.sh|scripts/ubfstat.list|scripts/framestat.sh|scripts/framestat.list|scripts/racheck.sh|scripts/mirgen.ts|scripts/ragap.sh|scripts/ragap.list|scripts/ragap/*|scripts/reqinst.sh|scripts/reqinst.ts|scripts/ringinst.sh|scripts/fitcheck.sh|scripts/profcov.sh|scripts/profgen.*|scripts/numpert.sh|scripts/tyorder.sh|scripts/cacheaudit.sh|scripts/incrbuild.sh|scripts/incrmut.sh|scripts/incrrace.sh|scripts/iouring.sh|testdata/dlchain/*|scripts/httpcheck.sh|scripts/fdcap.sh|testdata/fdcap/*|scripts/mapcap.sh|scripts/mapcap.ts|testdata/mapcap/*|scripts/parkres.sh|scripts/parkres.ts|testdata/parkres/*|scripts/acceptretry.sh|testdata/acceptretry/*|testdata/httpcheck/*|scripts/slowcheck.sh|scripts/signprobe.sh|testdata/slowcheck/*|scripts/pid1stop.*|testdata/pid1stop/*|scripts/logcheck.*|testdata/logcheck/*|scripts/mdwecheck.sh|testdata/mdwe/*|scripts/vaslot.sh|testdata/vaslot/*|scripts/starve.sh|testdata/starve/*|scripts/tschain.sh|testdata/delaylat/*|scripts/fusecheck.sh|scripts/wincheck.sh|scripts/stackcheck.*|scripts/segvcheck.sh|testdata/segvcheck/*|scripts/areacheck.*|testdata/areacheck/*|scripts/pincheck.sh|testdata/pin/*|scripts/oversub.sh|testdata/oversub/*|scripts/laypin.*|testdata/wincheck/*|testdata/cutstat/*|scripts/optdiff.sh|scripts/r11lint.sh|scripts/typerdiff.sh|scripts/irtext.sh|scripts/lltext.sh|scripts/llcheck.sh|scripts/selfhost_ll.sh|scripts/stages.sh|scripts/selfhost_cli.sh|scripts/passes.sh|scripts/regionbound.sh|scripts/memcheck.sh|testdata/memcheck/*) echo lower ;;
             scripts/checkverdict.sh|testdata/checkverdict/*) echo check; echo docs ;;
             scripts/checkpos.sh|scripts/checkpos.ts|scripts/incrcheck.sh|scripts/watchcheck.sh|testdata/watchcheck/*) echo check ;;
             scripts/refs.sh|scripts/alphacheck.sh|scripts/alphamap.ts|src/compiler/tools/refs/*|testdata/refs/*) echo load ;;
@@ -570,6 +573,8 @@ run_gate() { # $1 = ゲート名。終了コードと所要を $W/res/<gate> に
         incrbuild_self) scripts/incrbuild.sh --self > "$LOGS/$g.log" 2>&1 || ec=$? ;;
         incrbuild_ex) scripts/incrbuild.sh --ex > "$LOGS/$g.log" 2>&1 || ec=$? ;;
         incrcheck_ex) scripts/incrcheck.sh --ex > "$LOGS/$g.log" 2>&1 || ec=$? ;;
+        # 夜とリリースの組（冷）だけ、spillの下界と線（千分率）もログに出す。判定は費用の列だけで、どの組でも同じ
+        ragap) scripts/ragap.sh $([ "$level" = 3 ] || [ "$level" = 4 ] && echo --lb) > "$LOGS/$g.log" 2>&1 || ec=$? ;;
         *) "scripts/$g.sh" > "$LOGS/$g.log" 2>&1 || ec=$?
             if [ -f "$LOGS/$g.mutspot" ]; then
                 echo "#mutants (spot): scripts/$g.sh --mutants" >> "$LOGS/$g.log"

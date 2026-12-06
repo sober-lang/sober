@@ -1,0 +1,5 @@
+sober: type error at examples/mutcell_neg_mixed.sober:26:13
+  in main: the argument must have the parameter type of the called function (core rule: call)
+  the struct passed with mut mixes values from outside this block with values made inside it, and one call takes only one region for them: create the inner values outside the block too, or pass them as a separate mut parameter
+{"errors":[{"msg":"type error"}],"ok":false}
+exit=1

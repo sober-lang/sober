@@ -40,7 +40,7 @@ func bothServe(h2 bool, kind int) int {
         d := task.NewDomain(s, bothGot{v: 0 - 1})
         _, e2 := task.Run((s2 task.Scope) => {
             _ = task.Spawn(s2, () => {
-                _ = tls.Serve("127.0.0.1:${port}", tc, if h2 { bothH2 } else { bothH1 }, conns: 4)
+                _ = tls.Serve("127.0.0.1:${port}", tc, (c) => if h2 { bothH2(c) } else { bothH1(c) }, conns: 4)
                 0
             })
             _ = task.Spawn(s2, () => {

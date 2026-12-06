@@ -48,10 +48,10 @@ const AR_SLOT = 65536
 // 開いたfdのチェーンの次のワード（task.soberのTC_FDSの次 — 記録の先頭のページ）
 const TC_CHS = TC_WORDS + 1
 
-// rtのioの関数の記録（Chunksの5本 + netの3本 — 使わないフィールドは0〔chFは -1で返す〕。StのフィールドはrtCh 1つ）
+// rtのioの関数の記録（Chunksの5本 + netの9本 — 使わないフィールドは0〔chFは -1で返す〕。StのフィールドはrtCh 1つ）
 func ioRec(st mut St) int {
     if st.rtCh == -1 {
-        st.rtCh = listN(mut st, NETF_NWAIT + 1)
+        st.rtCh = listN(mut st, NETF_SNDCK + 1)
     }
     return st.rtCh
 }

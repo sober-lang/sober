@@ -97,6 +97,9 @@ function parseAll(buf: Buffer, closed = false): { resps: Resp[]; rest: number } 
 
 // exchangeはpartsを間隔 gap ms で書き、want件のレスポンスが揃うか相手が閉じるまで読む → レスポンスと閉じられたか
 // lport = 手元の port（サーバの飛行記録の ACCEPT の相手の port と 1:1 — 落ちの詳細に出す）
+// 生の送受（exchange）の接続の誤り（ECONNRESET など — 相手の閉じが RST だったか）: 落ちがあれば最後に時刻と手元の port つきで出す（飛行記録の --around・--conn と突き合わせる）
+const netErrs: string[] = [];
+
 function exchange(parts: (string | Buffer)[], want: number, gap = 20, timeout = 5000): Promise<{ resps: Resp[]; closed: boolean; raw: Buffer; lport: number }> {
     return new Promise((resolve) => {
         const s = dial();
@@ -123,7 +126,10 @@ function exchange(parts: (string | Buffer)[], want: number, gap = 20, timeout = 
         });
         s.on("end", () => finish(true));
         s.on("close", () => finish(true));
-        s.on("error", () => finish(true));
+        s.on("error", (err: any) => {
+            netErrs.push(`${err?.code ?? err?.message ?? "error"} lport=${lport} bytes=${buf.length} t=${process.hrtime.bigint()}`);
+            finish(true);
+        });
         s.on(CONNECT, async () => {
             lport = s.localPort ?? 0;
             for (let i = 0; i < parts.length; i++) {
@@ -1516,5 +1522,6 @@ await echoPipe();
 await one("echo GET 405", `GET /echo HTTP/1.1\r\n${H}Connection: close\r\n\r\n`, 405, null);
 await one("echo CL > max 413", Buffer.concat([Buffer.from(`POST /echo HTTP/1.1\r\n${H}Content-Length: 16385\r\n\r\n`, "latin1"), randomBytes(16385)]), 413, null);
 console.log(`check: ${pass} passed, ${fail} failed (frag jobs ${nfrag}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
+if (fail > 0 && netErrs.length > 0) console.log(`net errors (${netErrs.length}): ${netErrs.slice(0, 20).join(" | ")}`);
 for (const f of fails.slice(0, 30)) console.log("  FAIL " + f);
 process.exit(fail ? 1 : 0);

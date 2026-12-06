@@ -6,6 +6,7 @@ package server
 import "std/http"
 import "std/internal/h2frame"
 import "std/internal/hpack"
+import "std/internal/mux"
 import "std/net"
 import "std/os"
 import "std/task"
@@ -827,6 +828,83 @@ func TestH2WindowStall() {
     assert(len(r) == 3 && r[1] == -1 && r[2] == 1)
 }
 
+// 本文を間を置いて送る応答（16,000バイトを20回・各回の前に100 ms。期限の走査の単位〔約0.54秒〕より長く続く）
+func h2dRoute(r Request) Response {
+    return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+        mut b := mut []byte{}
+        while len(b) < 16000 {
+            b = append(b, byte(97 + len(b) % 26))
+        }
+        p := freeze(b)
+        mut i := 0
+        while i < 19 {
+            os.Sleep(100)
+            _ = emit(mut out, p)
+            i += 1
+        }
+        os.Sleep(100)
+        emit(mut out, p)
+    }}
+}
+
+// 窓を0にしてGET /dripをk本送り、WINDOW_UPDATEを送らない相手
+func h2dReq(k int) []byte {
+    mut out := mut []byte{}
+    for x <- bytes(internal.h2frame.Preface) {
+        out = append(out, x)
+    }
+    internal.h2frame.PutSettings(mut out, []int{internal.h2frame.InitialWindowSize}, []int{0})
+    mut i := 0
+    while i < k {
+        blk := h2tBlock("GET", "/drip")
+        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, i * 2 + 1)
+        for x <- blk {
+            out = append(out, x)
+        }
+        i += 1
+    }
+    return freeze(out)
+}
+
+// 溜めを小さくして（子の応答の積みが溜めの空きを待つ）、送りの止まりの期限を短くしたServeConn
+func h2dServe(l net.Listener) (int, error?) {
+    internal.mux.SetPoolCap(4)
+    for c <- net.Accept(l)? {
+        ServeConn(c, h2dRoute, sendWait: 300 * task.MS, proto: H2)?
+        break
+    }
+    return 0, nil
+}
+
+func h2dRun() []int {
+    return h2dRun2() catch []int{-2}
+}
+
+func h2dRun2() ([]int, error?) {
+    mut r := mut []int{}
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        v, e := task.Run((s task.Scope) => {
+            h := task.Spawn(s, () => h2fClient(port, h2dReq(4)) catch []int{-1})
+            _ = h2dServe(l) catch -1
+            task.Join(h)
+        }, deadline: 20000 * task.MS)
+        if e == nil {
+            for x <- v {
+                r = append(r, x)
+            }
+        }
+    }
+    return freeze(r), nil
+}
+
+// 送りの止まりの期限で受けのループを抜けた接続は、溜めの空きを待つ子が全部終わるまで合図を返し続けてから閉じる
+// （過ぎた受けの期限で合図の待ちが抜けると、子は溜めの空きを、scopeの出口は子を待って止まる。runの期限20秒で落ちる。直した形は約3.5秒）
+func TestH2StallDrain() {
+    r := h2dRun()
+    assert(len(r) == 3 && r[1] == -1)
+}
+
 // 前置き・空のSETTINGS・GET /を開いてすぐWINDOW_UPDATE(0)（サーバーにRST_STREAMを送らせる）をn組
 func h2rReq(n int) []byte {
     mut out := mut []byte{}
@@ -1194,4 +1272,13 @@ func TestH2HostileConn() {
     }
     r3 := h2fRun(freeze(o3))
     assert(len(r3) == 3 && r3[1] == internal.h2frame.EnhanceYourCalm && r3[2] == 0)
+}
+
+// Ledgerのstreams: 応答を積んだ後は最大が0より大きく、接続が終われば使っているバイトは0に戻る
+func TestLedgerStreams() {
+    r := h2tRun(h2tRequests([]string{"/big"}, []byte{}), 1)
+    assert(len(r) == 3 && r[1] == 200)
+    l := Ledger()
+    assert(l.streams.peak > 0)
+    assert(l.streams.used == 0)
 }

@@ -2592,7 +2592,7 @@ type BcGen struct {
     mt int
     packs int
     tmp int
-    bytes int
+    bytes int   // パックの大きさの和（下位のディレクトリを歩いたときは、その中のファイルの大きさも足す）
     full int
 }
 
@@ -2653,7 +2653,9 @@ func bcHasDash(nb []byte, e int) bool {
 }
 
 // 世代のディレクトリ `<root>/<name>` の数
-func bcGenOf(root string, name string) BcGen {
+// walk = 下位のディレクトリ（checkとtestの再生の格納場所 sobercache-1/・watch/）の中のファイルの大きさもbytesに数える。
+// 明示のコマンド（sober cache info・sober cache gc）だけが歩く。buildの終わりの掃除は歩かない（直下だけを読む）
+func bcGenOf(root string, name string, walk bool) BcGen {
     dir := "${root}/${name}"
     // LRUの時刻 = マーク `.used` のmtime（ディレクトリのmtimeは掃除が中の一時ファイルを消しても進む — マークの無い古い世代だけディレクトリで）
     d0 := os.ModTime(dir) catch 0
@@ -2673,18 +2675,24 @@ func bcGenOf(root string, name string) BcGen {
         } else if e.Name == ".full" {
             fb := io.ReadFile("${dir}/.full") catch []byte{}
             full = if len(fb) == 8 { binary.Load64(fb, 0) } else { -1 }
+        } else if walk {
+            switch e.Kind {
+            case io.Dir{}:
+                nb += bcDirBytes("${dir}/${e.Name}")
+            default:
+            }
         }
     }
     return BcGen{name: name, mt: mt, packs: np, tmp: nt, bytes: nb, full: full}
 }
 
 // 根 root の世代の全部（新しい順 — mtime の降順・同じ mtime は名前の順）
-func bcGens(root string) []BcGen {
+func bcGens(root string, walk bool) []BcGen {
     mut gs := mut []BcGen{}
     es := io.ReadDir(root) catch []io.DirEntry{}
     for e <- es {
         if bcIsGen(bytes(e.Name)) {
-            gs = append(gs, bcGenOf(root, e.Name))
+            gs = append(gs, bcGenOf(root, e.Name, walk))
         }
     }
     // 挿入の整列（世代の数は数個〜十数個）
@@ -2733,7 +2741,7 @@ func bcTouch(dir string) {
 // `sober cache info`: 格納場所の根rootの世代の一覧（新しい順 — LRUの順位・パック・一時ファイル・大きさ・最初の満杯）と合計・しきい値を
 // 標準出力へ。now = 今のコンパイラの世代の名前（マーク `*`）
 func BcInfo(root string, now string) {
-    gs := bcGens(root)
+    gs := bcGens(root, true)
     println("cache: ${root}")
     mut tot := 0
     for k <- iter.Range(0, len(gs)) {
@@ -2744,6 +2752,18 @@ func BcInfo(root string, now string) {
         println("${mk} ${g.name}  lru=${k + 1}  packs=${g.packs}  tmp=${g.tmp}  bytes=${g.bytes}  full=${fl}")
     }
     println("total: gens=${len(gs)} bytes=${tot}  limits: gens=${bcMaxGens()} bytes=${bcMaxBytes()} (SOBER_CACHE_GENS / SOBER_CACHE_MAX in MiB)")
+    mut nd := 0
+    mut db := 0
+    es := io.ReadDir(root) catch []io.DirEntry{}
+    for e <- es {
+        if bcIsDead(bytes(e.Name)) {
+            nd += 1
+            db += bcDirBytes("${root}/${e.Name}")
+        }
+    }
+    if nd > 0 {
+        println("dropped but not yet removed: gens=${nd} bytes=${db} (the next build or sober cache gc removes them)")
+    }
 }
 
 // ── 格納場所の併合と掃除 ──
@@ -2766,7 +2786,7 @@ func bcAfter(dir string, wrote int, cold bool) {
     if root == "" {
         return
     }
-    g := bcGenOf(root, gen)
+    g := bcGenOf(root, gen, false)
     if cold && wrote > g.full {
         bcSetFull(dir, wrote)
     }
@@ -2914,13 +2934,44 @@ func bcDropGen(root string, gen string) {
     bcRmDir(hid)
 }
 
-// 隠したディレクトリdirの中のファイルを1つずつ明示的に消してからdirを消す（世代の中に下のディレクトリは作らない）
+// 隠したディレクトリdirの中身を下位のディレクトリまで消してからdirを消す。世代の下には、checkとtestの再生の格納場所（sobercache-1/）と
+// watchの状態（watch/）のディレクトリがある。シンボリックリンクは辿らずにリンクだけを消す
 func bcRmDir(dir string) {
     es := io.ReadDir(dir) catch []io.DirEntry{}
     for e <- es {
-        _ = os.Remove("${dir}/${e.Name}")
+        p := "${dir}/${e.Name}"
+        switch e.Kind {
+        case io.Dir{}:
+            bcRmDir(p)
+        default:
+            _ = os.Remove(p)
+        }
     }
     _ = os.RemoveDir(dir)
+}
+
+// ディレクトリdirの下（下位のディレクトリを含む）のファイルの大きさの和
+func bcDirBytes(dir string) int {
+    mut n := 0
+    es := io.ReadDir(dir) catch []io.DirEntry{}
+    for e <- es {
+        p := "${dir}/${e.Name}"
+        switch e.Kind {
+        case io.Dir{}:
+            n += bcDirBytes(p)
+        case io.Regular{}:
+            n += bcFileBytes(p)
+        default:
+        }
+    }
+    return n
+}
+
+func bcFileBytes(p string) int {
+    f := io.Open(p) catch return 0
+    defer io.Close(f)
+    fi := io.Stat(f) catch return 0
+    return fi.size
 }
 
 // 根の下の項目の名前が隠した世代 `.<16 桁>.dead-…` か
@@ -2933,7 +2984,7 @@ func bcIsDead(nb []byte) bool {
 
 // 根 root の掃除（keep = 消さない世代 — 今の build の世代・"" なら無し）: ① 隠した世代の残り（掃除の途中で止まった分）を消す
 // ② 各世代の古い一時ファイル（年齢 > BC_TMP_AGE — 書きの途中で死んだbuildの残り）を消す ③ 世代の数 > 上限か大きさの和 > しきい値なら、古い世代から
-// 捨てる（keep は捨てない）。消した世代の数を返す
+// 捨てる（keep は捨てない）。消した世代の数を返す。verbose = 明示の `sober cache gc`（消した世代を1行ずつ出し、世代の大きさを下位のディレクトリまで歩いて数える）
 func bcGc(root string, keep string, verbose bool) int {
     es := io.ReadDir(root) catch []io.DirEntry{}
     for e <- es {
@@ -2941,7 +2992,7 @@ func bcGc(root string, keep string, verbose bool) int {
             bcRmDir("${root}/${e.Name}")
         }
     }
-    gs := bcGens(root)
+    gs := bcGens(root, verbose)
     for g <- gs {
         dir := "${root}/${g.name}"
         if g.tmp > 0 {

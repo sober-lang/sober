@@ -1,0 +1,44 @@
+package loader
+
+// 宛先構築の印が、仮引数をそのまま戻り値に残す呼び先（本体が `return <式>` の1文・構造体のリテラルのフィールドと素通しの組み込みだけで着く
+// 仮引数）の実引数へだけ降りること。束縛を経る形・戻り値に残らない仮引数・importしていない修飾の呼び出しには降りない
+
+import "std/iter"
+import "ast"
+import "lexer"
+import "parser"
+
+func destTree(src string) ast.Tree {
+    b := bytes(src)
+    t, ok := parser.Parse(b, lexer.Lex(b))
+    assert(ok)
+    return t
+}
+
+// 木tの、呼び先が名前nmの呼び出しの節の宛先の印（無ければ −1）
+func destMarkOf(t ast.Tree, nm string) int {
+    for i <- iter.Range(0, len(t.nodes)) {
+        x := t.nodes[i]
+        if x.kind == ast.ECall && x.a >= 0 && t.nodes[x.a].kind == ast.EIdent && Name(t, t.nodes[x.a].a) == nm {
+            return x.e
+        }
+    }
+    return 0 - 1
+}
+
+func TestDestThroughArg() {
+    w := destTree("package w\n\ntype R struct {\n    b []byte\n    n int\n}\n\nfunc Wrap(s string) R {\n    return R{b: bytes(s), n: 1}\n}\n\nfunc Keep(s string) R {\n    t := s\n    return R{b: bytes(t), n: 1}\n}\n\nfunc Drop(s string, n int) R {\n    return R{b: bytes(\"x\"), n: n}\n}\n")
+    m := destTree("package main\n\nimport \"w\"\n\nfunc mk1(x int) string {\n    return \"a\"\n}\n\nfunc mk2(x int) string {\n    return \"b\"\n}\n\nfunc mk3(x int) string {\n    return \"c\"\n}\n\nfunc mk4(x int) string {\n    return \"d\"\n}\n\nfunc one(x int) w.R {\n    return w.Wrap(mk1(x))\n}\n\nfunc two(x int) w.R {\n    return w.Keep(mk2(x))\n}\n\nfunc three(x int) w.R {\n    return w.Drop(mk3(x), x)\n}\n\nfunc four(x int) w.R {\n    return v.Wrap(mk4(x))\n}\n")
+    sums := throughSums([]ast.Tree{w, m})
+    // w の関数の順: Wrap・Keep・Drop
+    // Dropは2つ目の仮引数nだけが戻り値に残る（1つ目の位置の実引数mk3には降りない）
+    assert(sums[0] == 1 && sums[1] == 0 && sums[2] == 2)
+    out := destMarksAll([]ast.Tree{w, m}, false)
+    mo := out[1]
+    // 仮引数を戻り値に残すWrapの実引数の呼び出しには印が付く
+    assert(destMarkOf(mo, "mk1") == 1)
+    // 束縛を経るKeep・戻り値に残らない仮引数のDrop・importしていない修飾vの呼び出しの実引数には付かない
+    assert(destMarkOf(mo, "mk2") == 0)
+    assert(destMarkOf(mo, "mk3") == 0)
+    assert(destMarkOf(mo, "mk4") == 0)
+}

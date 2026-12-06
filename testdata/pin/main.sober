@@ -2,11 +2,21 @@ package main
 
 // ワーカーのCPUの固定の形（language.md 11 節「ワーカーのCPUの固定」）を外から検証する題材 — scripts/pincheck.shがSOBER_PINとtasksetを
 // 変えて走らせ、印字した Ledger の pin / pinGroups と /proc の Cpus_allowed_list を照合する。
-// 子を生んでワーカーを立て、全ワーカーが自分を固定し終えるまで待ってから印字し、引数のミリ秒だけスリープする（その間に外から /procを読む）
+// 子を生んでワーカーを立て、全ワーカーが自分を固定し終えるまで待ってから印字し、引数のミリ秒だけスリープする（その間に外から /procを読む）。
+// ワーカーは子が積まれたときに暇なワーカーがいなければ1本ずつ起きるので、子は50 msの間CPUを回し続ける（parkすると暇なワーカーができて、
+// 残りのワーカーが起きない）。64本を積み終えるまで起きたワーカーは全部ふさがっているので、上限の数まで起きる
 
 import "std/convert"
 import "std/os"
 import "std/task"
+
+// k + 1 を返す前に、50 msの間CPUを回す
+func busy(k int) int {
+    t := os.Monotonic()
+    while os.Monotonic() - t < 50000000 {
+    }
+    return k + 1
+}
 
 func main() {
     args := os.Args() catch return
@@ -20,7 +30,7 @@ func main() {
         mut i := 0
         while i < 64 {
             k := i
-            hs = append(hs, task.Spawn(s, () => k + 1))
+            hs = append(hs, task.Spawn(s, () => busy(k)))
             i += 1
         }
         mut sum := 0
@@ -29,19 +39,8 @@ func main() {
         }
         sum
     })
-    // ワーカーは起動の後に自分を固定する — 群の数が動かなくなるまで待つ（固定しない形では 0 のまま）
-    mut g := task.Ledger().pinGroups
-    mut stable := 0
-    while stable < 20 {
-        os.Sleep(5)
-        g2 := task.Ledger().pinGroups
-        if g2 == g {
-            stable += 1
-        } else {
-            g = g2
-            stable = 0
-        }
-    }
+    // ワーカーは起きた後に自分を固定する（Ledgerの群の数は予定の配置から数えた値で、起きた数に依らない）。固定し終えるまで少し待つ
+    os.Sleep(100)
     l := task.Ledger()
     println("sum ${r} workers ${l.workers} pin ${l.pin} groups ${l.pinGroups}")
     if hold > 0 {

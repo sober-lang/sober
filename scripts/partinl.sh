@@ -15,11 +15,14 @@ fail=0
 n=0
 # want = ファイル:関数:呼ばれる関数:比較:数（eq = ちょうど・ge = 以上）。関数が '/' を含めば完全修飾（std の関数）・'*' はファイル全体
 #   ④ 戻らない利用者の案（730 — report-728 A）: deflate.insert（std/internal/deflate — 8-4aでflateから移した核） はlazy / greedyの中へコピーする（0本）
+#   ⑥ deflate.longest（本体が IL_PANICHOT の際）も lazy / greedy の中へコピーする（0本 — 呼び出しに戻ると鎖の輪が呼び出しの向こうになり、命令が +2 割）
 #   ⑤ rt.* は案にしない（730の負例の検査）: rt.deadlockを呼ぶrt.task_wait（スリープの器）がコピーされず呼び出しのまま残る（ファイル全体で ≥ 1本）
 for want in examples/str_partial_inline.sober:main:std/utf8.Str:eq:0 examples/str_partial_inline.sober:cut:std/utf8.Str:eq:1 \
     bench/1brc/main.sober:main:std/utf8.Str:eq:0 bench/knucleotide/main.sober:frequencies:std/utf8.Str:eq:0 bench/fasta/main.sober:randomChunk:rt.slice_grow8:ge:1 \
     bench/httparena/main.sober:std/internal/deflate.lazy:std/internal/deflate.insert:eq:0 \
     bench/httparena/main.sober:std/internal/deflate.greedy:std/internal/deflate.insert:eq:0 \
+    bench/httparena/main.sober:std/internal/deflate.lazy:std/internal/deflate.longest:eq:0 \
+    bench/httparena/main.sober:std/internal/deflate.greedy:std/internal/deflate.longest:eq:0 \
     bench/httparena/main.sober:*:rt.task_wait:ge:1; do
     IFS=: read -r src fn callee op k <<< "$want"
     ir=$W/$(echo "$src" | tr '/' '_').ir

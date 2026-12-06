@@ -5,7 +5,9 @@ package main
 
 import "testdata/incrd2/base"
 import "testdata/incrd2/c2"
+import "testdata/incrd2/c3"
 import "testdata/incrd2/mid"
+import "testdata/incrd2/s4c"
 import "testdata/incrd2/side"
 import "testdata/incrd2/work"
 
@@ -14,6 +16,8 @@ func main() {
     println(testdata.incrd2.mid.Calc(4))
     println(testdata.incrd2.work.Twice((x int) => x * 2 + 1, 3))
     println(testdata.incrd2.c2.K(6))
+    println(testdata.incrd2.c3.M(7))
     println(testdata.incrd2.side.S(8))
     println(testdata.incrd2.base.P(4))
+    println(testdata.incrd2.s4c.R(5))
 }

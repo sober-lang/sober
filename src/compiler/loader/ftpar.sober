@@ -61,6 +61,8 @@ func finTreesPar(lay LOut, keep bool, patch bool) FinTreesR {
     // destの全体の表（逐次 — destMarksAllと同じ表と基底）
     vf := valueFns(ts2)
     rf, mas := appendTargets(ts2)
+    sums := throughSums(ts2)
+    tmask, tab, ent := fnTable(ts2)
     mut bs := mut []int{}
     mut base := 0
     for i <- iter.Range(0, n) {
@@ -68,7 +70,7 @@ func finTreesPar(lay LOut, keep bool, patch bool) FinTreesR {
         base += ast.ListLen(ts2[i], ts2[i].nodes[ts2[i].file].d)
     }
     bases := freeze(bs)
-    out, derr := task.Map(finFiles(n), (f) => if patch { destPatch(destFile(ts2[f], mas, bases[f]), vf, rf, bases[f]) } else { destFile(ts2[f], mas, bases[f]) })
+    out, derr := task.Map(finFiles(n), (f) => if patch { destPatch(destFile(ts2[f], mas, bases[f], Thr{ts: ts2, tab: tab, ent: ent, mask: tmask, sums: sums}), vf, rf, bases[f]) } else { destFile(ts2[f], mas, bases[f], Thr{ts: ts2, tab: tab, ent: ent, mask: tmask, sums: sums}) })
     if derr != nil {
         finStat("trees", n, "died")
         ParFellBack("finish trees", n, "on the direct path", "")

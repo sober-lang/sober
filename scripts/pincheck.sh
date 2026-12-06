@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # pincheck: ワーカーのCPUの固定の検査（language.md 11 節「ワーカーのCPUの固定」）。testdata/pinを走らせ、印字したLedgerのpin / pinGroupsと
 # /proc/<pid>/task/*/status の Cpus_allowed_list を照合する。
+# - スライス: 固定したワーカーは既定で 100 us の EEVDF のスライスを要求する（/proc/<pid>/task/*/sched の se.slice）。SOBER_SLICE_NS で値を変え、0 で要求しない。固定しないワーカーは要求しない
 # - 本物のsysfs（マシンの構成に依る）: 不変だけ見る — SOBER_PIN=0は全ワーカーが許可の全体・2は1ワーカー1 CPUで全部違う・1は各ワーカーの集合が許可の部分集合で、
 #   同じ集合どうしは数が群の CPU の数と一致し、pin が 1 か 3（縮退）
 # - ミュータント49（作業ディレクトリのllc-fake/ の作った木を読む）: 3群（0-3,12-15 / 4-7,16-19 / 8-11,20-23）のマシンの模造で、tasksetの交差・群の数・
@@ -25,12 +26,14 @@ run() {
     shift 2
     local ts=()
     [ -n "$cpus" ] && ts=(taskset -c "$cpus")
-    ( cd "$dir" && exec env -u SOBER_WORKERS -u SOBER_PIN "$@" "${ts[@]}" "$W/$X" 2000 ) > "$W/out" 2> "$W/err" &
+    ( cd "$dir" && exec env -u SOBER_WORKERS -u SOBER_PIN -u SOBER_SLICE_NS "$@" "${ts[@]}" "$W/$X" 2000 ) > "$W/out" 2> "$W/err" &
     local pid=$!
     for _ in $(seq 200); do grep -q '^sum' "$W/out" 2> /dev/null && break; sleep 0.02; done
+    : > "$W/slices"
     : > "$W/sets"
     for t in /proc/$pid/task/*; do
         awk '/^Cpus_allowed_list:/ { print $2 }' "$t/status" 2> /dev/null >> "$W/sets"
+        awk '/^se\.slice/ { print $3 }' "$t/sched" 2> /dev/null >> "$W/slices"
     done
     kill "$pid" 2> /dev/null
     wait "$pid" 2> /dev/null
@@ -46,10 +49,26 @@ allowed=$(awk '/^Cpus_allowed_list:/ { print $2 }' /proc/self/status)
 run . "" SOBER_PIN=0
 [ "$(field pin)" = 0 ] && [ "$(field groups)" = 0 ] || bad "PIN=0: $(cat "$W/line")"
 [ "$(sort -u "$W/sets")" = "$allowed" ] || bad "PIN=0: sets $(sets | tr '\n' ' ') (want all $allowed)"
+# スライスの要求（sched_runtime）は 6.12 以降のカーネルだけが受け付ける。それより前のカーネルではスライスの検査を飛ばす
+kv=$(uname -r | awk -F. '{ print $1 * 1000 + $2 }')
+slice_ok=0
+[ "$kv" -ge 6012 ] && slice_ok=1
+nslice() { grep -cx "$1" "$W/slices"; }
+[ "$slice_ok" = 0 ] || [ "$(nslice 100000)" = 0 ] || bad "PIN=0: $(nslice 100000) threads asked for the 100 us slice (want none: only pinned workers ask)"
 run . "" SOBER_PIN=2
 nw=$(field workers)
 [ "$(field pin)" = 2 ] && [ "$(field groups)" = "$nw" ] || bad "PIN=2: $(cat "$W/line")"
 [ "$(sort -u "$W/sets" | grep -cv '[-,]')" = "$nw" ] || bad "PIN=2: sets $(sets | tr '\n' ' ') (want $nw distinct single CPUs)"
+# 固定したワーカーは既定で 100 us のスライスを要求する。SOBER_SLICE_NS で値を変え、0 で要求しない
+if [ "$slice_ok" = 1 ]; then
+    [ "$(nslice 100000)" = "$nw" ] || bad "PIN=2: $(nslice 100000) threads with the 100 us slice (want $nw workers)"
+    run . "" SOBER_PIN=2 SOBER_SLICE_NS=250000
+    [ "$(nslice 250000)" = "$nw" ] || bad "PIN=2 SLICE=250000: $(nslice 250000) threads with that slice (want $nw)"
+    run . "" SOBER_PIN=2 SOBER_SLICE_NS=0
+    [ "$(nslice 100000)" = 0 ] || bad "PIN=2 SLICE=0: $(nslice 100000) threads asked for a slice (want none)"
+else
+    echo "pincheck: skip the slice cases (kernel $(uname -r) is older than 6.12)"
+fi
 run . "" SOBER_PIN=1
 p=$(field pin)
 [ "$p" = 1 ] || [ "$p" = 3 ] || bad "PIN=1: $(cat "$W/line")"

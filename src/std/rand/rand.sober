@@ -2,6 +2,8 @@ package rand
 
 // シードを明示する決定的な擬似乱数 Rand（暗号用途には使わない — 鍵は crypto.Rand）
 
+import "std/arg"
+
 // シードを明示する決定的な擬似乱数（`xoshiro128**` — Blackman / Vigna。状態 128 bit・出力 32 bit）。
 // グローバルな乱数の状態は持たない — 乱数が要る関数は Rand を mut 引数で受ける（非決定は入力のシードに外出し: 同じシードなら同じ列。
 // 失敗の再現はシード 1 つで足りる — PBT・差分ファジングの第一顧客）。
@@ -53,16 +55,12 @@ func Int62(r mut Rand) int {
     return (hi << 32) | lo
 }
 
-// Intn の上限 n が 1 未満（呼び手の契約違反 — panic ラベル。language.md 27 節）
-type NonPositiveBound panic {
-    n int
-}
 
-// [0, n) の値（n は 1 以上 — 0 以下は panic(NonPositiveBound{n})）。偏りなし（棄却法: n の倍数に収まる範囲の値だけ使う）
+// [0, n) の値（n は 1〜2^62 — 外は panic(arg.OutOfRange)。乱数の素は 62 bit なので、2^62 を越える n は偏りなく引けない）。偏りなし（棄却法: n の倍数に収まる範囲の値だけ使う）
 @effects(panic)
 func Intn(r mut Rand, n int) int {
-    if n <= 0 {
-        return panic(NonPositiveBound{n: n})
+    if n <= 0 || n > 1 << 62 {
+        return panic(arg.OutOfRange{name: "n", value: n, lo: 1, hi: 1 << 62})
     }
     lim := (1 << 62) - (1 << 62) % n
     mut v := Int62(mut r)

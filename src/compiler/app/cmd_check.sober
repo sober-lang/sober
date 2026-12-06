@@ -151,9 +151,16 @@ func rejLines(p loader.Program, std map[string]string, r checker.E2Out) []string
     return switch wy[1] {
     case 1: []string{"sober: type error at ${where(p, std, at)}", "  the signature of ${name} breaks a condition on functions (the parameter and result types, the type parameters, or a channel created in the body)"}
     case 2: []string{"sober: type error at ${where(p, std, tailAt(at, wy[3]))}", "  the value of the body does not have the result type of ${name}"}
-    default: []string{"sober: type error at ${where(p, std, at)}", "  in ${name}: ${checker.RuleLine(wy[2])}"}
+    default: if checker.MixedCall(wy, at) {
+        []string{"sober: type error at ${where(p, std, at)}", "  in ${name}: ${checker.RuleLine(wy[2])}", MIXED_LINE}
+    } else {
+        []string{"sober: type error at ${where(p, std, at)}", "  in ${name}: ${checker.RuleLine(wy[2])}"}
+    }
     }
 }
+
+// 外の mut の値と内側で作った値を混ぜる struct を展開しない mut 関数へ渡す拒否（language.md 26節 F-loopmut2）の理由と書き換え方
+const MIXED_LINE = "  the struct passed with mut mixes values from outside this block with values made inside it, and one call takes only one region for them: create the inner values outside the block too, or pass them as a separate mut parameter"
 
 // 本体の末尾の式の位置（無い・別のファイルなら宣言の位置 at のまま）
 func tailAt(at diag.Pos, packed int) diag.Pos {

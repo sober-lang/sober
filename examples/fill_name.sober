@@ -1,0 +1,54 @@
+package main
+
+import "std/iter"
+
+// 同じ値をn回appendするループ（値は名前）: 一括の詰めに下ろしてよい形。
+// 名前の読みは副作用が無いので、毎回読むのと1回読むのは同じ
+func fillInt(a mut []int, n int, v int) {
+    for i <- iter.Range(0, n) {
+        a = append(a, v)
+    }
+}
+
+func fillByte(a mut []byte, lo int, hi int, v byte) {
+    for i <- iter.Range(lo, hi) {
+        a = append(a, v)
+    }
+}
+
+func sum(a []int) int {
+    mut s := 0
+    for x <- a {
+        s += x
+    }
+    return s
+}
+
+func main() {
+    mut a := mut []int{1, 2}
+    fillInt(mut a, 3, 7)
+    fillInt(mut a, 0, 9)
+    fillInt(mut a, -2, 9)
+    // 先端でない列（bの後に別の確保がある）への詰め
+    mut b := mut []int{5}
+    mut c := mut []int{6}
+    fillInt(mut b, 4, -1)
+    fillInt(mut c, 2, 8)
+    println(len(a), sum(a), len(b), sum(b), len(c), sum(c))
+    mut w := mut []byte{}
+    fillByte(mut w, 2, 6, 'x')
+    fillByte(mut w, 5, 1, 'y')
+    println(len(w), int(w[0]), int(w[3]))
+    mut f := mut []bool{}
+    t := true
+    for i <- iter.Range(0, 3) {
+        f = append(f, t)
+    }
+    println(len(f), f[0], f[2])
+    // ループの変数を詰める形は詰めではない（値が回ごとに変わる）
+    mut g := mut []int{}
+    for i <- iter.Range(0, 4) {
+        g = append(g, i)
+    }
+    println(sum(g))
+}

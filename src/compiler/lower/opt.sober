@@ -68,42 +68,44 @@ func optFuncAll(st mut St) {
 }
 
 func owGet(st mut St, v int, k int) int {
-    return table.Get(mut st.optw, v * OW + k)
+    return st.optw[v * OW + k]
 }
 
 func owSet(st mut St, v int, k int, x int) {
-    table.Set(mut st.optw, v * OW + k, x)
+    st.optw[v * OW + k] = x
 }
 
 func obGet(st mut St, b BlkRef, k int) int {
-    return table.Get(mut st.optb, irBlkId(mut st, b) * OB + k)
+    return st.optb[irBlkId(mut st, b) * OB + k]
 }
 
 func obSet(st mut St, b BlkRef, k int, x int) {
-    table.Set(mut st.optb, irBlkId(mut st, b) * OB + k, x)
+    st.optb[irBlkId(mut st, b) * OB + k] = x
 }
 
 // 作業域を n 値・nb ブロック分だけ初期化する（足りなければ伸ばす）
 func optReset(st mut St, n int, nb int) {
-    while table.Len(mut st.optw) < n * OW {
-        table.Push(mut st.optw, 0)
+    while len(st.optw) < n * OW {
+        st.optw = append(st.optw, 0)
     }
     for v <- iter.Range(0, n) {
-        owSet(mut st, v, OW_K, 0)
-        owSet(mut st, v, OW_C, 0)
-        owSet(mut st, v, OW_AL, -1)
-        owSet(mut st, v, OW_USE, 0)
-        owSet(mut st, v, OW_VER, -1)
+        b := v * OW
+        st.optw[b + OW_K] = 0
+        st.optw[b + OW_C] = 0
+        st.optw[b + OW_AL] = -1
+        st.optw[b + OW_USE] = 0
+        st.optw[b + OW_VER] = -1
     }
-    while table.Len(mut st.optb) < nb * OB {
-        table.Push(mut st.optb, 0)
+    while len(st.optb) < nb * OB {
+        st.optb = append(st.optb, 0)
     }
     for i <- iter.Range(0, nb) {
-        table.Set(mut st.optb, i * OB + OB_IN, -1)
-        table.Set(mut st.optb, i * OB + OB_LATE, 0)
-        table.Set(mut st.optb, i * OB + OB_FWD, -1)
-        table.Set(mut st.optb, i * OB + OB_RPO, -1)
-        table.Set(mut st.optb, i * OB + OB_VIS, 0)
+        b := i * OB
+        st.optb[b + OB_IN] = -1
+        st.optb[b + OB_LATE] = 0
+        st.optb[b + OB_FWD] = -1
+        st.optb[b + OB_RPO] = -1
+        st.optb[b + OB_VIS] = 0
     }
 }
 

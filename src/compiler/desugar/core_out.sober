@@ -24,6 +24,7 @@ type Core struct {
     Aud []int    // 扉の監査の対 [関数, 読んだ項目]…（検証 =2 の区間の子 — でなければ空）
     Kinds []int  // 親が推論した名前付きの Def の kind（Def の順に [n, k…] — 検査器は推論せずこれを使う。空 = 全部推論する）
     Caps []int   // 値の位置のクロージャの捕捉の記録（追跡のとき — capDiagRec の形の並び。でなければ空）
+    Mix []int    // 外のmutの値と内側の値を混ぜる束縛を展開しないmut関数へ渡す呼び出しの位置（追跡のとき — PackPos の並び。でなければ空）
 }
 
 // p を脱糖して k に結果を渡す（失敗なら k を呼ばず拒否を返す — diag のラベル）。
@@ -64,6 +65,7 @@ func WithCoreOpt[T](p loader.Program, excl []int, only int, trust bool, stopAt i
     st.rangeRoot = rng.root
     st.track = rng.track
     st.dkOn = loader.Flag("SOBER_DKAUDIT") || rng.aud
+    st.memoOff = memoEnvOff()
     st.rskip = rng.skip
     st.lazyRoot = rng.lazy
     st.luOn = rng.lu
@@ -123,7 +125,7 @@ func WithCoreOpt[T](p loader.Program, excl []int, only int, trust bool, stopAt i
         orig = append(orig, table.Get(mut st.corig, i))
         i += 1
     }
-    return k(Core{h, freeze(ls), freeze(ts), freeze(es), int(defs), lifted, int(root), freeze(orig), if st.luOn { luOut(mut st) } else { []int{} }, if st.luOn || rng.gen { defFns(mut st) } else { []int{} }, if rng.aud { dkPairs(mut st) } else { []int{} }, kindsByDef(mut st, rng.kinds), if st.track { tyInts(mut st.capDiag) } else { []int{} }}, E2Map(mut st)), nil
+    return k(Core{h, freeze(ls), freeze(ts), freeze(es), int(defs), lifted, int(root), freeze(orig), if st.luOn { luOut(mut st) } else { []int{} }, if st.luOn || rng.gen { defFns(mut st) } else { []int{} }, if rng.aud { dkPairs(mut st) } else { []int{} }, kindsByDef(mut st, rng.kinds), if st.track { tyInts(mut st.capDiag) } else { []int{} }, if st.track { tyInts(mut st.mixAt) } else { []int{} }}, E2Map(mut st)), nil
 }
 
 // ── Def の区間 ──

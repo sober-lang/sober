@@ -4,7 +4,7 @@
 
 `import "std/http/client"`
 
-HTTP/1.1のクライアント（httpとhttps — TLSは1.3が既定・証明書のチェーンは常に検証する〔検証を切るフィールドは無い〕）。状態は持たない: 方針は呼び手が持つデータPolicy（ゼロ値 = 既定 — フィールドはどれも安全な側: 本文の上限つき・期限つき・redirectは10回まで追いhttps → httpへは降りない）を `policy:` で渡し、cookieはレスポンスからCookieValueで取り出して次のリクエストの `cookies:` に自分で載せる。Requestはリクエスト1本ごとに接続を張って閉じる（Connection: close）。同じoriginへのkeep-aliveはOpenの範囲の中のまとめで
+HTTPのクライアント（httpとhttps — httpsではALPNでh2も申し出て、相手が選べばHTTP/2〔1接続で1ストリームずつ〕・ほかはHTTP/1.1・TLSは1.3が既定・証明書のチェーンは常に検証する〔検証を切るフィールドは無い〕）。状態は持たない: 方針は呼び手が持つデータPolicy（ゼロ値 = 既定 — フィールドはどれも安全な側: 本文の上限つき・期限つき・redirectは10回まで追いhttps → httpへは降りない）を `policy:` で渡し、cookieはレスポンスからCookieValueで取り出して次のリクエストの `cookies:` に自分で載せる。Requestはリクエスト1本ごとに接続を張って閉じる（Connection: close）。同じoriginへのkeep-aliveはOpenの範囲の中のまとめで
 
 ```sober
 r := http.client.Request("https://api.example/v1/items")?
@@ -26,7 +26,7 @@ type Policy struct {
 }
 ```
 
-方針（省いたフィールド・nilは既定）: timeout = リクエスト1本の全体の期限30秒〔ns・0以下も既定〕・redirects = 追う回数10〔0 = 追わない — 3xxをそのまま返す〕・maxBody = 本文の上限8 MiB〔上限1 GiB — 無制限は書けない〕・userAgent = "sober"・extraRoots = 焼き込みのWebPKIのルート〔Mozilla NSS — チェーンのleafにCA/Bの規則を掛ける〕に足す起点〔私的PKI — tls.ParseRootsの値。この起点で止まるチェーンにはCA/Bの規則を掛けない〕・dangerouslyAllowTls12 = TLS 1.2も申し出る（既定は 1.3 だけ — 1.2 だけのサーバのための緩和。綴りで緩めたことが grep で拾える）・proxy = 通す proxy（ParseProxy の値 — nil = 直結。環境変数は読まない）・proxyAuth = proxy へ渡す Proxy-Authorization の値そのもの（"Basic …" の組み立ては呼び手 — CR / LF / NUL があれば panic(http.BadHeader) — route.sober）
+方針（省いたフィールド・nilは既定）: timeout = リクエスト1本の全体の期限30秒〔ns・1〜2^62の外は panic(arg.OutOfRange)〕・redirects = 追う回数10〔0 = 追わない — 3xxをそのまま返す・負は panic(arg.OutOfRange)〕・maxBody = 本文の上限8 MiB〔0〜1 GiB・外は panic(arg.OutOfRange) — 無制限は書けない〕・userAgent = "sober"・extraRoots = 焼き込みのWebPKIのルート〔Mozilla NSS — チェーンのleafにCA/Bの規則を掛ける〕に足す起点〔私的PKI — tls.ParseRootsの値。この起点で止まるチェーンにはCA/Bの規則を掛けない〕・dangerouslyAllowTls12 = TLS 1.2も申し出る（既定は 1.3 だけ — 1.2 だけのサーバのための緩和。綴りで緩めたことが grep で拾える）・proxy = 通す proxy（ParseProxy の値 — nil = 直結。環境変数は読まない）・proxyAuth = proxy へ渡す Proxy-Authorization の値そのもの（"Basic …" の組み立ては呼び手 — CR / LF / NUL があれば panic(http.BadHeader) — route.sober）
 
 ## Cookie
 

@@ -1,0 +1,26 @@
+package main
+
+// ブロックの中で作った値を捕獲する子を、同じブロックの中でJoinする（受理）。spawnの検査の前ふるいに印が付くので、buildは検査の子を生む
+
+import "std/task"
+
+func mk(i int) []byte {
+    mut b := mut []byte{}
+    while len(b) < 8 {
+        b = append(b, byte(65 + i))
+    }
+    return freeze(b)
+}
+
+func main() {
+    t, _ := task.Run((s task.Scope) => {
+        mut n := 0
+        if len(mk(0)) > 0 {
+            r := mk(1)
+            h := task.Spawn(s, () => len(r))
+            n = task.Join(h)
+        }
+        n
+    })
+    println(t)
+}

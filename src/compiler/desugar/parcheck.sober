@@ -943,10 +943,10 @@ func pcUses(st mut S, fi int, n NodeRef, base int, end int) PcHit {
             if mk == 1 || (k == ast.EMutArg && mk >= 0) {
                 return PcHit{at: n, kind: 4}
             }
-            // std/net の Serve の handler は子の本体で直に呼ぶ（task.Map の f と同じ — 実引数のラムダの捕獲は子の本体への展開の後の検査が見る）。
+            // std/internal/conn の Serve（net.Serve・tls.Serve の本体）の handler と std/net の Pair の server は子の本体で直に呼ぶ（task.Map の f と同じ — 実引数のラムダの捕獲は子の本体への展開の後の検査が見る）。
             // std/http/server の HTTP/2 の接続（serveH2）が子のストリームで呼ぶ route も同じ形（実引数のラムダの捕獲は子の本体への展開の後の検査が見る）
             pkg := PkgPath(mut st, fnPkg(mut st, fi))
-            if mk == 0 && pcParamFn(mut st, fi, name) && !strIs(mut st, pkg, "std/net") && !strIs(mut st, pkg, "std/http/server") {
+            if mk == 0 && pcParamFn(mut st, fi, name) && !strIs(mut st, pkg, "std/net") && !strIs(mut st, pkg, "std/internal/conn") && !strIs(mut st, pkg, "std/http/server") {
                 return PcHit{at: n, kind: 11}
             }
             if mk == 0 {
@@ -1019,10 +1019,10 @@ func pcLocalMut(st mut S, fi int, name StrRef, dotted bool) int {
 }
 
 // 名前nameが関数fiの関数型の仮引数か（展開されるクロージャ — lowerでは値でなく本体のコピー）
-// 関数fiが子taskの捕獲の例外のpackage（std/net・std/http/server — 子の本体へ展開される関数型の仮引数を持つ）にあるか
+// 関数fiが子taskの捕獲の例外のpackage（std/net・std/internal/conn・std/http/server — 子の本体へ展開される関数型の仮引数を持つ）にあるか
 func pcExcPkg(st mut S, fi int) bool {
     pkg := PkgPath(mut st, fnPkg(mut st, fi))
-    return strIs(mut st, pkg, "std/net") || strIs(mut st, pkg, "std/http/server")
+    return strIs(mut st, pkg, "std/net") || strIs(mut st, pkg, "std/internal/conn") || strIs(mut st, pkg, "std/http/server")
 }
 
 // 例外のpackageの関数fkの実引数argsのうち、子taskが呼ぶ仮引数へ渡した生のラムダの捕獲（mutの束縛・mutの中身 → kind 40）

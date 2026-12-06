@@ -144,7 +144,7 @@ s の i 番目の値（今の世代で Store していなければ 0）
 func Store(s mut Scratch, i int, v int)
 ```
 
-s の i 番目を v にする。v が 0〜2^32−1 の外なら panic(BadScratch{v})（呼び手の契約違反 — [language.md 27 節](../language.md)）
+s の i 番目を v にする。v が 0〜2^32−1 の外なら panic(arg.OutOfRange{name: "v", …})（呼び手の契約違反 — [language.md 27 節](../language.md)）
 
 ## Renew
 
@@ -217,16 +217,6 @@ func RenewDense(s mut Scratch, n int)
 ```
 
 s の先頭 n 項目を本当に 0 に書く（生のアクセサ版の Renew — O(n)。世代は進めない: 生のアクセサは世代を読まないので、この後LoadRawする範囲（\< n）を0にすれば「全部0に戻した」と同じ観測。leaseのウィンドウの約束（前のウィンドウの書きは見えない）も同じ理由で保たれる — ウィンドウの頭のLeaseAttachの世代は生のアクセサには効かないが、読む範囲を0にするのはこの関数）
-
-## BadScratch
-
-```sober
-type BadScratch panic {
-    v int
-}
-```
-
-Store の値が 0〜2^32−1 の外（呼び手の契約違反 — panic ラベル）
 
 ## ScratchSized
 

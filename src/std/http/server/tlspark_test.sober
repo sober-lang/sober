@@ -1,0 +1,284 @@
+package server
+
+// TLSの接続の受けの待ちの形（tls.Serveのkは接続のtaskの本体に展開される）: kのラムダの中にServeConnを直に書くと、要求を待つ接続は
+// シャロースリープする（LedgerのparkShallowが要求の数だけ増え、parkDeepは握手の分だけ）。本体の枠がページ0の余白に入らない題材（tpFar — 待ちを跨いで
+// 生きる大きい値を本体に持つ）では、同じ往復が同じ答えを返し、待ちは全部ディープスリープになる（シャロースリープの条件が崩れても、動作は同じでLedgerの数えだけが変わる）
+
+import "std/http/client"
+import "std/os"
+import "std/task"
+import "std/tls"
+
+// 本体の枠を大きくする値（160ワード — 待ちを跨いで生きるので本体の枠のスロットに載る）
+type tpPad struct {
+    f0 int
+    f1 int
+    f2 int
+    f3 int
+    f4 int
+    f5 int
+    f6 int
+    f7 int
+    f8 int
+    f9 int
+    f10 int
+    f11 int
+    f12 int
+    f13 int
+    f14 int
+    f15 int
+    f16 int
+    f17 int
+    f18 int
+    f19 int
+    f20 int
+    f21 int
+    f22 int
+    f23 int
+    f24 int
+    f25 int
+    f26 int
+    f27 int
+    f28 int
+    f29 int
+    f30 int
+    f31 int
+    f32 int
+    f33 int
+    f34 int
+    f35 int
+    f36 int
+    f37 int
+    f38 int
+    f39 int
+    f40 int
+    f41 int
+    f42 int
+    f43 int
+    f44 int
+    f45 int
+    f46 int
+    f47 int
+    f48 int
+    f49 int
+    f50 int
+    f51 int
+    f52 int
+    f53 int
+    f54 int
+    f55 int
+    f56 int
+    f57 int
+    f58 int
+    f59 int
+    f60 int
+    f61 int
+    f62 int
+    f63 int
+    f64 int
+    f65 int
+    f66 int
+    f67 int
+    f68 int
+    f69 int
+    f70 int
+    f71 int
+    f72 int
+    f73 int
+    f74 int
+    f75 int
+    f76 int
+    f77 int
+    f78 int
+    f79 int
+    f80 int
+    f81 int
+    f82 int
+    f83 int
+    f84 int
+    f85 int
+    f86 int
+    f87 int
+    f88 int
+    f89 int
+    f90 int
+    f91 int
+    f92 int
+    f93 int
+    f94 int
+    f95 int
+    f96 int
+    f97 int
+    f98 int
+    f99 int
+    f100 int
+    f101 int
+    f102 int
+    f103 int
+    f104 int
+    f105 int
+    f106 int
+    f107 int
+    f108 int
+    f109 int
+    f110 int
+    f111 int
+    f112 int
+    f113 int
+    f114 int
+    f115 int
+    f116 int
+    f117 int
+    f118 int
+    f119 int
+    f120 int
+    f121 int
+    f122 int
+    f123 int
+    f124 int
+    f125 int
+    f126 int
+    f127 int
+    f128 int
+    f129 int
+    f130 int
+    f131 int
+    f132 int
+    f133 int
+    f134 int
+    f135 int
+    f136 int
+    f137 int
+    f138 int
+    f139 int
+    f140 int
+    f141 int
+    f142 int
+    f143 int
+    f144 int
+    f145 int
+    f146 int
+    f147 int
+    f148 int
+    f149 int
+    f150 int
+    f151 int
+    f152 int
+    f153 int
+    f154 int
+    f155 int
+    f156 int
+    f157 int
+    f158 int
+    f159 int
+}
+
+func tpPadOf(x int) tpPad {
+    return tpPad{f0: x + 0, f1: x + 1, f2: x + 2, f3: x + 3, f4: x + 4, f5: x + 5, f6: x + 6, f7: x + 7, f8: x + 8, f9: x + 9, f10: x + 10, f11: x + 11, f12: x + 12, f13: x + 13, f14: x + 14, f15: x + 15, f16: x + 16, f17: x + 17, f18: x + 18, f19: x + 19, f20: x + 20, f21: x + 21, f22: x + 22, f23: x + 23, f24: x + 24, f25: x + 25, f26: x + 26, f27: x + 27, f28: x + 28, f29: x + 29, f30: x + 30, f31: x + 31, f32: x + 32, f33: x + 33, f34: x + 34, f35: x + 35, f36: x + 36, f37: x + 37, f38: x + 38, f39: x + 39, f40: x + 40, f41: x + 41, f42: x + 42, f43: x + 43, f44: x + 44, f45: x + 45, f46: x + 46, f47: x + 47, f48: x + 48, f49: x + 49, f50: x + 50, f51: x + 51, f52: x + 52, f53: x + 53, f54: x + 54, f55: x + 55, f56: x + 56, f57: x + 57, f58: x + 58, f59: x + 59, f60: x + 60, f61: x + 61, f62: x + 62, f63: x + 63, f64: x + 64, f65: x + 65, f66: x + 66, f67: x + 67, f68: x + 68, f69: x + 69, f70: x + 70, f71: x + 71, f72: x + 72, f73: x + 73, f74: x + 74, f75: x + 75, f76: x + 76, f77: x + 77, f78: x + 78, f79: x + 79, f80: x + 80, f81: x + 81, f82: x + 82, f83: x + 83, f84: x + 84, f85: x + 85, f86: x + 86, f87: x + 87, f88: x + 88, f89: x + 89, f90: x + 90, f91: x + 91, f92: x + 92, f93: x + 93, f94: x + 94, f95: x + 95, f96: x + 96, f97: x + 97, f98: x + 98, f99: x + 99, f100: x + 100, f101: x + 101, f102: x + 102, f103: x + 103, f104: x + 104, f105: x + 105, f106: x + 106, f107: x + 107, f108: x + 108, f109: x + 109, f110: x + 110, f111: x + 111, f112: x + 112, f113: x + 113, f114: x + 114, f115: x + 115, f116: x + 116, f117: x + 117, f118: x + 118, f119: x + 119, f120: x + 120, f121: x + 121, f122: x + 122, f123: x + 123, f124: x + 124, f125: x + 125, f126: x + 126, f127: x + 127, f128: x + 128, f129: x + 129, f130: x + 130, f131: x + 131, f132: x + 132, f133: x + 133, f134: x + 134, f135: x + 135, f136: x + 136, f137: x + 137, f138: x + 138, f139: x + 139, f140: x + 140, f141: x + 141, f142: x + 142, f143: x + 143, f144: x + 144, f145: x + 145, f146: x + 146, f147: x + 147, f148: x + 148, f149: x + 149, f150: x + 150, f151: x + 151, f152: x + 152, f153: x + 153, f154: x + 154, f155: x + 155, f156: x + 156, f157: x + 157, f158: x + 158, f159: x + 159}
+}
+
+func tpSum(p tpPad) int {
+    return p.f0 + p.f1 + p.f2 + p.f3 + p.f4 + p.f5 + p.f6 + p.f7 + p.f8 + p.f9 + p.f10 + p.f11 + p.f12 + p.f13 + p.f14 + p.f15 + p.f16 + p.f17 + p.f18 + p.f19 + p.f20 + p.f21 + p.f22 + p.f23 + p.f24 + p.f25 + p.f26 + p.f27 + p.f28 + p.f29 + p.f30 + p.f31 + p.f32 + p.f33 + p.f34 + p.f35 + p.f36 + p.f37 + p.f38 + p.f39 + p.f40 + p.f41 + p.f42 + p.f43 + p.f44 + p.f45 + p.f46 + p.f47 + p.f48 + p.f49 + p.f50 + p.f51 + p.f52 + p.f53 + p.f54 + p.f55 + p.f56 + p.f57 + p.f58 + p.f59 + p.f60 + p.f61 + p.f62 + p.f63 + p.f64 + p.f65 + p.f66 + p.f67 + p.f68 + p.f69 + p.f70 + p.f71 + p.f72 + p.f73 + p.f74 + p.f75 + p.f76 + p.f77 + p.f78 + p.f79 + p.f80 + p.f81 + p.f82 + p.f83 + p.f84 + p.f85 + p.f86 + p.f87 + p.f88 + p.f89 + p.f90 + p.f91 + p.f92 + p.f93 + p.f94 + p.f95 + p.f96 + p.f97 + p.f98 + p.f99 + p.f100 + p.f101 + p.f102 + p.f103 + p.f104 + p.f105 + p.f106 + p.f107 + p.f108 + p.f109 + p.f110 + p.f111 + p.f112 + p.f113 + p.f114 + p.f115 + p.f116 + p.f117 + p.f118 + p.f119 + p.f120 + p.f121 + p.f122 + p.f123 + p.f124 + p.f125 + p.f126 + p.f127 + p.f128 + p.f129 + p.f130 + p.f131 + p.f132 + p.f133 + p.f134 + p.f135 + p.f136 + p.f137 + p.f138 + p.f139 + p.f140 + p.f141 + p.f142 + p.f143 + p.f144 + p.f145 + p.f146 + p.f147 + p.f148 + p.f149 + p.f150 + p.f151 + p.f152 + p.f153 + p.f154 + p.f155 + p.f156 + p.f157 + p.f158 + p.f159
+}
+
+type tpGot struct {
+    ok int
+    shallow int
+    deep int
+    inl int
+    w int
+}
+
+// 1本の接続で続けて送る要求の数
+const tpN = 8
+
+// far = falseならkにServeConnを直に書く・trueなら本体に大きい値を持つ。結果 = [答えの合った要求の数, parkShallowの増え, parkDeepの増え]
+func tpServe(far bool) []int {
+    port := h2lPort() catch 0
+    cfg, ce := tls.Parse(h2lFile("testdata/crypto/httparena-server.crt"), h2lFile("testdata/crypto/httparena-server.key"))
+    assert(ce == nil)
+    v, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, tpGot{ok: 0 - 1, shallow: 0, deep: 0})
+        _, e2 := task.Run((s2 task.Scope) => {
+            _ = task.Spawn(s2, () => {
+                if far {
+                    _ = tls.Serve("127.0.0.1:${port}", cfg, (c) => {
+                        p := tpPadOf(c.fd)
+                        r := ServeConn(c, h2lRoute, headWait: 5000 * task.MS)
+                        if tpSum(p) == 0 { nil } else { r }
+                    }, conns: 4)
+                } else {
+                    _ = tls.Serve("127.0.0.1:${port}", cfg, (c) => ServeConn(c, h2lRoute, headWait: 5000 * task.MS), conns: 4)
+                }
+                0
+            })
+            _ = task.Spawn(s2, () => {
+                r := tpPeer(port)
+                task.Update(d, (g mut tpGot) => {
+                    g.ok = r[0]
+                    g.shallow = r[1]
+                    g.deep = r[2]
+                    g.inl = r[3]
+                    g.w = r[4]
+                    0
+                })
+                xs := []int{1}
+                xs[9]
+            })
+            0
+        }, deadline: 10000 * task.MS)
+        _ = e2
+        task.Read(d, (g tpGot) => []int{g.ok, g.shallow, g.deep, g.inl, g.w})
+    })
+    return if e == nil { v } else { []int{0 - 2, 0, 0, 0, 0} }
+}
+
+func tpPeer(port int) []int {
+    base := "https://localhost:${port}"
+    roots := tls.ParseRoots(h2lFile("testdata/crypto/httparena-server.crt")) catch return []int{0 - 1, 0, 0, 0, 0}
+    pol := http.client.Policy{extraRoots: roots, timeout: 5000 * task.MS}
+    mut tries := 0
+    mut up := false
+    while !up && tries < 200 {
+        _, e := http.client.Request("${base}/a", policy: pol)
+        up = e == nil
+        if !up {
+            os.Sleep(20)
+        }
+        tries += 1
+    }
+    l0 := task.Ledger()
+    mut ok := 0
+    _ = http.client.Open(base, (s) => {
+        mut i := 0
+        while i < tpN {
+            r, e := http.client.Send(s, "/a")
+            if e == nil && r.status == 200 && string(r.body) catch "" == "hello /a" {
+                ok += 1
+            }
+            // 相手が次の要求を待つ間を作る（受けの待ちに入る）
+            os.Sleep(5)
+            i += 1
+        }
+    }, policy: pol)
+    l1 := task.Ledger()
+    return []int{ok, l1.parkShallow - l0.parkShallow, l1.parkDeep - l0.parkDeep, l1.inline - l0.inline, l1.workers}
+}
+
+// 接続のtaskのエリアはワーカーが2本以上のときだけ働き、待ちの数えはringの経路の受けだけが足す（どちらでもなければ、どちらの形もLedgerの数えが0 —
+// 接続がどのワーカーのlistenerに振られるかはカーネルのハッシュで決まる）。待ちの形は数えがあるときだけ見る。答えはいつも見る
+func TestTlsParkShallow() {
+    r := tpServe(false)
+    assert(r[0] == tpN, "answers ${r[0]}")
+    if r[1] + r[2] > 0 {
+        assert(r[1] >= tpN, "parkShallow ${r[1]} parkDeep ${r[2]} inline ${r[3]} workers ${r[4]}")
+        assert(r[2] < tpN, "parkDeep ${r[2]}")
+    }
+}
+
+// 本体の枠が余白に入らない接続のtaskは帯の外（継続のスタック）で走る: 待ちはシャロースリープにならず、答えは同じ
+func TestTlsParkFar() {
+    r := tpServe(true)
+    assert(r[0] == tpN, "answers ${r[0]}")
+    assert(r[1] == 0, "parkShallow ${r[1]}")
+}

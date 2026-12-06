@@ -24,8 +24,9 @@ func ProfOf(text []byte, cold bool, blkmap bool) Prof {
     return Prof{on: len(text) > 0 || cold || blkmap, text: text, cold: cold, blkmap: blkmap}
 }
 
-// プロファイルのファイルの1行目
-const ProfHeader = "sober-profile 1"
+// プロファイルのファイルの1行目（版2。版1のファイルも読む — 比の行が無いだけ）
+const ProfHeader = "sober-profile 2"
+const ProfHeader1 = "sober-profile 1"
 
 // 指紋の種（x86のcfgの正準形の代わり — `--layout` などの配置のオプションに依らず、同じ関数は同じ指紋）
 const PRF_S1 = 7046029254386353131
@@ -35,14 +36,26 @@ const PRF_S2 = -5403634167711393303
 // 番号の列の [位置i, 位置i+1)。フラグ: 1 = 静的に冷たいループの中のブロックも寄せる・2 = ブロックの番地の表を出す。オフなら空
 const PRF_COLD = 1
 const PRF_MAP = 2
+// 比の区画がある（版2の比の行が当たった関数がある）。冷たいブロックの番号の列の後ろに [位置0 … 位置nf, (ブロックの番号, 比)…] を置く。
+// 関数iの組 = 位置の後ろの [位置i, 位置i+1)（組の数で数える）
+const PRF_W = 4
+// 比の目盛り: 関数の入口と同じ回数のブロック = 64
+const PRF_ONE = 64
 
 // プロファイルの行: f <指紋1> <指紋2> <数> <ブロックの番号>… <関数の鍵>（鍵は行末 — 空白を含みうる）。同じ鍵の行が2つ以上あれば、その鍵は使わない
+// 版2の比の行: w <指紋1> <指紋2> <数> (<ブロックの番号> <比>)… <関数の鍵>。比 = ブロックの実行の回数 ÷ 関数の入口の回数 × PRF_ONE（1以上）。
+// 比の行は widx ほかに別に持つ。ws は組を平らに（番号・比の順）
 type PfTab struct {
     idx map[string]int
     fp1 []int
     fp2 []int
     at []int
     ids []int
+    widx map[string]int
+    wfp1 []int
+    wfp2 []int
+    wat []int
+    ws []int
 }
 
 func pfParse(b []byte) PfTab {
@@ -51,6 +64,11 @@ func pfParse(b []byte) PfTab {
     mut fp2 := mut []int{}
     mut at := mut []int{0}
     mut ids := mut []int{}
+    mut widx := mut map[string]int{}
+    mut wfp1 := mut []int{}
+    mut wfp2 := mut []int{}
+    mut wat := mut []int{0}
+    mut ws := mut []int{}
     n := len(b)
     mut i := 0
     while i < n {
@@ -77,10 +95,29 @@ func pfParse(b []byte) PfTab {
             fp1 = append(fp1, a1)
             fp2 = append(fp2, a2)
             at = append(at, len(ids))
+        } else if j - i > 2 && b[i] == 'w' && b[i + 1] == ' ' {
+            a1, n1 := pfInt(b, i + 2, j)
+            a2, n2 := pfInt(b, n1, j)
+            c, n3 := pfInt(b, n2, j)
+            mut p := n3
+            for q <- iter.Range(0, 2 * c) {
+                v, np := pfInt(b, p, j)
+                ws = append(ws, v)
+                p = np
+            }
+            key := string(b[p:j]) catch ""
+            if widx[key] == nil {
+                widx[key] = len(wfp1)
+            } else {
+                widx[key] = -1
+            }
+            wfp1 = append(wfp1, a1)
+            wfp2 = append(wfp2, a2)
+            wat = append(wat, len(ws) / 2)
         }
         i = j + 1
     }
-    return PfTab{idx: freeze(idx), fp1: freeze(fp1), fp2: freeze(fp2), at: freeze(at), ids: freeze(ids)}
+    return PfTab{idx: freeze(idx), fp1: freeze(fp1), fp2: freeze(fp2), at: freeze(at), ids: freeze(ids), widx: freeze(widx), wfp1: freeze(wfp1), wfp2: freeze(wfp2), wat: freeze(wat), ws: freeze(ws)}
 }
 
 // b[from:to] の頭の10進の整数（符号つき）と、その後ろの空白を飛ばした位置
@@ -104,9 +141,11 @@ func pfInt(b []byte, from int, to int) (int, int) {
 }
 
 // プロファイルのファイルの形の検査: 形の崩れた最初の行の番号（1から。1行目 = ProfHeader）。崩れが無ければ0。
-// 2行目以降の空でない行は `f <指紋1> <指紋2> <数> <ブロックの番号>… <関数の鍵>`（整数は10進・空白1つで区切る・鍵は行の残りで空でない）
+// 2行目以降の空でない行は `f <指紋1> <指紋2> <数> <ブロックの番号>… <関数の鍵>` か `w <指紋1> <指紋2> <数> (<ブロックの番号> <比>)… <関数の鍵>`
+// （整数は10進・空白1つで区切る・鍵は行の残りで空でない）
 func ProfBadLine(b []byte) int {
     hd := bytes(ProfHeader)
+    hd1 := bytes(ProfHeader1)
     n := len(b)
     mut i := 0
     mut ln := 1
@@ -115,7 +154,7 @@ func ProfBadLine(b []byte) int {
         while j < n && b[j] != '\n' {
             j += 1
         }
-        ok := if ln == 1 { j - i == len(hd) && pfSame(b, i, hd) } else { j == i || pfLineOk(b, i, j) }
+        ok := if ln == 1 { j - i == len(hd) && (pfSame(b, i, hd) || pfSame(b, i, hd1)) } else { j == i || pfLineOk(b, i, j) }
         if !ok {
             return ln
         }
@@ -136,14 +175,15 @@ func pfSame(b []byte, i int, h []byte) bool {
 
 // b[i:j] がプロファイルの行の形か
 func pfLineOk(b []byte, i int, j int) bool {
-    if j - i < 2 || b[i] != 'f' || b[i + 1] != ' ' {
+    if j - i < 2 || (b[i] != 'f' && b[i] != 'w') || b[i + 1] != ' ' {
         return false
     }
+    per := if b[i] == 'w' { 2 } else { 1 }
     mut p := i + 2
     mut c := 0
     mut k := 0
     // 指紋2つと数、続いて数の分のブロックの番号（どれも整数の後ろに空白1つ）
-    while k < 3 + c {
+    while k < 3 + per * c {
         e := pfNumEnd(b, p, j, k < 2)
         if e < 0 || e >= j || b[e] != ' ' {
             return false
@@ -209,6 +249,40 @@ func pfMarks(st mut St, fk [][]byte, fp []int, nf int) []int {
             }
         }
     }
+    // 比の区画（当たる関数が1つも無ければ置かない — 版1のファイルと同じ表になる）
+    mut wsel := mut []int{}
+    mut whit := 0
+    for i <- iter.Range(0, nf) {
+        r0 := tb.widx[string(fk[i]) catch ""]
+        mut r := -1
+        if r0 != nil {
+            r = r0
+        }
+        if r >= 0 && tb.wfp1[r] == fp[2 * i] && tb.wfp2[r] == fp[2 * i + 1] {
+            wsel = append(wsel, r)
+            whit += 1
+        } else {
+            wsel = append(wsel, -1)
+        }
+    }
+    if whit > 0 {
+        out[0] = out[0] + PRF_W
+        mut wpos := 0
+        for i <- iter.Range(0, nf) {
+            out = append(out, wpos)
+            if wsel[i] >= 0 {
+                wpos += tb.wat[wsel[i] + 1] - tb.wat[wsel[i]]
+            }
+        }
+        out = append(out, wpos)
+        for i <- iter.Range(0, nf) {
+            if wsel[i] >= 0 {
+                for q <- iter.Range(2 * tb.wat[wsel[i]], 2 * tb.wat[wsel[i] + 1]) {
+                    out = append(out, tb.ws[q])
+                }
+            }
+        }
+    }
     return freeze(out)
 }
 
@@ -221,10 +295,38 @@ func pfRange(pf []int, i int) (int, int) {
     return base + pf[2 + i], base + pf[3 + i]
 }
 
+// 関数iの比の組の範囲（平らな添字・組ごとに2語。比の区画が無ければ空）
+func pfWRange(pf []int, i int) (int, int) {
+    if len(pf) < 2 || i >= pf[1] || (pf[0] & PRF_W) == 0 {
+        return 0, 0
+    }
+    nf := pf[1]
+    wb := 3 + nf + pf[2 + nf]
+    base := wb + nf + 1
+    return base + 2 * pf[wb + i], base + 2 * pf[wb + i + 1]
+}
+
+// 関数iのブロックの番号 → 比（比の行に無いブロック = -1）。比の組が無い関数は空
+func pfBlkW(pf []int, i int, nb int) []int {
+    mut wq := mut []int{}
+    lo, hi := pfWRange(pf, i)
+    if hi > lo {
+        xFill(mut wq, nb, -1)
+        mut q := lo
+        while q + 1 < hi {
+            if pf[q] >= 0 && pf[q] < nb {
+                wq[pf[q]] = pf[q + 1]
+            }
+            q += 2
+        }
+    }
+    return freeze(wq)
+}
+
 // 吐く順だけを並べ替える（割り当ての後・吐く前）: 印のブロック（プロファイルの冷たいブロック・PF_COLDなら静的に冷たいループの中のブロック）を、
 // 熱い部分の後ろ・末尾の冷たい区画の前へ、元の相対順のまま寄せる。位置の番号（bpos）・区間・割り当ては変えない — 吐く側は値の置き場所を
 // 位置で引く（xEmitBlk）ので、どの順で吐いても同じ機械語のブロックになり、変わるのは落ちる先と飛びだけ。
-// 割り当ての順そのものを並べ替える形は棄てた（docs/regalloc.md 3.1節 — 合流の仮引数の合体が崩れる）。
+// 割り当ての順そのものを並べ替える形は棄てた（合流の仮引数の合体が崩れる。docs/regalloc.md 12.4節）。
 // 入口のブロックと、既に末尾の区画にあるブロックは動かさない。吐く順の添字で持つ表（ldep・cold・ループの範囲lpR）も並べ替える
 func xEmitOrder(st mut St, e mut xF, fi int) {
     pf := st.xPf
@@ -324,7 +426,7 @@ func pfZeros(n int) []int {
     return freeze(z)
 }
 
-// β2の鍵（関数ごとに2ワード — ckBeta）に、その関数に当てたプロファイルの切片（冷たいブロックの番号の列）を混ぜる（bcPreX86 —
+// β2の鍵（関数ごとに2ワード — ckBeta）に、その関数に当てたプロファイルの切片（冷たいブロックの番号の列と比の組）を混ぜる（bcPreX86 —
 // 格納場所を使うプロファイルのビルド）。切片が空の関数・β2の鍵が無い関数（[0, 0]）の鍵は変えない: プロファイルを持たないビルドと
 // 格納場所を共有でき、プロファイルの当たる関数だけが別の項目になる
 func pfKey(beta []int, pf []int, nf int) []int {
@@ -337,6 +439,15 @@ func pfKey(beta []int, pf []int, nf int) []int {
             a = ckM1(ckM1(a, PRF_S1), hi - lo)
             c = ckM2(ckM2(c, PRF_S2), hi - lo)
             for q <- iter.Range(lo, hi) {
+                a = ckM1(a, pf[q])
+                c = ckM2(c, pf[q])
+            }
+        }
+        wlo, whi := pfWRange(pf, i)
+        if whi > wlo && (a != 0 || c != 0) {
+            a = ckM1(ckM1(a, PRF_S2), whi - wlo)
+            c = ckM2(ckM2(c, PRF_S1), whi - wlo)
+            for q <- iter.Range(wlo, whi) {
                 a = ckM1(a, pf[q])
                 c = ckM2(c, pf[q])
             }

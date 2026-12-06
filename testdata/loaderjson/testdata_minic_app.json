@@ -590,6 +590,10 @@
       "name": "pool",
       "imports": [
         {
+          "ref": "arg",
+          "path": "std/arg"
+        },
+        {
           "ref": "iter",
           "path": "std/iter"
         },
@@ -1738,6 +1742,13 @@
           ]
         }
       ],
+      "consts": []
+    },
+    {
+      "path": "std/arg",
+      "name": "arg",
+      "imports": [],
+      "funcs": [],
       "consts": []
     },
     {

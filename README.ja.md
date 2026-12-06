@@ -117,7 +117,7 @@ Soberの値指向は、次の2つの約束を指します（詳しくは[値指�
 ### 高速
 
 - 素直に書いたコードが速い。これは値指向から導かれます（上の節）。速さのための機構はランタイムとコンパイラの中にだけ置き、ベンチマークのSober側も素直な形に限っています。
-- Rustに匹敵する実行速度。同じアルゴリズムの素直なRustと比べて、逐次9題材で勝ち6・互角2・負け1（負けはn-body 1.17×）。Goには6勝3互角（負けなし）です。 <!-- benchsync:readme-speed-ja -->
+- Rustに匹敵する実行速度。同じアルゴリズムの素直なRustと比べて、逐次9題材で勝ち5・互角2・負け2（負けはn-body 1.31×・spectral-norm 1.07×）。Goには6勝2互角1敗です。 <!-- benchsync:readme-speed-ja -->
 - Rust並みのメモリフットプリント。GCはありません。最大RSSは9題材中8題材でRust以下です（上回るのはk-nucleotide）。 <!-- benchsync:readme-rss-ja -->
 - taskが軽い。2026-10-10の計測で、[Skynet](bench/skynet) の111万taskがGoの5倍速く動きました。
 - 待っている接続が小さい。次のリクエストを待つTLSの接続の常駐は12 KiBです（4,000本の接続での実測）。
@@ -164,7 +164,7 @@ Soberを使うと、次のことはプログラマーの仕事ではなくなり
   <img alt="9 題材の最大 RSS の相対値（Rust = 1.0・ラベルは MB）" src="docs/assets/bench-rss-light.svg">
 </picture>
 
-速度とメモリのグラフは、[bench/data/official.tsv](bench/data/official.tsv) から `scripts/benchsync.sh` で生成しています。このページのベンチの数字はすべてこのファイルが出どころで、グラフと数字がこのファイルと一致することをgateが確認します。数字はGitHub Actions（AMD EPYC 9V45 96-Core Processor）で `.github/workflows/bench-official.yml` が測ったCPU時間（task-clock）です。手元での再現: `scripts/bench.sh -n 3` → `bench/seqperf.sh -n 5 --rust`。各題材のGoとRustの比較用の実装は `bench/<題材>/go`・`bench/<題材>/rust` にあります。計測の条件と規律は [docs/bench.md](docs/bench.md) に書いています。 <!-- benchsync:readme-repro-ja -->
+速度とメモリのグラフは、[bench/data/official.tsv](bench/data/official.tsv) から `scripts/benchsync.sh` で生成しています。このページのベンチの数字はすべてこのファイルが出どころで、グラフと数字がこのファイルと一致することをgateが確認します。数字はGitHub Actions（AMD EPYC 7763 64-Core Processor）で `.github/workflows/bench-official.yml` が測ったCPU時間（task-clock）です。手元での再現: `scripts/bench.sh -n 3` → `bench/seqperf.sh -n 5 --rust`。各題材のGoとRustの比較用の実装は `bench/<題材>/go`・`bench/<題材>/rust` にあります。計測の条件と規律は [docs/bench.md](docs/bench.md) に書いています。 <!-- benchsync:readme-repro-ja -->
 
 ## 検証がビルトイン
 
@@ -254,12 +254,12 @@ v0.7時点で実装済みの表面の一覧です。規則の全文は[言語仕
 - アノテーション: `@embed`・`@layout`・`@logs`（ログの行き先）・秘密の値の追跡 ほか
 - テスト: `sober test` とassert（偽なら部分式の値とassertの位置を印字・任意のラベル `assert(e, label)`）・std/quickのプロパティベーステスト・`sober fuzz`・`--cover`（カバレッジ）・`--mutate`（ミューテーションテスト）・ビルド時の差し替え（テストの `@doubles` が明示したdouble〔`*_double.sober`〕を、そのテストのビルドでだけ本物のpackageの代わりに読む — 署名・型・エフェクトは本物の宣言と照合）
 
-標準ライブラリ（全34 package。署名と説明は [stdリファレンス](docs/std/README.ja.md)）:
+標準ライブラリ（全35 package。署名と説明は [stdリファレンス](docs/std/README.ja.md)）:
 
 - 入出力と通信: io・os・print（構造化ログ。print.Logはレコードを1行のJSON Linesにして書き、待たない。書き切れないレコードは捨て、捨てた件数は `$dropped` の行と `task.Ledger().logs` に残る）・net（IPv4とIPv6のTCP・dual-stackのlisten・AとAAAAを問い合わせるDNSのスタブリゾルバ）・http/server（HTTP/1.1とHTTP/2のサーバ・SSE・multipart・Cookie・受信と送信の期限・入場の待ち行列）・http/client（HTTP/1.1とHTTP/2のクライアント。TLS 1.3が既定・証明書チェーンは常に検証）・tls（TLS 1.3サーバ。明示すればTLS 1.2も）・url・session（署名つきのセッショントークン）・time（壁時計と単調時計・RFC 3339 / HTTP-date・タイムゾーン）・cli（宣言の表のCLI）・env（環境変数の宣言の表）・pg（PostgreSQLのクライアント。wire protocol 3.0・TLS / SCRAM・トランザクション・接続プール）
 - 暗号とハッシュ: crypto（AES-GCM・ChaCha20-Poly1305・SHA-256・HMAC・HKDF・X25519・RSA・PEM・パスワードハッシュ〔Argon2id・bcrypt・PBKDF2〕・暗号用の乱数・定数時間演算）・hash（crc32・sha256）・uuid（v4 / v7）
 - 符号化と変換: json・base64・hex・binary・convert・strings・utf8・compress（flate / gzipの符号と復号）
-- データと計算: iter・sort・math・rand・table・builder・pool・layout
+- データと計算: iter・sort・math・rand・table・builder・pool・layout・arg（引数の範囲の違反を表すstdで共通のpanicラベル）
 - 並列とテスト: task（決定的な並列Map・domainほか）・testing（cell — テストのdoubleが状態を貯める格納場所）・quick（プロパティベーステスト）
 
 ツール（単バイナリ `sober` のサブコマンド）:

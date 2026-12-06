@@ -1,4 +1,4 @@
-@@full	64dc88f1c7a1d819	9212	256755
+@@full	f4056db667185218	9212	256729
 @head	1a6e5736df5c1e55	18	1304
 const GB	c5804c5c1f24bb54	1	51
 const KB	4920dd3a28823eee	1	45
@@ -14,7 +14,7 @@ func Lease	e7e778e280af4fda	8	436
 func LeaseBlock	46b6b771b1cc19d7	6	311
 func LeaseGive	4c131b2743a4412d	16	647
 func LeaseTake	dd63c2ec30cf7612	102	3314
-func Ledger	3321d1d736c6d52d	215	8043
+func Ledger	d56ee2fa7e93a866	215	8031
 func LocalNew	7f178944de8d3a38	103	3496
 func Map	a60f8101dbba5669	91	3299
 func MarkFailed	5ca77d3b1e46a852	8	396
@@ -49,7 +49,7 @@ type ChildDied	0fea276789770f61	2	121
 type Domain	c27b6d6edb545647	2	122
 type DomainView	7c19837116464060	5	280
 type Handle	0703180dfa8cc8d7	2	122
-type LedgerView	c2f9f58b90c99d1d	30	1605
+type LedgerView	33676544303cff3e	30	1591
 type Local	f75c2ec26f68bf16	3	150
 type LocalType	f23dce0a0a20703b	1	70
 type LogView	770d72957aa4a2e5	4	227

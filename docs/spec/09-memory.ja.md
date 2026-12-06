@@ -43,3 +43,17 @@ M-7. 長く生きて更新され続ける構造はstd/poolの `Pool[T]` に置�
 例: [`examples/pool.sober`](../../examples/pool.sober)・[`examples/pool_string.sober`](../../examples/pool_string.sober)
 拒否: [`examples/pool_neg_nodefer.sober`](../../examples/pool_neg_nodefer.sober)
 決定: [language.md 30節](../language.md)
+
+## 9.5 メモリ制限
+
+M-8. メモリが足りないときの扱いは原因ごとに1つ。メモリ制限（cgroupのmemory.max）を指定したプロセスはカーネルに殺されず、起きるのは次のどれか。全体の上限（メモリ制限から常時確保している分と余白を引いた残り）が小さすぎて待ち受けを始められないときは、起動の時点で必要な最小のメモリ制限を1行出して終了コード102で終わる。 原因ごとの扱いは下の表。
+例: [`examples/task_budget_ceiling.sober`](../../examples/task_budget_ceiling.sober)・[`examples/panic_depth.sober`](../../examples/panic_depth.sober)
+決定: [language.md 11節](../language.md)
+
+| 原因 | 扱い | 見えるもの |
+|---|---|---|
+| コードの誤り（値が範囲の外） | panic | 名前つきのpanic（終了コード101） |
+| 省ける仕事（キャッシュ・並列化）が入らない | やらない。結果は同じ | 性能と `task.Ledger()` だけ |
+| 外から来た仕事や入力が入らない | 入口で断る | 相手への拒否・`task.Ledger()` の `shed`。関数の境界ではerrorの値（`task.Shed{}`） |
+| 入る見込みのある仕事に、いま空きが無い | 条件つきで待つ（待つ者は待つ先を塞いでいない・入れない量は待たない・期限か構造で終わる） | 待った回数の台帳の欄 |
+| 上限に届いた（利用者が動かせる上限・実装の固定の上限） | そのtaskが原因つきで終了 | M-6の102 |

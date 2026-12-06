@@ -37,6 +37,14 @@
 #      ミューテーション22: 頻度で枠を与える部分を外し作業列の先着に戻す（題材のELFが本物と割れること。要求の道の命令〔reqinst・ringinst〕でも落ちる）
 #  14. regionFlow の並びに依らない判定: 自己 build の ELF が判定と書き換えの順の逆転（SOBER_RFLOW_ORDER=1）≡ 1 本の経路
 #      （呼び先の遅延の値〔rfMaskOf・rfFreshOf・rfEoOf〕が、呼び先の書き換えの前後で変わらないこと）
+#  15. buildのspawnの捕獲の検査（compiler/lower/lower.soberのbuild — 子のtaskで下ろしと並行）: 子の死（SOBER_SPAWNCHECK_DIE=1）→ 親が同じ検査をやり直す。
+#      lowerが受理しspawnの検査だけが拒否する例（testdata/selfpar/spawncheck/neg_loop）の出力がW1 ≡ W8 ≡ W8 + 子の死（標準エラーに死の1行）・
+#      受理する例（ok_block）のELFも同じ。キャッシュなし（SOBER_CACHE=）も同じ。自前のpackageが2つの負例（multi）はキャッシュあり・なしで拒否
+#      （検査する関数の印が、呼び手の時点のcurPkgに依らないこと）。
+#      ミューテーション23: 子の死を「問題なし」で受ける（死んだら検査を飛ばす — 負例が通る）・24: 印の歩きで task.Run をcurPkgのまま引く（キャッシュなしで負例が通る）
+#  16. spawnの検査の前ふるい（compiler/desugar/reach.soberのSpawnSkip）の取りこぼしの網: checkverdictで拒否になるexamplesの全部のbuildの出力が
+#      前ふるいあり ≡ 前ふるいなし（SOBER_SPAWNCHECK_ALL=1 — stdの外の関数を全部検査する）。自己buildの木は前ふるいなしでも1本の経路と同じELF。
+#      節15の題材も前ふるいなしで同じ出力。ミューテーション25: 入れ子の名前の危うさで印を付けない（負例が前ふるいありでだけ通り、網で割れる）
 #   並列（ゲートの高速化タスクR0 — report-1220）: 各回の実行とミューテーションの1本ずつをgatelibのpar_runの仕事にして $JOBS本ずつ並べる（単体の既定4）。
 #   仕事は自分の作業ディレクトリ（$PAR_W）だけに書き、ミューテーションは専用の木のコピーをsedする（共有の $W/treeは読むだけ）。1本の経路のELF（bseq）との
 #   照合は全部の仕事が終わってから。FAIL の行と最後の要約の行の形は逐次の版と同じ
@@ -46,7 +54,12 @@ export SOBER_CHECK_REPLAY=0
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 source scripts/gatelib.sh
-# 自己 check（W1）の peak RSS は1つのCPUに縛って測る（pin1 — 縛らないとカーネルのRSSの計数の近似で数 MB 揺れる）
+# 自己 check（W1）の peak RSS は1つのCPUに縛って測る（pin1。縛らないとカーネルのRSSの計数の近似で数 MB 揺れる）。
+# 測るのは並列の仕事が全部終わった後で、perfで包まずに2回続けて走らせ、小さい方を取る（rss_run。並列の中のself1が1回目の捨てる実行を兼ねる）。並列の仕事と並べたself1の値は、
+# 1回目かどうか・perfで包むか・同じゲートのほかの仕事と並ぶかで6〜8 MB動き、線の幅（実測 × 1.005 ≈ 2.5 MB）より大きかった。
+# 開発用の旗（SOBER_STAGES など）は測る実行に渡さない（SOBER_STAGES=1 で約6 MB違う）
+# peak RSS にはコンパイラのファイルの写し（RssFile）が入り、その量はファイルのページキャッシュの状態で 10〜19 MB 動く（同じコンパイラで、ビルドした時期で違った）。
+# 測る前に cat で新しいファイルへ写して状態を揃える（写したファイルどうしは RssFile が同じ値になった）
 read -ra PIN1 <<< "$(pin1)"
 S2=${STAGE2:-out/stage2/sober2}
 S2=$(cd "$(dirname "$S2")" && pwd)/$(basename "$S2")
@@ -122,9 +135,9 @@ j_self() { # j_self <名前> <env…>
     shift
     if [ "$v" = self1 ]; then
         if [ "${#INSTP[@]}" -gt 0 ]; then
-            (cd "$W/tree" && env "$@" "${INSTP[@]}" "$W/self1.inst" /usr/bin/time -f %M -o "$W/self1.rss" "${PIN1[@]}" "$S2" check app > "$W/$v" 2>&1)
+            (cd "$W/tree" && env "$@" "${INSTP[@]}" "$W/self1.inst" "$S2" check app > "$W/$v" 2>&1)
         else
-            (cd "$W/tree" && env "$@" /usr/bin/time -f %M -o "$W/self1.rss" "${PIN1[@]}" "$S2" check app > "$W/$v" 2>&1)
+            (cd "$W/tree" && env "$@" "$S2" check app > "$W/$v" 2>&1)
         fi
     elif [ "$v" = defs1 ]; then
         [ "${#INSTP[@]}" -gt 0 ] && (cd "$W/tree" && env "$@" "${INSTP[@]}" "$W/defs1.inst" "$S2" check app > "$W/$v" 2>&1)
@@ -133,6 +146,10 @@ j_self() { # j_self <名前> <env…>
         (cd "$W/tree" && env "$@" "$S2" check app 2>&1 | dewarn "$W/$v.warns" > "$W/$v")
     fi
     return 0
+}
+rss_run() { # rss_run <回> — 自己 check（W1）の peak RSS（KB）を $W/rss.<回> へ。出力は self1 と照合する。コンパイラは cat で写した新しいファイル（$W/s2rss）で走らせる
+    [ -x "$W/s2rss" ] || { cat "$S2" > "$W/s2rss" && chmod +x "$W/s2rss"; }
+    (cd "$W/tree" && env -u SOBER_STAGES SOBER_WORKERS=1 /usr/bin/time -f %M -o "$W/rss.$1" "${PIN1[@]}" "$W/s2rss" check app > "$W/rssout.$1" 2>&1)
 }
 j_iface() { # j_iface <名前> <env…>
     local v=$1
@@ -255,7 +272,7 @@ j_mut3() {
 #    移し器の往復（段階4 後半 ラウンド 9 — compiler/lower/move.sober: SOBER_BUILD_PAR=roundtripでバッチの前ごとに全関数の本体を詰め、旧い本体を毒で
 #    潰して積み直す）も同じELF。ミューテーション: 積み直しでブロックの命令の尾（B_ITAIL）を付け替えないと割れること。
 #    W8はlowerのバッチ（B1 / B2）も群の子で回す（ラウンド10 — lParBatch）: 1本の経路はそれも外す。ミューテーション: 子のB1の列からlicmを抜くと割れること
-BCFGS=("SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_BUDGET_MB=0" "SOBER_WORKERS=8 SOBER_BUILD_PAR=roundtrip" "SOBER_WORKERS=8 SOBER_LOWER_SPLIT=3 SOBER_LOWER_REV=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_LOWER_SPLIT=1" "SOBER_WORKERS=8 SOBER_LOWER_SPLIT=8 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_LOWER_SPLIT=8 SOBER_LOWER_DIE=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_FINISH_DIE=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_IRINL_ORDER=1" "SOBER_WORKERS=8 SOBER_IRINL_ORDER=7" "SOBER_WORKERS=8 SOBER_NORET_ORDER=1" "SOBER_WORKERS=8 SOBER_SPEC_ORDER=1" "SOBER_WORKERS=8 SOBER_RFLOW_ORDER=1" "SOBER_WORKERS=8 SOBER_XPAR_DIE=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_PARCHECK_DIE=1 SOBER_PAR_STATS=1")
+BCFGS=("SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_BUDGET_MB=0" "SOBER_WORKERS=8 SOBER_BUILD_PAR=roundtrip" "SOBER_WORKERS=8 SOBER_LOWER_SPLIT=3 SOBER_LOWER_REV=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_LOWER_SPLIT=1" "SOBER_WORKERS=8 SOBER_LOWER_SPLIT=8 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_LOWER_SPLIT=8 SOBER_LOWER_DIE=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_FINISH_DIE=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_IRINL_ORDER=1" "SOBER_WORKERS=8 SOBER_IRINL_ORDER=7" "SOBER_WORKERS=8 SOBER_NORET_ORDER=1" "SOBER_WORKERS=8 SOBER_SPEC_ORDER=1" "SOBER_WORKERS=8 SOBER_RFLOW_ORDER=1" "SOBER_WORKERS=8 SOBER_XPAR_DIE=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_PARCHECK_DIE=1 SOBER_PAR_STATS=1" "SOBER_WORKERS=8 SOBER_SPAWNCHECK_ALL=1 SOBER_PAR_STATS=1")
 j_bseq() {
     (cd "$W/tree" && SOBER_BUILD_PAR=0 SOBER_LOWER_SPLIT=1 SOBER_WORKERS=8 "$S2" build app --emit=elf --passes -o "$W/bseq" > "$PAR_W/blog" 2>&1) || echo "FAIL: self build (1-path): $(head -c 200 "$PAR_W/blog")"
     return 0
@@ -279,6 +296,10 @@ j_build() { # j_build <番号> — BCFGS の 1 本。ELF は $W/bpar<番号>（b
     # 子の死 → 直の道（fallback=died）で、標準エラーに死の1行だけを出す（loader.ParFellBack — 黙って遅くならないように。die_warn）
     # 名前付き関数型のコピー（desugar/namedval.sober — 席DのD-1）: 自己buildにはコピーする呼び出しが無い（loaderのコピーの後に宙に浮いたKNamedArgの節は
     # 数えない）ので表層型検査器を走らせない（typed=0 — 全体の TypeAll の 2 回目を走らせない）
+    # 前ふるいなし（SOBER_SPAWNCHECK_ALL=1 — 節16）: 検査の子がstdの外の関数を検査した（ELFは1本の経路と同じ — 後の照合）
+    if [[ $cfg == *SPAWNCHECK_ALL* ]]; then
+        grep -Eq '^#spawncheck fns=[1-9][0-9]* path=child$' "$PAR_W/blog" || echo "FAIL: self build ($cfg) did not run the spawn check child over the functions: $(grep '^#spawncheck' "$PAR_W/blog")"
+    fi
     if [[ $cfg == "SOBER_WORKERS=8 SOBER_PAR_STATS=1" ]]; then
         grep -qx '#namedval typed=0' "$PAR_W/blog" || echo "FAIL: self build (W=8) ran the surface typer for named value args: $(grep '^#namedval' "$PAR_W/blog")"
     fi
@@ -311,10 +332,10 @@ j_build() { # j_build <番号> — BCFGS の 1 本。ELF は $W/bpar<番号>（b
     # バックエンドの関数の並列（x86.soberのxParEmit）: W8の既定は群の子で最後まで吐く（retried=0）・SOBER_XPAR_DIEは全部の群の子が死に、
     # 親が同じ本体で吐き直す（retried = 群の数。標準エラーには死の1行だけ — die_warn）
     if [[ $cfg == "SOBER_WORKERS=8 SOBER_PAR_STATS=1" ]]; then
-        grep -q '^#x86 par groups=[0-9]* retried=0$' "$PAR_W/blog" || echo "FAIL: self build (W=8) did not take the code generation children without retry: $(grep '^#x86' "$PAR_W/blog")"
+        grep -q '^#x86 par groups=[0-9]* big=0 parent=0 retried=0$' "$PAR_W/blog" || echo "FAIL: self build (W=8) did not take the code generation children without retry: $(grep '^#x86' "$PAR_W/blog")"
     fi
     if [[ $cfg == *XPAR_DIE* ]]; then
-        grep -q '^#x86 par groups=\([0-9]*\) retried=\1$' "$PAR_W/blog" || echo "FAIL: self build ($cfg) did not retry every code generation group: $(grep '^#x86' "$PAR_W/blog")"
+        grep -q '^#x86 par groups=\([0-9]*\) big=0 parent=0 retried=\1$' "$PAR_W/blog" || echo "FAIL: self build ($cfg) did not retry every code generation group: $(grep '^#x86' "$PAR_W/blog")"
         die_warn "$cfg" 'code generation'
     fi
     if [[ $cfg == *LOWER_DIE* ]]; then
@@ -533,6 +554,97 @@ j_ft() {
     done
     return 0
 }
+# 15. buildのspawnの検査（lower/lower.soberのbuild）: 負例の出力（stderr + rc）と受理する例のELFが、W1 ≡ W8 ≡ W8 + 検査の子の死
+scb() { # scb <コンパイラ> <例> <ELFの出力> [env…] → 出力と rc
+    local s=$1 e=$2 o=$3
+    shift 3
+    (cd "$ROOT" && env "$@" "$s" build "testdata/selfpar/spawncheck/$e.sober" -o "$o" 2>&1; echo "rc=$?") | dewarn "$PAR_W/warns"
+}
+nsc=12
+scm() { # scm <コンパイラ> [env…] → 自前のpackageが2つの負例（testdata/selfpar/spawncheck/multi）のbuildの出力とrc
+    local s=$1
+    shift
+    (cd "$ROOT/testdata/selfpar/spawncheck/multi" && env "$@" "$s" build app/main.sober -o "$PAR_W/scm.elf" 2>&1; echo "rc=$?") | dewarn "$PAR_W/warns"
+}
+j_sc() {
+    local e cfg i=0
+    for e in neg_loop ok_block; do
+        scb "$S2" $e "$PAR_W/sc_$e.1" SOBER_WORKERS=1 > "$PAR_W/sc1"
+        if [ $e = neg_loop ]; then
+            grep -q '^rc=1$' "$PAR_W/sc1" && grep -q 'captures a value made inside a loop iteration' "$PAR_W/sc1" || echo "FAIL: spawncheck $e (W1) was not rejected by the spawn check: $(head -c 200 "$PAR_W/sc1")"
+        else
+            grep -q '^rc=0$' "$PAR_W/sc1" || echo "FAIL: spawncheck $e (W1) was not accepted: $(head -c 200 "$PAR_W/sc1")"
+        fi
+        for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=8 SOBER_SPAWNCHECK_DIE=1" "SOBER_WORKERS=8 SOBER_CACHE=" "SOBER_WORKERS=8 SOBER_SPAWNCHECK_ALL=1"; do
+            i=$((i + 1))
+            : > "$PAR_W/warns"
+            # shellcheck disable=SC2086
+            scb "$S2" $e "$PAR_W/sc_$e.$i" $cfg > "$PAR_W/scp"
+            [[ $cfg == *SPAWNCHECK_DIE* ]] && warned "$PAR_W/warns" "spawn check" "spawncheck $e ($cfg)"
+            cmp -s "$PAR_W/sc1" "$PAR_W/scp" || { echo "FAIL: spawncheck $e ($cfg) differs from W1"; diff "$PAR_W/sc1" "$PAR_W/scp" | head -4; }
+            if [ $e = ok_block ]; then cmp -s "$PAR_W/sc_$e.1" "$PAR_W/sc_$e.$i" || echo "FAIL: spawncheck $e ($cfg): the ELF differs from W1"; fi
+        done
+    done
+    # 自前のpackageが2つ: 新しいキャッシュの置き場（既定のキャッシュあり）とキャッシュなしの両方で拒否する
+    rm -rf "$PAR_W/scmc"
+    for cfg in "SOBER_WORKERS=8 SOBER_CACHE=$PAR_W/scmc" "SOBER_WORKERS=8 SOBER_CACHE=" "SOBER_WORKERS=8 SOBER_CACHE= SOBER_SPAWNCHECK_ALL=1"; do
+        # shellcheck disable=SC2086
+        scm "$S2" $cfg > "$PAR_W/scp"
+        grep -q '^rc=1$' "$PAR_W/scp" && grep -q 'captures a value made inside a loop iteration' "$PAR_W/scp" || echo "FAIL: spawncheck multi ($cfg) was not rejected: $(head -c 200 "$PAR_W/scp")"
+    done
+    return 0
+}
+# 16. spawnの検査の前ふるい（desugar/reach.soberのSpawnSkip）の取りこぼしの網: checkverdictで拒否になるexamplesの全部のbuildの出力（stderr + rc）が、
+# 前ふるいあり ≡ 前ふるいなし（SOBER_SPAWNCHECK_ALL=1 — stdの外の関数を全部検査する）。前ふるいの外の関数に拒否が出れば割れる。自己buildの木は
+# BCFGSの前ふるいなしの1本（1本の経路と同じELF・検査の子がstdの外の関数を検査した証人）
+j_scall() {
+    local f e n=0
+    for f in "$ROOT"/examples/*.sober; do
+        e=$(basename "$f" .sober)
+        grep -q '^exit=[1-9]' "$ROOT/testdata/checkverdict/examples_$e.sober.txt" 2> /dev/null || continue
+        n=$((n + 1))
+        (cd "$ROOT" && SOBER_WORKERS=1 "$S2" build "examples/$e.sober" -o "$PAR_W/sca.elf" 2>&1; echo "rc=$?") > "$PAR_W/sca"
+        (cd "$ROOT" && SOBER_WORKERS=1 SOBER_SPAWNCHECK_ALL=1 "$S2" build "examples/$e.sober" -o "$PAR_W/scb.elf" 2>&1; echo "rc=$?") > "$PAR_W/scb"
+        cmp -s "$PAR_W/sca" "$PAR_W/scb" || { echo "FAIL: spawncheck prefilter missed examples/$e.sober (the build without the prefilter differs)"; diff "$PAR_W/sca" "$PAR_W/scb" | head -4; }
+    done
+    [ $n -ge 100 ] || echo "FAIL: spawncheck prefilter net: only $n rejected examples found (testdata/checkverdict)"
+    echo "$n" > "$W/nscall"
+    return 0
+}
+# ミューテーション25（desugar/reach.sober）: 前ふるいが入れ子の名前の危うさ（spRiskの2）で印を付けないと、負例が前ふるいありでは通り、前ふるいなしでは拒否されること
+# （節16の網がその取りこぼしを見る）
+j_mut25() {
+    mytree
+    anchor desugar/reach.sober '^                        own\[o\] = own\[o\] || r == 2$' "mutant 25: the own mark of a risky spawn point was not found in desugar/reach.sober"
+    sed -i 's/^                        own\[o\] = own\[o\] || r == 2$/                        own[o] = own[o] || r == 3/' "$PAR_W/tree/desugar/reach.sober"
+    mutbuild 25 "25 " || return 0
+    scb "$W/mut25" neg_loop "$PAR_W/sc_m1" SOBER_WORKERS=1 > "$PAR_W/sc1"
+    scb "$W/mut25" neg_loop "$PAR_W/sc_m8" SOBER_WORKERS=1 SOBER_SPAWNCHECK_ALL=1 > "$PAR_W/scp"
+    if cmp -s "$PAR_W/sc1" "$PAR_W/scp"; then echo "FAIL: mutant 25 (the prefilter drops a risky spawn point) was not caught by the prefilter net"; fi
+    return 0
+}
+# ミューテーション23（lower/lower.sober）: 検査の子の死を「問題なし」で受けると、子の死の下で負例が通ること
+j_mut23() {
+    mytree
+    anchor lower/lower.sober '^    code := if kerr == nil { kc } else { spawnRedo(p, sk, fz) }$' "mutant 23: the retry of the spawn check was not found in lower/lower.sober"
+    sed -i 's/^    code := if kerr == nil { kc } else { spawnRedo(p, sk, fz) }$/    code := if kerr == nil { kc } else { 1 }/' "$PAR_W/tree/lower/lower.sober"
+    mutbuild 23 "23 " || return 0
+    scb "$S2" neg_loop "$PAR_W/sc_m1" SOBER_WORKERS=1 > "$PAR_W/sc1"
+    scb "$W/mut23" neg_loop "$PAR_W/sc_m8" SOBER_WORKERS=8 SOBER_SPAWNCHECK_DIE=1 > "$PAR_W/scp"
+    if cmp -s "$PAR_W/sc1" "$PAR_W/scp"; then echo "FAIL: mutant 23 (a dead spawn check child counts as passed) was not caught"; fi
+    return 0
+}
+# ミューテーション24（desugar/reach.sober）: 印の歩き（spWalkRun）が task.Run を呼び手の時点のcurPkgで引くと、キャッシュなしのbuildで負例が通ること
+j_mut24() {
+    mytree
+    anchor desugar/reach.sober '呼び先は節のファイルのpackageで引く' "mutant 24: the package switch of spWalkRun was not found in desugar/reach.sober"
+    sed -i '/呼び先は節のファイルのpackageで引く/{n;n;d}' "$PAR_W/tree/desugar/reach.sober"
+    mutbuild 24 "24 " || return 0
+    scb "$S2" neg_loop "$PAR_W/sc_m1" SOBER_WORKERS=1 SOBER_CACHE= > "$PAR_W/sc1"
+    scb "$W/mut24" neg_loop "$PAR_W/sc_m8" SOBER_WORKERS=8 SOBER_CACHE= > "$PAR_W/scp"
+    if cmp -s "$PAR_W/sc1" "$PAR_W/scp"; then echo "FAIL: mutant 24 (the spawn check marks resolve task.Run in the caller's package) was not caught"; fi
+    return 0
+}
 # ミューテーション18（loader/ftpar.sober）: 子の拒否を見ずに変換の後の木を使うと、W8の出力がW1と割れること
 j_mut18() {
     mytree
@@ -558,7 +670,7 @@ j_vfy() {
     w=$(grep '^#vfyfinal' "$PAR_W/vlog")
     [[ "$w" =~ ^#vfyfinal\ kid=[1-9][0-9]*\ parent=([0-9]+)\ dirty=([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] || echo "FAIL: self build (W8) did not use the final verification of the group children: $(grep '^#vfyfinal' "$PAR_W/vlog")"
     for w in 1 2 8 12; do vfyb "$S2" "$PAR_W/vm$w" SOBER_WORKERS=$w; done
-    grep -q '^panic: lower.InvalidIR{after: "the passes' "$PAR_W/vm1" || echo "FAIL: mutant 107 (W1) did not fail the final verification: $(head -c 200 "$PAR_W/vm1")"
+    grep -q '^panic: ChildDied{cause: lower.InvalidIR{' "$PAR_W/vm1" || echo "FAIL: mutant 107 (W1) did not fail the final verification: $(head -c 200 "$PAR_W/vm1")"
     for w in 2 8 12; do
         cmp -s "$PAR_W/vm1" "$PAR_W/vm$w" || { echo "FAIL: mutant 107 — the final verification (W$w) differs from W1"; diff "$PAR_W/vm1" "$PAR_W/vm$w" | head -4; }
     done
@@ -670,6 +782,11 @@ par_run j_fin
 par_run j_pc
 par_run j_ft
 par_run j_mut18
+par_run j_sc
+par_run j_mut23
+par_run j_mut24
+par_run j_scall
+par_run j_mut25
 par_run j_vfy
 par_run j_mut19
 par_wait > "$W/jobs.out"
@@ -681,7 +798,13 @@ grep -q '"ok":true' "$W/self1" || { echo "FAIL: self check (W1) not accepted: $(
 # RSSのラチェット（bench/ratchet.txtのself/check rss — 自己check〔一括・W1〕のpeak RSS。段階6 P6-6で新設）
 # 線との比較の赤は lfail に数える（fail = 線のほかの検査。本体の緑の印 meas_body_ok は fail だけで決める — gatelib.sh の ratchet_cmp）
 lfail=0
-rss=$(( $(cat "$W/self1.rss") / 1024 ))
+rss_run 1
+rss_run 2
+for i in 1 2; do
+    cmp -s "$W/self1" "$W/rssout.$i" || { echo "FAIL: self check (W1) for the peak RSS run $i differs from self1"; fail=$((fail + 1)); }
+done
+rkb=$(sort -n "$W/rss.1" "$W/rss.2" | head -n 1)
+rss=$(( rkb / 1024 ))
 ratchet_cmp bench/ratchet.txt self/check rss "$rss"
 case $? in
     0) ;;
@@ -719,6 +842,6 @@ for k in 4 5 6 7 8 9; do
         fail=$((fail + 1))
     fi
 done
-echo "selfpar: self check {1-path (W1 rss ${rss} MB ≤ ${rlim} MB), W 1, 8, 8 + budget 0, 8 + range child death} + self iface + $n synthetic runs + $nf layered runs + self build {1-path, W 1, 8, 8 + budget 0, 8 + roundtrip, 8 + lower split 3 rev, 8 + lower direct, 8 + lower split 8, 8 + lower split 8 child death, 8 + finish child death, 8 + parcheck child death, 8 + irinl order rev, 8 + irinl order seed 7, 8 + noret order rev, 8 + spec order rev, 8 + rflow order rev, strwords 1-path ≡ split cold ≡ warm} + $nfin finish runs + $npc parcheck runs + 3 trees runs + final verification {W8 children, mutant 107 W 1 ≡ 2 ≡ 8 ≡ 12} + 22 mutants, fail=$fail, ratchet fail=$lfail$([ "${#INSTP[@]}" = 0 ] && echo " (SKIP[perf] check body ratchet)")"
+echo "selfpar: self check {1-path (W1 rss ${rss} MB ≤ ${rlim} MB), W 1, 8, 8 + budget 0, 8 + range child death} + self iface + $n synthetic runs + $nf layered runs + self build {1-path, W 1, 8, 8 + budget 0, 8 + roundtrip, 8 + lower split 3 rev, 8 + lower direct, 8 + lower split 8, 8 + lower split 8 child death, 8 + finish child death, 8 + parcheck child death, 8 + irinl order rev, 8 + irinl order seed 7, 8 + noret order rev, 8 + spec order rev, 8 + rflow order rev, strwords 1-path ≡ split cold ≡ warm} + $nfin finish runs + $npc parcheck runs + 3 trees runs + $nsc spawncheck runs + prefilter net $(cat "$W/nscall" 2> /dev/null || echo "?") rejected examples + final verification {W8 children, mutant 107 W 1 ≡ 2 ≡ 8 ≡ 12} + 25 mutants, fail=$fail, ratchet fail=$lfail$([ "${#INSTP[@]}" = 0 ] && echo " (SKIP[perf] check body ratchet)")"
 [ $fail = 0 ] && meas_body_ok
 [ $fail = 0 ] && [ $lfail = 0 ]

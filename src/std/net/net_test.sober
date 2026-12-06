@@ -2,6 +2,7 @@ package net
 
 // IPv4 と IPv6 のループバックの listen・dial・echo と、addr の形の検査
 
+import "std/internal/conn"
 import "std/internal/ip"
 import "std/io"
 import "std/os"
@@ -69,11 +70,11 @@ func TestBound6() {
     mut n := 0
     _ = Listen("[::1]:0", (l) => {
         p = Port(l)
-        n = len(boundAddr(l.fd))
+        n = len(internal.conn.BoundAddr(l.fd))
     })
     assert(p > 0 && n == 28)
     _ = Listen("127.0.0.1:0", (l) => {
-        n = len(boundAddr(l.fd))
+        n = len(internal.conn.BoundAddr(l.fd))
     })
     assert(n == 16)
 }
@@ -125,12 +126,12 @@ func TestDualStack() {
     mut only := -1
     mut n := 0
     _ = Listen(":0", (l) => {
-        only = v6onlyOf(l.fd)
-        n = len(boundAddr(l.fd))
+        only = internal.conn.V6onlyOf(l.fd)
+        n = len(internal.conn.BoundAddr(l.fd))
     })
     assert(only == 0 && n == 28)
     _ = Listen("[::]:0", (l) => {
-        only = v6onlyOf(l.fd)
+        only = internal.conn.V6onlyOf(l.fd)
     })
     assert(only == 1)
 }
@@ -142,7 +143,7 @@ func blackHole() []int {
     sa := sa4([]byte{127, 0, 0, 1}, 0)
     _ = sysCall(49, fd, sysAddr(sa), 16, 0, 0, 0)
     _ = sysCall(50, fd, 0, 0, 0, 0, 0)
-    p := int(boundAddr(fd)[2]) * 256 + int(boundAddr(fd)[3])
+    p := int(internal.conn.BoundAddr(fd)[2]) * 256 + int(internal.conn.BoundAddr(fd)[3])
     mut o := mut []int{}
     o = append(o, fd)
     mut i := 0

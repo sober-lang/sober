@@ -1,6 +1,6 @@
 package main
 
-// 天井の検査（scripts/httpcheck.sh・language.md 11 節「予算と admission」）: Serveのconns: 256（天井 = 256 × (64 KiB + 固定費) ≈ 18 MiB）・既定のbudget（64 KiB）・maxBody 131072。
+// 天井の検査（scripts/httpcheck.sh・language.md 11 節「予算と admission」）: Serveのconns: 256（天井 = 256 × (64 KiB + 固定費) ≈ 18 MiB）・既定のbudget（64 KiB）・maxBody 1 MiB（ceiling.ts の大きい本文の傾き）。
 // /grow は32 MiBを積む（予約を越えて借り、プールの天井を越えて死ぬ — 何も送らずに閉じる）。/ledger はServeのプールの died・cut・used・borrowed と根の計上（root）を返す。
 // それ以外は本文の長さを返す。"ready <port>" を出してから受ける
 
@@ -41,7 +41,7 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route, maxBody: 131072)
+    return http.server.ServeConn(c, route, maxBody: 1048576)
 }
 
 func serve() error? {

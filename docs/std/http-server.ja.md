@@ -4,7 +4,7 @@
 
 `import "std/http/server"`
 
-multipart/form-data の受け（RFC 7578 — 本文の切り方は RFC 2046 5.1.1）。本文は ServeConn が maxBody で切った r.body に全部載っているので、ここはr.bodyの上の位置を読むだけ（部分の本文はr.bodyの切り出し — コピーしない）。読むのは芯だけ: Content-Typeのboundary・部分ごとのContent-Disposition（form-data の name / filename）と Content-Type・CRLF の規律・閉じの境界。読まないもの: filename\*=（RFC 5987 の符号化 — 他の引数と同じく読み飛ばす）・入れ子の multipart（部分の本文のまま返す）・Content-Transfer-Encoding（解釈しない — RFC 7578 4.7 で非推奨）・name / filename の % の復号（ブラウザが '"' CR LF を %22 %0D %0A にする — WHATWG HTML — のは戻さない。生のまま）
+HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2も受ける〔平文のh2c・TLSではALPNでh2に決まった接続〕）: 接続1本のリクエストを順にrouteへ渡し、レスポンスを書く。接続1本 = task 1本はnet.Serveの仕事で、ここは包まない（利用者が `func app(c net.Conn) error? { return http.server.ServeConn(c, route) }` を net.Serve に渡す）。リクエスト1件 = routeの呼び出し1回 = 反復1回のregion（DOMの「1フレーム1 region」と同じ基準）。切片1つに入ったリクエスト（パイプライン）のレスポンスはまとめてsend 1回（積んだ列が64 KiBを超えたら、そこで送ってから続きを処理する）。ヘッダは頭のバイト列の上の位置の線形の表（mapにしない）。ルーターはルートの表（`[]Route`。データ）と純関数の合成（Mount / Merge）+ Dispatch（route のコールバックに包んで渡す — ServeConn は無変更）。ミドルウェアは before / after の組。範囲: HTTP/1.1と1.0のリクエスト・keep-alive（1.1の既定。1.0はConnection: keep-alive）・Connection: close・パイプライン・本文はContent-Lengthとchunked（chunkの拡張は文法を確かめて読み捨てる。trailerは読み捨てる）・レスポンスのgzip（ServeConnのcompression:）・レスポンスのstream（Responseのstream。長さ既知はContent-Length、長さ不定はchunked〔HTTP/1.0は閉じで区切る〕）・SSEのイベントの組み立て（FormatEvent）。誤りのレスポンスの後は閉じる。誤りのstatusはRFC 9110・9112に合わせる: 400 = 形の誤り（Hostが無いHTTP/1.1のリクエスト・2本以上のHost・形の誤ったHostの値・ヘッダの値の制御文字・chunkの拡張の文法の誤り・chunkedが最後に1回でないTransfer-Encoding・HTTP/1.0のTransfer-Encoding・版の文字列の文法の誤りを含む。Transfer-Encodingの空の要素は読み飛ばす）・414 = リクエスト行のターゲットの途中で頭の上限・431 = それ以外の頭の上限・413 = 本文の上限・501 = chunkedが最後に1回あり、ほかの符号化を含むTransfer-Encoding（chunkedのパラメータは読み捨てる）・505 = 形は正しく1.0と1.1以外の版。入れないもの: HTTP/2・TLS・br・レスポンスのtrailer・URLのデコード・Serverヘッダ。Expect: 100-continueは、頭が揃い本文が未着のときに100を送る（本文が上限を越えるなら頭の時点で413）。リクエストの頭はUTF-8で検査する（0x80以上のobs-textは400）切片をまたぐリクエスト: 残りを接続ごとの持ち越しの列へコピーし、次の切片と繋いだコピーを反復のregionに作って読み直す。頭が揃って本文を待つリクエストは、本文が揃うまで読み直さない: Content-Lengthの本文は持ち越しの列へ足し、chunkedの本文は届いた分から解いて、解いた本文だけを持ち越しの列へ積む（生のバイトは途中で切れた1行だけ）。持ち越しの列は、頭の上限 + 本文の上限 + 18バイトまで伸びる
 
 ## Proto
 
@@ -37,6 +37,60 @@ const Both = 3
 ```
 
 両方: 最初の24バイトが接続の前置きならHTTP/2、でなければHTTP/1.1。先頭の行が `PRI * HTTP/2.0` なのに残りが前置きと違えば、HTTP/2の試みと見てGOAWAY（PROTOCOL\_ERROR）で閉じる（RFC 9113 3.4）。それ以外の前置きでないバイトはHTTP/1.1の要求として読む
+
+## StaticView
+
+```sober
+type StaticView struct {
+    cap int
+    used int
+    miss int
+}
+```
+
+Staticのファイルの置き場（rootごとの領域の合計）
+
+フィールド:
+
+- `cap` — 登録したrootのmemory: の和（バイト — 根の台帳に固定の項として足した量）
+- `used` — 置き場が持っているバイト（全部のrootの記録の和）
+- `miss` — 置き場から返せずにファイルを開いた回数の累計（無い〔404〕は数えない）
+
+## StreamView
+
+```sober
+type StreamView struct {
+    used int
+    peak int
+}
+```
+
+HTTP/2のストリームの応答を置くバッファ（プロセスで1つ）
+
+フィールド:
+
+- `used` — 使っているバイト
+- `peak` — その最大
+
+## LedgerView
+
+```sober
+type LedgerView struct {
+    static StaticView
+    streams StreamView
+}
+```
+
+Ledger()の結果（機能ごとの組）
+
+## Ledger
+
+```sober
+@effects(nondet)
+func Ledger() LedgerView
+```
+
+読んだ値はスケジュールと時刻に依る
 
 ## BadMultipart
 
@@ -247,10 +301,18 @@ type Out struct {
     n int
     lim int?
     over bool
+    rm internal.mux.Mux?
+    rsid int
+    rslot int
+    rfin bool
 }
 ```
 
 stream の送りの状態（圧縮する stream の符号器・送った合計・長さ既知なら length・超えたか）。ServeConn が作って stream に渡す — 利用者は中身を読み書きせず、受け取った out を emit にそのまま渡す
+
+フィールド:
+
+- `rm` — HTTP/2の子の送り（置き場の記録から送るstreamが、本文を写さずに参照で積む — h2SendRec）: muxの記録・ストリームID・枠。rfin = 最後のRespEndまで積んだ
 
 ## Text
 
@@ -346,21 +408,11 @@ ServeConnのcompression: の値（レスポンスのgzip — RFC 1952。levelは
 http.server.ServeConn(c, route, compression: http.server.Gzip{level: 6})
 ```
 
-ServeConnがリクエストのAccept-Encodingを見て、レスポンスのContent-Typeが圧縮向き（text/\* かapplication/json）で本文が1024バイト以上なら、本文をgzipにしてContent-Encoding: gzipを付ける。圧縮しうるレスポンスには受けないリクエストにもVary: Accept-Encodingを付ける（同じURLのレスポンスがリクエストの頭で変わる — 中継のキャッシュの正しさ）。routeは圧縮を知らない（middlewareと同じ位置 — リクエストごとに直列化 + 圧縮・圧縮済みのコピーをバッファしない）。1〜9の外のlevelはpanic(BadLevel)。接続ごとに直近の動的Huffmanの木を記録し（compress.gzip.History — 最初に圧縮したレスポンスで接続あたり4 KB: 記録 ≈1.2 KBが接続のページを1枚持つ）、似た本文の続く接続では木を作らずに使う:圧縮した本文は接続のリクエストの列で決まる（同じ列なら同じバイト列）・大きさは記録を使ったブロックで記録なしの1.03倍まで（ε = 0.03）。`Gzip{fresh: true}` で記録を持たない（毎回最適の木 = 今までの決定的なパス）
+ServeConnがリクエストのAccept-Encodingを見て、レスポンスのContent-Typeが圧縮向き（text/\* かapplication/json）で本文が1024バイト以上なら、本文をgzipにしてContent-Encoding: gzipを付ける。圧縮しうるレスポンスには受けないリクエストにもVary: Accept-Encodingを付ける（同じURLのレスポンスがリクエストの頭で変わる — 中継のキャッシュの正しさ）。routeは圧縮を知らない（middlewareと同じ位置 — リクエストごとに直列化 + 圧縮・圧縮済みのコピーをバッファしない）。0〜9の外のlevelはpanic(arg.OutOfRange)。接続ごとに直近の動的Huffmanの木を記録し（compress.gzip.History — 最初に圧縮したレスポンスで接続あたり4 KB: 記録 ≈1.5 KBが接続のページを1枚持つ）、似た本文の続く接続では木を作らずに使う:圧縮した本文は接続のリクエストの列で決まる（同じ列なら同じバイト列）・大きさは記録を使ったブロックで記録なしの1.03倍まで（ε = 0.03）。`Gzip{fresh: true}` で記録を持たない（毎回最適の木 = 今までの決定的なパス）
 
 フィールド:
 
 - `fresh` — true = 接続ごとの記録を持たない（毎回その本文の最適の木 = 記録なしの決定的なパス — 圧縮した本文がリクエストごとに本文だけで決まる。内容アドレスのキャッシュ等）
-
-## BadLevel
-
-```sober
-type BadLevel panic {
-    level int
-}
-```
-
-Gzip の level が 0〜9 の外（呼び手の契約違反 — panic ラベル。[language.md 27 節](../language.md)）
 
 ## WorkNoCompress
 
@@ -531,8 +583,8 @@ routes から r に一致する行を選んで middleware とハンドラを走�
 ## Static
 
 ```sober
-@effects()
-func Static(prefix string, root string, precompressed bool?, cache Cache?) []Route
+@effects(panic)
+func Static(prefix string, root string, precompressed bool?, cache Cache?, memory int?) []Route
 ```
 
 prefix の下の GET を root の下のファイルで返すルートの表（1 行 — `GET <prefix>/*path` — Mount / Merge で合成する。prefix は "" か "/" で始まり "/" で終わらない形）:
@@ -542,7 +594,7 @@ rs := http.server.Merge(http.server.Static("/assets", "/srv/www", precompressed:
 http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))
 ```
 
-リクエストごとにrootをio.OpenRootし、`*path` をio.OpenUnderで開いてio.Statの大きさをContent-Lengthに、本文をstreamで送る（キャッシュしない — ディスクに追従。root の付け替えにも追従）。root の外へ出ないのはカーネルの保証（io.OpenUnder — `..`・絶対パス・外を指す symlink は拒否）で、ここは path を検査しない。無い・根の外・通常のファイルでない・権限なし・`*path` が空 = 404（存在を漏らさない）・それ以外の失敗 = 500。ドットファイルも出す（root は公開するもの）。precompressed: trueならリクエストのAccept-Encodingで `<name>.br`（brを優先）か `<name>.gz` を選んで素通しし（圧縮はしない）、Content-EncodingとVary: Accept-Encoding を付ける（元の名前のファイルが無ければ 404）。Content-Type は元の名前の拡張子（mimeOf）。条件付きGET（RFC 9110 13 節）: レスポンスに弱いETag（送る実体の更新時刻と大きさ + 変種のマーク — `W/"<ns の 16 進>-<大きさの 16 進>[-br|-gz]"`）・Last-Modified・Cache-Control（cache: — 省略は Revalidate）を付け、If-Match / If-Unmodified-Since が偽なら 412・If-None-Match が一致するか、If-None-Match が無く If-Modified-Since が Last-Modified とちょうど等しければ 304（等しいだけ — 古い版へ戻したデプロイで新しい版を使い続けさせない）。304 の頭は ETag・Cache-Control・（precompressed なら）Vary だけ。開いてから送るまでの間にファイルが差し替わったら（大きさか更新時刻が変われば）接続を閉じる。root を開いた io.Root で受けないのは、行の handler も stream も値のクロージャで、同一性の型を捕捉できないから（[language.md 28 節](../language.md)「静的ファイル」）
+ファイルの中身はメモリの置き場に持ち、リクエストごとにroot + pathをstatxで確かめて、記録と同じ実体（dev・ino）で大きさ・更新時刻・ctimeも同じときだけ置き場から送る（ディスクに追従。rootの付け替えにも追従）。記録を作るのはrootの下を根の外へ出ない開き（openat2のRESOLVE\_BENEATH）で読んだときだけ。答えが開く形と違う場合: rootの中のディレクトリを、同じ実体へのハードリンクを持つ外のディレクトリを指すsymlinkに替えると、開く形は404・置き場は前に返した版を返す。memory: はそのrootの記録が持つバイトの上限（省略 = プロセス全体のメモリ上限の1/16で最大64 MiB・0 = 持たない・0〜4 GiBの外はStaticを呼んだ時点でpanic(arg.OutOfRange)）。上限はrootごとで、同じrootを指すStaticが複数あれば最大の値。1ファイルの上限はmemory: の1/8。rootを初めて引いたときに上限を計上に足し、常時確保している分として持つ（返さない）。足すとプロセス全体のメモリ上限を越えるなら足さず、そのrootは持たない。状態はhttp.server.Ledger()のstatic。置き場に持てないとき（大きいファイル・置き場が尽きた）は、リクエストごとにrootをio.OpenRootし、`*path` をio.OpenUnderで開いてio.Statの大きさをContent-Lengthに、本文をstreamで送る。root の外へ出ないのはカーネルの保証（io.OpenUnder — `..`・絶対パス・外を指す symlink は拒否）で、ここは path を検査しない。無い・根の外・通常のファイルでない・権限なし・`*path` が空 = 404（存在を漏らさない）・それ以外の失敗 = 500。ドットファイルも出す（root は公開するもの）。precompressed: trueならリクエストのAccept-Encodingで `<name>.br`（brを優先）か `<name>.gz` を選んで素通しし（圧縮はしない）、Content-EncodingとVary: Accept-Encoding を付ける（元の名前のファイルが無ければ 404）。Content-Type は元の名前の拡張子（mimeOf）。条件付きGET（RFC 9110 13 節）: レスポンスに弱いETag（送る実体の更新時刻と大きさ + 変種のマーク — `W/"<ns の 16 進>-<大きさの 16 進>[-br|-gz]"`）・Last-Modified・Cache-Control（cache: — 省略は Revalidate）を付け、If-Match / If-Unmodified-Since が偽なら 412・If-None-Match が一致するか、If-None-Match が無く If-Modified-Since が Last-Modified とちょうど等しければ 304（等しいだけ — 古い版へ戻したデプロイで新しい版を使い続けさせない）。304 の頭は ETag・Cache-Control・（precompressed なら）Vary だけ。置き場から送る本文は確かめた版の全体（送る間にファイルが変わっても混ざらない）。置き場に持てずに開いた形では、開いてから送るまでの間にファイルが差し替わったら（大きさか更新時刻が変われば）接続を閉じる。root を開いた io.Root で受けないのは、行の handler も stream も値のクロージャで、同一性の型を捕捉できないから（[language.md 28 節](../language.md)「静的ファイル」）
 
 ## Cache
 
@@ -585,7 +637,7 @@ rのパターンの :key / \*keyの値（Dispatchが一致させたパターン�
 func ServeConn(c net.Conn, route func(Request) Response, maxHead int?, maxBody int?, headWait int?, bodyWait int?, sendWait int?, compression Gzip?, work task.Local?, proto Proto?) error?
 ```
 
-cのリクエストを順にrouteに渡してレスポンスを書く（keep-alive）。相手が閉じる（FIN）・Connection: close・HTTP/1.0の既定・誤りのレスポンスの後で返る（閉じるのは呼び手 — net.Serveの接続のtaskの出口）。maxHead = リクエストの頭の上限（既定8 KiB — 超えたら431）・maxBody = 本文の上限（既定16 KiB。超えたら413。chunkの大きさの行の数がintに収まらなければ400）。ターゲットに0x80以上のバイトがあれば400（非ASCIIは%エンコードして送る）。absolute-formのターゲット（RFC 9112 3.2.2）は受け、Hostはターゲットのauthorityを使う（受けたHostは無視する）。Transfer-Encodingのchunkedに付いたパラメータは読み捨てる（Content-Lengthとの併記は400）。レスポンスの頭にはDate（IMF-fixdate。ワーカーごとに秒が変わったときだけ作り直す値で、最大で約0.3秒古い）を書く。本文と持ち越しは接続のtaskのregionに載る。net.Serveのbudget（既定64 KiB）は接続1本の予約で、maxBodyがそれを越えてもよい（予約を越える本文は天井の空きから借りて受け、天井が埋まっていればその接続が死ぬ）。budgetを上げるのは、借りずに済ませたいときだけ。compression: はレスポンスのgzip（上のGzip — 省略 = 圧縮しない）。work: はcompression: の符号器の作業域のストレージ（ワーカー局所のlease — region-domain-pool.md 4d節）: 省略するとリクエストごとに作業域を取る（接続のtaskのregionにページとして残る — 接続の数に比例）。渡すと同じワーカーのストレージを借りる（作業域は ≈ 200 KB × ワーカーの数で接続の数に依らない・結果は同じバイト列）:
+cのリクエストを順にrouteに渡してレスポンスを書く（keep-alive）。相手が閉じる（FIN）・Connection: close・HTTP/1.0の既定・誤りのレスポンスの後で返る（閉じるのは呼び手 — net.Serveの接続のtaskの出口）。maxHead = リクエストの頭の上限（既定8 KiB — 超えたら431）・maxBody = 本文の上限（既定16 KiB。超えたら413。chunkの大きさの行の数がintに収まらなければ400）。ターゲットに0x80以上のバイトがあれば400（非ASCIIは%エンコードして送る）。absolute-formのターゲット（RFC 9112 3.2.2）は受け、Hostはターゲットのauthorityを使う（受けたHostは無視する）。Transfer-Encodingのchunkedに付いたパラメータは読み捨てる（Content-Lengthとの併記は400）。レスポンスの頭にはDate（IMF-fixdate。ワーカーごとに秒が変わったときだけ作り直す値で、最大で約0.3秒古い）を書く。本文と持ち越しは接続のtaskのregionに載る。本文を待つ間の置き場は、長さの分かる本文（Content-Length・HTTP/2のcontent-length）なら本文の大きさだけ、長さの分からない本文（chunked・content-lengthの無いHTTP/2）なら倍々で伸ばすので本文の約2倍まで（最後の長さ L の2倍以下。L は本文の2倍と maxHead + maxBody の小さい方以下）。net.Serveのbudget（既定64 KiB）は接続1本の予約で、maxBodyがそれを越えてもよい（予約を越える本文は天井の空きから借りて受け、天井が埋まっていればその接続が死ぬ）。budgetを上げるのは、借りずに済ませたいときだけ。compression: はレスポンスのgzip（上のGzip — 省略 = 圧縮しない）。work: はcompression: の符号器の作業域のストレージ（ワーカー局所のlease — region-domain-pool.md 4d節）: 省略するとリクエストごとに作業域を取る（接続のtaskのregionにページとして残る — 接続の数に比例）。渡すと同じワーカーのストレージを借りる（作業域は ≈ 200 KB × ワーカーの数で接続の数に依らない・結果は同じバイト列）:
 
 ```sober
 gzw := task.NewLocal((w mut compress.flate.Work) => compress.flate.NewWork(mut w))   // Serve の前に 1 回

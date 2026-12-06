@@ -1,0 +1,14 @@
+run_id=47450319537
+run_attempt=1
+commit=406c08d6
+runner=linux-x64-16vcpu
+runner_name=linux-x64-16vcpu-1000000257
+cpu=AMD EPYC 7763 64-Core Processor
+kernel=7.0.0-1020-azure
+go=go1.26.1
+rust=1.89.0
+zig=0.15.2
+perf=7.0.14
+nproc=16
+pin_cpu=15
+started=2026-12-04T23:54:36Z

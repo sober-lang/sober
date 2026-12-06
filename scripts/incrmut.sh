@@ -37,6 +37,8 @@
 #   m19 = 鍵から参照の辺（署名・const・型）を落とす（dkGraph）               — callee callee-sig（呼び先の署名の編集で呼び手が古い受理のまま当たる）
 #   m20 = 当たりの脱糖の拒否の値を再生しない（受理扱い — タスク2 R3）            — dlen dlen-pad（拒否のDefが当たりのとき受理を出す）
 #   m21 = 拒否の 2 つ目の位置（NonExhaustive の missing）を値に書かない        — dnex dnex-pad（再生の文面から `(missing: …)` が落ちる）
+#   m91 = 鍵から関数のフラグの語と展開される関数の本体の辺を落とす（逃げを見ない鍵）— esc（E2-Sの2周目の呼び手が、周回の間の表から1周目の受理を引く。
+#         逃げのビットだけを落とす形は同値: Defかどうかのビット・展開のフラグ・本体の辺が同じ違いを運ぶ）
 #   （m22 = constの初期化式のラムダでもcapLiveがmainReachを遅延で作る〔report-1271〕はm23のタスクで同値のミュータントになったので外した: 区間の子は
 #   親の届くフラグを受けるのでcapLiveの近道を外してもmainReachを作らない。遅延で作るパスの検出はm23が持つ）
 #   m23 = 区間の子が親の届くフラグ（PlanDefsのrok / reach）を使わずcapLiveがmainReachを遅延で作る（report-1272 — 関数の中の値の位置のラムダ）
@@ -123,10 +125,12 @@
 #   m84 = 展開される関数の本体を残さない（残す規則から keepN を落とす）— 変更の無い段（main の work.Twice の展開で空の本体に当たり回し直す）
 # 予測の拡張（D2-3 — lower/declsrc.sober。同じ列の編集の段 a-edit・a-edit-root: 回し直しが無く、予測が外す package の数が決まった数であること）:
 #   m85 = 予測の閉包を回さない（移す見込みの package を宣言から外さない）— 編集の段（mid・c1 が宣言のまま束の計画に移され、srcpkg で回し直す）
-#   m86 = 移す見込みの package の関数を、ほかの package の参照の行と照らせない名前で変わった関数の集合に足す（閉包を1段で止める — 足さない形はループが止まらない）— a-edit-root（c1.H を呼ぶ c2 が残り、回し直す）
+#   m86 = 移す見込みの package の関数を、ほかの package の参照の行と照らせない名前で変わった関数の集合に足す（閉包を1段で止める — 足さない形はループが止まらない）— a-edit-root（c2.L を呼ぶ c3 が残り、回し直す。c2 は K0 が c1.H の本体を通って base に届くので閉包に依らず移る）
 #   m87 = 関数のソースのハッシュを比べず、変わったファイルの関数を全部変わったとみる — a-edit-root（base.G だけを呼ぶ side まで外す — 外す数が増える）
 #   m88 = パスで引くソースのハッシュの控えを書かない — a-edit-root（控えが無いので base の関数を全部変わったとみて side まで外す）
 #         m87・m88 は出力でなく速さの退行（外す package の数）で鳴らす。m84（当たりの数）と同じ形
+#   m89 = 状態4を見分けない（前のビルドの K0 がソースの要約で代えた届く関数の印を読まない）— a-edit-root（届かない関数から base.T を呼ぶ s4 が宣言のまま束の計画に移され、srcpkg で回し直す）
+#   m90 = 届く関数を全部、境の要約に根が無いとみる（ソースの変わった package に届く宣言の package を全部状態4とみる）— a-edit-root（base.G だけを呼ぶ side まで外す — 外す数が増える）
 #   m72 = 投機の package の変わった関数を求めない（bxCSrcChanged が何もしない）— 鳴らす編集listat-sem（ast の上の package が投機の外れで
 #         2周目に入る — FAIL use の ROUNDS）
 #   m73 = 番地取りの変化を見積もらない（bxCAddrNew を呼ばない）— 鳴らす編集fnval（std/strings の上からの事実が外れて2周目に入る — FAIL use の ROUNDS）
@@ -172,7 +176,7 @@ unset SOBER_SELF_KEY SOBER_VERIFY
 MS=("$@")
 selftest=0
 [ "${1:-}" = --memo-selftest ] && { selftest=1; MS=(); }
-[ "${#MS[@]}" = 0 ] && MS=(m1 m2 m3 m4 m5 m6 m27 m24 m25 m26 m7 m8 m10 m11 m12 m13 m14 m15 m17 m18 m19 m20 m21 m23 m28 m29 m30 m31 m32 m33 m35 m36 m37 m38 m39 m40 m41 m42 m43 m44 m45 m46 m47 m48 m49 m50 m51 m52 m53 m54 m55 m56 m57 m59 m60 m61 m62 m63 m64 m65 m66 m67 m68 m69 m70 m71 m72 m73 m74 m75 m76 m77 m78 m79 m80 m81 m82 m83 m84 m85 m86 m87 m88)
+[ "${#MS[@]}" = 0 ] && MS=(m1 m2 m3 m4 m5 m6 m27 m24 m25 m26 m7 m8 m10 m11 m12 m13 m14 m15 m17 m18 m19 m20 m21 m23 m28 m29 m30 m31 m32 m33 m35 m36 m37 m38 m39 m40 m41 m42 m43 m44 m45 m46 m47 m48 m49 m50 m51 m52 m53 m54 m55 m56 m57 m59 m60 m61 m62 m63 m64 m65 m66 m67 m68 m69 m70 m71 m72 m73 m74 m75 m76 m77 m78 m79 m80 m81 m82 m83 m84 m85 m86 m87 m88 m89 m90 m91)
 fail=0
 # ミュータントを当てる（$1 = ミュータント・$2 = 木のcompiler/）。当たらなければ1
 mutate() {
@@ -235,10 +239,12 @@ mutate() {
         m82) f=$T/lower/declfacts.sober; sed -i 's|^    st.bx.retry = true$|    st.bx.retry = false|' "$f" ;;
         m83) f=$T/lower/declfacts.sober; sed -i 's|^            desugar.SetPkgSrcKey(mut st.d, q, st.bx.dff\[q\]\[1\], st.bx.dff\[q\]\[2\])$|            _ = q|' "$f" ;;
         m84) f=$T/lower/declfacts.sober; sed -i 's|keepN\[f \* desugar.FW + d\] == nil \&\& pm|pm|' "$f" ;;
-        m85) f=$T/lower/declsrc.sober; sed -i 's|^    if ns > 0 \|\| nall > 0 {$|    if false {|' "$f" ;;
+        m85) f=$T/lower/declsrc.sober; sed -i 's|^    if ns > 0 \|\| nall > 0 \|\| len(sc) > 0 {$|    if false {|' "$f" ;;
         m86) f=$T/lower/declsrc.sober; sed -i 's|^                            own := "${path} ${name}"$|                            own := "${path}  ${name}"|' "$f" ;;
         m87) f=$T/lower/declsrc.sober; sed -i 's|^                            if !(y != nil \&\& y == ks\[k\]) {$|                            if true {|' "$f" ;;
         m88) f=$T/lower/declsrc.sober; sed -i '/^func dfsWrite(/,/^}$/s|^    if st.bcv.vfy {$|    if true {|' "$f" ;;
+        m89) f=$T/lower/declsrc.sober; sed -i 's|^                    if hs\[3 \* k + 2\] == 1 \&\& sch\[hs\[3 \* k\]\] != nil {$|                    if false {|' "$f" ;;
+        m90) f=$T/lower/declsrc.sober; sed -i 's|^                    if hs\[3 \* k + 2\] == 1 \&\& sch\[hs\[3 \* k\]\] != nil {$|                    if sch[hs[3 * k]] != nil {|' "$f" ;;
         m74) f=$T/lower/rflow.sober; sed -i 's|^                        if cj != nil \&\& !isRtF\[cj\] \&\& (frs\[cj\] == -9 \|\| frs\[cj\] == -2) {$|                        if cj != nil \&\& !isRtF[cj] \&\& frs[cj] == -9 {|' "$f" ;;
         m71) f=$T/lower/irinl.sober; sed -i 's|^        v := if len(sv\[i\]) > 0 \&\& irFnBHead(mut st, FnRef(fr\[i\])) == -1 { (sv\[i\]\[2\] >> 3) \& 1 } else if|        v := if false { 0 } else if|' "$f" ;;
         m57) f=$T/lower/bundle.sober; sed -i '/^func bxSelfAll(/,/^}$/{/^                        if code == BX_RFE {$/{n;s|^                            sec = append(sec, table.Get(mut st.bx.ev, at + 4))$|                            sec = append(sec, 0)|}}' "$f" ;;
@@ -261,6 +267,7 @@ mutate() {
         m20) f=$T/checker/defcache.sober; sed -i 's/if stt\[i\] == 1 \&\& (fl\[i\] \& CF_REJ) != 0 { 2 } else { 1 }/if stt[i] == 1 \&\& (fl[i] \& CF_REJ) != 0 { 1 } else { 1 }/' "$f" ;;
         m23) f=$T/desugar/core_out.sober; sed -i 's|^    if rng.plan.rok != 0 {$|    if false {|' "$f" ;;
         m21) f=$T/checker/defcache.sober; sed -i 's/fl\[rd\] = CF_REJ | (if o.recs\[4\] != 0 { CF_RMISS } else { 0 })/fl[rd] = CF_REJ/' "$f" ;;
+        m91) f=$T/desugar/defkey.sober; sed -i 's/(fnExpands(mut st, g) || lenL(mut st, fnTParams(mut st, g)) > 0)/(false || lenL(mut st, fnTParams(mut st, g)) > 0)/; /^            h = dkW(h, (if x.expands/{s/h = dkW(h, (/h = dkW(h, 0 * ((/;n;s/{ 0 }))$/{ 0 })))/}' "$f" ;;
         m19) f=$T/desugar/defkey.sober; sed -i '/^                if g >= 0 \&\& g != o {$/{n;n;s|^                    dst = append(dst, g)$|                    dst = append(dst, o)|}' "$f" ;;
     esac
     ! cmp -s "$f" "$W/orig/${f#"$T"/}"
@@ -419,8 +426,9 @@ one() {
             if [ "$ec" != 0 ] && [ "$n" != 0 ]; then echo "incrmut: $m caught — $(grep -m1 'cache: door outside' "$D/r.err") (+$((n - 1)) more lines)"
             else echo "incrmut: FAIL $m was not caught (exit $ec, door lines $n)"; return 1; fi
             ;;
-        m15|m17|m18|m19|m20|m21)
+        m15|m17|m18|m19|m20|m21|m91)
             case "$m" in
+                m91) ed="base esc" ;;
                 m15) ed="base inst inst-drop" ;;
                 m17) ed="base exp exp-rej" ;;
                 m18) ed="base body rej rej-pad" ;;
@@ -478,13 +486,13 @@ one() {
                 m78) ed="optfn-def optfn-site"; vf="optfn-site" ;;
                 m79) ed="shift"; vf="shift" ;;
                 m80) ed=""; vf=""; fs="testdata/incrm80/main.sober" ;;
-                m81|m82|m83|m84|m85|m86|m87|m88) ed=""; vf="" ;;
+                m81|m82|m83|m84|m85|m86|m87|m88|m89|m90) ed=""; vf="" ;;
                 m64|m65|m67) ed="dead"; vf="" ;;
                 m66) ed=""; vf=""; fs="examples/type_recursive_fnret.sober" ;;
                 m59) ed=""; vf=""; fs="examples/abstraction_dict.sober examples/alias_expanded.sober examples/alias_neg_dup.sober examples/alias_neg_shadow.sober examples/alias_pkg.sober examples/annot.sober examples/assert_outside.sober examples/binary_load64_oob.sober examples/bits.sober examples/block_return.sober examples/borrow_cross_f.sober examples/borrow_mut_count.sober examples/borrow_mut_neg_frozen.sober examples/borrow_mut_store.sober examples/borrow_neg_spawn.sober examples/borrow_pend.sober examples/build_diag_other_decl.sober examples/builder_string.sober examples/builtin_rebind_fn.sober examples/byte_cond.sober examples/byte_mapkey.sober examples/byte_range.sober examples/bytes_scalar.sober examples/c1_view_keep.sober" ;;
                 m60) ed=""; vf=""; fs="examples/net_region_mix.sober" ;;
             esac
-            SOBER_PKG_FIN=$(case "$m" in m75|m76|m77|m78) echo 1 ;; *) echo 0 ;; esac) INCR_PKG_DECL=$(case "$m" in m81|m82|m83|m84|m85|m86|m87|m88) echo 1 ;; *) echo 0 ;; esac) INCR_D2CHAIN=$(case "$m" in m81|m82|m83|m84|m85|m86|m87|m88) echo 1 ;; *) echo 0 ;; esac) INCR_COMPILER=$D/$m INCR_SRC=$D/t INCR_EDITS="$ed" INCR_VFY="$vf" INCR_REJECTS="$rj" INCR_ONLY_FILES="$fs" INCR_SWAP=$([ "$m" = m6 ] || [ "$m" = m27 ] && echo 1 || echo 0) INCR_SELF_ONLY=1 \
+            SOBER_PKG_FIN=$(case "$m" in m75|m76|m77|m78) echo 1 ;; *) echo 0 ;; esac) INCR_PKG_DECL=$(case "$m" in m81|m82|m83|m84|m85|m86|m87|m88|m89|m90) echo 1 ;; *) echo 0 ;; esac) INCR_D2CHAIN=$(case "$m" in m81|m82|m83|m84|m85|m86|m87|m88|m89|m90) echo 1 ;; *) echo 0 ;; esac) INCR_COMPILER=$D/$m INCR_SRC=$D/t INCR_EDITS="$ed" INCR_VFY="$vf" INCR_REJECTS="$rj" INCR_ONLY_FILES="$fs" INCR_SWAP=$([ "$m" = m6 ] || [ "$m" = m27 ] && echo 1 || echo 0) INCR_SELF_ONLY=1 \
                 scripts/incrbuild.sh > "$D/r.out" 2>&1
             ec=$?
             hit=$(grep -E 'warm=DIFF|warm=EXIT|warm=SUMDEP|vfy=DIFF|vfy=DROP|FAIL drop|stale=[1-9]|cache: stale entry|cache: bad gamma|cache: parse readback|diag=DIFF|warm=exit0|FAIL examples/|FAIL testdata/|FAIL k0leak|FAIL const|FAIL replay|FAIL use' "$D/r.out" | head -2 | tr '\n' ' ')

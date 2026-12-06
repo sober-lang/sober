@@ -28,10 +28,14 @@ const PS_HWMAX = 11   // taskの計上済みの上限の和の高水位の最大
 const PS_CHGMAX = 12  // taskの計上済みの上限の和の最大（低速パスの時点）
 const PS_TRIM = 13    // 寝続けている接続のtaskのエリアの死んだページを返した回数（rdl.sober rdlTrim）
 const PS_PARKHW = 14  // そのときの待ちの深さ（持っているエリアの頂上 − 退避したrsp）の最大（B。待っている接続が持つスタックのページ数の検査: stackcheck）
+// 要求の最中の深さの最大（B。同じtaskが同じエリアを前の待ちでもtrimしていたとき、今のtrimの前のエリアの最も低い非零の語までの深さ —
+// 前のtrimが退避したrspのページより下を零に戻したので、前の待ちから今の待ちまでに書いた最深。rdl.sober rdlTrim・検査: stackcheck）
+const PS_REQHW = 15
 const PS_VA = 16      // 予約したスロットの本数（VA = 本数 × スロットの大きさ）
 // 写像の失敗の模造（開発用の環境変数 SOBER_MAPCAP — 0 = 無し）: 新しいチャンクの数（PS_TCBMAP）がこれに届いたら、以後のチャンクのガードの mprotect を
 // 写像の数の上限（vm.max_map_count）に届いたのと同じ失敗として扱う（scripts/mapcap.sh）
 const PS_MAPCAP = 17
+const PS_ADROP = 18   // ディープスリープの後の交換で受け取ったエリアのページを返した回数（taskの一生に1回 — area.sober areaPark・検査: dropcheck）
 const PS_SITE = 24    // spawn の点 k（1 始まり — 0 = 走らせ直し）の [task の数, 使用量の最大] = PS_SITE + 2k・+1
 // @rt.pbuf（入口の読みの作業域 — [終わりの添字, 読んだバイト…]・経路は PB_PATH から）
 const PB_END = 0
@@ -39,12 +43,16 @@ const PB_DATA = 8     // バイトの位置（ワード1から）
 const PB_CAP = 4000
 const PB_PATH = 4096  // 経路の組み立て（バイトの位置）
 const PB_WORDS = 1024
+// 要求の最中の深さの印の表の組の数（rdl.sober rdlTrim: 組 = [前にtrimしたエリアの頂上, そのときのtaskの通し番号]。taskの番地の散らしで引く —
+// 衝突は上書きで、印が外れて数えないだけ。taskの記録のページを触らない: ページ0の外の語は、pstatの計測の間もtaskの記録のページを常駐させる）
+const PT_N = 1024
 const PCAP_SLACK = 67108864 // 根の天井の余白（64 MiB — rt と main の分。比率でなく定数 — p5-draft 揉みどころ 5）
 
 func needPstatRt(st mut St) {
     lsNeed(mut st, NEED_PSTAT, 0)
     st.pstatG = addGlobalInit(mut st, int(strLit(mut st, "rt.pstat")), PS_SITE + 2, -1)
     st.pbufG = addGlobalInit(mut st, int(strLit(mut st, "rt.pbuf")), PB_WORDS, -1)
+    st.ptrimG = addGlobalInit(mut st, int(strLit(mut st, "rt.ptrim")), 2 * PT_N, -1)
     st.rtPstatSpawn = addFunc(mut st, int(strLit(mut st, "rt.pstat_spawn")), desugar.ListRef(list0(mut st)), -1)
     st.rtPstatEnd = addFunc(mut st, int(strLit(mut st, "rt.pstat_end")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtPstatDump = addFunc(mut st, int(strLit(mut st, "rt.pstat_dump")), desugar.ListRef(list0(mut st)), -1)
@@ -211,6 +219,10 @@ func buildPstatDump(st mut St) {
     pfield(mut st, "cap", load(mut st, mn, MN_CAP))
     pfield(mut st, "capsrc", load(mut st, mn, MN_CAPSRC))
     pfield(mut st, "rss0", load(mut st, mn, MN_RSS0))
+    // 起きたワーカーの数・起こす操作を試みた数・失敗の数（rt.mn_grow）
+    pfield(mut st, "up", load(mut st, mn, MN_UP))
+    pfield(mut st, "grow_try", load(mut st, mn, MN_GTRY))
+    pfield(mut st, "grow_fail", load(mut st, mn, MN_GFAIL))
     call(mut st, st.rtPchar, list1(mut st, iconst(mut st, '\n')))
     printLit(mut st, "#par tasks")
     pfield(mut st, "live_peak", load(mut st, ps, PS_PEAK))
@@ -225,7 +237,9 @@ func buildPstatDump(st mut St) {
     pfield(mut st, "area_far", load(mut st, ps, PS_AFAR))
     pfield(mut st, "trim", load(mut st, ps, PS_TRIM))
     pfield(mut st, "park_hw", load(mut st, ps, PS_PARKHW))
+    pfield(mut st, "req_hw", load(mut st, ps, PS_REQHW))
     pfield(mut st, "ts_chain", load(mut st, ps, PS_TSCHAIN))
+    pfield(mut st, "area_drop", load(mut st, ps, PS_ADROP))
     call(mut st, st.rtPchar, list1(mut st, iconst(mut st, '\n')))
     // 入場の台帳: 入場・縮退・超過の数・計上の高水位・task の数の天井・終わりの計上（全部返れば 0）
     printLit(mut st, "#par admit")
@@ -251,7 +265,7 @@ func buildPstatDump(st mut St) {
     // taskの計上ではないので引く
     ledE := load(mut st, mn, MN_LED)
     heldB := bin(mut st, BAdd, load(mut st, mn, MN_CAP), bin(mut st, BSub, bin(mut st, BAnd, ledE, iconst(mut st, 2 * LED_BMAX + 1)), iconst(mut st, LED_BMAX)))
-    resFix := if st.poolOn { bin(mut st, BMul, cmp(mut st, CGt, load(mut st, globaladdr(mut st, st.poolG), 0), iconst(mut st, 0)), bin(mut st, BMul, load(mut st, mn, MN_N), iconst(mut st, RES_CAP))) } else { iconst(mut st, 0) }
+    resFix := if st.poolOn { bin(mut st, BMul, cmp(mut st, CGt, load(mut st, globaladdr(mut st, st.poolG), 0), iconst(mut st, 0)), bin(mut st, BMul, load(mut st, mn, MN_N), bin(mut st, BShl, load(mut st, globaladdr(mut st, st.ssmG), SSM_RHI), iconst(mut st, 13)))) } else { iconst(mut st, 0) }
     pfield(mut st, "held_bytes", bin(mut st, BSub, heldB, resFix))
     // 終わりの借りの和（借りるのは入場したtaskだけで、終わりで返す — 全部返っていれば0）
     pfield(mut st, "bor_held", load(mut st, mn, MN_LBSUM))

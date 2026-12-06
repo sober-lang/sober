@@ -155,19 +155,30 @@ function snap(tag: string): number {
 function snapRaw(tag: string): number {
   const maps = fs.readFileSync(`/proc/${pid}/maps`, "utf8").split("\n").map((l) => /^([0-9a-f]+)-([0-9a-f]+) (\S+)/.exec(l)).filter((m) => m !== null)
     .map((m) => ({ s: parseInt(m![1], 16), e: parseInt(m![2], 16), perm: m![3] }));
-  const chunkTops: number[] = [], wkTops: number[] = [], cands: number[] = [], band = new Set<number>();
+  const chunkTops: number[] = [], wkTops: number[] = [], cands: number[] = [], band = new Set<number>(), merged: number[] = [];
   maps.forEach((m, i) => {
     if (m.perm !== "rw-p") return;
-    const guarded = i > 0 && maps[i - 1].e === m.s && maps[i - 1].perm === "---p" && maps[i - 1].e - maps[i - 1].s === GUARD;
+    const guarded = i > 0 && maps[i - 1].e === m.s && maps[i - 1].perm === "---p" && maps[i - 1].e - maps[i - 1].s >= GUARD;
     if (!guarded) return;
     // チャンクとワーカーのエリアは同じ並び（エリアの予約ページが頂上 + AWIN_OFFに来る）— ページ0のTCBの入口のワードで分ける（ワーカーのエリアのページ0は触らない）
     if (m.e - m.s === STACK + 4096 + HEAD) cands.push(m.s + STACK);
     else if (m.e - m.s === STACK) wkTops.push(m.e);
     else if (m.e - m.s === AWIN_OFF) { chunkTops.push(m.s); band.add(m.s); }
+    // どの形の大きさでもない: 頂上の側で、隣の同じ旗の無名の写像とVMAで結合している（下はガードなので、始まりは自分の写像の始まり）。中身で分ける
+    else merged.push(m.s);
   });
+  const starts = new Set(maps.filter((m, i) => m.perm === "rw-p" && i > 0 && maps[i - 1].e === m.s && maps[i - 1].perm === "---p").map((m) => m.s));
   const mem = fs.openSync(`/proc/${pid}/mem`, "r"), pm = fs.openSync(`/proc/${pid}/pagemap`, "r");
   const word = (a: number) => { const b = Buffer.alloc(8); fs.readSync(mem, b, 0, 8, a); return Number(b.readBigUInt64LE(0)); };
   for (const h of cands) { if (word(h + ROOM + 8 * TC_ENTRY) !== 0) chunkTops.push(h); else wkTops.push(h); }
+  // 結合した写像: 帯の要素（ページ0が始まりにあり、入口のワードが立ち、対のエリアがガードの上の写像の頂上）→ チャンク（スタックの領域の上のページ0の
+  // 入口のワードが立つ）→ どちらでもなければエリア（ページ0を触らない）。エリアの始まりの語はスタックの底なので、帯の判定には対のエリアの形も要る
+  for (const b of merged) {
+    const pair = word(b + ROOM + 8 * TC_PAIR);
+    if (word(b + ROOM + 8 * TC_ENTRY) !== 0 && starts.has(pair - STACK)) { chunkTops.push(b); band.add(b); }
+    else if (word(b + STACK + ROOM + 8 * TC_ENTRY) !== 0) chunkTops.push(b + STACK);
+    else wkTops.push(b + STACK);
+  }
   // 署名: スリープしているチャンクごとの「スタックの深さ（TCB − 退避rsp）: 常駐のページ（ページ0からの相対 −4〜10）」の多重集合 — スリープしている接続のスタックの形
   const sig = new Map<string, number>();
   // ページ0より下（−4〜−1）は自分のスタックの領域の頂上 = 帯の要素では対のエリアの頂上（連続のチャンクと同じ座標にそろえる）
@@ -181,9 +192,10 @@ function snapRaw(tag: string): number {
   const strays: string[] = [];
   let tailRes = 0;
   const awBad: string[] = [], d0Bad: string[] = [];
+  const pairs = new Set<number>();
   let awSeen = 0;
   for (const h of chunkTops) {
-    const own = band.has(h) ? word(h + ROOM + 8 * TC_PAIR) : h;
+    const own = band.has(h) ? word(h + ROOM + 8 * TC_PAIR) : h; if (band.has(h)) pairs.add(own);
     const a = REF ? h : word(h + ROOM + 8 * TC_AREA); held.push(a); if (a !== own) swapped++;
     // 退避rsp（TCBのワード0 — 止まった / 終わったtaskが最後にスタックを離れた点）は持つエリアの中。自分の領域を持つときだけページ0も
     // （連続の形 — ページ0から下へ続く）。本体の後に持つエリアへ戻らない終わりのパスは、交換で他人の持ち物になったページ0で止まる
@@ -209,14 +221,32 @@ function snapRaw(tag: string): number {
       awSeen++;
     }
   }
-  for (let k = 0; k < n; k++) held.push(word(word(MN + 8 * (MN_WK + k)) + 8 * WK_AREA));
+  // 起きていないワーカー（表が0 — rt.mn_growの前）は飛ばす: 保存則のワーカーの数は起きたワーカーの数
+  let woke = 0;
+  const DIAGWK: number[] = [];
+  for (let k = 0; k < n; k++) { const wp = word(MN + 8 * (MN_WK + k)); if (wp !== 0) { const a = word(wp + 8 * WK_AREA); held.push(a); DIAGWK[k] = a; woke++; } }
   fs.closeSync(mem); fs.closeSync(pm);
   console.log(`sig ${tag} ${[...sig.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([k, c]) => `${c}×[${k}]`).join(" ")}`);
   if (REF) return 0;
-  const line = `${tag}: chunks ${chunkTops.length} (band ${band.size}) workers ${n} worker-areas ${wkTops.length - band.size} swapped ${swapped} shallow ${shallow} left-off-area ${strays.length} tcb-tail ${tailRes}`;
+  const line = `${tag}: chunks ${chunkTops.length} (band ${band.size}) workers ${n} woken ${woke} worker-areas ${wkTops.length - band.size} swapped ${swapped} shallow ${shallow} left-off-area ${strays.length} tcb-tail ${tailRes} merged ${merged.length}`;
   console.log(line);
-  // 写像の形だけでは、ワーカーのエリアと帯の要素の対のエリアを分けられない（どちらもページ0を触らない）— 数で見る
-  if (n !== W || wkTops.length !== W + band.size) bad(`${line} — expected ${W} workers with one area each`);
+  // 写像の形だけでは、ワーカーのエリアと帯の要素の対のエリアを分けられない（どちらもページ0を触らない）。数で見る。
+  // エリアを持つのは起きたワーカーだけ（rt.mn_growは負荷に応じて起こすので、題材によっては全部は起きない）
+  if (n !== W || woke < 1 || wkTops.length !== woke + band.size) {
+    // 診断: 起きたワーカーのエリアの頂上ごとに、それを含む写像（番地・大きさ・権限・下のガード）
+    const diag: string[] = [];
+    for (let k = 0; k < n; k++) {
+      const wp = DIAGWK[k]; if (!wp) continue;
+      const m = maps.findIndex((x) => x.s < wp && wp <= x.e);
+      diag.push(m < 0 ? `wk${k} ${wp.toString(16)}: no map` : `wk${k} ${wp.toString(16)}: map ${maps[m].s.toString(16)}-${maps[m].e.toString(16)} ${maps[m].perm} size ${maps[m].e - maps[m].s} below ${m > 0 ? `${maps[m - 1].perm} ${maps[m - 1].e - maps[m - 1].s}${maps[m - 1].e === maps[m].s ? "" : " gap"}` : "none"}`);
+    }
+    // 写像の形で数えたワーカーのエリアのうち、表に無いもの（数えすぎの側）と、その上下の写像
+    const fmt = (i: number) => i < 0 || i >= maps.length ? "none" : `${maps[i].s.toString(16)}-${maps[i].e.toString(16)} ${maps[i].perm} ${maps[i].e - maps[i].s}`;
+    const inTab = new Set(DIAGWK.filter((a) => a));
+    for (const t of wkTops) if (!inTab.has(t) && !pairs.has(t)) { const i = maps.findIndex((x) => x.s < t && t <= x.e); diag.push(`extra ${t.toString(16)}: below ${fmt(i - 1)} | map ${fmt(i)} | above ${fmt(i + 1)}`); }
+    for (const a of inTab) { const i = maps.findIndex((x) => x.s < a && a <= x.e); diag.push(`wk-area ${a.toString(16)}: below ${fmt(i - 1)} | map ${fmt(i)} | above ${fmt(i + 1)}`); }
+    bad(`${line} — expected ${woke} woken workers (of ${W}) with one area each [${diag.join(" · ")}]`);
+  }
   if (tailRes) bad(`${tag}: ${tailRes} chunks hold a resident page of the TCB record past page 0 (pages 1..${TAIL}) — a word written per spawn sits behind the save array`);
   if (strays.length) bad(`${tag}: a chunk left its stack outside the area it holds [${strays.slice(0, 3).join(" · ")}]`);
   if (d0Bad.length) bad(`${tag}: ${d0Bad.length} chunks wrote the depth-0 save pair [${d0Bad.slice(0, 3).join(" · ")}]`);

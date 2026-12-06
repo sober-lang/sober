@@ -1,5 +1,6 @@
-@@full	afdcd376aa6642f2	17909	694732
+@@full	30d18c4279fe30f9	21090	800051
 @head	6760b504e8f81b23	0	213
+const dHead	12daaa9ca0fc5977	7	226
 func TestBlobOwn	9d7933a435e164a7	217	6631
 func TestChildren	4c6802310d6bd76b	176	5563
 func TestCopyOutBounds	1951851fc63e3615	196	5850
@@ -9,16 +10,19 @@ func TestDirectPromote	baece414fbed7442	27	993
 func TestDirectSlot	c570665796807c2a	236	7207
 func TestExpire	c8338d168eef554b	32	1165
 func TestOrder	a799623440846794	189	5576
+func TestOwnerPoolFull	cea6e37be834fb2d	145	4494
+func TestOwnerSlot	44b5f338bcf41623	132	4063
 func TestPoolCacheSpill	54da3aaf95a94d49	185	5928
 func TestPoolCapBox	1ad6ff370114f64e	32	1168
 func TestPoolClassEdge	08b366ada834a352	172	5402
 func TestPoolClassShare	c4cc29de1352deae	290	8972
-func TestPoolWait	d7b57f95b26118bf	180	5671
+func TestPoolWait	b34f7746a938b2c7	161	5049
 func TestPoolWaitWake	d1e32781a708458d	136	4368
+func TestPostRef	b3164796e620b8e5	321	9731
 func TestSlotWait	ca93df19f146a07f	186	5823
 func coop	19510690fdcec22a	14	537
-func directOrderOnce	8efb1a14e0c8f72d	327	9798
-func directPromoteOnce	3a2925da0fa3f35b	219	6547
+func directOrderOnce	52f9fb1df9f135ef	323	9682
+func directPromoteOnce	c5189bb3cf5f3813	215	6431
 func fresh	b72e286f6616aa6d	21	757
 func pat	4c37bf622aec5334	33	1179
 func same	24035e0ce57abe3c	40	1357

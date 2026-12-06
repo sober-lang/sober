@@ -4,6 +4,8 @@
 // ブロックの実行の回数 = ブロックの最初の命令の自己の回数（2本の差 ÷ 要求の差 = 1要求あたり）。
 // 関数はどれかのブロックがどれかの題材で1要求あたりしきい値以上なら対象。対象の関数で、どの題材でも回数がしきい値未満のブロックを冷たいとする
 // （入口のブロックと、長さ0のブロック〔落ちるだけの空のブロック — 最初の命令は次のブロックのもの〕は冷たいにしない）。
+// 版2の比の行（w）: 対象の関数の長さのあるブロックごとに、比 = 回数 ÷ 入口のブロックの回数 × 64 を、入口の回数が0でない題材で平均して丸めた整数
+// （1以上・64 × 4096 で頭打ち）。割り当ての重み（lower/raplace.sober の置き場の段）に使う。
 // 行は関数の鍵の昇順。同じ鍵の関数が2つ以上あれば、その鍵の行は出さない（コンパイラもその鍵を使わない）
 import { readFileSync } from "node:fs";
 
@@ -58,7 +60,8 @@ const rates = subs.map((s) => {
 const keyCount = new Map<string, number>();
 for (const f of fns.values()) keyCount.set(f.key, (keyCount.get(f.key) ?? 0) + 1);
 const out: string[] = [];
-let nFn = 0, nCold = 0;
+const wOut: string[] = [];
+let nFn = 0, nCold = 0, nW = 0;
 for (const f of fns.values()) {
   if (keyCount.get(f.key) !== 1) continue;
   if (f.at < 0 || !symAt.has(f.at)) continue;
@@ -76,12 +79,28 @@ for (const f of fns.values()) {
   }
   nFn++;
   nCold += cold.length;
+  const live = rates.filter((r) => r(base) > 0);
+  if (live.length > 0) {
+    const ws: [number, number][] = [];
+    for (let k = 0; k < byOff.length; k++) {
+      const [id, off] = byOff[k];
+      const next = k + 1 < byOff.length ? byOff[k + 1][1] : f.end;
+      if (next <= off) continue;
+      const m = live.reduce((a, r) => a + r(base + off) / r(base), 0) / live.length;
+      ws.push([id, Math.min(64 * 4096, Math.max(1, Math.round(64 * m)))]);
+    }
+    ws.sort((x, y) => x[0] - y[0]);
+    if (ws.length > 0) { wOut.push(`w ${f.fp1} ${f.fp2} ${ws.length} ${ws.map(([a, b]) => `${a} ${b}`).join(" ")} ${f.key}`); nW++; }
+  }
   if (cold.length === 0) continue;
   cold.sort((x, y) => x - y);
   out.push(`f ${f.fp1} ${f.fp2} ${cold.length} ${cold.join(" ")} ${f.key}`);
 }
-const keyOf = (l: string) => l.split(" ").slice(5 + Number(l.split(" ")[3])).join(" ");
-out.sort((x, y) => (keyOf(x) < keyOf(y) ? -1 : keyOf(x) > keyOf(y) ? 1 : 0));
-console.log("sober-profile 1");
+const keyOf = (l: string) => l.split(" ").slice(5 + (l[0] === "w" ? 2 : 1) * Number(l.split(" ")[3])).join(" ");
+const byKey = (x: string, y: string) => (keyOf(x) < keyOf(y) ? -1 : keyOf(x) > keyOf(y) ? 1 : 0);
+out.sort(byKey);
+wOut.sort(byKey);
+console.log("sober-profile 2");
 for (const l of out) console.log(l);
-console.error(`profgen: 対象の関数 ${nFn}・行 ${out.length}・冷たいブロック ${nCold}`);
+for (const l of wOut) console.log(l);
+console.error(`profgen: 対象の関数 ${nFn}・行 ${out.length}・冷たいブロック ${nCold}・比の行 ${nW}`);

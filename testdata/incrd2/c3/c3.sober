@@ -1,0 +1,15 @@
+package c3
+
+// 予測の拡張の題材の鎖の3つ目: c2.L だけを呼ぶ。L の本体は境の要約に写らないので、c3 の K0 は c1・base へ届かない。
+// c2 が移されると、束の計画は L を変わる見込みに足し、L を呼ぶこの package も移す（閉包を3段たどる）
+
+import "std/iter"
+import "testdata/incrd2/c2"
+
+func M(n int) int {
+    mut s := 0
+    for i <- iter.Range(0, n % 4 + 2) {
+        s = (s * 19 + testdata.incrd2.c2.L(n + i)) % 1000099
+    }
+    return s
+}

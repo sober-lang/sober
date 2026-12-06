@@ -263,6 +263,16 @@ func dup(r http.server.Request) http.server.Response {
     return http.server.Response{status: 200, contentType: "text/plain", body: bytes("dup"), headers: http.server.Headers{list: hs}}
 }
 
+// 台帳の根と節を1行ずつ（scripts/fusecheck.sh が、遅い読み手が時間切れになったときに別の接続で読む）
+func ledgerText() string {
+    l := task.Ledger()
+    mut t := "root cap=${l.cap} used=${l.used} tasks=${l.tasks} shed=${l.shed} waits=${l.waits} ceilWaiting=${l.ceilWaiting} backlog=${l.backlog} parkShallow=${l.parkShallow} parkDeep=${l.parkDeep}\n"
+    for p <- l.pools {
+        t = t + "pool ${p.id} parent=${p.parent} cap=${p.cap} used=${p.used} tasks=${p.tasks} admit=${p.admit} shed=${p.shed} timeout=${p.timeout} evicted=${p.evicted} conns=${p.conns} cut=${p.cut}\n"
+    }
+    return t
+}
+
 func route(ds []Item, st []http.server.Route, sh []http.server.Route, dp string, dl int, r http.server.Request) http.server.Response {
     return switch {
     case strings.HasPrefix(r.path, "/static/"): http.server.Dispatch(st, r)
@@ -273,6 +283,7 @@ func route(ds []Item, st []http.server.Route, sh []http.server.Route, dp string,
     case r.path == "/sse": sse(r)
     case r.path == "/sse-body": sseFlat(r)
     case r.path == "/pipeline": http.server.Text("ok")
+    case r.path == "/ledger": http.server.Text(ledgerText())
     case r.path == "/headers": headerLines(r)
     case strings.HasPrefix(r.path, "/dup/"): dup(r)
     case r.path == "/upload": if r.method == "POST" { upload(r) } else { http.server.Status(405) }

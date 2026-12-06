@@ -11,7 +11,7 @@
 #        併合の後の fsck が緑でパックが 1 本に減る・併合の後の温が全部当たり
 #   r6 = 掃除（段階3 R4-b — 世代の鍵はSOBER_SELF_KEYで偽の世代を作る）: 世代の数の上限値（SOBER_CACHE_GENS=2で3世代 → 最古が消え今の世代は残る）・
 #        大きさの上限値（SOBER_CACHE_MAX=1 MiBを越える古い世代が消える）・世代の中のゴミの上限値（SOBER_CACHE_FLOOR=1 MiBを越えた今の世代を捨て、次は冷）・
-#        隠した世代の残りを消す・`sober cache gc` の明示・build × gc の同時（gc が読みかけの世代を消しても build の ELF ≡ off — × 4）
+#        隠した世代の残りを消す・`sober cache gc` の明示・明示のコマンドが下位のディレクトリまで数える・build × gc の同時（gc が読みかけの世代を消しても build の ELF ≡ off — × 4）
 # 小さい題材（r3 / r6）はexamples/http_hello.sober（std/httpを引く — 格納場所の値が数MB）
 # wallは判断に使わない（ELFの一致と検査の数だけ見る）。使い方: scripts/incrrace.sh — 約4分
 set -uo pipefail
@@ -161,12 +161,20 @@ R6=$C6/sober-build-1
 h "$C6" 1111111111111111k "$W/r6.elf" SOBER_CACHE_GENS=2; same r6-g1 "$W/offH.elf" "$W/r6.elf" $?
 sleep 1
 h "$C6" 2222222222222222k "$W/r6.elf" SOBER_CACHE_GENS=2; same r6-g2 "$W/offH.elf" "$W/r6.elf" $?
-mkdir -p "$R6/.1111111111111111.dead-1-ab"; printf z > "$R6/.1111111111111111.dead-1-ab/f"
+mkdir -p "$R6/.1111111111111111.dead-1-ab/sobercache-1/ab"; printf z > "$R6/.1111111111111111.dead-1-ab/f"; printf z > "$R6/.1111111111111111.dead-1-ab/sobercache-1/ab/k"
+# 世代の下位のディレクトリ（checkとtestの再生の格納場所・watchの状態）: 上限で捨てる世代（1111）に置き、隠した世代が残らないことを見る
+mkdir -p "$R6/1111111111111111/sobercache-1/cd" "$R6/1111111111111111/watch"; printf z > "$R6/1111111111111111/sobercache-1/cd/k"; printf '{}' > "$R6/1111111111111111/watch/w.json"
+# cache info: 隠した世代の残りの行（1つ・大きさ = 2バイト）
+SOBER_CACHE="$C6" "$C" cache info > "$W/r6info.txt" 2>&1
+grep -q '^dropped but not yet removed: gens=1 bytes=2 ' "$W/r6info.txt" || { echo "incrrace: FAIL r6 cache info does not show the hidden generation: $(tail -1 "$W/r6info.txt")"; bad=1; }
 sleep 1
 h "$C6" 3333333333333333k "$W/r6.elf" SOBER_CACHE_GENS=2; same r6-g3 "$W/offH.elf" "$W/r6.elf" $?
 [ -d "$R6/1111111111111111" ] && { echo "incrrace: FAIL r6 the oldest generation survived the gens line"; bad=1; }
 [ -d "$R6/2222222222222222" ] && [ -d "$R6/3333333333333333" ] || { echo "incrrace: FAIL r6 a young generation was dropped"; bad=1; }
 [ -e "$R6/.1111111111111111.dead-1-ab" ] && { echo "incrrace: FAIL r6 a hidden generation was left"; bad=1; }
+ls -A "$R6" | grep -q '\.dead-' && { echo "incrrace: FAIL r6 a hidden generation with a subdirectory was left: $(ls -A "$R6" | grep '\.dead-' | head -3 | tr '\n' ' ')"; bad=1; }
+SOBER_CACHE="$C6" "$C" cache info > "$W/r6info.txt" 2>&1
+grep -q '^dropped but not yet removed' "$W/r6info.txt" && { echo "incrrace: FAIL r6 cache info still shows hidden generations"; bad=1; }
 # 大きさの上限値: 古い世代（2222）を1 MiB超に膨らませてSOBER_CACHE_MAX=1で今の世代（3333）をbuild → 2222が消える
 p6=$(ls "$R6/2222222222222222"/*.pack | head -1); sz=$(stat -c %s "$p6")
 n=0; while [ "$(du -sb "$R6/2222222222222222" | awk '{ print $1 }')" -le 1100000 ]; do n=$((n + 1)); cp "$p6" "$R6/2222222222222222/$n-c0py-$sz.pack"; done
@@ -187,6 +195,13 @@ h "$C6" 2222222222222222k "$W/r6.elf"
 SOBER_CACHE=$C6 SOBER_SELF_KEY=4444444444444444k SOBER_CACHE_GENS=1 "$C" cache gc > "$W/r6gc.out" 2>&1 || { echo "incrrace: FAIL r6 cache gc exit"; bad=1; }
 grep -q 'dropped [1-9]' "$W/r6gc.out" || { echo "incrrace: FAIL r6 cache gc dropped nothing: $(head -3 "$W/r6gc.out")"; bad=1; }
 [ "$(ls -A "$R6" | grep -v '^\.now$' | tr '\n' ' ')" = "2222222222222222 " ] || { echo "incrrace: FAIL r6 cache gc should keep only the newest generation: $(ls -A "$R6" | tr '\n' ' ')"; bad=1; }
+# 明示のコマンドは世代の大きさを下位のディレクトリまで数える（sobercache-1/ の下に1000バイトを足すと、cache info の世代の行が1000増える）
+r6b() { SOBER_CACHE=$C6 SOBER_SELF_KEY=4444444444444444k "$C" cache info | sed -n 's/^  2222222222222222 .* bytes=\([0-9]*\) .*/\1/p'; }
+b0=$(r6b)
+mkdir -p "$R6/2222222222222222/sobercache-1/r6sub"
+head -c 1000 /dev/zero > "$R6/2222222222222222/sobercache-1/r6sub/f"
+b1=$(r6b)
+[ -n "$b0" ] && [ "$b1" = $((b0 + 1000)) ] || { echo "incrrace: FAIL r6 cache info does not count the files under the generation's subdirectories: $b0 -> $b1"; bad=1; }
 # build × gc の同時: 古い鍵（5555）の build が走っている間に、今の鍵（6666）の gc が 5555 を消す — build は壊れない
 for d in 0 1 2 3; do
     rm -rf "$C6"; h "$C6" 5555555555555555k "$W/r6w.elf" || { echo "incrrace: FAIL r6 warm-up"; bad=1; }

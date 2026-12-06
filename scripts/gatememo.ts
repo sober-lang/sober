@@ -79,7 +79,7 @@ const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex")
 // 線のファイルは鍵では「形」で数える: コメントと空行を除き、3列目が数ならそれを * に置いた行の並び。線の値とコメントだけの変更（取り直し）では
 // どのゲートの鍵も変わらない（行の足し引き・項目の名前は測る対象を決めるので鍵に残る）。線との比較は @lines のゲートが scripts/gatelib.sh の
 // ratchet_cmp で行い、その実測を記録に残す。鍵が当たったときは、記録の実測をいまの線で判定し直す（checkOne — 再実行しない）
-const LINES = ["bench/ratchet.txt", "scripts/framestat.list"];
+const LINES = ["bench/ratchet.txt", "scripts/framestat.list", "scripts/ragap.list"];
 const NUM = /^-?\d+(\.\d+)?$/;
 function lineRows(txt: string): string[][] {
     return txt.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => l.split(/\s+/));
@@ -328,8 +328,8 @@ function mentions(rel: string): string[] {
         const t = line.trimStart();
         if (t.startsWith("#") || t.startsWith("//")) continue;
         for (const m of line.matchAll(PATHRE)) { const c = coarsen(m[1]); if (c) out.add(c); }
-        // TS の相対 import（scripts/ の中）
-        for (const m of line.matchAll(/from\s+["']\.\/([A-Za-z0-9_.-]+\.ts)["']/g)) out.add(`scripts/${m[1]}`);
+        // TSの相対import（scripts/ の中。書いたファイルのディレクトリから）
+        for (const m of line.matchAll(/from\s+["']\.\/([A-Za-z0-9_.-]+\.ts)["']/g)) out.add(path.posix.join(path.posix.dirname(rel), m[1]));
     }
     return [...out];
 }

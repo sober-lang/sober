@@ -1,0 +1,474 @@
+package fcache
+
+// 置き場のテスト（一時のディレクトリのファイル）: 持った中身が今のファイルと同じ・書き換え・消し・作り直しに追従する・
+// 根の外へ出るパスは持たない・無いの記録・枠の探りの窓が埋まったら持たずに呼び手へ返す（置き場を食わない）
+
+import "std/io"
+import "std/iter"
+import "std/os"
+import "std/task"
+
+func tmpRoot(tag string) string {
+    d := "/tmp/sober-fcache-${tag}-${os.Monotonic()}"
+    assert(os.Mkdir(d) == nil, "mkdir ${d}")
+    return d
+}
+
+func put(root string, rel string, s string) {
+    assert(io.WriteFile(root + "/" + rel, bytes(s)) == nil, "write ${rel}")
+}
+
+// テストのrootのmemory:（64 MiB — 半分32 MiB・1ファイル8 MiB）
+const tm = 67108864
+
+func get(anc []int, root string, rel string) (int, int) {
+    return Get(anc, Root(anc, root, tm), root, rel)
+}
+
+func getm(anc []int, root string, rel string, mem int) (int, int) {
+    return Get(anc, Root(anc, root, mem), root, rel)
+}
+
+// rootの表の番号（登録済みのroot）
+func idx(r Raw, h int, root string) int {
+    return rootOf(r, h, root, hashRoot(root), 0)
+}
+
+// rootのri番の今の半分の番号と入れ替えの回数
+func cur(r Raw, h int, ri int) int {
+    return 2 * ri + (ld(r, ent(h, ri) + eFlips) & 1)
+}
+
+func flips(r Raw, h int, ri int) int {
+    return ld(r, ent(h, ri) + eFlips)
+}
+
+// 記録recの中身の全体（文字列）
+func content(rec int) string {
+    anc := []int{0}
+    b := Data(anc, rec, 0, Size(anc, rec))
+    return string(b) catch "?"
+}
+
+func TestHitFollowsFile() {
+    root := tmpRoot("hit")
+    put(root, "a.txt", "hello")
+    anc := []int{0}
+    rec, k := get(anc, root, "a.txt")
+    assert(k == Hit, "hit")
+    assert(Size(anc, rec) == 5 && content(rec) == "hello", "content")
+    // 同じ版はそのまま同じ記録
+    rec2, k2 := get(anc, root, "a.txt")
+    assert(k2 == Hit && rec2 == rec, "same record")
+    // 書き換えは新しい記録（大きさが同じでもctimeが変わる）
+    put(root, "a.txt", "world")
+    rec3, k3 := get(anc, root, "a.txt")
+    assert(k3 == Hit && rec3 != rec && content(rec3) == "world", "rewrite")
+    // 前の記録の中身は書き換わらない
+    assert(content(rec) == "hello", "old record kept")
+    _ = os.Remove(root + "/a.txt")
+    _, k4 := get(anc, root, "a.txt")
+    assert(k4 == Absent, "removed")
+    put(root, "a.txt", "again!")
+    rec5, k5 := get(anc, root, "a.txt")
+    assert(k5 == Hit && content(rec5) == "again!", "recreated")
+    _ = os.Remove(root + "/a.txt")
+    _ = os.RemoveDir(root)
+}
+
+func TestAbsentAndOutside() {
+    root := tmpRoot("abs")
+    anc := []int{0}
+    _, k := get(anc, root, "nope.txt")
+    assert(k == Absent, "absent")
+    // 根の外（..）は持たない（RESOLVE_BENEATH）
+    _, k2 := get(anc, root, "../x")
+    assert(k2 == Miss, "outside")
+    // NULを含む名前は持たない
+    _, k3 := get(anc, root, "a" + string([]byte{0}) catch "")
+    assert(k3 == Miss || k3 == Absent, "nul")
+    put(root, "nope.txt", "now")
+    rec, k4 := get(anc, root, "nope.txt")
+    assert(k4 == Hit && content(rec) == "now", "created after absent")
+    _ = os.Remove(root + "/nope.txt")
+    _ = os.RemoveDir(root)
+}
+
+// 無いパスを大量に引いても、置き場の確保は無いの記録の上限と枠の数で止まる
+func TestAbsentBounded() {
+    root := tmpRoot("many")
+    anc := []int{0}
+    r := rawOf(anc)
+    h := arena(r)
+    for i <- iter.Range(0, 3 * nslot) {
+        _, _ = get(anc, root, "m${i}")
+    }
+    ri := idx(r, h, root)
+    g := cur(r, h, ri)
+    top := ld(r, hx(h, g) + xTop)
+    for i <- iter.Range(0, nslot) {
+        _, _ = get(anc, root, "n${i}")
+    }
+    assert(cur(r, h, ri) != g || ld(r, hx(h, g) + xTop) - top <= 64 * 256, "bounded")
+    _ = os.RemoveDir(root)
+}
+
+type Boom panic
+
+// cの文字をnバイト並べた文字列
+func fillStr(c string, n int) string {
+    mut s := c
+    while len(bytes(s)) < n {
+        s = s + s
+    }
+    return string(bytes(s)[0:n]) catch ""
+}
+
+// ファイルを書き換えて引くのをk回（毎回新しい記録 — 半分が尽きるたびに入れ替えが進む）
+func churnBig(root string, k int) {
+    anc := []int{0}
+    for i <- iter.Range(0, k) {
+        put(root, "big.bin", fillStr(if i % 2 == 0 { "x" } else { "y" }, 2097152 + i))
+        _, _ = get(anc, root, "big.bin")
+    }
+}
+
+// 読み手の席を持つ間は、その記録の半分は回収されない（本文が変わらない）。返した後は入れ替えが進み、また持てる
+func TestFlipKeepsHeld() {
+    root := tmpRoot("flip")
+    put(root, "big.bin", fillStr("a", 2097152))
+    anc := []int{0}
+    hd, k := get(anc, root, "big.bin")
+    assert(k == Hit, "hit")
+    seat := Hold(anc, hd)
+    assert(seat >= 0, "hold")
+    churnBig(root, 40)
+    assert(string(Data(anc, hd, 2097136, 2097152)) catch "" == fillStr("a", 16), "held record kept")
+    Release(anc, seat)
+    churnBig(root, 40)
+    put(root, "big.bin", "z")
+    hd2, k2 := get(anc, root, "big.bin")
+    assert(k2 == Hit && content(hd2) == "z", "cache usable after release")
+    _ = os.Remove(root + "/big.bin")
+    _ = os.RemoveDir(root)
+}
+
+// 席を持ったまま死んだ読み手は、回収の走査が空きへ戻す（入れ替えが止まらない）
+func TestDeadReader() {
+    root := tmpRoot("dead")
+    put(root, "big.bin", fillStr("d", 2097152))
+    _, e := task.Run((s task.Scope) => {
+        _ = task.Spawn(s, () => {
+            anc := []int{0}
+            hd, k := get(anc, root, "big.bin")
+            assert(k == Hit && Hold(anc, hd) >= 0, "dying reader holds")
+            if k == Hit {
+                panic(Boom{})
+            }
+            0
+        })
+        0
+    })
+    assert(e != nil, "reader died")
+    churnBig(root, 60)
+    put(root, "big.bin", "w")
+    anc := []int{0}
+    hd, k := get(anc, root, "big.bin")
+    assert(k == Hit && content(hd) == "w", "cache usable after a dead reader")
+    _ = os.Remove(root + "/big.bin")
+    _ = os.RemoveDir(root)
+}
+
+// 置かれた無いの記録の量（半分gの記録で、大きさが−1のもの — 記録の大きさは鍵とパスから）
+func absentBytes(r Raw, h int, g int) int {
+    mut n := 0
+    for i <- iter.Range(0, nslot) {
+        w := ld(r, h + slotAt + 8 * i)
+        if w != 0 && halfOf(h, h + w) == g && ld(r, h + w + rSize) < 0 {
+            kl := ld(r, h + w + rKlen)
+            n += rKey + pad8(kl) + pad8(kl + 1)
+        }
+    }
+    return n
+}
+
+// 長い名前の無いパスを枠の数より多く引いても、置かれる無いの記録の量は上限（absentMax）で止まる（名前が短いと枠の窓が先に尽きて、上限を見られない）
+func TestAbsentBoundedLong() {
+    root := tmpRoot("long")
+    anc := []int{0}
+    r := rawOf(anc)
+    h := arena(r)
+    _, _ = get(anc, root, "first")
+    ri := idx(r, h, root)
+    g := cur(r, h, ri)
+    absentMax := tm / 16
+    // 255バイト以下の部品を2つ重ねた、無いディレクトリの下の名前（ENOENT — 無いの記録になる）
+    a := fillStr("q", 240)
+    b := fillStr("r", 240)
+    one := rKey + 2 * pad8(len(bytes(root)) + 1 + 2 * 240 + 12)
+    mut most := 0
+    for j <- iter.Range(0, 2 * nslot / 256) {
+        for i <- iter.Range(j * 256, j * 256 + 256) {
+            _, _ = get(anc, root, "${a}${i}/${b}${i}")
+        }
+        if cur(r, h, ri) == g {
+            n := absentBytes(r, h, g)
+            assert(n <= absentMax + one, "absent records bounded")
+            most = if n > most { n } else { most }
+        }
+    }
+    // 上限の近くまで置けた（窓や入れ替えが先に効いて、上限を見ないまま終わっていない）
+    assert(most > absentMax / 2, "reached near the bound: ${most}")
+    _ = os.RemoveDir(root)
+}
+
+// 入れ替えの後も、枠はどれも、その枠を窓に含む鍵の記録で、使っている半分の頂上より手前を指す（回収した半分を指す枠を残さない）
+func TestFlipClearsSlots() {
+    root := tmpRoot("slots")
+    put(root, "big.bin", fillStr("s", 2097152))
+    for i <- iter.Range(0, 8) {
+        put(root, "f${i}.txt", "file ${i}")
+    }
+    anc := []int{0}
+    r := rawOf(anc)
+    h := arena(r)
+    _, _ = get(anc, root, "f0.txt")
+    ri := idx(r, h, root)
+    f0 := flips(r, h, ri)
+    for k <- iter.Range(0, 6) {
+        for i <- iter.Range(0, 8) {
+            put(root, "f${i}.txt", "file ${i} ${k}")
+            _, _ = get(anc, root, "f${i}.txt")
+        }
+        churnBig(root, 20)
+    }
+    assert(flips(r, h, ri) - f0 >= 2, "flipped")
+    for i <- iter.Range(0, nslot) {
+        w := ld(r, h + slotAt + 8 * i)
+        if w != 0 {
+            g := halfOf(h, h + w)
+            s := ld(r, ent(h, g >> 1) + eState)
+            assert(g >= 0 && g < 2 * nroot && s != 0 && s != 1, "slot ${i} in a registered root's half")
+            assert(w - recAt - g * (width / 2) < ld(r, hx(h, g) + xTop), "slot ${i} below top")
+            assert(((i - ld(r, h + w + rHash)) & (nslot - 1)) < 64, "slot ${i} in its key's window")
+        }
+    }
+    for i <- iter.Range(0, 8) {
+        _ = os.Remove(root + "/f${i}.txt")
+    }
+    _ = os.Remove(root + "/big.bin")
+    _ = os.RemoveDir(root)
+}
+
+// 同じ記録を同時に持つ読み手は、探りの窓（64席）より多くても席が取れる（読み手ごとに探りの始まりが違う）
+func TestManyReaders() {
+    root := tmpRoot("readers")
+    put(root, "m.txt", "many readers")
+    anc := []int{0}
+    hd, k := get(anc, root, "m.txt")
+    assert(k == Hit, "hit")
+    // 読み手ごとに別の番地のanc（反復の中で作った列は反復ごとに同じ番地へ戻りうるので、先に外側の列へ作る）
+    mut ancs := mut [][]int{}
+    for i <- iter.Range(0, 1000) {
+        ancs = append(ancs, []int{i, 0, 0, 0, 0, 0, 0, 0})
+    }
+    mut seats := mut []int{}
+    for i <- iter.Range(0, 1000) {
+        s := Hold(ancs[i], hd)
+        assert(s >= 0, "hold ${i}")
+        seats = append(seats, s)
+    }
+    for i <- iter.Range(0, len(seats)) {
+        Release(ancs[i], seats[i])
+    }
+    _ = os.Remove(root + "/m.txt")
+    _ = os.RemoveDir(root)
+}
+
+// 無いパスを大量に引いても、置き場の入れ替えは進まず、在るファイルの記録は同じまま引ける（断った無いの記録が置き場を食わない）
+func TestAbsentFloodKeepsRecords() {
+    root := tmpRoot("flood")
+    put(root, "keep.txt", "keep me")
+    anc := []int{0}
+    r := rawOf(anc)
+    h := arena(r)
+    hd, k := get(anc, root, "keep.txt")
+    assert(k == Hit, "hit")
+    ri := idx(r, h, root)
+    f0 := flips(r, h, ri)
+    a := fillStr("u", 240)
+    b := fillStr("v", 240)
+    for i <- iter.Range(0, 4 * nslot) {
+        _, _ = get(anc, root, "${a}${i}/${b}${i}")
+    }
+    assert(flips(r, h, ri) == f0, "no flip from absent paths")
+    hd2, k2 := get(anc, root, "keep.txt")
+    assert(k2 == Hit && hd2 == hd && content(hd2) == "keep me", "record kept")
+    _ = os.Remove(root + "/keep.txt")
+    _ = os.RemoveDir(root)
+}
+
+// rootごとの領域: 一方のrootで入れ替えを何度起こしても、他方のrootの記録は同じ手札のまま引ける
+func TestRootsIsolated() {
+    a := tmpRoot("isoa")
+    b := tmpRoot("isob")
+    put(b, "keep.txt", "other root")
+    anc := []int{0}
+    r := rawOf(anc)
+    h := arena(r)
+    hd, k := get(anc, b, "keep.txt")
+    assert(k == Hit, "hit")
+    _, _ = get(anc, a, "big.bin")
+    ra := idx(r, h, a)
+    f0 := flips(r, h, ra)
+    churnBig(a, 60)
+    assert(flips(r, h, ra) - f0 >= 2, "root a flipped")
+    hd2, k2 := get(anc, b, "keep.txt")
+    assert(k2 == Hit && hd2 == hd && Valid(anc, hd2) && content(hd2) == "other root", "root b kept")
+    _ = os.Remove(a + "/big.bin")
+    _ = os.Remove(b + "/keep.txt")
+    _ = os.RemoveDir(a)
+    _ = os.RemoveDir(b)
+}
+
+// memory: 0は持たず、登録もしない（返せなかった回数にも数えない）。同じrootに正の値が来たら登録し、その後は0の呼び手も記録を使う
+func TestMemoryZero() {
+    root := tmpRoot("zero")
+    put(root, "z.txt", "zero")
+    anc := []int{0}
+    r := rawOf(anc)
+    h := arena(r)
+    m0 := Stats(anc)[2]
+    _, k := getm(anc, root, "z.txt", 0)
+    assert(k == Miss && idx(r, h, root) < 0 && Stats(anc)[2] == m0, "zero: not held, not registered, not a miss")
+    hd, k2 := getm(anc, root, "z.txt", 1048576)
+    assert(k2 == Hit && content(hd) == "zero", "registered by a positive value")
+    hd3, k3 := getm(anc, root, "z.txt", 0)
+    assert(k3 == Hit && hd3 == hd, "zero caller uses the shared record")
+    _ = os.Remove(root + "/z.txt")
+    _ = os.RemoveDir(root)
+}
+
+// 同じrootの上限は最大の値（呼んだ順に依らない）。広げた差は根の台帳とStatsのcapに足す。1ファイルの上限はmemory: の1/8
+func TestMemoryMax() {
+    root := tmpRoot("max")
+    put(root, "s.bin", fillStr("s", 100000))
+    put(root, "l.bin", fillStr("l", 200000))
+    anc := []int{0}
+    r := rawOf(anc)
+    h := arena(r)
+    c0 := Stats(anc)[0]
+    u0 := task.Ledger().used
+    _, k := getm(anc, root, "s.bin", 1048576)
+    assert(k == Hit, "100 KB under 1 MiB / 8")
+    _, k2 := getm(anc, root, "l.bin", 1048576)
+    assert(k2 == Miss, "200 KB over 1 MiB / 8")
+    assert(Stats(anc)[0] - c0 == 1048576, "cap counts the root")
+    _, k3 := getm(anc, root, "l.bin", 2097152)
+    assert(k3 == Hit, "grown to 2 MiB")
+    _, k4 := getm(anc, root, "l.bin", 1048576)
+    assert(k4 == Hit, "a smaller value does not shrink")
+    ri := idx(r, h, root)
+    assert(ld(r, ent(h, ri) + eMem) == 2097152 && Stats(anc)[0] - c0 == 2097152, "max value")
+    assert(task.Ledger().used - u0 >= 2097152, "root ledger holds the fixed term")
+    _ = os.Remove(root + "/s.bin")
+    _ = os.Remove(root + "/l.bin")
+    _ = os.RemoveDir(root)
+}
+
+// 計上の空き（プロセス全体のメモリ上限 − 使用量）がleftバイトになるまで足す（足した量。releaseLedgerで戻す。同じプロセスの後のテストに残さない）
+func fillLedger(anc []int, left int) int {
+    l := task.Ledger()
+    x := l.cap - l.used - left
+    assert(x > 0 && leaseOp(15, anc, 0, x) == 1, "fill the root ledger")
+    return x
+}
+
+func releaseLedger(anc []int, x int) {
+    _ = leaseOp(15, anc, 0, -x)
+}
+
+// プロセス全体のメモリ上限の残りより大きいmemory: は計上に足さず、そのrootは持たない（リクエストごとに返せなかった回数に数える）。断った値は、空きが戻っても試し直さない
+func TestMemoryOverRoom() {
+    root := tmpRoot("room")
+    put(root, "a.txt", "room")
+    anc := []int{0}
+    x := fillLedger(anc, 1048576)
+    s0 := Stats(anc)
+    u0 := task.Ledger().used
+    _, k := getm(anc, root, "a.txt", 4194304)
+    assert(k == Miss && Stats(anc)[2] == s0[2] + 1 && Stats(anc)[0] == s0[0], "over the room: not held, one miss")
+    assert(task.Ledger().used < u0 + 1048576, "nothing added past the ceiling")
+    _, k2 := getm(anc, root, "a.txt", 4194304)
+    assert(k2 == Miss && Stats(anc)[2] == s0[2] + 2, "each request counts a miss")
+    releaseLedger(anc, x)
+    _, k3 := getm(anc, root, "a.txt", 4194304)
+    assert(k3 == Miss && Stats(anc)[0] == s0[0], "a refused value is not retried")
+    _ = os.Remove(root + "/a.txt")
+    _ = os.RemoveDir(root)
+}
+
+// rootが多く、合計がプロセス全体のメモリ上限の残りを越えるとき、後から引いたrootが持たない
+func TestMemoryManyRoots() {
+    a := tmpRoot("many-a")
+    b := tmpRoot("many-b")
+    c := tmpRoot("many-c")
+    ds := []string{a, b, c}
+    for d <- ds {
+        put(d, "f.txt", "many")
+    }
+    anc := []int{0}
+    x := fillLedger(anc, 2621440)
+    _, ka := getm(anc, a, "f.txt", 1048576)
+    _, kb := getm(anc, b, "f.txt", 1048576)
+    _, kc := getm(anc, c, "f.txt", 1048576)
+    assert(ka == Hit && kb == Hit && kc == Miss, "the third root does not fit")
+    releaseLedger(anc, x)
+    for d <- ds {
+        _ = os.Remove(d + "/f.txt")
+        _ = os.RemoveDir(d)
+    }
+}
+
+// 後からmemory: が大きくなり、広げる差を計上に足せないときは、前の容量のまま持つ
+func TestMemoryGrowRefused() {
+    root := tmpRoot("grow")
+    put(root, "s.bin", fillStr("s", 100000))
+    put(root, "l.bin", fillStr("l", 200000))
+    anc := []int{0}
+    r := rawOf(anc)
+    h := arena(r)
+    _, k := getm(anc, root, "s.bin", 1048576)
+    assert(k == Hit, "1 MiB fits")
+    x := fillLedger(anc, 524288)
+    _, k2 := getm(anc, root, "l.bin", 2097152)
+    assert(k2 == Miss, "the 1 MiB difference does not fit: 200 KB stays over 1 MiB / 8")
+    ri := idx(r, h, root)
+    assert(ld(r, ent(h, ri) + eMem) == 1048576 && ld(r, ent(h, ri) + eDeny) == 2097152, "old capacity kept, refusal recorded")
+    _, k3 := getm(anc, root, "s.bin", 2097152)
+    assert(k3 == Hit, "the old capacity still holds")
+    releaseLedger(anc, x)
+    _ = os.Remove(root + "/s.bin")
+    _ = os.Remove(root + "/l.bin")
+    _ = os.RemoveDir(root)
+}
+
+// Statsのused（記録の量）とmiss（持てずに返した回数）
+func TestStats() {
+    root := tmpRoot("stats")
+    put(root, "u.txt", fillStr("u", 4000))
+    put(root, "big.bin", fillStr("b", 300000))
+    anc := []int{0}
+    s0 := Stats(anc)
+    _, k := getm(anc, root, "u.txt", 1048576)
+    assert(k == Hit, "hit")
+    s1 := Stats(anc)
+    assert(s1[1] - s0[1] >= 4000 && s1[2] == s0[2], "used grows, no miss")
+    _, k2 := getm(anc, root, "big.bin", 1048576)
+    assert(k2 == Miss && Stats(anc)[2] == s0[2] + 1, "too big = one miss")
+    _, k3 := getm(anc, root, "none", 1048576)
+    assert(k3 == Absent && Stats(anc)[2] == s0[2] + 1, "absent is not a miss")
+    _ = os.Remove(root + "/u.txt")
+    _ = os.Remove(root + "/big.bin")
+    _ = os.RemoveDir(root)
+}

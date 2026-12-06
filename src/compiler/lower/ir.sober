@@ -286,6 +286,8 @@ const AREA_TRIM = 128
 // bit 8 = 持っているエリア（TC_AREA）にガードをまだ置いていない（帯の対のエリア — task.sober bandNew。チャンクと一緒にプールを渡り、エリアの上でrspが走る前に
 // areaGuardRawが置いて消す — area.sober）
 const AREA_RAW = 256
+// bit 9 = ディープスリープの後の交換で受け取ったエリアのページを返した（taskの一生に1回 — area.sober areaPark。spawnでTC_ONWと一緒に消える）
+const AREA_DROP = 512
 const OpUnwind = 26    // 罠が張られていれば最内の罠へ巻き戻る（戻らない）。張られていなければ何もしない（続く exit 101 / 102 がプロセスを終える）
 
 // ── フィールドの種別の表: opごとの [A, B, C]・終端ごとの [X1〜X5] が何を持つか。被演算子の走査（optのinsOperands /

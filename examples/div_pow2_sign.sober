@@ -1,0 +1,28 @@
+package main
+
+// 2の冪の割り算と余り（0への切り捨て）: 負の被除数では、算術シフトとマスクの値と違う。
+// 0以上と分かった所だけが、シフトとマスクに置き換わってよい（範囲の検査の後の添字・帰納変数）
+func q8(x int) int { return x / 8 }
+func r8(x int) int { return x % 8 }
+func qd(x int, d int) int { return x / d }
+func rd(x int, d int) int { return x % d }
+
+// 範囲の検査の偽の辺では x ≥ 0（std/table の Get と同じ形）
+func page(x int, n int) int {
+    return if (x | (n - 1 - x)) < 0 { -1 } else { x / 8192 + x % 8192 }
+}
+
+func main() {
+    mut x := -20
+    while x <= 20 {
+        println(x, q8(x), r8(x), qd(x, 4), rd(x, 4), x / 16, x % 16)
+        x += 7
+    }
+    mut i := 0
+    mut s := 0
+    while i < 40000 {
+        s += i / 1024 + i % 1024
+        i += 999
+    }
+    println(s, page(-5, 100), page(8195, 10000), page(10000, 10000))
+}

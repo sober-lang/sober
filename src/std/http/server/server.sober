@@ -1,6 +1,6 @@
 package server
 
-// HTTP/1.1のサーバの最小形: 接続1本のリクエストを順にrouteへ渡し、レスポンスを書く。接続1本 = task 1本はnet.Serveの仕事で、
+// HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2も受ける〔平文のh2c・TLSではALPNでh2に決まった接続〕）: 接続1本のリクエストを順にrouteへ渡し、レスポンスを書く。接続1本 = task 1本はnet.Serveの仕事で、
 // ここは包まない（利用者が `func app(c net.Conn) error? { return http.server.ServeConn(c, route) }` を net.Serve に渡す）。
 // リクエスト1件 = routeの呼び出し1回 = 反復1回のregion（DOMの「1フレーム1 region」と同じ基準）。切片1つに入ったリクエスト（パイプライン）のレスポンスは
 // まとめてsend 1回（積んだ列が64 KiBを超えたら、そこで送ってから続きを処理する）。ヘッダは頭のバイト列の上の位置の線形の表（mapにしない）。ルーターはルートの表（`[]Route`。データ）と
@@ -17,11 +17,14 @@ package server
 // 本文が揃うまで読み直さない: Content-Lengthの本文は持ち越しの列へ足し、chunkedの本文は届いた分から解いて、解いた本文だけを持ち越しの列へ積む（生のバイトは
 // 途中で切れた1行だけ）。持ち越しの列は、頭の上限 + 本文の上限 + 18バイトまで伸びる
 
+import "std/arg"
 import "std/binary"
 import "std/compress/flate"
 import "std/compress/gzip"
 import "std/http"
 import "std/internal/deflate"
+import "std/internal/fcache"
+import "std/internal/mux"
 import "std/io"
 import "std/json"
 import "std/net"
@@ -163,6 +166,12 @@ type Out struct {
     n int
     lim int?
     over bool
+    // HTTP/2の子の送り（置き場の記録から送るstreamが、本文を写さずに参照で積む — h2SendRec）: muxの記録・ストリームID・枠。
+    // rfin = 最後のRespEndまで積んだ
+    rm internal.mux.Mux?
+    rsid int
+    rslot int
+    rfin bool
 }
 
 // 200・text/plainのレスポンス
@@ -287,8 +296,8 @@ func Status(code http.StatusCode) Response {
 //
 // ServeConnがリクエストのAccept-Encodingを見て、レスポンスのContent-Typeが圧縮向き（text/* かapplication/json）で本文が1024バイト以上なら、本文を
 // gzipにしてContent-Encoding: gzipを付ける。圧縮しうるレスポンスには受けないリクエストにもVary: Accept-Encodingを付ける（同じURLのレスポンスがリクエストの頭で変わる — 中継の
-// キャッシュの正しさ）。routeは圧縮を知らない（middlewareと同じ位置 — リクエストごとに直列化 + 圧縮・圧縮済みのコピーをバッファしない）。1〜9の外のlevelはpanic(BadLevel)。
-// 接続ごとに直近の動的Huffmanの木を記録し（compress.gzip.History — 最初に圧縮したレスポンスで接続あたり4 KB: 記録 ≈1.2 KBが接続のページを1枚持つ）、似た本文の続く接続では木を作らずに使う:
+// キャッシュの正しさ）。routeは圧縮を知らない（middlewareと同じ位置 — リクエストごとに直列化 + 圧縮・圧縮済みのコピーをバッファしない）。0〜9の外のlevelはpanic(arg.OutOfRange)。
+// 接続ごとに直近の動的Huffmanの木を記録し（compress.gzip.History — 最初に圧縮したレスポンスで接続あたり4 KB: 記録 ≈1.5 KBが接続のページを1枚持つ）、似た本文の続く接続では木を作らずに使う:
 // 圧縮した本文は接続のリクエストの列で決まる（同じ列なら同じバイト列）・大きさは記録を使ったブロックで記録なしの1.03倍まで（ε = 0.03）。
 // `Gzip{fresh: true}` で記録を持たない（毎回最適の木 = 今までの決定的なパス）
 type Gzip struct {
@@ -297,10 +306,6 @@ type Gzip struct {
     fresh bool
 }
 
-// Gzip の level が 0〜9 の外（呼び手の契約違反 — panic ラベル。language.md 27 節）
-type BadLevel panic {
-    level int
-}
 
 // ServeConn の work: を compression: なしで渡した（作業域は圧縮の符号器のもの — 呼び手の契約違反。panic ラベル）
 type WorkNoCompress panic
@@ -710,26 +715,42 @@ func chain(x Route, r Request) Response {
     return w
 }
 
+// Staticのmemory: の上限（置き場のrootごとの幅 — 4 GiB）
+const staticMemMax = 4294967296
+
 // prefix の下の GET を root の下のファイルで返すルートの表（1 行 — `GET <prefix>/*path` — Mount / Merge で合成する。prefix は "" か "/" で始まり "/" で終わらない形）:
 //
 //     rs := http.server.Merge(http.server.Static("/assets", "/srv/www", precompressed: true, cache: http.server.Fresh{maxAge: 31536000, immutable: true}), app())
 //     http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))
 //
-// リクエストごとにrootをio.OpenRootし、`*path` をio.OpenUnderで開いてio.Statの大きさをContent-Lengthに、本文をstreamで送る（キャッシュしない — ディスクに追従。
-// root の付け替えにも追従）。root の外へ出ないのはカーネルの保証（io.OpenUnder — `..`・絶対パス・外を指す symlink は拒否）で、ここは path を検査しない。
+// ファイルの中身はメモリの置き場に持ち、リクエストごとにroot + pathをstatxで確かめて、記録と同じ実体
+// （dev・ino）で大きさ・更新時刻・ctimeも同じときだけ置き場から送る（ディスクに追従。rootの付け替えにも追従）。記録を作るのはrootの下を根の外へ出ない開き（openat2の
+// RESOLVE_BENEATH）で読んだときだけ。答えが開く形と違う場合: rootの中のディレクトリを、同じ実体へのハードリンクを持つ外のディレクトリを指すsymlinkに替えると、
+// 開く形は404・置き場は前に返した版を返す。
+// memory: はそのrootの記録が持つバイトの上限（省略 = プロセス全体のメモリ上限の1/16で最大64 MiB・0 = 持たない・0〜4 GiBの外はStaticを呼んだ時点でpanic(arg.OutOfRange)）。
+// 上限はrootごとで、同じrootを指すStaticが複数あれば最大の値。1ファイルの上限はmemory: の1/8。rootを初めて引いたときに上限を計上に足し、常時確保している分として持つ（返さない）。
+// 足すとプロセス全体のメモリ上限を越えるなら足さず、そのrootは持たない。状態はhttp.server.Ledger()のstatic。
+// 置き場に持てないとき（大きいファイル・置き場が尽きた）は、リクエストごとにrootをio.OpenRootし、`*path` を
+// io.OpenUnderで開いてio.Statの大きさをContent-Lengthに、本文をstreamで送る。root の外へ出ないのはカーネルの保証（io.OpenUnder —
+// `..`・絶対パス・外を指す symlink は拒否）で、ここは path を検査しない。
 // 無い・根の外・通常のファイルでない・権限なし・`*path` が空 = 404（存在を漏らさない）・それ以外の失敗 = 500。ドットファイルも出す（root は公開するもの）。
 // precompressed: trueならリクエストのAccept-Encodingで `<name>.br`（brを優先）か `<name>.gz` を選んで素通しし（圧縮はしない）、Content-Encodingと
 // Vary: Accept-Encoding を付ける（元の名前のファイルが無ければ 404）。Content-Type は元の名前の拡張子（mimeOf）。
 // 条件付きGET（RFC 9110 13 節）: レスポンスに弱いETag（送る実体の更新時刻と大きさ + 変種のマーク — `W/"<ns の 16 進>-<大きさの 16 進>[-br|-gz]"`）・
 // Last-Modified・Cache-Control（cache: — 省略は Revalidate）を付け、If-Match / If-Unmodified-Since が偽なら 412・If-None-Match が一致するか、
 // If-None-Match が無く If-Modified-Since が Last-Modified とちょうど等しければ 304（等しいだけ — 古い版へ戻したデプロイで新しい版を使い続けさせない）。
-// 304 の頭は ETag・Cache-Control・（precompressed なら）Vary だけ。開いてから送るまでの間にファイルが差し替わったら（大きさか更新時刻が変われば）接続を閉じる。
+// 304 の頭は ETag・Cache-Control・（precompressed なら）Vary だけ。置き場から送る本文は確かめた版の全体（送る間にファイルが変わっても混ざらない）。
+// 置き場に持てずに開いた形では、開いてから送るまでの間にファイルが差し替わったら（大きさか更新時刻が変われば）接続を閉じる。
 // root を開いた io.Root で受けないのは、行の handler も stream も値のクロージャで、同一性の型を捕捉できないから（language.md 28 節「静的ファイル」）
-@effects()
-func Static(prefix string, root string, precompressed bool?, cache Cache?) []Route {
+@effects(panic)
+func Static(prefix string, root string, precompressed bool?, cache Cache?, memory int?) []Route {
     pc := if precompressed != nil { precompressed } else { false }
     cc := if cache != nil { cache } else { Revalidate{} }
-    return []Route{Route{method: "GET", path: prefix + "/*path", handler: (r) => staticGet(root, pc, r), middleware: []Middleware{}, cache: cc}}
+    if memory != nil && (memory < 0 || memory > staticMemMax) {
+        panic(arg.OutOfRange{name: "memory", value: memory, lo: 0, hi: staticMemMax})
+    }
+    mem := if memory == nil { -1 } else { memory }
+    return []Route{Route{method: "GET", path: prefix + "/*path", handler: (r) => staticGet(root, pc, mem, r), middleware: []Middleware{}, cache: cc}}
 }
 
 // 保存の方針（Cache-Controlの値）。書く所は2つ: ルートの行（Route.cache・Staticのcache: — 全部のvariant）とレスポンス1件（Response.cache —
@@ -811,11 +832,63 @@ func freshValue(maxAge int, immutable bool?) string {
 }
 
 // Static の行の handler（開いて属性を見てから閉じ、本文は stream の中で開き直す — stream は File を持ち越せない）
-func staticGet(root string, pc bool, r Request) Response {
+func staticGet(root string, pc bool, mem int, r Request) Response {
     rel := Param(r, "path")
     if rel == nil || rel == "" {
         return Status(http.NotFound)
     }
+    anc := []int{0}
+    ri := internal.fcache.Root(anc, root, mem)
+    rec, k := internal.fcache.Get(anc, ri, root, rel)
+    if k == internal.fcache.Absent {
+        return Status(http.NotFound)
+    }
+    if k == internal.fcache.Miss {
+        return staticOpen(root, pc, r, rel)
+    }
+    ct := mimeOf(rel)
+    if pc {
+        if accepts(r, "br", "br") {
+            rb, kb := internal.fcache.Get(anc, ri, root, rel + ".br")
+            if kb == internal.fcache.Hit {
+                ib := recInfo(anc, rb)
+                if !internal.fcache.Valid(anc, rb) {
+                    return staticOpen(root, pc, r, rel)
+                }
+                return staticOf(r, root, rel + ".br", ib, ct, "br", true, rb)
+            }
+            if kb == internal.fcache.Miss {
+                return staticOpen(root, pc, r, rel)
+            }
+        }
+        if acceptsGzip(r) {
+            rg, kg := internal.fcache.Get(anc, ri, root, rel + ".gz")
+            if kg == internal.fcache.Hit {
+                ig := recInfo(anc, rg)
+                if !internal.fcache.Valid(anc, rg) {
+                    return staticOpen(root, pc, r, rel)
+                }
+                return staticOf(r, root, rel + ".gz", ig, ct, "gzip", true, rg)
+            }
+            if kg == internal.fcache.Miss {
+                return staticOpen(root, pc, r, rel)
+            }
+        }
+    }
+    inf := recInfo(anc, rec)
+    if !internal.fcache.Valid(anc, rec) {
+        return staticOpen(root, pc, r, rel)
+    }
+    return staticOf(r, root, rel, inf, ct, "", pc, rec)
+}
+
+// 置き場の記録recの属性（通常のファイル）
+func recInfo(anc []int, rec int) io.FileInfo {
+    return io.FileInfo{size: internal.fcache.Size(anc, rec), modTime: internal.fcache.ModTime(anc, rec), kind: io.Regular{}}
+}
+
+// 置き場に持てないときの形（開いて属性を見てから閉じ、本文は stream の中で開き直す）
+func staticOpen(root string, pc bool, r Request, rel string) Response {
     st, e := statUnder(root, rel)
     if e != nil {
         return Status(staticCode(e))
@@ -825,22 +898,22 @@ func staticGet(root string, pc bool, r Request) Response {
         if accepts(r, "br", "br") {
             sb, eb := statUnder(root, rel + ".br")
             if eb == nil {
-                return staticOf(r, root, rel + ".br", sb, ct, "br", true)
+                return staticOf(r, root, rel + ".br", sb, ct, "br", true, 0)
             }
         }
         if acceptsGzip(r) {
             sg, eg := statUnder(root, rel + ".gz")
             if eg == nil {
-                return staticOf(r, root, rel + ".gz", sg, ct, "gzip", true)
+                return staticOf(r, root, rel + ".gz", sg, ct, "gzip", true, 0)
             }
         }
-        return staticOf(r, root, rel, st, ct, "", true)
+        return staticOf(r, root, rel, st, ct, "", true, 0)
     }
-    return staticOf(r, root, rel, st, ct, "", false)
+    return staticOf(r, root, rel, st, ct, "", false, 0)
 }
 
 // rootの下のfile（属性st・符号化enc・coded = 符号化を選んだレスポンス〔Varyを付ける〕）のレスポンス — 条件が偽なら304 / 412・他は200
-func staticOf(r Request, root string, file string, st io.FileInfo, ct string, enc string, coded bool) Response {
+func staticOf(r Request, root string, file string, st io.FileInfo, ct string, enc string, coded bool, rec int) Response {
     tag := etagOf(st, enc)
     mt := st.modTime
     // Last-ModifiedはDateの秒より後にしない（未来の更新時刻のファイル。RFC 9110 8.8.2.1）。条件の比較も同じ秒で行う。
@@ -861,6 +934,12 @@ func staticOf(r Request, root string, file string, st io.FileInfo, ct string, en
     }
     vs := Validators{etag: tag, modified: lm, seal: validSeal{}}
     n := st.size
+    if rec != 0 {
+        if coded {
+            return Response{status: http.OK, contentType: ct, length: n, stream: (out, emit) => sendRec(rec, root, file, n, mt, mut out, emit), coded: Coded{encoding: enc}, validators: vs}
+        }
+        return Response{status: http.OK, contentType: ct, length: n, stream: (out, emit) => sendRec(rec, root, file, n, mt, mut out, emit), validators: vs}
+    }
     if coded {
         return Response{status: http.OK, contentType: ct, length: n, stream: (out, emit) => sendUnder(root, file, n, mt, mut out, emit), coded: Coded{encoding: enc}, validators: vs}
     }
@@ -913,6 +992,38 @@ func sendUnder(root string, rel string, n int, mt int, out mut Out, emit func(ou
     if left > 0 {
         return io.Other{errno: 5}
     }
+    return nil
+}
+
+// 置き場の記録recの中身n バイトを64 KiBずつemitへ渡す（記録は書き換わらない — 送る間にファイルが変わっても、渡すのは見た版）。HTTP/2の子（out.rm）では、写さずに参照で積む（h2SendRec）。
+// 送る間は読み手の席を持つ（その間は記録の半分が回収されない）。席が取れないか、引いた後で記録が回収されていたら、rootの下のfileを開いて送る形へ
+func sendRec(rec int, root string, file string, n int, mt int, out mut Out, emit func(out mut Out, b []byte) error?) error? {
+    anc := []int{0}
+    seat := internal.fcache.Hold(anc, rec)
+    if seat < 0 {
+        return sendUnder(root, file, n, mt, mut out, emit)
+    }
+    rm := out.rm
+    if rm != nil {
+        e := h2SendRec(rm, out.rsid, out.rslot, anc, rec, n)
+        internal.fcache.Release(anc, seat)
+        if e == nil {
+            out.n = n
+            out.rfin = true
+        }
+        return e
+    }
+    mut at := 0
+    while at < n {
+        to := if n - at < 65536 { n } else { at + 65536 }
+        e := emit(mut out, internal.fcache.Data(anc, rec, at, to))
+        if e != nil {
+            internal.fcache.Release(anc, seat)
+            return e
+        }
+        at = to
+    }
+    internal.fcache.Release(anc, seat)
     return nil
 }
 
@@ -1363,7 +1474,9 @@ func moreSpecific(a []byte, b []byte) bool {
 // （既定16 KiB。超えたら413。chunkの大きさの行の数がintに収まらなければ400）。ターゲットに0x80以上のバイトがあれば400（非ASCIIは%エンコードして送る）。
 // absolute-formのターゲット（RFC 9112 3.2.2）は受け、Hostはターゲットのauthorityを使う（受けたHostは無視する）。Transfer-Encodingのchunkedに付いた
 // パラメータは読み捨てる（Content-Lengthとの併記は400）。レスポンスの頭にはDate（IMF-fixdate。ワーカーごとに秒が変わったときだけ作り直す値で、
-// 最大で約0.3秒古い）を書く。本文と持ち越しは接続のtaskのregionに載る。net.Serveのbudget（既定64 KiB）は接続1本の予約で、maxBodyがそれを越えても
+// 最大で約0.3秒古い）を書く。本文と持ち越しは接続のtaskのregionに載る。本文を待つ間の置き場は、長さの分かる本文（Content-Length・
+// HTTP/2のcontent-length）なら本文の大きさだけ、長さの分からない本文（chunked・content-lengthの無いHTTP/2）なら倍々で伸ばすので本文の約2倍まで
+// （最後の長さ L の2倍以下。L は本文の2倍と maxHead + maxBody の小さい方以下）。net.Serveのbudget（既定64 KiB）は接続1本の予約で、maxBodyがそれを越えても
 // よい（予約を越える本文は天井の空きから借りて受け、天井が埋まっていればその接続が死ぬ）。budgetを上げるのは、借りずに済ませたいときだけ。compression: はレスポンスのgzip（上のGzip — 省略 = 圧縮しない）。
 // work: はcompression: の符号器の作業域のストレージ（ワーカー局所のlease — region-domain-pool.md 4d節）: 省略するとリクエストごとに作業域を取る（接続のtaskの
 // regionにページとして残る — 接続の数に比例）。渡すと同じワーカーのストレージを借りる（作業域は ≈ 200 KB × ワーカーの数で接続の数に依らない・結果は同じバイト列）:
@@ -1453,7 +1566,7 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
     }
     // 持ち越し（未完のリクエスト）の状態とその列。持ち越しが無い受け（切片1つでリクエストが揃うふつうの往復）は、比較2つ（受けの直後のcs.pnと、
     // serveBufの後の残り）だけを通る。持ち越しの処理は別の関数（carryIn・展開しないcarryOut）に置く。持ち越しの列は未完のリクエストの長さまで伸ばす
-    // （appendの倍々で再確保は対数回・接続のregionに残るのは最長の持ち越しの2倍以内）
+    // （Content-Lengthの本文は頭が揃った時点で1回だけ取る・ほかはroomの倍々。接続のregionに残るのは最長の持ち越しの約2倍以内）
     mut cs := carry{pn: 0, wait: 0, need: 0, ph: 0, ecode: 0, st: 0, rem: 0, total: 0, ln: 0, tb: 0, cont: false, dl: 0, bu: 0, pin: false}
     mut pend := mut []byte{}
     mut line := mut []byte{}
@@ -1580,24 +1693,48 @@ func sendArmed(send func(b []byte) error?, b []byte, su int) error? {
 // Gzip の level（0 = 既定の 6・1〜9 の外は panic）
 func gzLevel(g Gzip) int {
     if g.level < 0 || g.level > 9 {
-        return panic(BadLevel{level: g.level})
+        return panic(arg.OutOfRange{name: "level", value: g.level, lo: 0, hi: 9})
     }
     return if g.level == 0 { 6 } else { g.level }
 }
 
-// pend[n:]へpを書く（pendの長さを越える分は伸ばす）→ 書いた後の長さ
-func putAt(pend mut []byte, n int, p []byte) int {
-    // 長さの内は添字で書く（lowerが一括のコピーにする形）・越える分はappendで伸ばす
-    m := imin(len(p), len(pend) - n)
+// pend[n:]へpを書く（足りない長さはgrowLenで先に取る。limはgrowLenの倍々の上限）→ 書いた後の長さ
+func putAt(pend mut []byte, n int, p []byte, lim int) int {
+    if n + len(p) > len(pend) {
+        growLen(mut pend, n + len(p), lim)
+    }
+    // 添字で書く（lowerが一括のコピーにする形）
     mut i := 0
-    while i < m {
+    while i < len(p) {
         pend[n + i] = p[i]
         i += 1
     }
-    for x <- p[i:len(p)] {
-        pend = append(pend, x)
-    }
     return n + len(p)
+}
+
+// pendの長さをn以上にする: 長さを倍にした値（lim以下に抑える）とnの大きい方まで、1回の確保で0を詰めて伸ばす。
+// 持ち越しの列は受けの合間に止まるので、その間に同じワーカーの他のtaskが同じ深度へbyteの列を確保すると、列は先端から外れる。
+// 先端から外れた列のappendは、長さちょうどの全体のコピーになり、古い列はregionに残る。受けるたびに少しずつappendで伸ばすと、
+// 受けるたびに列の全体を写すことになる（同時の本数が多いと本文の20〜36倍）。長さを先に取っておけば、受けの書きは添字で済む
+func growLen(pend mut []byte, n int, lim int) {
+    if len(pend) >= n {
+        return
+    }
+    e := if 2 * len(pend) > n { imin(2 * len(pend), imax(lim, n)) } else { n }
+    mut j := len(pend)
+    while j < e {
+        pend = append(pend, 0)
+        j += 1
+    }
+}
+
+func imax(a int, b int) int {
+    return if a > b { a } else { b }
+}
+
+// 持ち越しの列の倍々の上限（頭の上限 + 本文の上限 + chunkedの大きさの行の場所と終わりのchunk）
+func pendLim(mh int, mb int) int {
+    return mh + mb + 32
 }
 
 // 持ち越しの状態。pn = 持ち越しの列（pend）の長さ。wait = 持ち越しの先頭の、頭が揃い本文を待っているリクエストの形: 0 = なし（または未確認）・
@@ -1626,7 +1763,7 @@ type carry struct {
     pin bool
 }
 
-// Content-Lengthの本文を待ち始めるときに、本文を受け終えるまでの分（持ち越しの列の倍々と、揃ったときのjoinedのコピー — 実測で本文の約2.2倍）をまとめてrtへ頼む（net_op 19）:
+// Content-Lengthの本文を待ち始めるときに、本文を受け終えるまでの分（本文の終わりまでの持ち越しの列と、揃ったときのjoinedのコピーで本文の約2倍）をまとめてrtへ頼む（net_op 19）:
 // 手元が足りなければrtが借り、プールの節か根の天井が埋まっていれば天井の空きを本文の期限まで待つ。通れば受け終えるまで手元の下限として持つ
 // （受けの途中で借りを持ったまま待つ形を作らない）。期限が来るか、予約で埋まった天井に入らない量なら戻るだけで、続く確保が天井を越えれば今と同じく接続のtaskが死ぬ。
 // 予約の内に収まる小さい本文（ceilMin未満）は頼まない
@@ -1643,9 +1780,9 @@ func ceilNeed(cs mut carry, n int) {
 func carryIn(cs mut carry, pend mut []byte, line mut []byte, chunk []byte, mh int, mb int) []byte {
     mut at := 0
     if cs.wait == 1 {
-        // 伸ばした列（倍々 — 前の列はregionに残る）と、揃ったときのjoinedのコピー（倍々の確保の和）の分
+        // pendはcarryOutが本文の終わりまでの長さを取ってある（添字で書くだけ）
         if cs.pn + len(chunk) < cs.need {
-            cs.pn = putAt(mut pend, cs.pn, chunk)
+            cs.pn = putAt(mut pend, cs.pn, chunk, cs.need)
             return []byte{}
         }
     } else if cs.wait == 2 {
@@ -1658,7 +1795,7 @@ func carryIn(cs mut carry, pend mut []byte, line mut []byte, chunk []byte, mh in
             cs.ecode = 0 - r
             return []byte{}
         }
-        cs.pn = chunkDone(mut pend, cs.pn, cs.ph, cs.total)
+        cs.pn = chunkDone(mut pend, cs.pn, cs.ph, cs.total, pendLim(mh, mb))
         at = r
     }
     in := joined(mut pend, cs.pn, chunk[at:len(chunk)])
@@ -1676,7 +1813,7 @@ func carryOut(cs mut carry, pend mut []byte, line mut []byte, in []byte, used in
         return false
     }
     if used > 0 && !hw {
-        cs.pn = putAt(mut pend, 0, in[used:len(in)])
+        cs.pn = putAt(mut pend, 0, in[used:len(in)], pendLim(mh, mb))
         return false
     }
     rs := if used > 0 { in[used:len(in)] } else { in }
@@ -1684,8 +1821,8 @@ func carryOut(cs mut carry, pend mut []byte, line mut []byte, in []byte, used in
     cs.cont = cont
     if he > 0 && chunked {
         cs.ph = he
-        cs.pn = putAt(mut pend, 0, rs[0:he])
-        cs.pn = putAt(mut pend, cs.pn, bytes(chunkHole))
+        cs.pn = putAt(mut pend, 0, rs[0:he], pendLim(mh, mb))
+        cs.pn = putAt(mut pend, cs.pn, bytes(chunkHole), pendLim(mh, mb))
         cs.st = 0
         cs.rem = 0
         cs.total = 0
@@ -1707,9 +1844,11 @@ func carryOut(cs mut carry, pend mut []byte, line mut []byte, in []byte, used in
         // 本文をもう受け終えている（この切片に揃っている）なら頼まない: 受けるバイトは残っておらず、待っても受けた分を持ったまま待つだけ
         if len(rs) < cs.need {
             ceilNeed(mut cs, 2 * cs.need + cs.need / 4)
+            // 本文の終わりまでの長さを、ここで1回だけ取る（受けの合間に伸ばさない。needはframeAtが本文の上限で抑えてある）
+            growLen(mut pend, cs.need, cs.need)
         }
     }
-    cs.pn = putAt(mut pend, 0, rs)
+    cs.pn = putAt(mut pend, 0, rs, pendLim(mh, mb))
     return he > 0
 }
 
@@ -1793,7 +1932,7 @@ func unchunkFeed(u mut carry, line mut []byte, pend mut []byte, pn0 int, p []byt
     while i < n {
         if u.st == 1 {
             k := imin(u.rem, n - i)
-            pn = putAt(mut pend, pn, p[i:i + k])
+            pn = putAt(mut pend, pn, p[i:i + k], pendLim(mh, mb))
             u.rem -= k
             i += k
             if u.rem == 0 {
@@ -1832,13 +1971,12 @@ func unchunkFeed(u mut carry, line mut []byte, pend mut []byte, pn0 int, p []byt
                         u.total = t
                         return -413, pn
                     }
+                    if pn + h > len(pend) {
+                        growLen(mut pend, pn + h, pendLim(mh, mb))
+                    }
                     mut d := j + 3
                     while d < e {
-                        if pn < len(pend) {
-                            pend[pn] = p[d]
-                        } else {
-                            pend = append(pend, p[d])
-                        }
+                        pend[pn] = p[d]
                         pn += 1
                         d += 1
                     }
@@ -1851,7 +1989,7 @@ func unchunkFeed(u mut carry, line mut []byte, pend mut []byte, pn0 int, p []byt
             } else {
                 e := lineEnd(p, i)
                 if e < 0 {
-                    u.ln = putAt(mut line, u.ln, p[i:n])
+                    u.ln = putAt(mut line, u.ln, p[i:n], mh + 1024)
                     if u.st == 0 && u.ln > 1024 {
                         return -400, pn
                     }
@@ -1913,7 +2051,7 @@ func unchunkFeed(u mut carry, line mut []byte, pend mut []byte, pn0 int, p []byt
 }
 
 // 解き終えたchunkedの本文: 大きさの行の場所（pend[ph:]）を合計で埋め、終わりのchunk（合計が0なら大きさの行がそれ）とtrailerの空行を足す → pendの長さ
-func chunkDone(pend mut []byte, pn int, ph int, total int) int {
+func chunkDone(pend mut []byte, pn int, ph int, total int, lim int) int {
     mut v := total
     mut k := 15
     while k >= 0 {
@@ -1921,7 +2059,7 @@ func chunkDone(pend mut []byte, pn int, ph int, total int) int {
         v = v >> 4
         k -= 1
     }
-    return putAt(mut pend, pn, if total == 0 { bytes("\r\n") } else { bytes("\r\n0\r\n\r\n") })
+    return putAt(mut pend, pn, if total == 0 { bytes("\r\n") } else { bytes("\r\n0\r\n\r\n") }, lim)
 }
 
 // pendの先頭pnバイトとbを繋いだコピー

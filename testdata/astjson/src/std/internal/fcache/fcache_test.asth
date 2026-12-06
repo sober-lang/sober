@@ -1,0 +1,33 @@
+@@full	932fae2fdbcdbbd5	14769	421305
+@head	9f1d9735605157af	0	325
+const tm	5d21396255442b9a	1	49
+func TestAbsentAndOutside	17b4b5331ba69936	99	3291
+func TestAbsentBounded	35545a411bc22369	107	3497
+func TestAbsentBoundedLong	e6a4669eef07f93f	161	5274
+func TestAbsentFloodKeepsRecords	60364b940646d7e9	127	4213
+func TestDeadReader	cec5e749f715899b	120	3922
+func TestFlipClearsSlots	6eeb7dabaf1acec0	254	8136
+func TestFlipKeepsHeld	d037ed02a230033a	116	3682
+func TestHitFollowsFile	e044dc03efe5988b	158	5100
+func TestManyReaders	ab868502ebc0eb65	119	3873
+func TestMemoryGrowRefused	9c3d09e345816d4a	141	4638
+func TestMemoryManyRoots	dfb773e99566d2d5	96	3276
+func TestMemoryMax	042dab0fc09fdf12	179	5830
+func TestMemoryOverRoom	9c92a627521064ed	145	4727
+func TestMemoryZero	ccfe5e9fbb9ce199	110	3676
+func TestRootsIsolated	7ddc2d18a22af2ec	133	4348
+func TestStats	71682cbe9baac9c3	143	4538
+func absentBytes	4214bc4d443b193c	74	2476
+func churnBig	669f44c5958a6aa3	43	1465
+func content	8bd685ad666843ce	23	838
+func cur	c516368ccb0fc274	20	761
+func fillLedger	93a093f9d9890855	34	1237
+func fillStr	57618affd3dc21d5	30	1067
+func flips	45fd74283f1445b1	14	585
+func get	dc2496bccef2a16b	17	680
+func getm	c53a70047e070d53	18	746
+func idx	fafb661696684316	14	583
+func put	5057041351e990fd	21	843
+func releaseLedger	d12b4e99ae9accdb	12	527
+func tmpRoot	e54cf8f5729cad42	21	824
+type Boom	5e108cae5425e7b4	1	65

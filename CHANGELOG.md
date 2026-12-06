@@ -2,6 +2,51 @@
 
 This file records user-facing changes per public release. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/) (no backward-compatibility promise while on 0.x).
 
+## v0.7.9 (2026-12-05)
+
+A release about memory discipline and code generation. A server now stays inside its memory ceiling under hostile load: it refuses new work instead of being killed by the kernel. A new register allocator speeds up compute-heavy code, and HTTP/2 static files are served from memory. It includes incompatible changes.
+
+### Breaking changes
+
+- Incompatible: a standard library function given an argument outside its range now panics with `arg.OutOfRange{name, value, lo, hi}` (the new package `std/arg`). Out-of-range values are the caller's bug, like an out-of-bounds index; values that come from outside must be brought into range before the call. These labels are replaced by `arg.OutOfRange`: `flate.BadLevel` (also raised by `gzip.Encode`) and `http.server.BadLevel` (level 0 to 9), `rand.NonPositiveBound` (`rand.Intn` and `crypto.RandIntn`, n from 1 to 2^62), `binary.OutOfRange` (`Load64`, `MatchLen`, `AppendWord`), `quick.BadRange` (`Int`, `Pick`, and the `max` of `Bytes` / `String` / `Runes` / `Slice`; an empty list given to `Elem` keeps `quick.BadRange`), and `pool.BadScratch`. Migration: switch on `arg.OutOfRange` instead of the removed labels
+- Incompatible: arguments that were silently clamped now panic with `arg.OutOfRange` when out of range: `region:` of `net.Serve` / `tls.Serve` (1 MiB to 512 MiB), `backlog:` of `net.Serve` (1 to 255), `maxBody` of `http.client` (0 to 1 GiB), and `maxRow` of `pg` (1 to 1 GiB)
+- Incompatible: only nil means "the default". Values of 0 or below that used to mean the default are now out of range: `timeout` of `http.client` and `pg` (1 ns to 2^62 ns), `redirects` of `http.client` (0 or more; 0 means do not follow), and a `maxRow` of 0 for `pg`
+- Incompatible: the named function type `tls.Handler` is removed. The third argument of `tls.Serve` is `func(c net.Conn) error?`. Code that passes a function or a lambda keeps working; code that names the type `tls.Handler` must write the function type instead. Pass a lambda that calls `http.server.ServeConn` directly (`tls.Serve(addr, cfg, (c) => http.server.ServeConn(c, route))`): a TLS connection waiting for its next request then sleeps without holding a stack, as a plain connection does
+- Incompatible: `streamChunks` and `streamChunksPeak` are removed from `task.Ledger()`. The amount of HTTP/2 stream buffer in use is now `http.server.Ledger().streams` (`StreamView{used, peak}`), in bytes instead of 16 KiB chunks
+
+### Memory
+
+- A new connection that arrives while the memory ceiling of the process is full is closed at once instead of waiting (`reject:` is sent when given) and counted in the pool's `shed`. Admission now checks the process ceiling, not only the pool's. Before, a `net.Serve` with a large `conns:` could be killed by the kernel from outside connections alone (about 55,000 connections under a 512 MiB memory limit)
+- Kernel buffers now count against the ceiling. A connection whose receive buffer is not being read (the io_uring receive ring ran out, or the connection reads with read(2)) counts the bound of its receive buffer (136 KiB); a connection that has sent more than 16 KiB not yet acknowledged counts the bound of its send buffer (`tcp_wmem` maximum + 64 KiB). When the bound does not fit, the connection is shut down and counted in `shed`
+- `task.Ledger()` has two new fields, `rcvHeld` and `sndHeld`: the number of connections counted right now at the receive-buffer bound and at the send-buffer bound. A connection on the epoll path already counts the receive bound in its reservation, so `rcvHeld` counts only io_uring connections whose receive ring ran out
+- A waiting connection keeps counting what it actually holds: the region it filled (a partly received request head, for example) and the page tables of its slot. Before, a connection that sent its head slowly counted 16 KiB while holding 40 to 58 KB, and 10,000 to 12,500 such connections got the process killed under a 512 MiB limit; 25,000 now stay inside it
+- The accept loops of `net.Serve` declare a 16 KiB budget instead of the 1 MiB estimate (32 workers with 4 listeners: idle accounting about 340 MB -> 208 MB). When the accept loops of all Serves together would take more than 1/8 of the process ceiling, Serve prints the cause and the smallest memory limit that works on one line and exits with code 102
+- A task that ends because an allocation did not fit the pool or the process ceiling (`RegionExceeded{cause: budget}`) is recorded as an input for determinism: whether it fits depends on when other tasks borrow and return. `task.Ledger().borrowOver` shows whether it happened. Ending at a region's own capacity (`slot_capacity`) does not depend on scheduling
+- `SOBER_WORKERS` is now the maximum number of workers. Only worker 0 runs at start, and a worker is started when a child is queued and no worker is idle (`net.Serve` starts all of them before placement). A program that spawns no children creates no threads. The `task.Ledger()` fields keep the maximum
+
+### HTTP
+
+- `http.server.Static` keeps file contents in memory, up to the new named argument `memory:` per root (default 1/16 of the process ceiling, at most 64 MiB; 0 turns it off; 0 to 4 GiB). Every request checks the file with statx and serves from memory only when the file is the same (device, inode, size, modification time, ctime); otherwise it opens the file as before. The state is `http.server.Ledger().static` (`StaticView{cap, used, miss}`)
+- Added `http.server.Ledger()` (`static` and `streams`)
+- HTTP/2 sends bodies from the in-memory file records by reference instead of copying them
+- A request body with Content-Length gets room for the whole body when the head arrives. Before, a body that arrived in small pieces was grown piece by piece; with 20 connections sending slowly, a 4 MiB body inside `maxBody` could exceed the connection's region and kill the connection. A body of unknown length (chunked, or HTTP/2 without content-length) is bounded by twice its final length
+- `net.Serve` and `tls.Serve` close a connection gently: after the handler returns (for `tls.Serve`, after close_notify), they shut down the sending side, read and discard what the peer still sends until the peer closes, 64 KiB, or 2 seconds, and then close. Before, they closed at once; bytes from the peer that arrived after that (its close_notify, the next pipelined request) made the kernel reset the connection, and a peer that read slowly could lose the end of the last response
+
+### Performance
+
+- New register allocator (cycles, median of 9 layouts, v0.7.8 -> v0.7.9): revcomp -13.4%, knucleotide -2.7%, 1brc -1.8%, fannkuch -0.8%; nbody and mandelbrot unchanged
+- HTTP/2 static files: 41 to 61% fewer cycles per request and 1.7 to 2.3 times the requests per second, with about half the peak memory (benchmark server, 16 workers on one CCD: cycles/request 349,136 -> 181,277, peak memory 1,807 MB -> 934 MB)
+- JSON over TLS: -32% cycles per request (56,795 -> 38,556) and +8.6% requests per second. TLS Flush submits its send at once, and a TLS connection waiting for a request sleeps without holding a stack
+- Other benchmark kinds (cycles per request, median of 8 layouts): 8gbit -7.1%, async -4.7%, json-comp -3.5%, json-h2c -3.4%. latency-1m (+2.0%) and pipelined (+1.1%) take slightly more cycles while running fewer instructions (-2.4% and -3.7%)
+- Workers pinned to a CPU ask the kernel for a short scheduler slice (`SOBER_SLICE_NS`, default 100 µs, Linux 6.12 and later)
+
+### Fixed
+
+- `sober check` wrongly rejected a mut call inside a loop whose argument is built from an outer mut binding (`mut e := F{c: c}` then `step(mut e, i)`); `sober build` was not affected. A form that `check` still rejects (outer and inner mut values in one struct passed to a function that is not inlined) now comes with a line explaining why and how to rewrite it (examples/mutcell_neg_mixed.sober)
+- `rand.Intn` and `crypto.RandIntn` never returned for n above 2^62. Such n is now `arg.OutOfRange`
+- HTTP/2: a connection that left its receive loop on the send deadline (`sendWait:`) could stop for good while draining its streams (TLS h2 with 1,024 connections and 100 streams each)
+- A worker could hang for good, at full CPU, when a child that did not fit the ceiling (and so ran on its parent's task) waited for io after any task had died. The connections on that worker never closed, and their share of the ceiling (`sndHeld`, for example) never came back. Found with HTTP/2 over the epoll path under a flood of clients that do not read; the io_uring path could hang the same way
+
 ## v0.7.8 (2026-11-30)
 
 A performance release. No language or API changes. Fixes three HTTP/2 bugs.

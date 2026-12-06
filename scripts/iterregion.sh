@@ -53,7 +53,7 @@ S2=${STAGE2:-out/stage2/sober2}
 if [ "${1:-}" = --mut ]; then
     M=$(mktemp -d)
     mf=0
-    if SOBER_RSINK_MUT=1 SOBER_VERIFY=each "$S2" build examples/iter_region_errcont.sober --emit=elf --passes -o "$M/e" > "$M/err" 2>&1 || true; grep -q 'InvalidIR{after: "llight"' "$M/err"; then
+    if SOBER_RSINK_MUT=1 SOBER_VERIFY=each "$S2" build examples/iter_region_errcont.sober --emit=elf --passes -o "$M/e" > "$M/err" 2>&1 || true; grep -q '^panic: ChildDied{cause: lower.InvalidIR{' "$M/err"; then
         echo "mut 1: the verifier rejects the over-sunk loop region enter"
     else
         echo "FAIL: mut 1: the verifier accepted the over-sunk loop region enter"; mf=1

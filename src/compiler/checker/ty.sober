@@ -1,5 +1,6 @@
 package checker
 
+import "std/iter"
 import "std/table"
 import "obuf"
 
@@ -218,5 +219,82 @@ func tyJson(st mut S, out mut []byte, t int) {
         obuf.Lit(mut out, ",\"t\":")
         tyJson(mut st, mut out, tC(mut st, t))
         out = append(out, '}')
+    }
+}
+
+// tc_gen が renR を呼ぶ口（lean/Extract/Config.lean の memoCalls）。同じ (a0, a1, t) には前の結果を返す。
+// renR は型の表を読むだけで、型の記録は作ったら変えないので、結果は renR をその場で呼んだときと同じ。
+// 遷移の規則は同じ型（呼び先の仮引数の型など）を同じ region の引数で何度も付け直すので、辿り直しを省く
+func renRMemo(st mut S, a0 int, a1 int, t int) int {
+    if a0 < 0 || a0 >= 4096 || a1 < 0 || a1 >= 4096 {
+        return renR(mut st, a0, a1, t)
+    }
+    hk := (t - TYBASE) * 16777216 + a0 * 4096 + a1 + 1
+    v := rrmGet(mut st, hk)
+    if v != 0 {
+        return v
+    }
+    r := renR(mut st, a0, a1, t)
+    rrmPut(mut st, hk, r)
+    return r
+}
+
+// 組の数（2 の冪）
+func rrmCap(st mut S) int {
+    return table.Len(mut st.rrm) / 2
+}
+
+func rrmSlot(hk int, nb int) int {
+    return (hk * 40503) & (nb - 1)
+}
+
+// 鍵の値（無ければ 0。型の参照は TYBASE 以上なので、値が 0 になることは無い）
+func rrmGet(st mut S, hk int) int {
+    nb := rrmCap(mut st)
+    if nb == 0 {
+        return 0
+    }
+    mut i := rrmSlot(hk, nb)
+    while table.Get(mut st.rrm, 2 * i) != 0 {
+        if table.Get(mut st.rrm, 2 * i) == hk {
+            return table.Get(mut st.rrm, 2 * i + 1)
+        }
+        i = (i + 1) & (nb - 1)
+    }
+    return 0
+}
+
+func rrmPut(st mut S, hk int, v int) {
+    if (st.rrn + 1) * 2 > rrmCap(mut st) {
+        rrmGrow(mut st)
+    }
+    nb := rrmCap(mut st)
+    mut i := rrmSlot(hk, nb)
+    while table.Get(mut st.rrm, 2 * i) != 0 {
+        i = (i + 1) & (nb - 1)
+    }
+    table.Set(mut st.rrm, 2 * i, hk)
+    table.Set(mut st.rrm, 2 * i + 1, v)
+    st.rrn = st.rrn + 1
+}
+
+// 組の数を倍にして入れ直す（最初は 1024 組）
+func rrmGrow(st mut S) {
+    old := rrmCap(mut st)
+    mut tmp := table.Table[int]{}
+    for i <- iter.Range(0, 2 * old) {
+        table.Push(mut tmp, table.Get(mut st.rrm, i))
+        table.Set(mut st.rrm, i, 0)
+    }
+    add := if old == 0 { 2 * 1024 } else { 2 * old }
+    for _ <- iter.Range(0, add) {
+        table.Push(mut st.rrm, 0)
+    }
+    st.rrn = 0
+    for i <- iter.Range(0, old) {
+        k := table.Get(mut tmp, 2 * i)
+        if k != 0 {
+            rrmPut(mut st, k, table.Get(mut tmp, 2 * i + 1))
+        }
     }
 }

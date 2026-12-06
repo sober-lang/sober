@@ -202,10 +202,10 @@ func UbfStat(p loader.Program) ([]byte, error?) {
 // ElfPassesと同じ形の実行ファイル（1本の経路）をビルドし、関数ごとのフレームの内訳を `frame …` でstdoutへ印字する
 // （開発用のオプション `sober build --frame-stat` — x86.sober xFrameStat・scripts/framestat.sh）。mutant > 0ならミュータントつき（検査の自己点検）
 @errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
-func FrameStat(p loader.Program, mutant int) ([]byte, error?) {
+func FrameStat(p loader.Program, mutant int, spills bool) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.xseq = true
-    k.frStat = true
+    k.frStat = if spills { 2 } else { 1 }
     k.rtMut = mutant
     return lowerWith(p, k)
 }
@@ -405,7 +405,7 @@ type Knob struct {
     noSpec bool
     noRflow bool
     ubStat bool
-    frStat bool
+    frStat int
     memRep bool
     dumpIr bool
     trapProbe bool
@@ -423,7 +423,7 @@ type Knob struct {
 
 func knob(out int, passes bool, m2r bool, syms bool, copy bool, stop int, vmode int) Knob {
     return Knob{out: out, passes: passes, m2r: m2r, syms: syms, copy: copy, stop: stop, vmode: vmode, ymode: 0, traceErrs: false, traceEffs: false, xseq: false,
-        mvRound: false, noVec: false, noSpec: false, noRflow: false, ubStat: false, frStat: false, memRep: false, dumpIr: false, trapProbe: false, rtMut: 0, xLay: 0, pl: PlaceOff(), pf: ProfOff(), callStat: false, csSite: false, cutStat: false, fnHash: false, ckEmit: false, bcDir: ""}
+        mvRound: false, noVec: false, noSpec: false, noRflow: false, ubStat: false, frStat: 0, memRep: false, dumpIr: false, trapProbe: false, rtMut: 0, xLay: 0, pl: PlaceOff(), pf: ProfOff(), callStat: false, csSite: false, cutStat: false, fnHash: false, ckEmit: false, bcDir: ""}
 }
 
 // p を k の形で下ろす
@@ -511,6 +511,9 @@ func lowerRound(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int,
     st.frStat = k.frStat
     st.memRep = k.memRep
     st.xdbgPat = xdbgEnv()
+    st.raChk = lsEnvInt("SOBER_RACHECK") != -1
+    st.raKeep = lsEnvInt("SOBER_RACHECK") == 2
+    st.raDump = xRaDumpEnv()
     st.dumpIr = k.dumpIr
     st.irTags = (k.out == KIr || k.out == KLl) && lsEnvInt("SOBER_IR_TAGS") == 1
     st.trapUse = k.trapProbe
@@ -941,26 +944,65 @@ func build(st mut St, p00 loader.Program) error? {
     loader.Stage("kinds")
     // spawnの捕獲の寿命の検査（kindarg.soberのspawnCheck — checkと同じ判定）は下ろしの結果に依らないので、子のtaskで下ろしと並行に走らせる。
     // 検査の要らないプログラム（spawnの点に届く関数が無い）は子を生まない
-    sk := desugar.SpawnSkip(mut st.d)
+    sk := desugar.SpawnSkip(mut st.d, lsEnvInt("SOBER_SPAWNCHECK_ALL") == 1)
     if len(sk) == 0 {
+        scStat(0, "none")
         return buildBody(mut st, p)
     }
     fz := desugar.TyFreeze(mut st.d)
+    die := lsEnvInt("SOBER_SPAWNCHECK_DIE") == 1
     mut berr := noErr()
-    code, _ := task.Run((s task.Scope) => {
-        h := task.Spawn(s, () => desugar.SpawnCheckCode(p, sk, fz))
+    kc, kerr := task.Run((s task.Scope) => {
+        h := task.Spawn(s, () => spawnKid(p, sk, fz, die))
         berr = buildBody(mut st, p)
-        task.Join(h)
+        switch task.Try(h) {
+        case task.Ok{v}: v
+        case task.Failed{}: 0
+        case task.Died{cause}: 0
+        }
     })
     loader.Stage("spawncheck")
     if berr != nil {
         return berr
     }
-    // code: 0 = 子が死んだ（検査の不具合 — 拒否にしない）・1 = 通った・2以上 = 拒否の位置
+    // 子が死んだら、親が同じ検査をやり直す（結果は同じ）。検査を飛ばして通さない
+    code := if kerr == nil { kc } else { spawnRedo(p, sk, fz) }
+    scStat(scMarked(sk), if kerr == nil { "child" } else { "died" })
+    // code: 1 = 通った・2以上 = 拒否の位置
     if code >= 2 {
         return diag.Par{at: diag.Pos{file: (code - 2) / 4294967296, tok: (code - 2) % 4294967296}, kind: 41}
     }
     return nil
+}
+
+// spawnの検査の子（die = 頭で死ぬ — SOBER_SPAWNCHECK_DIEの注入）
+func spawnKid(p loader.Program, sk []bool, fz desugar.TyFrozen, die bool) int {
+    if die {
+        panic(InvariantBroken{})
+    }
+    return desugar.SpawnCheckCode(p, sk, fz)
+}
+
+// 証人（SOBER_PAR_STATS=1）: `#spawncheck fns=<検査する関数の数> path=none|child|died`（none = 印が無く子を生まない）
+func scStat(n int, path string) {
+    if lsEnvInt("SOBER_PAR_STATS") == 1 {
+        _ = io.WriteStderr(bytes("#spawncheck fns=${n} path=${path}\n"))
+    }
+}
+
+func scMarked(sk []bool) int {
+    mut n := 0
+    for b <- sk {
+        if !b {
+            n += 1
+        }
+    }
+    return n
+}
+
+func spawnRedo(p loader.Program, sk []bool, fz desugar.TyFrozen) int {
+    loader.ParFellBack("spawn check", 1, "by the parent", "")
+    return desugar.SpawnCheckCode(p, sk, fz)
 }
 
 func noErr() error? {
@@ -1151,7 +1193,7 @@ func buildInit(st mut St) {
             if !st.lazyOn && strIs(mut st, desugar.PkgPath(mut st.d, fnPkg(mut st, i)), "std/internal/mux") {
                 st.lazyOn = true
             }
-            if !st.winOn && strIs(mut st, desugar.PkgPath(mut st.d, fnPkg(mut st, i)), "std/net") && strIs(mut st, sA(nodeOf(mut st, fnNode(mut st, i))), "Serve") {
+            if !st.winOn && strIs(mut st, desugar.PkgPath(mut st.d, fnPkg(mut st, i)), "std/internal/conn") && strIs(mut st, sA(nodeOf(mut st, fnNode(mut st, i))), "servePlan") {
                 st.winOn = true
                 // ミュータント66 = エリアを使わない（フェーズ1の前のスタックの形 — areacheckの遠いパスの行の基準）
                 st.areaOn = st.rtMut != 66
@@ -2060,6 +2102,9 @@ func stmtBody(st mut St, s desugar.NodeRef) error? {
 }
 
 // `a := e` / `a, b := e1, e2` / `q, r := f()`
+const IDX_MUT_A = 197
+const IDX_MUT_B = 198
+
 func bindStmt(st mut St, s desugar.NodeRef) error? {
     names := lA(nodeOf(mut st, s))
     mutable := nodeOf(mut st, s).b != 0
@@ -2099,6 +2144,21 @@ func bindStmt(st mut St, s desugar.NodeRef) error? {
         return ubBind(mut st, latS(mut st, names, 0), latN(mut st, values, 0), mutable, at)
     }
     // 同数の式は右辺を全部評価してから束縛する（束縛がコピーするので右辺の一時はコピーしなくてよい）
+    // immの列の集成値の要素の束縛（右辺が直接の添字式）: 要素を写さず番地で使う。immの列のセルは構築の後に書かれず、
+    // 列は今のregionか外側のregionにある（束縛のスコープの間に解放されない）。式ブロック・if式を経た番地は、ブロックのregionの番地のまま返りうるので共有しない。
+    // ミュータント197 = 共有しない（framestatの枠が赤）・198 = 右辺の形を見ない（式ブロックを経た番地も共有 — 答えが変わる）
+    if nn == 1 && nv == 1 && !mutable && (kindN(mut st, latN(mut st, values, 0)) == ast.EIndex || st.rtMut == IDX_MUT_B) {
+        st.idxElem = -1
+        x := expr(mut st, latN(mut st, values, 0))?
+        if isTag(mut st, x.t, TNever) {
+            return nil
+        }
+        if x.v == st.idxElem && st.rtMut != IDX_MUT_A && refParamTy(mut st, x.t) && !strIs(mut st, latS(mut st, names, 0), "_") {
+            privMarkLong(mut st, x.v)
+            return declareNew(mut st, latS(mut st, names, 0), LVal, x.t, x.v, at)
+        }
+        return bindName(mut st, latS(mut st, names, 0), x.t, x.v, mutable, at)
+    }
     vs := listN(mut st, nv * 2)
     for i <- iter.Range(0, nv) {
         x := expr(mut st, latN(mut st, values, i))?

@@ -274,7 +274,8 @@ func appendBulk(st mut St, dt int, haddr int, sv int, s0 int, n int) {
 //   (S) `for x <- S { D = append(D, x) }`                      — S は slice の式（評価は 1 回 — iter.Slice と同じ）
 //   (R) `for j <- iter.Range(lo, hi) { D = append(D, S[j]) }`  — S は名前・lo / hi は呼び出し（len を除く）を持たない整数式（pureInt）。
 //       範囲の検査を先に 1 回（lo ≥ 0・hi ≤ len(S)）して、通らなければ元の for（panic の点も同じ）
-//   (Z) `for _ <- iter.Range(lo, hi) { D = append(D, c) }`     — c は定数（constFill — 0 / -1 / false の初期化）。hi − lo > 0 なら n 個の詰め
+//   (Z) `for _ <- iter.Range(lo, hi) { D = append(D, c) }`     — c は定数（constFill — 0 / -1 / false の初期化）か、D でも x でもない名前（読みは副作用が無いので、
+//       hi − lo 回読むのと 1 回読むのは同じ）。hi − lo > 0 なら n 個の詰め
 //       （添字が無いので範囲の検査は要らない・Range の実引数の評価は元と同じく 1 回）
 // Dは mut slice の束縛の名前。要素は表層型でbyteかint（同じ型 — コピーに変換が挟まらない — (Z) はboolも）
 func forAppendStmt(st mut St, e desugar.NodeRef) (bool, error?) {
@@ -307,7 +308,7 @@ func forAppendStmt(st mut St, e desugar.NodeRef) (bool, error?) {
     // (S) はv = x・(R) はv = S[x]（Sは名前 — Dでもxでもない）。コピーする元の値の式sv
     mut sv := desugar.NodeRef(-1)
     // (Z) はv = 定数（コピーする元なし — 添字が無いのでRangeの実引数はpureIntでなくてよい）
-    fill := kind == desugar.FCall && constFill(mut st, v)
+    fill := kind == desugar.FCall && (constFill(mut st, v) || kindN(mut st, v) == ast.EIdent && !sameName(mut st, v, dn) && !strEq(mut st, sA(nodeOf(mut st, v)), xn))
     if kind == desugar.FSlice && kindN(mut st, v) == ast.EIdent && strEq(mut st, sA(nodeOf(mut st, v)), xn) {
         sv = src
     } else if fill || kind == desugar.FCall && kindN(mut st, v) == ast.EIndex && kindN(mut st, nB(nodeOf(mut st, v))) == ast.EIdent && strEq(mut st, sA(nodeOf(mut st, nB(nodeOf(mut st, v)))), xn) {

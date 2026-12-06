@@ -60,7 +60,7 @@ type BadRange panic {
 }
 ```
 
-引き出しの範囲が空（Int の lo > hi・Pick の n \< 1・Elem の空の列・Slice の負の max）
+Elem の列が空（引き出せる要素が無い。整数の引数の範囲の違反は arg.OutOfRange）
 
 ## TooManyDiscards
 

@@ -1,0 +1,12 @@
+package main
+
+// ワーカーを必要な数だけ起こす形（scripts/seqpar.sh の lazywake の節）: 子を1本だけ作る
+
+import "std/task"
+
+func main() {
+    r, e := task.Run((s task.Scope) => task.Join(task.Spawn(s, () => 6 * 7)))
+    if e == nil {
+        println(r)
+    }
+}

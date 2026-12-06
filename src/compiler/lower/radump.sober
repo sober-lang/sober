@@ -1,0 +1,192 @@
+package lower
+
+// 割り当ての材料のダンプ（開発用のインターフェース。公開CLIに出さない）: SOBER_RADUMP=<dir> で、最適化のバックエンドが吐く関数ごとに、
+// 区間の表を <dir>/<関数の番号>.ra へ、ブロックの機械語の番地を <dir>/<関数の番号>.ba へ書く。行の形の読み手は scripts/ragap/radump.ts。
+// .raの先頭の行（N）に関数名を置く。並列の群の子でも関数ごとに別のファイルなので混ざらない。
+// 環境変数はlowerの頭で1回だけ読み（St.raDump。群の子へはxParCfgでコピーされ、buildのキャッシュの鍵にも入る）、立っていないbuildは関数ごとの仕事を足さない。
+// 関数のキャッシュに当たると関数を吐かないので、取り直すときは SOBER_CHECK_REPLAY=0 SOBER_BUILD_CACHE=0 で。
+
+import "std/io"
+import "std/iter"
+
+// 束の旗（bxFlags）に値を混ぜるときの区切り
+const RD_S = 5281692247813470321
+
+// SOBER_RADUMPの値のバイト列（空 = 立っていない）
+func xRaDumpEnv() []int {
+    return lsEnvBytes("SOBER_RADUMP")
+}
+
+// St.raDumpのディレクトリ名
+func xRaDir(st mut St) string {
+    mut b := mut []byte{}
+    for w <- st.raDump {
+        b = append(b, byte(w))
+    }
+    return string(freeze(b)) catch ""
+}
+
+// 分割の前の結果（部分区間ごとに始まり・終わり・重み・置き場）
+func xRaSnap(e mut xF, s1 mut []int) {
+    for k <- iter.Range(0, e.npc) {
+        s1 = append(s1, e.ivS[k])
+        s1 = append(s1, e.ivE[k])
+        s1 = append(s1, if k < len(e.pwt) { e.pwt[k] } else { 0 })
+        s1 = append(s1, e.loc[k])
+    }
+}
+
+func xRaW(out mut []byte, s string) {
+    b := bytes(s)
+    for i <- iter.Range(0, len(b)) {
+        out = append(out, b[i])
+    }
+}
+
+func xRaAt(a mut []int, k int) int { return if k >= 0 && k < len(a) { a[k] } else { -9 } }
+
+func xRaDump(st mut St, e mut xF, fi int, dir string, s1 mut []int, spills mut []int, nsp int, entry int, zlen int) {
+    mut out := mut []byte{}
+    xRaW(mut out, "N ")
+    xdbgName(mut st, e.f, mut out)
+    xRaW(mut out, "\nF ${int(e.f)}")
+    xRaW(mut out, " nv=${e.nv} np=${e.np} nb=${e.nb} norder=${e.norder} npc0=${e.npc0} npc=${e.npc} nx=${e.nx} c0=${e.c0} opt=${if e.opt { 1 } else { 0 }} nsp=${nsp} callee=${mcCalleeSet()}\n")
+    wq := pfBlkW(st.xPf, fi, e.nb)
+    for k <- iter.Range(0, e.norder) {
+        bi := e.order[k]
+        b := BlkRef(e.blk[bi])
+        xRaW(mut out, "B ${k} ${bi} ${e.bpos[bi]} ${xBlkEnd(mut st, mut e, bi)} ${xRaAt(mut e.ldep, k)} ${xRaAt(mut e.cold, k)} ${xbTerm(mut st, b)}")
+        for j <- iter.Range(0, xNSucc(mut st, b)) {
+            xRaW(mut out, " ${xSucc(mut st, b, j)}")
+        }
+        xRaW(mut out, "\n")
+        // Q = プロファイルの比（入口 = 64。置き場の段の頻度）。比の行に無いブロックは出さない
+        if bi < len(wq) && wq[bi] > 0 {
+            xRaW(mut out, "Q ${k} ${wq[bi]}\n")
+        }
+    }
+    for j <- iter.Range(0, len(e.lpR) / 2) {
+        xRaW(mut out, "L ${e.lpR[2 * j]} ${e.lpR[2 * j + 1]}\n")
+    }
+    xRaW(mut out, "C")
+    for j <- iter.Range(0, len(e.cuts)) {
+        xRaW(mut out, " ${e.cuts[j]}")
+    }
+    xRaW(mut out, "\nCP")
+    for j <- iter.Range(0, len(e.cp)) {
+        xRaW(mut out, " ${e.cp[j]}")
+    }
+    xRaW(mut out, "\nRP")
+    for j <- iter.Range(0, len(e.rp)) {
+        xRaW(mut out, " ${e.rp[j]}")
+    }
+    xRaW(mut out, "\n")
+    for k <- iter.Range(0, len(s1) / 4) {
+        xRaW(mut out, "P1 ${k} ${e.pv[k]} ${s1[4 * k]} ${s1[4 * k + 1]} ${s1[4 * k + 2]} ${s1[4 * k + 3]}\n")
+    }
+    // Pの行: 部分区間・値・始まり・終わり・pwt・wt・wc・hu・fcls・pfix・porig・置き場・pnx・hP・hA1・hA2・hOp
+    for k <- iter.Range(0, e.npc) {
+        v := e.pv[k]
+        xRaW(mut out, "P ${k} ${v} ${e.ivS[k]} ${e.ivE[k]} ${xRaAt(mut e.pwt, k)} ${xRaAt(mut e.wt, v)} ${xRaAt(mut e.wc, v)} ${xRaAt(mut e.hu, v)} ${xRaAt(mut e.fcls, v)} ${xRaAt(mut e.pfix, k)} ${xRaAt(mut e.porig, k)} ${e.loc[k]} ${e.pnx[k]} ${xRaAt(mut e.hP, v)} ${xRaAt(mut e.hA1, v)} ${xRaAt(mut e.hA2, v)} ${xRaAt(mut e.hOp, v)}\n")
+    }
+    for v <- iter.Range(0, e.nv) {
+        if e.remat[v] != 0 || e.fold[v] != 0 {
+            xRaW(mut out, "V ${v} ${e.remat[v]} ${e.fold[v]} ${e.fA[v]} ${e.fB[v]}\n")
+        }
+    }
+    xRaW(mut out, "S")
+    for k <- iter.Range(0, nsp) {
+        xRaW(mut out, " ${spills[k]}")
+    }
+    xRaW(mut out, "\n")
+    // D = 定義（値・位置・k・[op]。OpBinとOpPArithは続けて演算の種類・fuse・flg）・U = 使用（値・位置・k。融合したgepは被演算子へUF、自身はUG）・T = 終端の被演算子・A = 辺の実引数（値・位置・k・行き先・仮引数）
+    for k <- iter.Range(0, e.norder) {
+        bi := e.order[k]
+        b := BlkRef(e.blk[bi])
+        bs := e.bpos[bi]
+        be := xBlkEnd(mut st, mut e, bi)
+        if bi == 0 {
+            for v <- iter.Range(0, e.np) {
+                xRaW(mut out, "D ${v} ${bs} ${k}\n")
+            }
+        }
+        mut p := xbPHead(mut st, b)
+        while p >= 0 {
+            xRaW(mut out, "D ${xParamVal(mut st, p)} ${bs} ${k}\n")
+            p = xParamNext(mut st, p)
+        }
+        mut i := xbIHead(mut st, b)
+        mut n := 0
+        while int(i) != -1 {
+            ip := bs + 2 * (n + 1)
+            for j <- iter.Range(0, xNOps(mut st, i)) {
+                v := xOpnd(mut st, i, j)
+                if v >= 0 && v < e.nv && e.fold[v] == 1 {
+                    xRaW(mut out, "UF ${e.fA[v]} ${ip} ${k}\nUF ${e.fB[v]} ${ip} ${k}\nUG ${v} ${ip} ${k}\n")
+                } else {
+                    xRaW(mut out, "U ${v} ${ip} ${k}\n")
+                }
+            }
+            r := xiRes(mut st, i)
+            if r >= 0 && e.fold[r] == 0 {
+                op := xiOp(mut st, i)
+                xRaW(mut out, "D ${r} ${ip} ${k} ${op}")
+                if op == OpBin || op == OpPArith {
+                    xRaW(mut out, " ${xiA(mut st, i)} ${xRaAt(mut e.fuse, r)} ${xRaAt(mut e.flg, r)}")
+                }
+                xRaW(mut out, "\n")
+            }
+            n += 1
+            i = xiNext(mut st, i)
+        }
+        t := xbTerm(mut st, b)
+        if t == TmBr {
+            xRaArgs(mut st, mut out, xbBrTo(mut st, b), xTermX(mut st, b, 2), be, k)
+        } else if t == TmCondbr {
+            xRaW(mut out, "T ${xTermX(mut st, b, 1)} ${be} ${k}\n")
+            xRaArgs(mut st, mut out, xbThen(mut st, b), xTermX(mut st, b, 3), be, k)
+            xRaArgs(mut st, mut out, xbElse(mut st, b), xTermX(mut st, b, 5), be, k)
+        } else {
+            for j <- iter.Range(0, xNTermOps(mut st, b)) {
+                xRaW(mut out, "T ${xTermOpnd(mut st, b, j)} ${be} ${k}\n")
+            }
+        }
+    }
+    if io.WriteFile("${dir}/${int(e.f)}.ra", freeze(out)) != nil {
+        return
+    }
+    mut ba := mut []byte{}
+    for bi <- iter.Range(0, e.nb) {
+        if e.bpos[bi] >= 0 {
+            xRaW(mut ba, "A ${bi} ${e.blockAt[bi] - entry}\n")
+        }
+    }
+    xRaW(mut ba, "Z ${zlen}\n")
+    if io.WriteFile("${dir}/${int(e.f)}.ba", freeze(ba)) != nil {
+        return
+    }
+}
+
+// 置き場の段の入力の部分区間を <dir>/<関数の番号>.r2 へ書く（置き場の段の直後・彩色の段が割る前）。
+// 行 = R2 <部分区間> <値> <始まり> <終わり> <初期解（1 = mem・e.r2i）>。机上の道具はこの部分区間と初期解から数え直す
+func xRaDumpR2(st mut St, e mut xF) {
+    mut out := mut []byte{}
+    for q <- iter.Range(0, e.npc) {
+        if e.ivS[q] >= 0 {
+            xRaW(mut out, "R2 ${q} ${e.pv[q]} ${e.ivS[q]} ${e.ivE[q]} ${xRaAt(mut e.r2i, q)}\n")
+        }
+    }
+    if io.WriteFile("${xRaDir(mut st)}/${int(e.f)}.r2", freeze(out)) != nil {
+        return
+    }
+}
+
+func xRaArgs(st mut St, out mut []byte, to BlkRef, args int, be int, k int) {
+    mut n := 0
+    mut p := xbPHead(mut st, to)
+    while p >= 0 {
+        xRaW(mut out, "A ${xAt(mut st, args, n)} ${be} ${k} ${xbId(mut st, to)} ${xParamVal(mut st, p)}\n")
+        n += 1
+        p = xParamNext(mut st, p)
+    }
+}

@@ -1,0 +1,30 @@
+package main
+
+// 負例（検査器の既知の制限 — language.md 26節）: 外のmutの値と、ループの中で作ったmutの値を1つのstructに入れて、
+// 展開しないmut関数へmutで渡す形は、checkが拒否する（buildは動く）。セルと中身のregionが2つに割れ、呼び出しのanchorが1つでは受けられない
+import "std/iter"
+
+type G struct {
+    m mut []int
+    k mut []int
+}
+
+func put(g mut G, x int) {
+    g.m[0] = g.m[0] + x
+    g.k[0] = x
+}
+
+func step(g mut G, x int) {
+    put(mut g, x)
+}
+
+func main() {
+    mut out := mut []int{0}
+    for i <- iter.Range(0, 3) {
+        mut fresh := mut []int{0}
+        mut g := G{m: out, k: fresh}
+        step(mut g, i)
+        out = g.m
+    }
+    println(out[0])
+}

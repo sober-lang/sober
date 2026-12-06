@@ -50,6 +50,21 @@ const NR_LNK = 7     // 下位32ビット: listenerの記録ではフラグ（1 
 // 読んだ量の累計がこれを越えた時点で、接続に SO_RCVBUF 64 KiB を1回置く（受信の自動調整を止めて1本のカーネルの分を約132 KBに保つ —
 // 小さいリクエストの往復だけでも累計32〜64 KiBで広がり始め、広がったまま縮まない）
 const RCV_TH = 32768
+// 読みを張っていない接続の受信の上界（バイト）: 実効のrcvbuf（SO_RCVBUF 64 KiBの2倍）+ 1つのskb の実測（約132 KB）に余白。張りが外れた点で全体の上限に足す
+const RCV_UB = 139264
+// NR_FIN のビット40: この接続を RCV_UB で数えている（受けの累計は飽和させてから立てる — rcvCount の飽和の判定がこのビットを含んでも何もしない側になる）
+const NR_UBF = 1099511627776
+// NR_FIN のビット41: この接続を SND_UB で数えている（送りの累計が 16 KiB を越えた点で立て、次の受けで送信バッファが空なら消す）
+const NR_SBF = 2199023255552
+// NR_FIN の下位16ビット: 読んだ量の累計（rcvCount）。ビット16〜39: 送信バッファが空と分かった点からの送りの累計（WB_MAX 以下 — 越える点で数え始める）
+const RCV_FM = 65535
+const SND_SH = 16
+const SND_CM = 1099511562240
+// 送信バッファの上界（バイト）: rt.mn の MN_SNDUB（tcp_wmem の上限 + 64 KiB — カーネルは溜まりが sk_sndbuf を越えるまで積むので、上界は
+// sk_sndbuf の上限 + skb 1つ。Serve の始まりに std が /proc/sys/net/ipv4/tcp_wmem を読んで op 21 で置く。置く前は既定の設定の値 SND_UB0）。
+// h1 の大きい送りで 2,646,016 B・h2c の16 KiB ずつの送りで 4,210,880 B まで育つのを測った
+const SND_UB0 = 4259840
+const MN_SNDUB = 23
 const NT_CAP = FD_CAP // 表の大きさ（越えるfdは今のパス）
 // epollの経路で、listenerのreadinessの事象1回にaccept4を回す本数の上限（一斉の到着でワーカーが受け付けに張り付かない。残りはレベルトリガーで次の事象へ）
 const EP_ACCN = 4
@@ -127,6 +142,10 @@ const PEND_SEND = -9223372036854775805 // IO_PENDING + 2: 送りの完了待ち�
 const NETF_OP = 7    // ioRecのフィールド（netpoll.soberのNETF_* の次）
 const NETF_RECV = 8
 const NETF_NWAIT = 9
+const NETF_RCVUN = 10 // rt.rcv_unarm（受信の上界で数える — 熱い関数の外に置く）
+const NETF_RCVRE = 11 // rt.rcv_rearm
+const NETF_SNDCH = 12 // rt.snd_charge（送りの上界で数え始める）
+const NETF_SNDCK = 13 // rt.snd_check（送り切っていれば戻す）
 
 // rt.netop / rt.netrecv を（初出なら）宣言して rt.netop を返す（cont.sober の net_op から — std/net の Send / 閉じ）
 func needNetOp(st mut St) FnRef {
@@ -136,6 +155,10 @@ func needNetOp(st mut St) FnRef {
         desugar.HeapSet(mut st.d, r + 1 + NETF_OP, int(addFunc(mut st, int(strLit(mut st, "rt.netop")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), TyI64)))
         if st.taskUse {
             desugar.HeapSet(mut st.d, r + 1 + NETF_RECV, int(addFunc(mut st, int(strLit(mut st, "rt.netrecv")), desugar.ListRef(list3(mut st, TyI64, TyI64, TyI64)), TyI64)))
+            desugar.HeapSet(mut st.d, r + 1 + NETF_RCVUN, int(addFunc(mut st, int(strLit(mut st, "rt.rcv_unarm")), desugar.ListRef(list2(mut st, TyPtr, TyI64)), -1)))
+            desugar.HeapSet(mut st.d, r + 1 + NETF_RCVRE, int(addFunc(mut st, int(strLit(mut st, "rt.rcv_rearm")), desugar.ListRef(list1(mut st, TyPtr)), -1)))
+            desugar.HeapSet(mut st.d, r + 1 + NETF_SNDCH, int(addFunc(mut st, int(strLit(mut st, "rt.snd_charge")), desugar.ListRef(list3(mut st, TyPtr, TyI64, TyI64)), -1)))
+            desugar.HeapSet(mut st.d, r + 1 + NETF_SNDCK, int(addFunc(mut st, int(strLit(mut st, "rt.snd_check")), desugar.ListRef(list3(mut st, TyPtr, TyI64, TyI64)), -1)))
         }
     }
     return chF(mut st, NETF_OP)
@@ -168,6 +191,27 @@ func nrRing(st mut St, fd int) (int, int) {
     tab := load(mut st, globaladdr(mut st, st.mnG), MN_NTAB)
     use := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CNe, ok, zero), cmp(mut st, CNe, tab, zero)), cmp(mut st, CUlt, fd, iconst(mut st, NT_CAP)))
     return bin(mut st, BMul, use, rg), bin(mut st, BMul, use, nrAt(mut st, tab, fd))
+}
+
+// epollの経路の fd の記録の番地（表があって fd < NT_CAP のとき。無ければ 0）: 送りの数えの印と累計だけに使う（NR_FIN）
+func nrEp(st mut St, fd int) int {
+    tab := load(mut st, globaladdr(mut st, st.mnG), MN_NTAB)
+    use := bin(mut st, BAnd, cmp(mut st, CNe, tab, iconst(mut st, 0)), cmp(mut st, CUlt, fd, iconst(mut st, NT_CAP)))
+    return bin(mut st, BMul, use, nrAt(mut st, tab, fd))
+}
+
+// 今のワーカーが net の ring を持たないか（値 0 / 1）: 持たなければ接続は epoll の経路で、読みを張らない
+func netNoRing(st mut St) int {
+    zero := iconst(mut st, 0)
+    rg := load(mut st, globaladdr(mut st, st.wkG), WK_RING)
+    bR := newBlock(mut st)
+    bJ := newBlock(mut st)
+    ok := param(mut st, bJ, TyI64)
+    condbr(mut st, cmp(mut st, CNe, rg, zero), bR, -1, bJ, list1(mut st, zero))
+    setCur(mut st, bR)
+    br(mut st, bJ, list1(mut st, load(mut st, itop(mut st, rg), UR_NET)))
+    setCur(mut st, bJ)
+    return cmp(mut st, CEq, ok, zero)
 }
 
 // listener fd の記録の番地（表があって fd < NT_CAP のとき。無ければ 0）。ringの有無に依らない: epollの経路の受け付けの列も同じ記録に積む
@@ -431,10 +475,231 @@ func urReapRecv(st mut St, rec int, ud int, res int, fl int, hn BlkRef) {
     setCur(mut st, bJ)
     bM := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, fl, iconst(mut st, 2)), zero))
     store(mut st, np, NR_ARMED, zero)
+    // データが届きうるまま張りが外れた（ENOBUFS か、データつきの終わり）: 受信の上界で数える。FIN と誤りの後はもう届かない
+    // ミュータント222: 数えない（読まない接続の受信バッファが数えに入らない — parkres の C の段で鳴る）
+    if st.poolOn && st.rtMut != 222 {
+        bUn := branchIf(mut st, bin(mut st, BOr, cmp(mut st, CGt, res, zero), cmp(mut st, CEq, res, iconst(mut st, -105))))
+        rcvUnarm(mut st, np, bin(mut st, BAnd, ud, fdMaskC(mut st)))
+        br(mut st, bUn, -1)
+        setCur(mut st, bUn)
+    }
     br(mut st, bM, -1)
     setCur(mut st, bM)
     nrWake(mut st, nr)
     br(mut st, hn, -1)
+}
+
+// rcvUnarmBody を rt.rcv_unarm の呼び出しで置く（宣言が無ければその場に組む）。呼ぶ点は完了の取り込みと受けの熱い関数の中なので、本体はその外に置く
+func rcvUnarm(st mut St, np int, fd int) {
+    f := chF(mut st, NETF_RCVUN)
+    if f == -1 {
+        rcvUnarmBody(mut st, np, fd)
+    } else {
+        call(mut st, f, list2(mut st, np, fd))
+    }
+}
+
+// rt.rcv_unarm(np, fd) と rt.rcv_rearm(np) を組む（Serve のプールの無いプログラムでは何もしない本体）
+func buildRcvFns(st mut St) {
+    if chF(mut st, NETF_RCVUN) == -1 {
+        return
+    }
+    begin(mut st, chF(mut st, NETF_RCVUN))
+    if st.poolOn {
+        rcvUnarmBody(mut st, 0, 1)
+    }
+    ret(mut st, -1)
+    begin(mut st, chF(mut st, NETF_RCVRE))
+    if st.poolOn {
+        rcvRearmBody(mut st, 0)
+    }
+    ret(mut st, -1)
+    begin(mut st, chF(mut st, NETF_SNDCH))
+    if st.poolOn {
+        sndChargeBody(mut st, 0, 1, 2)
+    }
+    ret(mut st, -1)
+    begin(mut st, chF(mut st, NETF_SNDCK))
+    if st.poolOn {
+        sndCheckBody(mut st, 0, 1, 2)
+    }
+    ret(mut st, -1)
+}
+
+// 長さ n の送りを積む前（task の中）: 接続（記録 np）の送りの累計に n を足す。足すと WB_MAX を越えるか、すでに SND_UB で数えていれば rt.snd_charge を呼ぶ
+// （数えていれば何もせずに返る）。累計は送信バッファが空と分かった点（rt.snd_check・rt.snd_charge の ioctl）でだけ戻すので、数えていない接続の
+// 送信バッファの溜まりは常に WB_MAX 以下。送りの完了はデータが送信バッファに入った点で来るので、読まない相手には送り終えた後も溜まりが残る
+// ミュータント231: 数えない（読まない相手への大きい応答が数えに入らない — mapcap ⑤の big の段で鳴る）。
+// ミュータント229: 累計を足さない（1回の送りの長さだけを見る — TLS・小さい送りの連続・h2c の段で鳴る）
+func sndCharge(st mut St, np int, fd int, n int) {
+    f := chF(mut st, NETF_SNDCH)
+    if !st.poolOn || f == -1 || st.rtMut == 231 {
+        return
+    }
+    if st.rtMut == 229 {
+        bM := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CGt, n, iconst(mut st, WB_MAX)), cmp(mut st, CEq, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, NR_SBF)), iconst(mut st, 0))))
+        call(mut st, f, list3(mut st, np, fd, n))
+        br(mut st, bM, -1)
+        setCur(mut st, bM)
+        return
+    }
+    w := load(mut st, np, NR_FIN)
+    sn := bin(mut st, BShl, n, iconst(mut st, SND_SH))
+    x := bin(mut st, BAdd, bin(mut st, BAnd, w, iconst(mut st, SND_CM + NR_SBF)), sn)
+    bS := newBlock(mut st)
+    bF := newBlock(mut st)
+    bJ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGt, x, iconst(mut st, WB_MAX << SND_SH)), bS, -1, bF, -1)
+    setCur(mut st, bF)
+    store(mut st, np, NR_FIN, bin(mut st, BAdd, w, sn))
+    br(mut st, bJ, -1)
+    setCur(mut st, bS)
+    call(mut st, f, list3(mut st, np, fd, n))
+    br(mut st, bJ, -1)
+    setCur(mut st, bJ)
+}
+
+// 接続（記録 np）が SND_UB で数えられていれば rt.snd_check を呼ぶ（k = 0: 次の受けの前 — 送信バッファが空なら戻す・k = 1: 閉じ — 必ず戻す）
+func sndCheck(st mut St, np int, fd int, k int) {
+    f := chF(mut st, NETF_SNDCK)
+    if !st.poolOn || f == -1 {
+        return
+    }
+    bC := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, NR_SBF)), iconst(mut st, 0)))
+    call(mut st, f, list3(mut st, np, fd, iconst(mut st, k)))
+    br(mut st, bC, -1)
+    setCur(mut st, bC)
+}
+
+// 長さ n の送りで接続 fd（記録 np）の送りの累計が WB_MAX を越える（呼び手が判定）: すでに数えていれば何もしない。n が WB_MAX 以下なら、
+// 送信バッファの溜まり q（ioctl SIOCOUTQ）を読み、q + n が WB_MAX 以下なら累計を q + n に置き直して返る（往復を重ねただけの接続を数えない）。
+// それ以外は SND_UB で全体の上限に足して印を立てる（累計は消す）。入らなければ足さずに shutdown(SHUT_RDWR) して shed に数える（送りは誤りで終わる）
+func sndChargeBody(st mut St, np int, fd int, n int) {
+    mn := globaladdr(mut st, st.mnG)
+    zero := iconst(mut st, 0)
+    bC := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, NR_SBF)), zero))
+    bQ := newBlock(mut st)
+    bCh := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGt, n, iconst(mut st, WB_MAX)), bCh, -1, bQ, -1)
+    setCur(mut st, bQ)
+    q := sndQueued(mut st, fd)
+    t := bin(mut st, BAdd, q, n)
+    bRe := newBlock(mut st)
+    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CGe, q, zero), cmp(mut st, CLe, t, iconst(mut st, WB_MAX))), bRe, -1, bCh, -1)
+    setCur(mut st, bRe)
+    store(mut st, np, NR_FIN, bin(mut st, BOr, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, -1 - SND_CM)), bin(mut st, BShl, t, iconst(mut st, SND_SH))))
+    br(mut st, bC, -1)
+    setCur(mut st, bCh)
+    ub := load(mut st, mn, MN_SNDUB)
+    rw := bin(mut st, BAdd, atomicXadd(mut st, mn, MN_LED, ub), ub)
+    bOv := newBlock(mut st)
+    bFit := newBlock(mut st)
+    bJ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, rw, iconst(mut st, LED_OVF)), zero), bOv, -1, bFit, -1)
+    setCur(mut st, bFit)
+    store(mut st, np, NR_FIN, bin(mut st, BOr, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, -1 - SND_CM)), iconst(mut st, NR_SBF)))
+    atomicXadd(mut st, mn, MN_SNDH, iconst(mut st, 1))
+    br(mut st, bJ, -1)
+    setCur(mut st, bOv)
+    atomicXadd(mut st, mn, MN_LED, bin(mut st, BSub, iconst(mut st, 0), ub))
+    _ = urSys(mut st, 48, []int{fd, iconst(mut st, 2)})
+    atomicXadd(mut st, mn, MN_LSHED, iconst(mut st, 1))
+    br(mut st, bJ, -1)
+    setCur(mut st, bJ)
+    br(mut st, bC, -1)
+    setCur(mut st, bC)
+}
+
+// 印があれば、k = 1 か送信バッファが空（ioctl SIOCOUTQ が 0 — 未送信と相手の確認待ちの和）なら、印を消して SND_UB を全体の上限から戻す
+func sndCheckBody(st mut St, np int, fd int, k int) {
+    zero := iconst(mut st, 0)
+    w := load(mut st, np, NR_FIN)
+    bC := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, NR_SBF)), zero))
+    bQ := newBlock(mut st)
+    bRel := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, k, zero), bRel, -1, bQ, -1)
+    setCur(mut st, bQ)
+    q := sndQueued(mut st, fd)
+    condbr(mut st, cmp(mut st, CEq, q, zero), bRel, -1, bC, -1)
+    setCur(mut st, bRel)
+    store(mut st, np, NR_FIN, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, -1 - NR_SBF - SND_CM)))
+    mnr := globaladdr(mut st, st.mnG)
+    atomicXadd(mut st, mnr, MN_LED, bin(mut st, BSub, iconst(mut st, 0), load(mut st, mnr, MN_SNDUB)))
+    atomicXadd(mut st, mnr, MN_SNDH, iconst(mut st, -1))
+    if awFn(st.rtD3) != 0 {
+        _ = ledWakeG(mut st)
+    }
+    br(mut st, bC, -1)
+    setCur(mut st, bC)
+}
+
+// fd の送信バッファの溜まり（ioctl SIOCOUTQ — 未送信と相手の確認待ちの和。値は int の4バイト・作業域 WK_SCR）。読めなければ −1
+func sndQueued(st mut St, fd int) int {
+    wk := globaladdr(mut st, st.wkG)
+    store(mut st, wk, WK_SCR, iconst(mut st, 0))
+    r := urSys(mut st, 16, []int{fd, iconst(mut st, 21521), ptoi(mut st, gepWord(mut st, wk, iconst(mut st, WK_SCR)))})
+    q := bin(mut st, BAnd, load(mut st, wk, WK_SCR), iconst(mut st, 4294967295))
+    return bin(mut st, BOr, q, bin(mut st, BSub, iconst(mut st, 0), cmp(mut st, CNe, r, iconst(mut st, 0))))
+}
+
+// 張りが外れた接続 fd（記録 np）を受信の上界 RCV_UB で全体の上限に足す。上界が成り立つように、まだなら SO_RCVBUF を置いて受けの累計を飽和させる。
+// 入らなければ足さずに shutdown(SHUT_RDWR) して shed に数える（fd は接続の task が閉じる — 次の受けが FIN を返す）。完了の取り込みの中で呼ぶ（task の外）
+func rcvUnarmBody(st mut St, np int, fd int) {
+    mn := globaladdr(mut st, st.mnG)
+    zero := iconst(mut st, 0)
+    w := load(mut st, np, NR_FIN)
+    bC := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, w, iconst(mut st, NR_UBF)), zero))
+    bK := branchIf(mut st, cmp(mut st, CLt, bin(mut st, BAnd, w, iconst(mut st, RCV_FM)), iconst(mut st, RCV_TH)))
+    rcvClamp(mut st, fd)
+    br(mut st, bK, -1)
+    setCur(mut st, bK)
+    rw := bin(mut st, BAdd, atomicXadd(mut st, mn, MN_LED, iconst(mut st, RCV_UB)), iconst(mut st, RCV_UB))
+    bOv := newBlock(mut st)
+    bFit := newBlock(mut st)
+    bJ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, rw, iconst(mut st, LED_OVF)), zero), bOv, -1, bFit, -1)
+    setCur(mut st, bFit)
+    store(mut st, np, NR_FIN, bin(mut st, BOr, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, -1 - RCV_FM)), iconst(mut st, RCV_TH + NR_UBF)))
+    atomicXadd(mut st, mn, MN_RCVH, iconst(mut st, 1))
+    br(mut st, bJ, -1)
+    setCur(mut st, bOv)
+    atomicXadd(mut st, mn, MN_LED, iconst(mut st, -RCV_UB))
+    _ = urSys(mut st, 48, []int{fd, iconst(mut st, 2)})
+    atomicXadd(mut st, mn, MN_LSHED, iconst(mut st, 1))
+    br(mut st, bJ, -1)
+    setCur(mut st, bJ)
+    br(mut st, bC, -1)
+    setCur(mut st, bC)
+}
+
+// 接続（記録 np）を RCV_UB で数えていれば、全体の上限から戻して印を消す（張り直したときと閉じるとき — task の中）
+// 印の照合だけをその場に置き、戻しは rt.rcv_rearm で行う（宣言が無ければその場に組む）
+func rcvRearm(st mut St, np int) {
+    if !st.poolOn {
+        return
+    }
+    f := chF(mut st, NETF_RCVRE)
+    if f == -1 {
+        rcvRearmBody(mut st, np)
+        return
+    }
+    bC := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, NR_UBF)), iconst(mut st, 0)))
+    call(mut st, f, list1(mut st, np))
+    br(mut st, bC, -1)
+    setCur(mut st, bC)
+}
+
+func rcvRearmBody(st mut St, np int) {
+    w := load(mut st, np, NR_FIN)
+    bC := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, NR_UBF)), iconst(mut st, 0)))
+    store(mut st, np, NR_FIN, bin(mut st, BAnd, w, iconst(mut st, -1 - NR_UBF)))
+    atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LED, iconst(mut st, -RCV_UB))
+    atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_RCVH, iconst(mut st, -1))
+    if awFn(st.rtD3) != 0 {
+        _ = ledWakeG(mut st)
+    }
+    br(mut st, bC, -1)
+    setCur(mut st, bC)
 }
 
 // rt.netop の op 21〜24（buildNetOp の注記）: 登録簿は鍵 MN_LSNL の下で読み書きする（足す・外すは Serve の開始と終わりだけ）
@@ -535,6 +800,11 @@ func lsnOp(st mut St, op int, fd int, a int) {
     n := load(mut st, mn, MN_LSNN)
     fp := gepWord(mut st, mn, iconst(mut st, MN_LSNF))
     b21 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 21)))
+    // a > 0: 送信バッファの上界（std が読んだ tcp_wmem の上限 + 64 KiB）
+    bUb := branchIf(mut st, cmp(mut st, CGt, a, zero))
+    store(mut st, mn, MN_SNDUB, a)
+    br(mut st, bUb, -1)
+    setCur(mut st, bUb)
     // 接続の記録の表: ringの経路はワーカー0のuring_initが先に作る。epollの経路（ringが無い）は最初の登録で作る（listenerの受け付けの列が使う）
     bTb := branchIf(mut st, cmp(mut st, CEq, load(mut st, mn, MN_NTAB), zero))
     store(mut st, mn, MN_NTAB, sysMmap(mut st, iconst(mut st, NT_CAP * NR_W * 8)))
@@ -595,15 +865,15 @@ func nrFin(st mut St, np int) int {
 // リクエストごとの道は、飽和の後は比較1回で抜ける（FIN の後は符号のビットで遅い道へ入るが、累計が飽和していれば何もしない）
 func rcvCount(st mut St, np int, fdu int, n int, pos bool) {
     w := load(mut st, np, NR_FIN)
-    mut go := cmp(mut st, CLt, w, iconst(mut st, RCV_TH))
+    mut go := cmp(mut st, CLt, bin(mut st, BAnd, w, iconst(mut st, NR_FINB + RCV_FM)), iconst(mut st, RCV_TH))
     if !pos {
         go = bin(mut st, BAnd, go, cmp(mut st, CGt, n, iconst(mut st, 0)))
     }
     bGo := branchIf(mut st, go)
-    c0 := bin(mut st, BAnd, w, iconst(mut st, -1 - NR_FINB))
+    c0 := bin(mut st, BAnd, w, iconst(mut st, RCV_FM))
     bLo := branchIf(mut st, cmp(mut st, CLt, c0, iconst(mut st, RCV_TH)))
     c1 := imin(mut st, bin(mut st, BAdd, c0, n), iconst(mut st, RCV_TH))
-    store(mut st, np, NR_FIN, bin(mut st, BOr, bin(mut st, BAnd, w, iconst(mut st, NR_FINB)), c1))
+    store(mut st, np, NR_FIN, bin(mut st, BOr, bin(mut st, BAnd, w, iconst(mut st, -1 - RCV_FM)), c1))
     bX := branchIf(mut st, cmp(mut st, CEq, c1, iconst(mut st, RCV_TH)))
     rcvClamp(mut st, bin(mut st, BAnd, fdu, iconst(mut st, FD_MASK)))
     br(mut st, bX, -1)
@@ -1167,6 +1437,14 @@ func buildNetRecv(st mut St) {
     bRing := newBlock(mut st)
     condbr(mut st, cmp(mut st, CEq, nr, zero), bSync, -1, bRing, -1)
     setCur(mut st, bSync)
+    // epollの経路: 前の送りで数えていれば、送信バッファが空なら戻す（印の照合だけ — 熱い経路は表の読みと比較）
+    if st.poolOn && chF(mut st, NETF_SNDCK) != -1 {
+        ne := nrEp(mut st, fd)
+        bNe := branchIf(mut st, cmp(mut st, CNe, ne, zero))
+        sndCheck(mut st, itop(mut st, ne), fd, 0)
+        br(mut st, bNe, -1)
+        setCur(mut st, bNe)
+    }
     ret(mut st, syscall(mut st, list4(mut st, zero, fd, dst, if st.rtMut == 30 { chIo(mut st, c) } else { c })))
     setCur(mut st, bRing)
     if st.rtMut == 61 {
@@ -1180,6 +1458,8 @@ func buildNetRecv(st mut St) {
     }
     rp := itop(mut st, rg)
     np := itop(mut st, nr)
+    // 次のリクエストを待つ点: 前の応答の送りで数えていれば、送信バッファが空なら戻す
+    sndCheck(mut st, np, fd, 0)
     l := newBlock(mut st)
     br(mut st, l, -1)
     setCur(mut st, l)
@@ -1289,6 +1569,10 @@ func buildNetRecv(st mut St) {
     setCur(mut st, bArm)
     bDry := branchIf(mut st, bin(mut st, BOr, cmp(mut st, CEq, load(mut st, rp, UR_PB), zero), cmp(mut st, CEq, load(mut st, rp, UR_PBF), zero)))
     kxAdd(mut st, 5, iconst(mut st, 1))
+    // 環が空で張らずに読む接続も、読みを張っていない状態（次に張るまで受信の上界で数える。入らなければ shutdown — 次の read が 0 を返す）
+    if st.poolOn && st.rtMut != 222 {
+        rcvUnarm(mut st, np, fd)
+    }
     rr := syscall(mut st, list4(mut st, zero, fd, dst, c))
     rcvCount(mut st, np, fd, rr, false)
     if st.rtMut == 4 {
@@ -1313,6 +1597,7 @@ func nrArmRecv(st mut St, rg int, np int, fd int, zero int) {
     // RECV（27）| BUFFER_SELECT（sqe.flags 32）| RECV_MULTISHOT（ioprio 2）・群 0
     urSqe(mut st, rg, bin(mut st, BOr, iconst(mut st, 27 + 32 * 256 + 2 * 65536), bin(mut st, BShl, fd, iconst(mut st, 32))), zero, zero, bin(mut st, BOr, fd, iconst(mut st, TAG_RECV)), zero)
     store(mut st, np, NR_ARMED, iconst(mut st, 1))
+    rcvRearm(mut st, np)
 }
 
 // rt.netwait(fd) → 受けが返せる（列にデータ・FIN・誤り・送信バッファリングの誤り・io_uringのパスでない・環が空で今のreadのパス）なら1 = 待った / 0 = 待たずに返せる・
@@ -1407,6 +1692,7 @@ func sendGather(st mut St, pk int) {
 }
 
 func gatherPost(st mut St, rg int, np int, fd int, wa int, blk int, lh int, lb int, tot int) {
+    sndCharge(mut st, np, fd, tot)
     wk := globaladdr(mut st, st.wkG)
     call(mut st, st.rtCopy8, list3(mut st, itop(mut st, wa), itop(mut st, 2), lh))
     call(mut st, st.rtCopy8, list3(mut st, itop(mut st, bin(mut st, BAdd, wa, lh)), itop(mut st, 3), lb))
@@ -1504,6 +1790,7 @@ func sendCommit(st mut St, fd int) {
         ret(mut st, ov)
         setCur(mut st, bOv)
     }
+    sndCharge(mut st, np, fd, ln)
     commitPost(mut st, rg, np, fd, wa, k, ln)
     // 印があれば待たない（印は消す）。ミュータント96（テスト群）: 印を見ずにいつも待たない（公開のFlush・Sendの送りの失敗が呼び手に返らない）
     nwc := if st.rtMut == 96 { iconst(mut st, 1) } else { bin(mut st, BAnd, cmp(mut st, CNe, 3, zero), cmp(mut st, CEq, load(mut st, tp, TC_FUSE), iconst(mut st, -2))) }
@@ -1514,6 +1801,9 @@ func sendCommit(st mut St, fd int) {
     }
     ret(mut st, iconst(mut st, 1))
     setCur(mut st, bWt)
+    // その場で提出して完了を取り込む（rt.uring_poll(2) — 周の頭の提出を待たない）。送りがその提出の中で終われば、待たずに同じtaskが続ける:
+    // 待って起きるまでの間にほかの接続が走ると、接続の状態とoutがキャッシュから追い出される
+    call(mut st, st.rtUpoll, list1(mut st, iconst(mut st, 2)))
     // 完了を待つ（op 1の前の送信バッファリングの片付けと同じ。期限・孤児なら取り消してその結果を返す）
     bDone := newBlock(mut st)
     r := param(mut st, bDone, TyI64)
@@ -1570,7 +1860,8 @@ func commitPost(st mut St, rg int, np int, fd int, wa int, k int, ln int) {
 // op 29 = net.Serve の全部の親の節（taskの数の天井 fd〔0 = 置かない〕 — 無ければ作り、fd > 0 なら天井を置き直す → 節の番地 / -1）・
 // op 30 = プールの節 fd の taskの数の天井を a にする（→ 0 — std/task の ServePool: Serve の節の入場を本数で判定する）・
 // op 31 = 署名の列で順番を待つ（→ 0 / -110。sign.sober。定数のopとして呼び出し点で組む）・
-// op 32 = net.Serve の受け付けのループの accept の失敗の扱い（fd = Serve のプールの節・a = 正の errno・b = 続いた一時的な失敗の数 → acceptRetryOp）
+// op 32 = net.Serve の受け付けのループの accept の失敗の扱い（fd = Serve のプールの節・a = 正の errno・b = 続いた一時的な失敗の数 → acceptRetryOp）・
+// op 33 = fd の送りを閉じる（shutdown SHUT_WR — 未完の送りを待ってから → 0 / 負の errno — shutWriteOp）
 func buildNetOp(st mut St) {
     begin(mut st, chF(mut st, NETF_OP))
     op := 0
@@ -1640,6 +1931,9 @@ func buildNetOp(st mut St) {
     b32 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 32)))
     acceptRetryOp(mut st, fd, argA, 3)
     setCur(mut st, b32)
+    b33 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 33)))
+    shutWriteOp(mut st, fd)
+    setCur(mut st, b33)
     // op 21〜24: net.Serve の listener の登録簿と、列の本数（net.Waiting — 読んだときだけ。リクエストの経路には入らない）
     bOpN21 := newBlock(mut st)
     bOp21 := newBlock(mut st)
@@ -1805,6 +2099,8 @@ func buildNetOp(st mut St) {
         sstSet(mut st, np, zero)
         br(mut st, bDone, list1(mut st, bin(mut st, BSub, zero, sstLen(mut st, ss))))
         setCur(mut st, bSe)
+        // 送りの累計（時刻つき・送信バッファリング・今の送りのどれで送っても同じ — 数え始めは rt.snd_charge）
+        sndCharge(mut st, np, fd, 3)
         // 時刻つきの送信バッファリング（フラグのms > 0）: 格納場所にコピーして時計の表に {min(今 + ms, 期限), fd | TAG_TSEND | 期限で切ったフラグ << FD_BITS} を積み、スリープせずに長さを返す
         // （SENDは満了でrt.tmr_fireが積む）。格納場所か時計の表に入らなければ、ここでrt.sleep(ms) してから今の送り（期限で切れたら送らずに -110）
         if st.rtTmrPush != -1 && st.rtSleep != -1 {
@@ -1904,6 +2200,14 @@ func buildNetOp(st mut St) {
             ret(mut st, r)
         }
         setCur(mut st, bR)
+        // epollの経路の送りの累計（ringの経路と同じ記録の NR_FIN — 数え始めは rt.snd_charge）
+        if st.poolOn && chF(mut st, NETF_SNDCH) != -1 {
+            epS := nrEp(mut st, fd)
+            bEpS := branchIf(mut st, cmp(mut st, CNe, epS, zero))
+            sndCharge(mut st, itop(mut st, epS), fd, 3)
+            br(mut st, bEpS, -1)
+            setCur(mut st, bEpS)
+        }
         // io_uringのパスでない送りは送信バッファリングしない（フラグだけ消す）。フラグに待ちがあれば、ここでrt.sleepしてから今の送り（期限で切れたら送らずに -110）
         tcn := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
         tmn := bin(mut st, BSar, load(mut st, tcn, TC_FUSE), iconst(mut st, 1))
@@ -2043,7 +2347,9 @@ func buildNetOp(st mut St) {
         setCur(mut st, qd)
         br(mut st, bJn, -1)
         setCur(mut st, bJn)
-        // 記録を消す
+        // 記録を消す（受信の上界で数えていれば戻す）
+        rcvRearm(mut st, np)
+        sndCheck(mut st, np, fd, 1)
         for w <- iter.Range(0, NR_W) {
             store(mut st, np, w, zero)
         }
@@ -2057,6 +2363,16 @@ func buildNetOp(st mut St) {
         setCur(mut st, bSy)
         br(mut st, bR, -1)
         setCur(mut st, bR)
+        // epollの経路の接続: 送りで数えていれば戻し、送りの累計を消す（fd の番号は再利用される）
+        if st.poolOn && chF(mut st, NETF_SNDCK) != -1 {
+            nec := nrEp(mut st, fd)
+            bNc := branchIf(mut st, cmp(mut st, CNe, nec, zero))
+            npe := itop(mut st, nec)
+            sndCheck(mut st, npe, fd, 1)
+            store(mut st, npe, NR_FIN, bin(mut st, BAnd, load(mut st, npe, NR_FIN), iconst(mut st, -1 - SND_CM)))
+            br(mut st, bNc, -1)
+            setCur(mut st, bNc)
+        }
         // epollの経路の listener（列のフラグがある記録）: 列に残った受けた fd を閉じて記録を消す（epoll の登録は close が外す）
         nlc := nrLsn(mut st, fd)
         bLc := branchIf(mut st, cmp(mut st, CNe, nlc, zero))
@@ -2091,6 +2407,32 @@ func buildNetOp(st mut St) {
     ret(mut st, imin(mut st, urSys(mut st, 3, []int{fd}), zero))
 }
 
+// op 33: fd の送りを閉じる（shutdown SHUT_WR → 0 / 負の errno）。io_uring のパスでは、未完の送信バッファリングの送りと時刻つきの送りの満了を
+// 先に待つ（積んだ送りより前に FIN を出すと、後から積まれる送りが EPIPE で落ちる）
+func shutWriteOp(st mut St, fd int) {
+    zero := iconst(mut st, 0)
+    if st.taskUse {
+        rg, nr := nrRing(mut st, fd)
+        bR := branchIf(mut st, cmp(mut st, CNe, nr, zero))
+        np := itop(mut st, nr)
+        cl := newBlock(mut st)
+        br(mut st, cl, -1)
+        setCur(mut st, cl)
+        css := sstGet(mut st, np)
+        bCf := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, css, iconst(mut st, 3)), iconst(mut st, SS_FLY)))
+        _ = wbWaitFly(mut st, rg, nr, fd, css)
+        br(mut st, cl, -1)
+        setCur(mut st, bCf)
+        bCq := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, css, iconst(mut st, 3)), iconst(mut st, SS_TPEND)))
+        tpWait(mut st, rg, nr)
+        br(mut st, cl, -1)
+        setCur(mut st, bCq)
+        br(mut st, bR, -1)
+        setCur(mut st, bR)
+    }
+    ret(mut st, imin(mut st, urSys(mut st, 48, []int{fd, iconst(mut st, 1)}), zero))
+}
+
 // rt.netop / rt.netrecv の本体（使うプログラムだけ）
 func buildNetRing(st mut St) {
     if chF(mut st, NETF_OP) == -1 {
@@ -2099,6 +2441,7 @@ func buildNetRing(st mut St) {
     buildNetOp(mut st)
     if st.taskUse {
         buildNetRecv(mut st)
+        buildRcvFns(mut st)
         if chF(mut st, NETF_NWAIT) != -1 {
             buildNetWait(mut st)
         }

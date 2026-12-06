@@ -45,6 +45,12 @@ const UR_TS = 50      // enterのtimeout（__kernel_timespec 2ワード）
 const UR_GEA = 52     // io_uring_getevents_arg（3ワード — sigmask 0・大きさ0・tsの番地）
 // チェーンの最早の期限の下界（積むときmin・期限の走査が残りの最小に引き直す・外しは触らない — 下界のまま）。今がこれより前なら走査はチェーンを歩かない
 const UR_DLMIN = 55
+// 期限の時計（netのring）: 最早の期限UR_DLMINをIORING_OP_TIMEOUT（ABS・CLOCK_MONOTONIC・count 0）のSQEで積み、満了のCQE（UD_DLT）が来たときだけ
+// 時計を読んで期限の走査をする。UR_TARM = 積んである期限（0 = 積んでいない）・UR_TFIRE = 満了のCQEを受けた（1）・UR_DTS = SQEのtimespec（2ワード — 提出の時に読まれる）
+const UR_TARM = 92
+const UR_TFIRE = 93
+const UR_DTS = 94
+const UD_DLT = 5      // 期限の時計の満了のuser_data
 const UR_NSQ = 256
 // 登録済みの ring fd（REGISTER_RING_FDS — 5.18）: enter はファイル表の引きと参照の原子操作を省いて添字で入る。登録はスレッドごと（ring を作ったワーカーが自分で）
 const UR_EFDX = 71    // enter に渡す fd（登録できたら添字・できなければ素の fd）
@@ -437,8 +443,28 @@ func urNetGate(st mut St, rec int, wait int, frc int) int {
     bScan := newBlock(mut st)
     condbr(mut st, cmp(mut st, CEq, head, zero), bD, list1(mut st, zero), bScan, -1)
     setCur(mut st, bScan)
-    now := clockNs(mut st)
     big := iconst(mut st, 9223372036854775807)
+    lo := load(mut st, rp, UR_DLMIN)
+    armed := load(mut st, rp, UR_TARM)
+    // 走査するのは、期限の時計が満了した（UR_TFIRE）か、まだ積んでいない（UR_TARM = 0）ときだけ。積んであって満了していなければ、
+    // 最早の期限がそれより手前に縮んだとき（dlqPushが手前の期限を入れた）だけ、積んである時計の期限をIORING_TIMEOUT_UPDATEで替える
+    bPre := newBlock(mut st)
+    bArm := newBlock(mut st)
+    condbr(mut st, bin(mut st, BOr, cmp(mut st, CNe, load(mut st, rp, UR_TFIRE), zero), cmp(mut st, CEq, armed, zero)), bPre, -1, bArm, -1)
+    setCur(mut st, bArm)
+    bUpd := newBlock(mut st)
+    // 変異233: 縮んだ期限で時計を替えない（積んである遅い期限の満了まで、手前の期限が切られない）
+    condbr(mut st, cmp(mut st, CLt, lo, if st.rtMut == 233 { lo } else { armed }), bUpd, -1, bD, list1(mut st, zero))
+    setCur(mut st, bUpd)
+    dltSet(mut st, rec, lo)
+    // IORING_OP_TIMEOUT_REMOVE（12）: addr = 替える時計のuser_data・off = 新しいtimespec・timeout_flags = UPDATE | ABS（3）。完了は捨てる
+    urSqe(mut st, rec, iconst(mut st, 12), iconst(mut st, UD_DLT), iconst(mut st, 3 * 4294967296), iconst(mut st, UD_CANCEL), urAdd(mut st, rec, UR_DTS * 8))
+    dltOwn(mut st, rp)
+    br(mut st, bD, list1(mut st, zero))
+    setCur(mut st, bPre)
+    store(mut st, rp, UR_TFIRE, zero)
+    store(mut st, rp, UR_TARM, zero)
+    now := clockNs(mut st)
     sl := newBlock(mut st)
     pa := param(mut st, sl, TyI64)
     t := param(mut st, sl, TyI64)
@@ -450,7 +476,6 @@ func urNetGate(st mut St, rec int, wait int, frc int) int {
     sf := newBlock(mut st)
     fm := param(mut st, sf, TyI64)
     bWalk := newBlock(mut st)
-    lo := load(mut st, rp, UR_DLMIN)
     condbr(mut st, cmp(mut st, CLt, now, lo), sf, list1(mut st, lo), bWalk, -1)
     setCur(mut st, bWalk)
     br(mut st, sl, list3(mut st, urAdd(mut st, rec, UR_DLQ * 8), head, big))
@@ -491,16 +516,32 @@ func urNetGate(st mut St, rec int, wait int, frc int) int {
     store(mut st, rp, UR_DLMIN, mn)
     br(mut st, sf, list1(mut st, mn))
     setCur(mut st, sf)
-    has := cmp(mut st, CNe, fm, big)
-    d := bin(mut st, BMul, has, imax(mut st, bin(mut st, BSub, fm, now), zero))
-    store(mut st, rp, UR_TS, bin(mut st, BDiv, d, iconst(mut st, 1000000000)))
-    store(mut st, rp, UR_TS + 1, bin(mut st, BRem, d, iconst(mut st, 1000000000)))
-    store(mut st, rp, UR_GEA, zero)
-    store(mut st, rp, UR_GEA + 1, zero)
-    store(mut st, rp, UR_GEA + 2, urAdd(mut st, rec, UR_TS * 8))
-    br(mut st, bD, list1(mut st, has))
+    // 残りの最早の期限に期限の時計を積む（待ち手が残っていなければ積まない）
+    bNew := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, fm, big), bNew, -1, bD, list1(mut st, zero))
+    setCur(mut st, bNew)
+    dltSet(mut st, rec, fm)
+    // IORING_OP_TIMEOUT（11）: addr = timespec・len 1・timeout_flags（上位32ビット）= IORING_TIMEOUT_ABS・off = count 0（純な時計）
+    urSqe(mut st, rec, iconst(mut st, 11), urAdd(mut st, rec, UR_DTS * 8), iconst(mut st, 4294967297), iconst(mut st, UD_DLT), zero)
+    dltOwn(mut st, rp)
+    br(mut st, bD, list1(mut st, zero))
     setCur(mut st, bD)
     return urTmrGate(mut st, rec, wait, ext)
+}
+
+// 期限の時計の期限をdlvにする: UR_TARMとSQEのtimespec（UR_DTS — 絶対時刻・CLOCK_MONOTONIC）
+func dltSet(st mut St, rec int, dlv int) {
+    rp := itop(mut st, rec)
+    store(mut st, rp, UR_TARM, dlv)
+    store(mut st, rp, UR_DTS, bin(mut st, BDiv, dlv, iconst(mut st, 1000000000)))
+    store(mut st, rp, UR_DTS + 1, bin(mut st, BRem, dlv, iconst(mut st, 1000000000)))
+}
+
+// 期限の時計のSQEはtaskの積んだものではない: 頭の取り込みの数え（urNetGateのpk）から外す（満了の処理のSENDと同じUR_TFP）
+func dltOwn(st mut St, rp int) {
+    if chF(mut st, NETF_RECV) != -1 {
+        store(mut st, rp, UR_TFP, urAdd(mut st, load(mut st, rp, UR_TFP), 1))
+    }
 }
 
 // 関門の時計の表のフェーズ（sleepを組むプログラムだけ — report-ct1）: netのringのスリープなら満了したsleepをウェイクアップし（rt.tmr_fire）、次の満了が
@@ -690,6 +731,12 @@ func buildUpoll(st mut St) {
         bNp := newBlock(mut st)
         condbr(mut st, cmp(mut st, CEq, ud, iconst(mut st, UD_CANCEL)), hn, -1, bNc, -1)
         setCur(mut st, bNc)
+        // 期限の時計の満了: 次の関門で期限を走査する（積んである時計は無くなった）
+        bDl := branchIf(mut st, cmp(mut st, CEq, ud, iconst(mut st, UD_DLT)))
+        store(mut st, rp, UR_TFIRE, iconst(mut st, 1))
+        store(mut st, rp, UR_TARM, zero)
+        br(mut st, hn, -1)
+        setCur(mut st, bDl)
         if chF(mut st, NETF_RECV) != -1 {
             bNcl := branchIf(mut st, cmp(mut st, CEq, ud, iconst(mut st, UD_CLOSE)))
             store(mut st, wk, WK_IOFLY, urAdd(mut st, load(mut st, wk, WK_IOFLY), -1))

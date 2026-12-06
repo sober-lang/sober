@@ -24,7 +24,13 @@ one() {
     timeout -s KILL 60 "$W/$k.new" "$@" < "$inp" > "$W/$k.o1" 2> /dev/null; e1=$?
     timeout -s KILL 60 "$W/$k.old" "$@" < "$inp" > "$W/$k.o2" 2> /dev/null; e2=$?
     n=$((n + 1))
-    if [ $e1 != $e2 ] || ! cmp -s "$W/$k.o1" "$W/$k.o2"; then echo "FAIL $src (exit $e1 / $e2)"; fail=$((fail + 1)); fi
+    if [ $e1 != $e2 ] || ! cmp -s "$W/$k.o1" "$W/$k.o2"; then
+        echo "FAIL $src (exit $e1 / $e2)"; fail=$((fail + 1))
+        # 差の中身を残す（負荷の下でだけ出る差を、次に落ちたときに中身で切り分ける）: 新・旧のstdoutをscripts/.gatecache/failed/へ写し、差の頭をログへ
+        local keep=scripts/.gatecache/failed/streq.$k.$(date +%Y%m%d-%H%M%S).$$
+        mkdir -p scripts/.gatecache/failed && cp "$W/$k.o1" "$keep.new" && cp "$W/$k.o2" "$keep.old" && echo "  kept: $keep.new / $keep.old"
+        diff "$W/$k.o1" "$W/$k.o2" | head -20 | sed "s/^/  /"
+    fi
 }
 ents=()
 for f in examples/*.out; do ents+=("examples/$(basename "$f" .out).sober"); done

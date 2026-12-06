@@ -157,8 +157,8 @@
 @std/crypto/x25519.ladderStep
 @std/crypto/x25519.unpack
 @std/crypto/x25519.pack
-@std/tls.Serve
-+@std/tls.Serve/body  tls.Serveの接続の本体のラムダ（ELFではkid#N）。秘密の状態を作ってkへ渡す。ctcheck.shがstd/tls.stateOfを呼ぶkid#をこの名前で照合する
+@std/tls.openConn
++@std/tls.Serve/body  tls.Serveの接続の本体（ELFではkid#N）。握手のopenConnを呼び、秘密の状態をkへ渡す。ctcheck.shがstd/tls.openConnを呼ぶkid#をこの名前で照合する
 @std/tls.stateOf
 @std/tls.newBlk
 @std/tls.putDir
@@ -190,7 +190,6 @@
 @std/internal/record.Open
 @std/internal/record.OpenInto
 @std/internal/record.room
-@std/internal/record.openBody
 @std/internal/record.strip
 @std/internal/record.stripTail
 @std/internal/record.Pack

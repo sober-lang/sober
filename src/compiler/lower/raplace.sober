@@ -1,0 +1,2232 @@
+package lower
+
+import "std/iter"
+
+// 置き場の段: 値 × ブロックのreg / memを、熱い窓ごとのL2のモデルの局所探索（1巡）で決める。
+// SOBER_RACHECKのとき、関数ごとに ra2l2 <名前> init=<初期解の費用> ls=<探索後の費用> を出す（ragapの数え口）。
+// L2のモデル: 窓の中で生きる値 × ブロックに reg / mem を置く。費用 = memのブロックの中の使用ごとに頻度・mem → regの辺ごとに辺の頻度・
+// 値がどこかでmemなら定義で1回のstore（窓の外で既にmemなら0）・窓の境目は窓の外の置き場（初期解）との違いで同じ形。
+// 制約 = ブロックの中の区間の始まりの点ごとにregの値が R1_K 本まで・呼び出しを跨ぐ値は R1_CALLK 本まで（呼び出しの点と、跨ぐ区間の始まりの点で）・
+// r11を作業に使う命令の点に触れる値は R1_K − 1 本まで（彩色の段の制約と同じ数え方。どれも区間のグラフで色が付く条件）。
+// 窓・値・区間・点・辺・境目の並びは、照合の基準（机上の道具）と同じ順にそろえる。探索の結果は並びに依る
+
+const R1_K = 11
+const R1_CALLK = 5
+const R1_NSEG = 4000 // 窓の区間の数の上限（越える窓は、頻度が8倍以上のブロックの窓に縮める）
+const R1_GUARD = 200 // 1つの手の中の追い出しの回数の上限
+const R1_CAP = -1 // 窓ごとの手の数の上限（全部regの値の手は数えない・負 = 上限なし）
+const R1_LOOP = false // 輪のある窓だけを探す（輪の無い窓は初期解のまま）
+const R1_BIG = 4611686018427387904
+const R1_CP = 64 // 生きている候補の写しを置くブロックの間隔（xR1At は写しから高々 R1_CP − 1 ブロックの差分を足す）
+const MUT_R1WHOLE = 224 // ミュータント: 手の形を旧い形（値を窓の全部のブロックで丸ごと動かす）に戻す（ragapのR1の照合が鳴る）
+const MUT_R1NOEDGE = 225 // ミュータント: 窓の中の辺の移しの費用を数えない（ragapのR1の照合が鳴る）
+const MUT_R1NOPROF = 228 // ミュータント: プロファイルの比を読まず、静的な重みで数える（ragapのr1p.expectの照合が鳴る）
+const MUT_RAWNOPROF = 232 // ミュータント: 彩色の段の重み（xWeigh）でプロファイルの比を読まず、静的な重みで数える（ragapのr1p.expectの照合が鳴る）
+
+type Ra2P struct {
+    pdS mut []int        // 局所探索の手の中の点の数の増減の印（mst）と値（pd）・追い出した区間の印（evS）
+    pd mut []int
+    evS mut []int
+    // 合体の段（racoal.sober）の列。関数をまたいで使い回し、件数（nCo〜）だけを戻す
+    coT mut []int        // 2番地の演算（命令・位置・ブロックの順位kの3語ずつ。xHintsが集める）
+    coE mut []int        // 仮引数のある行き先への辺（元のブロックの順位k・行き先・実引数の列・元の終わりの位置の4語ずつ）
+    coX mut []int        // 項（5語ずつ）
+    coI mut []int        // 部分区間 → 項の索引
+    coO mut []int        // 移す組の順
+    coS mut []int        // 継ぎ目の候補
+    nCoT int
+    nCoE int
+    nCoX int
+    nk int
+    nv int
+    nc int               // 候補の値（区間を持ち、rematでも畳む値でもなく、汎用のクラス）の数
+    bpos mut []int       // k → ブロックの始まりの位置
+    bend mut []int       // k → 終端の位置
+    fq mut []int         // k → 頻度（入口 = 64 の目盛り。プロファイルの比か、静的な重み 64 × 8^深さ）
+    sOff mut []int       // k → 後続のk（重複を残す）
+    sTo mut []int
+    pOff mut []int       // k → 前任のk（kの昇順に後続を辿った順）
+    pFr mut []int
+    cp mut []int         // 呼び出しの位置
+    ci mut []int         // 値 → 候補の番号（-1 = 候補でない）
+    cv mut []int         // 候補 → 値
+    defK mut []int       // 値 → 最初の定義のk（-1 = 無し）
+    defPos mut []int
+    qOff mut []int       // 候補 → 部分区間（始まりの順）
+    qS mut []int
+    qE mut []int
+    qR mut []int         // 1 = 初期解でreg
+    uOff mut []int       // k → そのブロックの使用（候補・位置）
+    uC mut []int
+    uPos mut []int
+    dOff mut []int       // k → そのブロックで定義される候補
+    dC mut []int
+    // 窓の列（先入れ先出し）
+    qwK mut []int
+    qwOff mut []int
+    qwThr mut []int
+    cmp mut []int
+    stk mut []int
+    seen mut []int
+    cst int
+    // 窓の作業域
+    wst int
+    inW mut []int        // k → 窓の印
+    ks mut []int
+    nks int
+    ucnt mut []int       // 候補 → このブロックの使用の数
+    umax mut []int
+    wvSt mut []int
+    wvOf mut []int       // 候補 → 窓の値の番号
+    vals mut []int       // 窓の値の番号 → 候補（昇順）
+    nvl int
+    kso mut []int        // 窓のkの番号 → 区間の始まり
+    sgC mut []int        // 区間 → 候補・k・[a, b)・memの費用・置き場（1 = reg）
+    sgV mut []int
+    sgK mut []int
+    sgA mut []int
+    sgB mut []int
+    sgM mut []int
+    sgX mut []int
+    sgIn mut []int       // 区間 → xR1Deltaの印（ist）
+    ist int
+    nsg int
+    vsOff mut []int      // 窓の値 → 区間（kの昇順）
+    vsSeg mut []int
+    tmp mut []int
+    ptK mut []int        // 点 → k・上限・番号の範囲（値の昇順の区間）
+    ptCap mut []int
+    ptOff mut []int
+    ptM mut []int
+    npt int
+    cnt mut []int        // 点 → regの数
+    poOff mut []int      // 区間 → 点
+    poP mut []int
+    itK mut []int        // 費用の項: 0 = 窓の中の辺・1 = 入りの境目・2 = 出の境目
+    itS mut []int
+    itT mut []int
+    itF mut []int
+    itR mut []int
+    itV mut []int
+    nit int
+    viOff mut []int      // 窓の値 → 費用の項
+    viI mut []int
+    stF mut []int        // 窓の値 → storeの費用
+    curC mut []int       // 窓の値 → いまの置き場での費用（区間を変えるたびに差分で直す）
+    nMem mut []int       // 窓の値 → memの区間の数
+    siOff mut []int      // 区間 → 費用の項
+    siI mut []int
+    wpos mut []int       // k → 窓のkの番号
+    vSt mut []int        // 窓の値の印（輪の値を集める）
+    vls mut []int
+    vst int
+    wm mut []int         // 窓の値のビット集合（候補の番号）
+    ver mut []int        // 窓の値 → 置き場を変えた回数
+    dSt mut []int        // 窓の値 → 輪の中で全部memにしたときの費用の差の覚え（輪の印・ver・差）
+    dVer mut []int
+    dVal mut []int
+    tmp2 mut []int
+    // 局所探索
+    lpOff mut []int
+    lpK mut []int
+    nlp int
+    lpOrd mut []int
+    inL mut []int        // k → 輪の印
+    lst int
+    mst int
+    mvS mut []int
+    tl mut []int
+    ntl int
+    old mut []int
+    init int
+    ls int
+    rtMut int
+    cq mut []int
+    cqs mut []int
+    cqt int
+    tot int
+    cpLo mut []int
+    cpHi mut []int
+    rp mut []int         // r11を作業に使う命令の位置（昇順）
+    nrp int
+    rpLo mut []int       // k → rpの範囲
+    rpHi mut []int
+    xq mut []int         // ブロックの区間 → 呼び出しを跨ぐか（xR1MPtsの作業域）
+    lvOff mut []int
+    lvSeg mut []int
+    lix mut []int
+    lixS mut []int
+    uL mut []int
+    vp mut []int
+    vpS mut []int
+    tbK mut []int
+    ntb int
+    one int
+    nlx int
+    moves int
+    nsto int
+    ncp int
+    nu int
+    nqw int
+    nqk int
+    w0 mut []int
+    ucOff mut []int
+    ucK mut []int
+    ucP mut []int
+    mkI mut []int
+    mkO mut []int
+    mkT mut []int
+    wk mut []int
+    lvt int
+    // 候補 c が生きているブロックの範囲の列 lcR[lcOff[c] .. lcOff[c + 1])（kの昇順。k0 << 32 | k1 << 2 | 印 = ブロック [k0, k1) で同じ印）。lcT = 作る間の作業域
+    lcOff mut []int
+    lcR mut []int
+    lcT mut []int
+    // ブロックごとの差分: kで始まる範囲（dlE[dlOff[k] ..]・候補 << 2 | 印・候補の昇順）・kで終わる範囲（dxE[dxOff[k] ..]・候補）
+    dlOff mut []int
+    dlE mut []int
+    dxOff mut []int
+    dxE mut []int
+    dxN mut []int
+    // R1_CP ブロックごとの、そのブロックで生きている候補の写し（cpS[cpOff[i] ..]・候補 << 2 | 印・候補の昇順）
+    cpOff mut []int
+    cpS mut []int
+    // xR1At の結果（lq[0, n)・候補 << 2 | 印・候補の昇順）と作業域
+    lq mut []int
+    lqS mut []int
+    lqF mut []int
+    lqE mut []int
+    lqt int
+    lqK int
+    lqN int
+    lqM mut []int
+    // 候補 c が生きているブロックのうち、初期解がmemのものの範囲（mmR[mmOff[c] .. mmOff[c + 1])・k0 << 32 | k1・xR1MemOutが引く）
+    mmOff mut []int
+    mmR mut []int
+    lm mut []int
+    lmt int
+    sgL mut []int
+    hA mut []int
+    hB mut []int
+    // 窓ごとの結果（彩色の段が読む）: k → 区間の列の始まり・数（-1 = どの窓でも決めていない）。列は候補の昇順の（候補・置き場）
+    rsOff mut []int
+    rsN mut []int
+    rsC mut []int
+    rsX mut []int
+    nrs int
+    // 最終の表を作る作業域（xR1Final）: まとめた区間の列（作った順・2語ずつ）と、候補ごとの開いている区間・最後のブロックの区間の k・印・呼び出しをまたぐか
+    fnR mut []int
+    fnOpen mut []int
+    fnK mut []int
+    fnF mut []int
+    fnC mut []int
+}
+
+// IRを辿って材料を写し（radump.soberのダンプと同じ値と順）、窓ごとに数える。初期解は e.r2i（局所探索の前の e.r2m）。最後の置き場を e.r2s へ（彩色の段の入力）。
+// 作業域 p は呼び手が関数をまたいで持ち回す（前の関数の中身が残っている。読む所はxR1Resetか各段の書き込みで作り直す）。
+// Stの欄には置かない。Stを受ける全部の関数の検査の費用が増える（自己checkの検査器の本体 +8 G・RSS +20 MB）
+func xRa2Place(st mut St, e mut xF, fi int, p mut Ra2P) {
+    xR1Reset(mut p, e.norder, e.nv, e.rtMut)
+    nk := e.norder
+    nv := e.nv
+    // 候補の値（w0 = 部分区間を持つ値の印）
+    xR1Len(mut p.w0, nv, 0)
+    for q <- iter.Range(0, e.npc) {
+        if e.ivS[q] >= 0 && e.pv[q] >= 0 && e.pv[q] < nv {
+            p.w0[e.pv[q]] = 1
+        }
+    }
+    xR1Need(mut p.ci, nv)
+    for v <- iter.Range(0, nv) {
+        if p.w0[v] == 1 && e.remat[v] == 0 && e.fold[v] == 0 && e.fcls[v] == 0 {
+            p.ci[v] = p.nc
+            xR1Put(mut p.cv, p.nc, v)
+            p.nc += 1
+        } else {
+            p.ci[v] = -1
+        }
+    }
+    // 部分区間（候補ごとに番号の順に集めて、始まりの順に安定に並べる）
+    xR1Len(mut p.qOff, p.nc + 1, 0)
+    for q <- iter.Range(0, e.npc) {
+        if e.ivS[q] >= 0 && e.pv[q] >= 0 && e.pv[q] < nv && p.ci[e.pv[q]] >= 0 {
+            c := p.ci[e.pv[q]]
+            p.qOff[c + 1] = p.qOff[c + 1] + 1
+        }
+    }
+    for c <- iter.Range(0, p.nc) {
+        p.qOff[c + 1] = p.qOff[c + 1] + p.qOff[c]
+    }
+    xR1Need(mut p.qS, p.qOff[p.nc])
+    xR1Need(mut p.qE, p.qOff[p.nc])
+    xR1Need(mut p.qR, p.qOff[p.nc])
+    // w0 = 候補ごとの詰めた数
+    xR1Len(mut p.w0, p.nc, 0)
+    for q <- iter.Range(0, e.npc) {
+        if e.ivS[q] >= 0 && e.pv[q] >= 0 && e.pv[q] < nv && p.ci[e.pv[q]] >= 0 {
+            c := p.ci[e.pv[q]]
+            mut j := p.qOff[c] + p.w0[c]
+            p.w0[c] = p.w0[c] + 1
+            s := e.ivS[q]
+            // 挿入（同じ始まりは番号の順のまま）
+            while j > p.qOff[c] && p.qS[j - 1] > s {
+                p.qS[j] = p.qS[j - 1]
+                p.qE[j] = p.qE[j - 1]
+                p.qR[j] = p.qR[j - 1]
+                j -= 1
+            }
+            p.qS[j] = s
+            p.qE[j] = e.ivE[q]
+            p.qR[j] = if q < len(e.r2i) && e.r2i[q] == 1 { 0 } else { 1 }
+        }
+    }
+    // ブロック: 位置・頻度・後続（w0 = ブロックの番号 → 順位）
+    xR1Len(mut p.w0, e.nb, -1)
+    for k <- iter.Range(0, nk) {
+        p.w0[e.order[k]] = k
+    }
+    xR1Need(mut p.bpos, nk)
+    xR1Need(mut p.bend, nk)
+    xR1Need(mut p.fq, nk)
+    // プロファイルの比（ブロックの番号 → 比・無い = -1）。比の行が当たった関数は、行にあるブロックを比で、ほかのブロックを静的な重みで数える
+    wq := if e.rtMut == MUT_R1NOPROF { []int{} } else { pfBlkW(st.xPf, fi, e.nb) }
+    xR1Need(mut p.sOff, nk + 1)
+    for k <- iter.Range(0, nk) {
+        bi := e.order[k]
+        b := BlkRef(e.blk[bi])
+        p.bpos[k] = e.bpos[bi]
+        p.bend[k] = xBlkEnd(mut st, mut e, bi)
+        cold := k >= len(e.cold) || e.cold[k] != 0
+        mut d := if k < len(e.ldep) { e.ldep[k] } else { 0 }
+        d = if d < 0 { 0 } else if d > 4 { 4 } else { d }
+        p.fq[k] = if bi < len(wq) && wq[bi] > 0 { wq[bi] } else { PRF_ONE * (if cold { 1 } else if d == 0 { 1 } else if d == 1 { 8 } else if d == 2 { 64 } else if d == 3 { 512 } else { 4096 }) }
+        p.sOff[k] = p.nsto
+        for j <- iter.Range(0, xNSucc(mut st, b)) {
+            bid := xSucc(mut st, b, j)
+            if bid >= 0 && bid < e.nb && p.w0[bid] >= 0 {
+                xR1Put(mut p.sTo, p.nsto, p.w0[bid])
+                p.nsto += 1
+            }
+        }
+    }
+    p.sOff[nk] = p.nsto
+    xR1Len(mut p.pOff, nk + 1, 0)
+    for j <- iter.Range(0, p.nsto) {
+        p.pOff[p.sTo[j] + 1] = p.pOff[p.sTo[j] + 1] + 1
+    }
+    for k <- iter.Range(0, nk) {
+        p.pOff[k + 1] = p.pOff[k + 1] + p.pOff[k]
+    }
+    xR1Need(mut p.pFr, p.nsto)
+    xR1Len(mut p.w0, nk, 0)
+    for k <- iter.Range(0, nk) {
+        for j <- iter.Range(p.sOff[k], p.sOff[k + 1]) {
+            s := p.sTo[j]
+            p.pFr[p.pOff[s] + p.w0[s]] = k
+            p.w0[s] = p.w0[s] + 1
+        }
+    }
+    p.ncp = len(e.cp)
+    xR1Need(mut p.cp, p.ncp)
+    for j <- iter.Range(0, p.ncp) {
+        p.cp[j] = e.cp[j]
+    }
+    p.nrp = len(e.rp)
+    xR1Need(mut p.rp, p.nrp)
+    for j <- iter.Range(0, p.nrp) {
+        p.rp[j] = e.rp[j]
+    }
+    // 事象: 定義（最初の1つ）と使用（候補だけ・ブロックごと）
+    xR1Len(mut p.defK, nv, -1)
+    xR1Len(mut p.defPos, nv, -1)
+    xR1Need(mut p.uOff, nk + 1)
+    for k <- iter.Range(0, nk) {
+        bi := e.order[k]
+        b := BlkRef(e.blk[bi])
+        bs := e.bpos[bi]
+        be := p.bend[k]
+        p.uOff[k] = p.nu
+        if bi == 0 {
+            for v <- iter.Range(0, e.np) {
+                if v < nv && p.defK[v] < 0 {
+                    p.defK[v] = k
+                    p.defPos[v] = bs
+                }
+            }
+        }
+        mut pa := xbPHead(mut st, b)
+        while pa >= 0 {
+            v := xParamVal(mut st, pa)
+            if v >= 0 && v < nv && p.defK[v] < 0 {
+                p.defK[v] = k
+                p.defPos[v] = bs
+            }
+            pa = xParamNext(mut st, pa)
+        }
+        mut i := xbIHead(mut st, b)
+        mut n := 0
+        while int(i) != -1 {
+            ip := bs + 2 * (n + 1)
+            for j <- iter.Range(0, xNOps(mut st, i)) {
+                v := xOpnd(mut st, i, j)
+                if v >= 0 && v < nv && e.fold[v] == 1 {
+                    for h <- iter.Range(0, 2) {
+                        w := if h == 0 { e.fA[v] } else { e.fB[v] }
+                        if w >= 0 && w < nv && p.ci[w] >= 0 {
+                            xR1Use(mut p, p.ci[w], ip)
+                        }
+                    }
+                } else if v >= 0 && v < nv && p.ci[v] >= 0 {
+                    xR1Use(mut p, p.ci[v], ip)
+                }
+            }
+            r := xiRes(mut st, i)
+            if r >= 0 && r < nv && e.fold[r] == 0 && p.defK[r] < 0 {
+                p.defK[r] = k
+                p.defPos[r] = ip
+            }
+            n += 1
+            i = xiNext(mut st, i)
+        }
+        t := xbTerm(mut st, b)
+        if t == TmBr {
+            xRa2PUse(mut st, mut p, xbBrTo(mut st, b), xTermX(mut st, b, 2), be)
+        } else if t == TmCondbr {
+            v := xTermX(mut st, b, 1)
+            if v >= 0 && v < nv && p.ci[v] >= 0 {
+                xR1Use(mut p, p.ci[v], be)
+            }
+            xRa2PUse(mut st, mut p, xbThen(mut st, b), xTermX(mut st, b, 3), be)
+            xRa2PUse(mut st, mut p, xbElse(mut st, b), xTermX(mut st, b, 5), be)
+        } else {
+            for j <- iter.Range(0, xNTermOps(mut st, b)) {
+                v := xTermOpnd(mut st, b, j)
+                if v >= 0 && v < nv && p.ci[v] >= 0 {
+                    xR1Use(mut p, p.ci[v], be)
+                }
+            }
+        }
+    }
+    p.uOff[nk] = p.nu
+    xR1Run(mut p)
+    if st.raChk {
+        mut out := mut []byte{}
+        xPutName(mut st, mut out, e.f)
+        println("ra2l2", "${string(freeze(out)) catch "?"} init=${p.init} ls=${p.ls}")
+    }
+    if e.opt {
+        xR1Final(mut p, mut e.r2s)
+    }
+}
+
+// 関数ごとのスカラーを戻す（押印の数え cst・wst・vst・lst・mst・cqt は単調に増やし、押印の配列を0に戻さない）
+func xR1Reset(p mut Ra2P, nk int, nv int, mutant int) {
+    p.nk = nk
+    p.nv = nv
+    p.nc = 0
+    p.nks = 0
+    p.nvl = 0
+    p.nsg = 0
+    p.npt = 0
+    p.nit = 0
+    p.nlp = 0
+    p.ntl = 0
+    p.init = 0
+    p.ls = 0
+    p.rtMut = mutant
+    p.tot = 0
+    p.ntb = 0
+    p.one = -1
+    p.nlx = 0
+    p.moves = 0
+    p.nsto = 0
+    p.ncp = 0
+    p.nu = 0
+    p.nqw = 0
+    p.nqk = 0
+    p.nrs = 0
+    xR1Len(mut p.rsN, nk, -1)
+    xR1Need(mut p.rsOff, nk)
+}
+
+// 使用を1つ積む
+func xR1Use(p mut Ra2P, c int, pos int) {
+    xR1Put(mut p.uC, p.nu, c)
+    xR1Put(mut p.uPos, p.nu, pos)
+    p.nu += 1
+}
+
+// 辺の実引数（行き先の仮引数の順）のうち候補を、位置 pos の使用として積む
+func xRa2PUse(st mut St, p mut Ra2P, to BlkRef, args int, pos int) {
+    mut pa := xbPHead(mut st, to)
+    mut n := 0
+    while pa >= 0 {
+        v := xAt(mut st, args, n)
+        n += 1
+        if v >= 0 && v < p.nv && p.ci[v] >= 0 {
+            xR1Use(mut p, p.ci[v], pos)
+        }
+        pa = xParamNext(mut st, pa)
+    }
+}
+
+func xR1Put(a mut []int, i int, x int) {
+    if i < len(a) {
+        a[i] = x
+    } else {
+        a = append(a, x)
+    }
+}
+
+// 長さを n 以上にして、[0, n) を x で埋める
+func xR1Len(a mut []int, n int, x int) {
+    xR1Need(mut a, n)
+    for i <- iter.Range(0, n) {
+        a[i] = x
+    }
+}
+
+// 長さを n 以上に（足した所は0）
+func xR1Need(a mut []int, n int) {
+    while len(a) < n {
+        a = append(a, 0)
+    }
+}
+
+
+
+// a[0, n) を昇順に（ヒープソート・作業域なし）
+func xR1Sort(a mut []int, n int) {
+    mut i := n / 2 - 1
+    while i >= 0 {
+        xR1Sift(mut a, i, n)
+        i -= 1
+    }
+    mut e := n - 1
+    while e > 0 {
+        t := a[0]
+        a[0] = a[e]
+        a[e] = t
+        xR1Sift(mut a, 0, e)
+        e -= 1
+    }
+}
+
+func xR1Sift(a mut []int, i0 int, n int) {
+    mut i := i0
+    x := a[i]
+    while true {
+        mut c := 2 * i + 1
+        if c >= n {
+            break
+        }
+        if c + 1 < n && a[c + 1] > a[c] {
+            c += 1
+        }
+        if a[c] <= x {
+            break
+        }
+        a[i] = a[c]
+        i = c
+    }
+    a[i] = x
+}
+
+
+// 生存（ブロックの単位）と窓の列を作り、窓ごとに数える
+func xR1Run(p mut Ra2P) {
+    nk := p.nk
+    nc := p.nc
+    // ブロックごとの定義の候補
+    xR1Len(mut p.dOff, nk + 1, 0)
+    for c <- iter.Range(0, nc) {
+        k := p.defK[p.cv[c]]
+        if k >= 0 {
+            p.dOff[k + 1] = p.dOff[k + 1] + 1
+        }
+    }
+    for k <- iter.Range(0, nk) {
+        p.dOff[k + 1] = p.dOff[k + 1] + p.dOff[k]
+    }
+    xR1Need(mut p.dC, p.dOff[nk])
+    xR1Len(mut p.w0, nk, 0)
+    for c <- iter.Range(0, nc) {
+        k := p.defK[p.cv[c]]
+        if k >= 0 {
+            p.dC[p.dOff[k] + p.w0[k]] = c
+            p.w0[k] = p.w0[k] + 1
+        }
+    }
+    // 窓の列（輪のある窓だけの試しでは、輪のある窓が無い関数を生存の前に飛ばす）
+    xR1Need(mut p.inW, nk)
+    xR1Need(mut p.seen, nk)
+    xR1Need(mut p.ks, nk)
+    mut maxf := 0
+    for k <- iter.Range(0, nk) {
+        if p.fq[k] > maxf {
+            maxf = p.fq[k]
+        }
+    }
+    thr0 := if maxf / 64 < 1 { 1 } else { maxf / 64 }
+    xR1Put(mut p.qwOff, 0, 0)
+    xR1Comps(mut p, thr0, false)
+    xR1Live(mut p)
+    xR1MemBlks(mut p)
+    // 作業域（区間の数は窓ごとに R1_NSEG + 1ブロック分まで）
+    xR1Need(mut p.inL, nk)
+    xR1Need(mut p.wpos, nk)
+    xR1Need(mut p.kso, nk + 1)
+    xR1Len(mut p.ucnt, nc, 0)
+    xR1Len(mut p.umax, nc, -1)
+    xR1Need(mut p.wvSt, nc)
+    xR1Need(mut p.wvOf, nc)
+    xR1Need(mut p.cq, nc)
+    xR1Need(mut p.cqs, nc)
+    // ブロックごとの呼び出しの位置の範囲（cp は位置の昇順・ブロックの位置の範囲は重ならない）
+    xR1Need(mut p.cpLo, nk)
+    xR1Need(mut p.cpHi, nk)
+    mut jc := 0
+    for k <- iter.Range(0, nk) {
+        while jc < p.ncp && p.cp[jc] < p.bpos[k] {
+            jc += 1
+        }
+        p.cpLo[k] = jc
+        mut j2 := jc
+        while j2 < p.ncp && p.cp[j2] <= p.bend[k] {
+            j2 += 1
+        }
+        p.cpHi[k] = j2
+    }
+    xR1Need(mut p.rpLo, nk)
+    xR1Need(mut p.rpHi, nk)
+    mut jr := 0
+    for k <- iter.Range(0, nk) {
+        while jr < p.nrp && p.rp[jr] < p.bpos[k] {
+            jr += 1
+        }
+        p.rpLo[k] = jr
+        mut j3 := jr
+        while j3 < p.nrp && p.rp[j3] <= p.bend[k] {
+            j3 += 1
+        }
+        p.rpHi[k] = j3
+    }
+    mut h := 0
+    while h < p.nqw {
+        thr := p.qwThr[h]
+        p.nks = p.qwOff[h + 1] - p.qwOff[h]
+        for i <- iter.Range(0, p.nks) {
+            p.ks[i] = p.qwK[p.qwOff[h] + i]
+        }
+        h += 1
+        if R1_LOOP && !xR1HasLoop(mut p) {
+            continue
+        }
+        if !xR1Build(mut p) {
+            if thr * 8 <= maxf {
+                xR1Comps(mut p, thr * 8, true)
+            }
+            continue
+        }
+        xR1Model(mut p)
+        mut x0 := 0
+        for v <- iter.Range(0, p.nvl) {
+            x0 += p.curC[v]
+        }
+        p.init += x0
+        p.tot = x0
+        p.moves = 0
+        mut bad := false
+        for q <- iter.Range(0, p.npt) {
+            if p.cnt[q] > p.ptCap[q] {
+                bad = true
+            }
+        }
+        // 費用が0の窓は、どの手も費用を下げられない（費用は非負）
+        if !bad && x0 > 0 {
+            xR1Search(mut p)
+        }
+        mut x1 := 0
+        for v <- iter.Range(0, p.nvl) {
+            x1 += p.curC[v]
+        }
+        p.ls += x1
+        xR1Keep(mut p)
+    }
+}
+
+// 窓の区間の置き場を、ブロックごとの結果の列へ写す
+func xR1Keep(p mut Ra2P) {
+    for i <- iter.Range(0, p.nks) {
+        k := p.ks[i]
+        p.rsOff[k] = p.nrs
+        p.rsN[k] = p.kso[i + 1] - p.kso[i]
+        for q <- iter.Range(p.kso[i], p.kso[i + 1]) {
+            xR1Put(mut p.rsC, p.nrs, p.sgC[q])
+            xR1Put(mut p.rsX, p.nrs, p.sgX[q])
+            p.nrs += 1
+        }
+    }
+}
+
+// 窓 p.ks に後ろ向きの辺（窓の中の k → h・h ≤ k）があるか（R1_LOOP）
+func xR1HasLoop(p mut Ra2P) bool {
+    p.wst += 1
+    for i <- iter.Range(0, p.nks) {
+        p.inW[p.ks[i]] = p.wst
+    }
+    for i <- iter.Range(0, p.nks) {
+        k := p.ks[i]
+        for j <- iter.Range(p.sOff[k], p.sOff[k + 1]) {
+            h := p.sTo[j]
+            if p.inW[h] == p.wst && h <= k {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// 頻度 ≥ thrのブロックの連結成分（後続と前任でつなぐ）を、kの昇順の始点の順に窓の列へ積む。inside = いまの窓の中に全部入るものだけ
+func xR1Comps(p mut Ra2P, thr int, inside bool) {
+    p.cst += 1
+    for k0 <- iter.Range(0, p.nk) {
+        if p.fq[k0] < thr || p.seen[k0] == p.cst {
+            continue
+        }
+        mut n := 0
+        p.seen[k0] = p.cst
+        xR1Put(mut p.stk, 0, k0)
+        mut ns := 1
+        while ns > 0 {
+            ns -= 1
+            k := p.stk[ns]
+            xR1Put(mut p.cmp, n, k)
+            n += 1
+            for j <- iter.Range(p.sOff[k], p.sOff[k + 1]) {
+                x := p.sTo[j]
+                if p.fq[x] >= thr && p.seen[x] != p.cst {
+                    p.seen[x] = p.cst
+                    xR1Put(mut p.stk, ns, x)
+                    ns += 1
+                }
+            }
+            for j <- iter.Range(p.pOff[k], p.pOff[k + 1]) {
+                x := p.pFr[j]
+                if p.fq[x] >= thr && p.seen[x] != p.cst {
+                    p.seen[x] = p.cst
+                    xR1Put(mut p.stk, ns, x)
+                    ns += 1
+                }
+            }
+        }
+        mut ok := true
+        if inside {
+            for i <- iter.Range(0, n) {
+                if p.inW[p.cmp[i]] != p.wst {
+                    ok = false
+                }
+            }
+        }
+        if ok {
+            xR1Sort(mut p.cmp, n)
+            for i <- iter.Range(0, n) {
+                xR1Put(mut p.qwK, p.nqk, p.cmp[i])
+                p.nqk += 1
+            }
+            xR1Put(mut p.qwOff, p.nqw + 1, p.nqk)
+            xR1Put(mut p.qwThr, p.nqw, thr)
+            p.nqw += 1
+        }
+    }
+}
+
+// 窓 p.ks[0, nks) の区間（kの昇順 × 候補の昇順）を作る。区間の数が上限を越えたら偽
+func xR1Build(p mut Ra2P) bool {
+    p.wst += 1
+    for i <- iter.Range(0, p.nks) {
+        p.inW[p.ks[i]] = p.wst
+        p.wpos[p.ks[i]] = i
+    }
+    p.nsg = 0
+    p.nvl = 0
+    for i <- iter.Range(0, p.nks) {
+        if p.nsg > R1_NSEG {
+            return false
+        }
+        k := p.ks[i]
+        p.kso[i] = p.nsg
+        for j <- iter.Range(p.uOff[k], p.uOff[k + 1]) {
+            c := p.uC[j]
+            p.ucnt[c] = p.ucnt[c] + 1
+            if p.uPos[j] > p.umax[c] {
+                p.umax[c] = p.uPos[j]
+            }
+        }
+        bs := p.bpos[k]
+        be := p.bend[k]
+        fk := p.fq[k]
+        // 生きている候補（候補の昇順）と、そこで定義する候補（候補の昇順）を併せて辿る
+        mut ja := 0
+        ja1 := xR1At(mut p, k)
+        mut jb := p.dOff[k]
+        jb1 := p.dOff[k + 1]
+        while ja < ja1 || jb < jb1 {
+            ca := if ja < ja1 { p.lq[ja] >> 2 } else { R1_BIG }
+            cb := if jb < jb1 { p.dC[jb] } else { R1_BIG }
+            c := if ca < cb { ca } else { cb }
+            fl := if ca == c { p.lq[ja] & 3 } else { 0 }
+            if ca == c {
+                ja += 1
+            }
+            if cb == c {
+                jb += 1
+            }
+            li := fl & 1 == 1
+            lo := fl & 2 == 2
+            v := p.cv[c]
+            s := if li { bs } else if p.defK[v] == k { p.defPos[v] } else { bs }
+            mut en := if lo { be } else { s }
+            if !lo && p.ucnt[c] > 0 && p.umax[c] > en {
+                en = p.umax[c]
+            }
+            q := p.nsg
+            if q + 2 > len(p.sgC) {
+                xR1NeedSeg(mut p, q + 2)
+            }
+            p.sgC[q] = c
+            p.sgK[q] = k
+            p.sgA[q] = 2 * s
+            p.sgB[q] = if en > s { 2 * en } else { 2 * s + 1 }
+            p.sgM[q] = p.ucnt[c] * fk
+            p.sgX[q] = 0
+            p.sgL[q] = fl
+            p.sgV[q] = 0
+            p.sgIn[q] = 0
+            p.nsg += 1
+            if p.wvSt[c] != p.wst {
+                p.wvSt[c] = p.wst
+                xR1Put(mut p.vals, p.nvl, c)
+                p.nvl += 1
+            }
+        }
+        for j <- iter.Range(p.uOff[k], p.uOff[k + 1]) {
+            c := p.uC[j]
+            p.ucnt[c] = 0
+            p.umax[c] = -1
+        }
+    }
+    p.kso[p.nks] = p.nsg
+    if p.nsg + 2 > len(p.sgC) {
+        xR1NeedSeg(mut p, p.nsg + 2)
+    }
+    return p.nsg <= R1_NSEG
+}
+
+// 初期解の置き場: 候補 c の位置 pos の部分区間が reg なら 1・memなら 0・どの部分区間にも入らなければ -1
+func xR1Loc(p mut Ra2P, c int, pos int) int {
+    // 部分区間は始まりの昇順で重ならない: 始まりが pos 以下の最後の部分区間だけが pos を覆いうる
+    mut lo := p.qOff[c]
+    mut hi := p.qOff[c + 1]
+    while lo < hi {
+        m := (lo + hi) / 2
+        if p.qS[m] <= pos {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    if lo > p.qOff[c] && pos <= p.qE[lo - 1] {
+        return p.qR[lo - 1]
+    }
+    return -1
+}
+
+// 位置 pos 以上で終わる最初のブロック（ブロックは位置の昇順に並び、範囲は重ならない）
+func xR1BlkFrom(p mut Ra2P, pos int) int {
+    mut lo := 0
+    mut hi := p.nk
+    while lo < hi {
+        m := (lo + hi) / 2
+        if p.bend[m] < pos {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    return lo
+}
+
+// 窓の値 c が、窓の外のブロック（c が生きている所）で初期解がmemか（ブロックの頭で引き、無ければ終わりで引く）
+func xR1MemOut(p mut Ra2P, c int) bool {
+    for j <- iter.Range(p.mmOff[c], p.mmOff[c + 1]) {
+        for k <- iter.Range(p.mmR[j] >> 32, p.mmR[j] & 4294967295) {
+            if p.inW[k] != p.wst {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// 候補ごとに、生きているブロックのうち初期解がmemのブロックを集める（ブロックの頭で引き、無ければ終わりで引く）
+func xR1MemBlks(p mut Ra2P) {
+    nc := p.nc
+    xR1Need(mut p.mmOff, nc + 1)
+    mut n := 0
+    for c <- iter.Range(0, nc) {
+        p.mmOff[c] = n
+        mut last := -2
+        for j <- iter.Range(p.lcOff[c], p.lcOff[c + 1]) {
+            for k <- iter.Range(p.lcR[j] >> 32, (p.lcR[j] & 4294967295) >> 2) {
+                mut l := xR1Loc(mut p, c, p.bpos[k])
+                if l < 0 {
+                    l = xR1Loc(mut p, c, p.bend[k])
+                }
+                if l == 0 {
+                    if k == last + 1 && n > p.mmOff[c] {
+                        p.mmR[n - 1] = p.mmR[n - 1] + 1
+                    } else {
+                        xR1Put(mut p.mmR, n, (k << 32) | (k + 1))
+                        n += 1
+                    }
+                    last = k
+                }
+            }
+        }
+    }
+    p.mmOff[nc] = n
+}
+
+// 窓のモデル: 値の番号・値ごとの区間・圧の点・費用の項・store・初期の置き場
+func xR1Model(p mut Ra2P) {
+    xR1MVals(mut p)
+    xR1MPts(mut p)
+    xR1MPo(mut p)
+    xR1MItems(mut p)
+    xR1MStore(mut p)
+    xR1MFin(mut p)
+}
+
+// 窓の値の番号・値ごとの区間・初期の置き場
+func xR1MVals(p mut Ra2P) {
+    // 窓の値を候補の昇順に（窓の値が候補の1/16以上なら、窓の印を全候補で拾い直す）
+    if p.nvl * 16 >= p.nc {
+        mut n := 0
+        for c <- iter.Range(0, p.nc) {
+            if p.wvSt[c] == p.wst {
+                p.vals[n] = c
+                n += 1
+            }
+        }
+    } else {
+        xR1Sort(mut p.vals, p.nvl)
+    }
+    if len(p.curC) < p.nvl + 2 {
+        xR1NeedVal(mut p, p.nvl + 2)
+    }
+    for v <- iter.Range(0, p.nvl) {
+        p.wvOf[p.vals[v]] = v
+    }
+    nv := p.nvl
+    for q <- iter.Range(0, p.nsg) {
+        p.sgV[q] = p.wvOf[p.sgC[q]]
+    }
+    for v <- iter.Range(0, nv + 1) {
+        p.vsOff[v] = 0
+    }
+    for q <- iter.Range(0, p.nsg) {
+        p.vsOff[p.sgV[q] + 1] = p.vsOff[p.sgV[q] + 1] + 1
+    }
+    for v <- iter.Range(0, nv) {
+        p.vsOff[v + 1] = p.vsOff[v + 1] + p.vsOff[v]
+        p.tmp[v] = 0
+    }
+    for q <- iter.Range(0, p.nsg) {
+        v := p.sgV[q]
+        p.vsSeg[p.vsOff[v] + p.tmp[v]] = q
+        p.tmp[v] = p.tmp[v] + 1
+    }
+    // 初期の置き場（区間の始まりの位置で引く）
+    for q <- iter.Range(0, p.nsg) {
+        p.sgX[q] = if xR1Loc(mut p, p.sgC[q], p.sgA[q] / 2) == 1 { 1 } else { 0 }
+    }
+}
+
+func xR1MPts(p mut Ra2P) {
+    // 圧の点: kごとに、区間の始まりの点（重複なしの昇順）で R1_K を越えるもの、続けて呼び出しの位置で R1_CALLK を越えるもの、
+    // 呼び出しを跨ぐ区間の始まりの点（重複なしの昇順）で跨ぐ区間が R1_CALLK を越えるもの、r11の点で触れる区間が R1_K − 1 を越えるもの
+    p.npt = 0
+    mut nm := 0
+    for i <- iter.Range(0, p.nks) {
+        k := p.ks[i]
+        lo := p.kso[i]
+        hi := p.kso[i + 1]
+        nq := hi - lo
+        // 区間の端はブロックの位置の範囲 [2 bs, 2 be + 1] にある。端の位置ごとの数を数え、昇順に累積する
+        b2 := 2 * p.bpos[k]
+        span := 2 * (p.bend[k] - p.bpos[k]) + 2
+        xR1Len(mut p.hA, span, 0)
+        xR1Len(mut p.hB, span, 0)
+        for q <- iter.Range(lo, hi) {
+            p.hA[p.sgA[q] - b2] = p.hA[p.sgA[q] - b2] + 1
+            p.hB[p.sgB[q] - b2] = p.hB[p.sgB[q] - b2] + 1
+        }
+        // 点 pt の数 = 始まり ≤ pt の数 − 終わり ≤ pt の数（区間は [a, b)）。点は区間の始まり（昇順）
+        mut na := 0
+        mut nb := 0
+        for x <- iter.Range(0, span) {
+            a0 := p.hA[x]
+            na += a0
+            nb += p.hB[x]
+            p.hA[x] = na
+            p.hB[x] = nb
+            pt := b2 + x
+            if a0 > 0 && na - nb > R1_K {
+                xR1Need(mut p.ptK, p.npt + 1)
+                xR1Need(mut p.ptCap, p.npt + 1)
+                xR1Need(mut p.ptOff, p.npt + 2)
+                xR1Need(mut p.ptM, nm + nq)
+                p.ptK[p.npt] = k
+                p.ptCap[p.npt] = R1_K
+                p.ptOff[p.npt] = nm
+                for q <- iter.Range(lo, hi) {
+                    if p.sgA[q] <= pt && pt < p.sgB[q] {
+                        p.ptM[nm] = q
+                        nm += 1
+                    }
+                }
+                p.npt += 1
+            }
+        }
+        // 呼び出しの位置 c を跨ぐ区間（a < 2c < b）の数 = 始まり < 2c の数 − 終わり ≤ 2c の数（a < b なので）
+        for j <- iter.Range(p.cpLo[k], p.cpHi[k]) {
+            c := p.cp[j]
+            n := (if 2 * c - 1 - b2 >= 0 { p.hA[2 * c - 1 - b2] } else { 0 }) - p.hB[2 * c - b2]
+            if n > R1_CALLK {
+                xR1Need(mut p.ptK, p.npt + 1)
+                xR1Need(mut p.ptCap, p.npt + 1)
+                xR1Need(mut p.ptOff, p.npt + 2)
+                xR1Need(mut p.ptM, nm + nq)
+                p.ptK[p.npt] = k
+                p.ptCap[p.npt] = R1_CALLK
+                p.ptOff[p.npt] = nm
+                for q <- iter.Range(lo, hi) {
+                    if p.sgA[q] < 2 * c && 2 * c < p.sgB[q] {
+                        p.ptM[nm] = q
+                        nm += 1
+                    }
+                }
+                p.npt += 1
+            }
+        }
+        nm = xR1MPtsX(mut p, i, nm)
+    }
+    xR1Need(mut p.ptOff, p.npt + 1)
+    p.ptOff[p.npt] = nm
+}
+
+// 圧の点の続き（ブロック p.ks[i]）: 呼び出しを跨ぐ区間の始まりの点と、r11の点。点の区間の列 ptM の長さを返す
+func xR1MPtsX(p mut Ra2P, i int, nm0 int) int {
+    mut nm := nm0
+    k := p.ks[i]
+    lo := p.kso[i]
+    hi := p.kso[i + 1]
+    nq := hi - lo
+    b2 := 2 * p.bpos[k]
+    span := 2 * (p.bend[k] - p.bpos[k]) + 2
+    if p.cpHi[k] > p.cpLo[k] {
+        // 跨ぐ区間（a < 2c < b）だけの始まりと終わりを数え、始まりの点で跨ぐ区間の数を見る
+        xR1Need(mut p.xq, nq)
+        xR1Len(mut p.hA, span, 0)
+        xR1Len(mut p.hB, span, 0)
+        for q <- iter.Range(lo, hi) {
+            mut x := 0
+            for j <- iter.Range(p.cpLo[k], p.cpHi[k]) {
+                if p.sgA[q] < 2 * p.cp[j] && 2 * p.cp[j] < p.sgB[q] {
+                    x = 1
+                }
+            }
+            p.xq[q - lo] = x
+            if x == 1 {
+                p.hA[p.sgA[q] - b2] = p.hA[p.sgA[q] - b2] + 1
+                p.hB[p.sgB[q] - b2] = p.hB[p.sgB[q] - b2] + 1
+            }
+        }
+        mut na := 0
+        mut nb := 0
+        for x <- iter.Range(0, span) {
+            a0 := p.hA[x]
+            na += a0
+            nb += p.hB[x]
+            pt := b2 + x
+            if a0 > 0 && na - nb > R1_CALLK {
+                xR1Need(mut p.ptK, p.npt + 1)
+                xR1Need(mut p.ptCap, p.npt + 1)
+                xR1Need(mut p.ptOff, p.npt + 2)
+                xR1Need(mut p.ptM, nm + nq)
+                p.ptK[p.npt] = k
+                p.ptCap[p.npt] = R1_CALLK
+                p.ptOff[p.npt] = nm
+                for q <- iter.Range(lo, hi) {
+                    if p.xq[q - lo] == 1 && p.sgA[q] <= pt && pt < p.sgB[q] {
+                        p.ptM[nm] = q
+                        nm += 1
+                    }
+                }
+                p.npt += 1
+            }
+        }
+    }
+    // r11の点: 位置 r に触れる区間（a ≤ 2r ≤ 終わりの位置の2倍。彩色の段の xTouchR11 と同じ）は r11 を使えない
+    for j <- iter.Range(p.rpLo[k], p.rpHi[k]) {
+        pt := 2 * p.rp[j]
+        mut n := 0
+        for q <- iter.Range(lo, hi) {
+            if p.sgA[q] <= pt && pt <= p.sgB[q] - p.sgB[q] % 2 {
+                n += 1
+            }
+        }
+        if n > R1_K - 1 {
+            xR1Need(mut p.ptK, p.npt + 1)
+            xR1Need(mut p.ptCap, p.npt + 1)
+            xR1Need(mut p.ptOff, p.npt + 2)
+            xR1Need(mut p.ptM, nm + nq)
+            p.ptK[p.npt] = k
+            p.ptCap[p.npt] = R1_K - 1
+            p.ptOff[p.npt] = nm
+            for q <- iter.Range(lo, hi) {
+                if p.sgA[q] <= pt && pt <= p.sgB[q] - p.sgB[q] % 2 {
+                    p.ptM[nm] = q
+                    nm += 1
+                }
+            }
+            p.npt += 1
+        }
+    }
+    return nm
+}
+
+func xR1MPo(p mut Ra2P) {
+    nm := p.ptOff[p.npt]
+    // 点ごとのregの数と、区間 → 点
+    xR1Need(mut p.cnt, p.npt)
+    xR1Need(mut p.vpS, p.npt)
+    for q <- iter.Range(0, p.npt) {
+        mut n := 0
+        for j <- iter.Range(p.ptOff[q], p.ptOff[q + 1]) {
+            n += p.sgX[p.ptM[j]]
+        }
+        p.cnt[q] = n
+        p.vpS[q] = 0
+    }
+    for q <- iter.Range(0, p.nsg + 1) {
+        p.poOff[q] = 0
+    }
+    for j <- iter.Range(0, nm) {
+        p.poOff[p.ptM[j] + 1] = p.poOff[p.ptM[j] + 1] + 1
+    }
+    for q <- iter.Range(0, p.nsg) {
+        p.poOff[q + 1] = p.poOff[q + 1] + p.poOff[q]
+        p.tmp[q] = 0
+    }
+    xR1Need(mut p.poP, nm)
+    for q <- iter.Range(0, p.npt) {
+        for j <- iter.Range(p.ptOff[q], p.ptOff[q + 1]) {
+            m := p.ptM[j]
+            p.poP[p.poOff[m] + p.tmp[m]] = q
+            p.tmp[m] = p.tmp[m] + 1
+        }
+    }
+}
+
+func xR1MItems(p mut Ra2P) {
+    nv := p.nvl
+    // 費用の項: 窓の中の辺・入りの境目・出の境目（kの区間を候補の昇順に辿る）
+    p.nit = 0
+    for i <- iter.Range(0, p.nks) {
+        k := p.ks[i]
+        lo := p.kso[i]
+        hi := p.kso[i + 1]
+        for j <- iter.Range(p.sOff[k], p.sOff[k + 1]) {
+            s := p.sTo[j]
+            f := if p.fq[k] < p.fq[s] { p.fq[k] } else { p.fq[s] }
+            inS := p.inW[s] == p.wst
+            if inS {
+                // s の区間を候補で引けるように
+                p.cqt += 1
+                is := p.wpos[s]
+                for q <- iter.Range(p.kso[is], p.kso[is + 1]) {
+                    p.cq[p.sgC[q]] = q
+                    p.cqs[p.sgC[q]] = p.cqt
+                }
+            }
+            if !inS {
+                xR1Mark(mut p, s, 1)
+            }
+            xR1NeedIt(mut p, p.nit + hi - lo)
+            for a <- iter.Range(lo, hi) {
+                c := p.sgC[a]
+                if p.sgL[a] & 2 == 0 {
+                    continue
+                }
+                if inS && (p.cqs[c] != p.cqt || p.sgL[p.cq[c]] & 1 == 0) {
+                    continue
+                }
+                if !inS && p.lm[c] != p.lmt {
+                    continue
+                }
+                v := p.sgV[a]
+                if inS {
+                    xR1Item(mut p, 0, a, p.cq[c], f, 0, v)
+                } else {
+                    xR1Item(mut p, 2, a, -1, f, if xR1Loc(mut p, c, p.bpos[s]) == 1 { 1 } else { 0 }, v)
+                }
+            }
+        }
+        for j <- iter.Range(p.pOff[k], p.pOff[k + 1]) {
+            pr := p.pFr[j]
+            if p.inW[pr] == p.wst {
+                continue
+            }
+            f := if p.fq[pr] < p.fq[k] { p.fq[pr] } else { p.fq[k] }
+            xR1Mark(mut p, pr, 2)
+            xR1NeedIt(mut p, p.nit + hi - lo)
+            for a <- iter.Range(lo, hi) {
+                c := p.sgC[a]
+                if p.sgL[a] & 1 == 0 || p.lm[c] != p.lmt {
+                    continue
+                }
+                xR1Item(mut p, 1, a, -1, f, if xR1Loc(mut p, c, p.bend[pr]) == 1 { 1 } else { 0 }, p.sgV[a])
+            }
+        }
+    }
+    for v <- iter.Range(0, nv + 1) {
+        p.viOff[v] = 0
+    }
+    for t <- iter.Range(0, p.nit) {
+        p.viOff[p.itV[t] + 1] = p.viOff[p.itV[t] + 1] + 1
+    }
+    for v <- iter.Range(0, nv) {
+        p.viOff[v + 1] = p.viOff[v + 1] + p.viOff[v]
+        p.tmp[v] = 0
+    }
+    xR1Need(mut p.viI, p.nit)
+    for t <- iter.Range(0, p.nit) {
+        v := p.itV[t]
+        p.viI[p.viOff[v] + p.tmp[v]] = t
+        p.tmp[v] = p.tmp[v] + 1
+    }
+}
+
+func xR1MStore(p mut Ra2P) {
+    nv := p.nvl
+    // store: 窓の外で値が生きるブロックのどこかで初期解がmemなら0。そうでなければ定義のブロックの頻度
+    for v <- iter.Range(0, nv) {
+        c := p.vals[v]
+        if xR1MemOut(mut p, c) {
+            p.stF[v] = 0
+        } else {
+            dk := if p.defK[p.cv[c]] < 0 { 0 } else { p.defK[p.cv[c]] }
+            p.stF[v] = p.fq[dk]
+        }
+    }
+}
+
+func xR1MFin(p mut Ra2P) {
+    nv := p.nvl
+    // 区間 → 費用の項（辺の両端が同じ区間なら1回）
+    for q <- iter.Range(0, p.nsg + 1) {
+        p.siOff[q] = 0
+    }
+    for t <- iter.Range(0, p.nit) {
+        p.siOff[p.itS[t] + 1] = p.siOff[p.itS[t] + 1] + 1
+        if p.itK[t] == 0 && p.itT[t] != p.itS[t] {
+            p.siOff[p.itT[t] + 1] = p.siOff[p.itT[t] + 1] + 1
+        }
+    }
+    for q <- iter.Range(0, p.nsg) {
+        p.siOff[q + 1] = p.siOff[q + 1] + p.siOff[q]
+        p.tmp[q] = 0
+    }
+    xR1Need(mut p.siI, p.siOff[p.nsg])
+    for t <- iter.Range(0, p.nit) {
+        a := p.itS[t]
+        p.siI[p.siOff[a] + p.tmp[a]] = t
+        p.tmp[a] = p.tmp[a] + 1
+        if p.itK[t] == 0 && p.itT[t] != a {
+            b := p.itT[t]
+            p.siI[p.siOff[b] + p.tmp[b]] = t
+            p.tmp[b] = p.tmp[b] + 1
+        }
+    }
+    // 値ごとの費用とmemの区間の数
+    for v <- iter.Range(0, nv) {
+        mut n := 0
+        for j <- iter.Range(p.vsOff[v], p.vsOff[v + 1]) {
+            n += 1 - p.sgX[p.vsSeg[j]]
+        }
+        p.nMem[v] = n
+        p.curC[v] = xR1CostFull(mut p, v)
+        p.vSt[v] = 0
+        p.ver[v] = 0
+        p.dSt[v] = 0
+        p.dVer[v] = 0
+        p.dVal[v] = 0
+    }
+}
+
+// 区間で引く配列の長さを n 以上に
+func xR1NeedSeg(p mut Ra2P, n0 int) {
+    n := if n0 < 2 * len(p.sgC) { 2 * len(p.sgC) } else { n0 }
+    xR1Need(mut p.sgC, n)
+    xR1Need(mut p.sgK, n)
+    xR1Need(mut p.sgA, n)
+    xR1Need(mut p.sgB, n)
+    xR1Need(mut p.sgM, n)
+    xR1Need(mut p.sgX, n)
+    xR1Need(mut p.sgV, n)
+    xR1Need(mut p.sgIn, n)
+    xR1Need(mut p.vsSeg, n)
+    xR1Need(mut p.siOff, n)
+    xR1Need(mut p.poOff, n)
+    xR1Need(mut p.tmp, n)
+    xR1Need(mut p.tmp2, n)
+    xR1Need(mut p.old, n)
+    xR1Need(mut p.lvSeg, n)
+    xR1Need(mut p.sgL, n)
+}
+
+// 窓の値で引く配列（窓が1つ以上あるときだけ取る）
+func xR1NeedVal(p mut Ra2P, n0 int) {
+    n := if n0 < 2 * len(p.curC) { 2 * len(p.curC) } else { n0 }
+    xR1Need(mut p.vsOff, n)
+    xR1Need(mut p.viOff, n)
+    xR1Need(mut p.stF, n)
+    xR1Need(mut p.curC, n)
+    xR1Need(mut p.nMem, n)
+    xR1Need(mut p.vSt, n)
+    xR1Need(mut p.ver, n)
+    xR1Need(mut p.dSt, n)
+    xR1Need(mut p.dVer, n)
+    xR1Need(mut p.dVal, n)
+    xR1Need(mut p.vls, n)
+    xR1Need(mut p.tl, n)
+    xR1Need(mut p.lvOff, n)
+    xR1Need(mut p.lix, n)
+    xR1Need(mut p.lixS, n)
+    xR1Need(mut p.uL, n)
+}
+
+func xR1NeedIt(p mut Ra2P, n int) {
+    if len(p.itK) >= n {
+        return
+    }
+    xR1Need(mut p.itK, n)
+    xR1Need(mut p.itS, n)
+    xR1Need(mut p.itT, n)
+    xR1Need(mut p.itF, n)
+    xR1Need(mut p.itR, n)
+    xR1Need(mut p.itV, n)
+}
+
+func xR1Item(p mut Ra2P, kind int, s int, t int, f int, r int, v int) {
+    q := p.nit
+    p.itK[q] = kind
+    p.itS[q] = s
+    p.itT[q] = t
+    p.itF[q] = f
+    p.itR[q] = r
+    p.itV[q] = v
+    p.nit += 1
+}
+
+// 窓の値 v の費用（いまの置き場で・全部を数え直す）
+func xR1CostFull(p mut Ra2P, v int) int {
+    mut c := 0
+    mut anyM := false
+    for j <- iter.Range(p.vsOff[v], p.vsOff[v + 1]) {
+        q := p.vsSeg[j]
+        if p.sgX[q] == 0 {
+            c += p.sgM[q]
+            anyM = true
+        }
+    }
+    for j <- iter.Range(p.viOff[v], p.viOff[v + 1]) {
+        t := p.viI[j]
+        kd := p.itK[t]
+        if kd == 0 {
+            if p.sgX[p.itS[t]] == 0 && p.sgX[p.itT[t]] == 1 && p.rtMut != MUT_R1NOEDGE {
+                c += p.itF[t]
+            }
+        } else if kd == 1 {
+            if p.itR[t] == 0 && p.sgX[p.itS[t]] == 1 {
+                c += p.itF[t]
+            }
+        } else if p.sgX[p.itS[t]] == 0 && p.itR[t] == 1 {
+            c += p.itF[t]
+        }
+    }
+    if anyM {
+        c += p.stF[v]
+    }
+    return c
+}
+
+// 区間 q の置き場を x にし、値の費用を差分で直す（点の数は直さない）。種類1・2の項は q を始まりに持つものだけが q の列に入る
+func xR1Flip(p mut Ra2P, q int, x int) {
+    if p.sgX[q] == x {
+        return
+    }
+    v := p.sgV[q]
+    mut d := 0
+    for j <- iter.Range(p.siOff[q], p.siOff[q + 1]) {
+        t := p.siI[j]
+        kd := p.itK[t]
+        f := p.itF[t]
+        if kd == 0 {
+            if p.rtMut != MUT_R1NOEDGE {
+                a := p.itS[t]
+                b := p.itT[t]
+                xa := p.sgX[a]
+                xb := p.sgX[b]
+                if xa == 0 && xb == 1 {
+                    d -= f
+                }
+                ya := if a == q { x } else { xa }
+                yb := if b == q { x } else { xb }
+                if ya == 0 && yb == 1 {
+                    d += f
+                }
+            }
+        } else if kd == 1 {
+            if p.itR[t] == 0 {
+                d += if x == 1 { f } else { 0 - f }
+            }
+        } else if p.itR[t] == 1 {
+            d += if x == 0 { f } else { 0 - f }
+        }
+    }
+    hadMem := p.nMem[v] > 0
+    p.sgX[q] = x
+    if x == 0 {
+        d += p.sgM[q]
+        p.nMem[v] = p.nMem[v] + 1
+    } else {
+        d -= p.sgM[q]
+        p.nMem[v] = p.nMem[v] - 1
+    }
+    if hadMem != (p.nMem[v] > 0) {
+        d += if hadMem { 0 - p.stF[v] } else { p.stF[v] }
+    }
+    p.curC[v] = p.curC[v] + d
+    p.tot = p.tot + d
+}
+
+// 値 u の区間 p.lvSeg[lo, hi) を全部 x にしたときの u の費用の差（置き場は変えない）。
+// 区間を1つずつ xR1Flip した差の和と同じ値になる。両端とも変わる辺の項は、始まりの区間の側で1回だけ数える
+func xR1Delta(p mut Ra2P, u int, lo int, hi int, x int) int {
+    p.ist += 1
+    s := p.ist
+    mut nch := 0
+    for i <- iter.Range(lo, hi) {
+        q := p.lvSeg[i]
+        if p.sgX[q] != x {
+            p.sgIn[q] = s
+            nch += 1
+        }
+    }
+    if nch == 0 {
+        return 0
+    }
+    mut d := 0
+    for i <- iter.Range(lo, hi) {
+        q := p.lvSeg[i]
+        if p.sgIn[q] != s {
+            continue
+        }
+        for j <- iter.Range(p.siOff[q], p.siOff[q + 1]) {
+            t := p.siI[j]
+            kd := p.itK[t]
+            f := p.itF[t]
+            if kd == 0 {
+                if p.rtMut != MUT_R1NOEDGE {
+                    a := p.itS[t]
+                    b := p.itT[t]
+                    if a == q || p.sgIn[a] != s {
+                        xa := p.sgX[a]
+                        xb := p.sgX[b]
+                        if xa == 0 && xb == 1 {
+                            d -= f
+                        }
+                        ya := if p.sgIn[a] == s { x } else { xa }
+                        yb := if p.sgIn[b] == s { x } else { xb }
+                        if ya == 0 && yb == 1 {
+                            d += f
+                        }
+                    }
+                }
+            } else if kd == 1 {
+                if p.itR[t] == 0 {
+                    d += if x == 1 { f } else { 0 - f }
+                }
+            } else if p.itR[t] == 1 {
+                d += if x == 0 { f } else { 0 - f }
+            }
+        }
+        d += if x == 0 { p.sgM[q] } else { 0 - p.sgM[q] }
+    }
+    n0 := p.nMem[u]
+    n1 := if x == 0 { n0 + nch } else { n0 - nch }
+    if (n0 > 0) != (n1 > 0) {
+        d += if n0 > 0 { 0 - p.stF[u] } else { p.stF[u] }
+    }
+    return d
+}
+
+// 区間 q の置き場を x に（費用と点の数を直す）
+func xR1Set(p mut Ra2P, q int, x int) {
+    if p.sgX[q] == x {
+        return
+    }
+    xR1Flip(mut p, q, x)
+    p.ver[p.sgV[q]] = p.ver[p.sgV[q]] + 1
+    d := if x == 1 { 1 } else { -1 }
+    for j <- iter.Range(p.poOff[q], p.poOff[q + 1]) {
+        r := p.poP[j]
+        p.cnt[r] = p.cnt[r] + d
+    }
+}
+
+// 輪の表: ブロック p.tbK[0, ntb) に区間を持つ値ごとの、その区間の列（lix → lvOff/lvSeg）と、memの費用 > 0 の区間があるか（uL）。
+// 値の並びは p.vls[0, 戻り値)（昇順）
+func xR1Tab(p mut Ra2P) int {
+    p.vst += 1
+    p.lst += 1
+    mut nl := 0
+    for j <- iter.Range(0, p.ntb) {
+        i := p.wpos[p.tbK[j]]
+        for q <- iter.Range(p.kso[i], p.kso[i + 1]) {
+            v := p.sgV[q]
+            if p.vSt[v] != p.vst {
+                p.vSt[v] = p.vst
+                p.vls[nl] = v
+                nl += 1
+                p.tmp[v] = 0
+                p.uL[v] = 0
+            }
+            p.tmp[v] = p.tmp[v] + 1
+            if p.sgM[q] > 0 {
+                p.uL[v] = 1
+            }
+        }
+    }
+    xR1Sort(mut p.vls, nl)
+    mut o := 0
+    for j <- iter.Range(0, nl) {
+        v := p.vls[j]
+        p.lix[v] = j
+        p.lixS[v] = p.lst
+        p.lvOff[j] = o
+        o += p.tmp[v]
+        p.tmp[v] = p.lvOff[j]
+    }
+    p.lvOff[nl] = o
+    for j <- iter.Range(0, p.ntb) {
+        i := p.wpos[p.tbK[j]]
+        for q <- iter.Range(p.kso[i], p.kso[i + 1]) {
+            v := p.sgV[q]
+            p.lvSeg[p.tmp[v]] = q
+            p.tmp[v] = p.tmp[v] + 1
+        }
+    }
+    return nl
+}
+
+// 値 u の輪の表の番号。1ブロックの手（xR1Tabを作らない）では、ブロック p.one の区間1つの表をその場で作る
+func xR1Lx(p mut Ra2P, u int) int {
+    if p.lixS[u] == p.lst {
+        return p.lix[u]
+    }
+    j := p.nlx
+    p.nlx += 1
+    p.lix[u] = j
+    p.lixS[u] = p.lst
+    p.lvOff[j] = j
+    p.lvOff[j + 1] = j + 1
+    p.lvSeg[j] = xR1SegAt(mut p, u, p.one)
+    return j
+}
+
+// 区間のある候補 v の、kの区間（無ければ -1）
+func xR1SegAt(p mut Ra2P, v int, k int) int {
+    mut lo := p.vsOff[v]
+    mut hi := p.vsOff[v + 1]
+    while lo < hi {
+        m := (lo + hi) / 2
+        if p.sgK[p.vsSeg[m]] < k {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    return if lo < p.vsOff[v + 1] && p.sgK[p.vsSeg[lo]] == k { p.vsSeg[lo] } else { -1 }
+}
+
+
+// 手: 値 v を輪（xR1Tabの表）の全ブロックでregにし、破れた点から追い出せる値（mode 0 = 輪の中で使わない値・1 = 全部）を
+// 費用の差の小さい順に輪の中で全部memへ。触れた値の費用の和が下がり、点が破れていなければ採る。そうでなければ戻す
+func xR1Try(p mut Ra2P, v int, mode int) bool {
+    if p.tot == 0 {
+        return false
+    }
+    li := xR1Lx(mut p, v)
+    lo := p.lvOff[li]
+    hi := p.lvOff[li + 1]
+    mut allReg := true
+    for j <- iter.Range(lo, hi) {
+        if p.sgX[p.lvSeg[j]] == 0 {
+            allReg = false
+        }
+    }
+    if lo == hi || allReg {
+        return false
+    }
+    if R1_CAP >= 0 && p.moves >= R1_CAP {
+        return false
+    }
+    p.moves += 1
+    // 破れが起きない手（memからregになる区間の点が、どれも上限に達していない）は、v の費用の差だけで決まる。
+    // 探索の間、破れた点は無い（初めに無く、採った手は v の点に破れを残さず、ほかの点の数は減るだけ）。v の区間は1ブロックに1つなので、点の数は高々1増える
+    mut viol := false
+    for j <- iter.Range(lo, hi) {
+        q := p.lvSeg[j]
+        if p.sgX[q] == 0 {
+            for jj <- iter.Range(p.poOff[q], p.poOff[q + 1]) {
+                r := p.poP[jj]
+                if p.cnt[r] >= p.ptCap[r] {
+                    viol = true
+                }
+            }
+        }
+    }
+    if !viol {
+        if xR1Delta(mut p, v, lo, hi, 1) >= 0 {
+            return false
+        }
+        for j <- iter.Range(lo, hi) {
+            q := p.lvSeg[j]
+            if p.sgX[q] == 0 {
+                xR1Flip(mut p, q, 1)
+                p.ver[v] = p.ver[v] + 1
+                for jj <- iter.Range(p.poOff[q], p.poOff[q + 1]) {
+                    r := p.poP[jj]
+                    p.cnt[r] = p.cnt[r] + 1
+                }
+            }
+        }
+        return true
+    }
+    // 破れのある手は、置き場を書き換えずに数える（採る手は2%前後で、試しに書き換えて戻す仕事が局所探索の大半だった）。
+    // 値ごとの費用は自分の区間だけで決まる（辺の項は同じ候補の区間どうし）ので、手の費用の差 = v の差 + 追い出した値の差の和。
+    // 点の数の増減は手の中だけの印（pdS・pd）に、追い出した区間は印（evS）に持つ。判定の順・追い出す値の選び方・比べ方は書き換える形と同じ
+    p.mst += 1
+    xR1NeedV(mut p)
+    mut sum := xR1Delta(mut p, v, lo, hi, 1)
+    for j <- iter.Range(lo, hi) {
+        q := p.lvSeg[j]
+        if p.sgX[q] == 0 {
+            for jj <- iter.Range(p.poOff[q], p.poOff[q + 1]) {
+                xR1PtAdd(mut p, p.poP[jj], 1)
+            }
+        }
+    }
+    nvp := xR1ViolsV(mut p, lo, hi)
+    p.ntl = 0
+    mut ip := 0
+    for _ <- iter.Range(0, R1_GUARD) {
+        while ip < nvp && xR1CntV(mut p, p.vp[ip]) <= p.ptCap[p.vp[ip]] {
+            ip += 1
+        }
+        if ip == nvp {
+            break
+        }
+        pt := p.vp[ip]
+        mut bu := -1
+        mut bd := R1_BIG
+        for j <- iter.Range(p.ptOff[pt], p.ptOff[pt + 1]) {
+            m := p.ptM[j]
+            u := p.sgV[m]
+            if u == v || p.sgX[m] == 0 || p.evS[m] == p.mst || mode == 0 && p.uL[u] == 1 {
+                continue
+            }
+            mut d := 0
+            if p.dSt[u] == p.lst && p.dVer[u] == p.ver[u] {
+                d = p.dVal[u]
+            } else {
+                // 輪の中の区間を全部memにした費用の差
+                ul := xR1Lx(mut p, u)
+                d = xR1Delta(mut p, u, p.lvOff[ul], p.lvOff[ul + 1], 0)
+                p.dSt[u] = p.lst
+                p.dVer[u] = p.ver[u]
+                p.dVal[u] = d
+            }
+            if d < bd {
+                bd = d
+                bu = u
+            }
+        }
+        if bu < 0 {
+            return false
+        }
+        p.tl[p.ntl] = bu
+        p.ntl += 1
+        sum += bd
+        bl := xR1Lx(mut p, bu)
+        for i <- iter.Range(p.lvOff[bl], p.lvOff[bl + 1]) {
+            q := p.lvSeg[i]
+            if p.sgX[q] == 1 && p.evS[q] != p.mst {
+                p.evS[q] = p.mst
+                for jj <- iter.Range(p.poOff[q], p.poOff[q + 1]) {
+                    xR1PtAdd(mut p, p.poP[jj], -1)
+                }
+            }
+        }
+    }
+    while ip < nvp && xR1CntV(mut p, p.vp[ip]) <= p.ptCap[p.vp[ip]] {
+        ip += 1
+    }
+    if ip != nvp || sum >= 0 {
+        return false
+    }
+    // 採る: 書き換える
+    for j <- iter.Range(lo, hi) {
+        xR1Set(mut p, p.lvSeg[j], 1)
+    }
+    for t <- iter.Range(0, p.ntl) {
+        bl := xR1Lx(mut p, p.tl[t])
+        for i <- iter.Range(p.lvOff[bl], p.lvOff[bl + 1]) {
+            xR1Set(mut p, p.lvSeg[i], 0)
+        }
+    }
+    return true
+}
+
+// 手の中の印の作業域（点の数の増減・追い出した区間）を、点と区間の数まで伸ばす
+func xR1NeedV(p mut Ra2P) {
+    xR1Need(mut p.pdS, len(p.cnt))
+    xR1Need(mut p.pd, len(p.cnt))
+    xR1Need(mut p.evS, len(p.sgX))
+}
+
+// 手の中の点 r の数に d を足す（印 pdS が今の手でなければ0から）
+func xR1PtAdd(p mut Ra2P, r int, d int) {
+    if p.pdS[r] != p.mst {
+        p.pdS[r] = p.mst
+        p.pd[r] = 0
+    }
+    p.pd[r] = p.pd[r] + d
+}
+
+// 手の中の点 r の数（書き換えていない数 + 手の中の増減）
+func xR1CntV(p mut Ra2P, r int) int {
+    return p.cnt[r] + (if p.pdS[r] == p.mst { p.pd[r] } else { 0 })
+}
+
+// 手の中で破れうる点（動かす値の輪の中の区間の点）のうち、手の中の点の数で破れたものを番号の昇順に p.vp[0, 戻り値) へ。
+// 手の中の追い出しは点の数を減らすだけなので、破れた点の最小は、この列を前から読み飛ばして得られる
+func xR1ViolsV(p mut Ra2P, lo int, hi int) int {
+    mut n := 0
+    for i <- iter.Range(lo, hi) {
+        q := p.lvSeg[i]
+        for j <- iter.Range(p.poOff[q], p.poOff[q + 1]) {
+            r := p.poP[j]
+            if xR1CntV(mut p, r) > p.ptCap[r] && p.vpS[r] != p.mst {
+                p.vpS[r] = p.mst
+                xR1Put(mut p.vp, n, r)
+                n += 1
+            }
+        }
+    }
+    xR1Sort(mut p.vp, n)
+    return n
+}
+
+// 局所探索（1巡）: 輪（窓の中の後ろ向きの辺 k → h の自然な輪。小さい順）ごとに (a) 輪で使う値を、輪で使わない値を追い出して入れる
+// (b) 追い出しを全部の値へ広げる。続けて (c) memの区間を1ブロックずつregへ戻す
+func xR1Search(p mut Ra2P) {
+    p.nlp = 0
+    mut nl := 0
+    for i <- iter.Range(0, p.nks) {
+        k := p.ks[i]
+        for j <- iter.Range(p.sOff[k], p.sOff[k + 1]) {
+            h := p.sTo[j]
+            if p.inW[h] != p.wst || h > k {
+                continue
+            }
+            p.lst += 1
+            xR1Put(mut p.lpOff, p.nlp, nl)
+            p.inL[h] = p.lst
+            xR1Put(mut p.lpK, nl, h)
+            nl += 1
+            xR1Put(mut p.stk, 0, k)
+            mut ns := 1
+            while ns > 0 {
+                ns -= 1
+                x := p.stk[ns]
+                if p.inL[x] == p.lst || p.inW[x] != p.wst {
+                    continue
+                }
+                p.inL[x] = p.lst
+                xR1Put(mut p.lpK, nl, x)
+                nl += 1
+                for jj <- iter.Range(p.pOff[x], p.pOff[x + 1]) {
+                    xR1Put(mut p.stk, ns, p.pFr[jj])
+                    ns += 1
+                }
+            }
+            p.nlp += 1
+        }
+    }
+    xR1Put(mut p.lpOff, p.nlp, nl)
+    if p.rtMut == MUT_R1WHOLE {
+        for i <- iter.Range(0, p.nks) {
+            xR1Put(mut p.lpK, i, p.ks[i])
+        }
+        p.lpOff[0] = 0
+        xR1Put(mut p.lpOff, 1, p.nks)
+        p.nlp = 1
+    }
+    // 大きさの昇順（安定）
+    for i <- iter.Range(0, p.nlp) {
+        xR1Put(mut p.lpOrd, i, i)
+        mut j := i
+        while j > 0 && p.lpOff[p.lpOrd[j - 1] + 1] - p.lpOff[p.lpOrd[j - 1]] > p.lpOff[i + 1] - p.lpOff[i] {
+            p.lpOrd[j] = p.lpOrd[j - 1]
+            j -= 1
+        }
+        p.lpOrd[j] = i
+    }
+    for mode <- iter.Range(0, 2) {
+        for oi <- iter.Range(0, p.nlp) {
+            if p.tot == 0 {
+                return
+            }
+            l := p.lpOrd[oi]
+            // 輪のブロックに区間を持つ値（ほかの値の手は何もしない）を昇順に
+            p.ntb = 0
+            for j <- iter.Range(p.lpOff[l], p.lpOff[l + 1]) {
+                xR1Put(mut p.tbK, p.ntb, p.lpK[j])
+                p.ntb += 1
+            }
+            nl2 := xR1Tab(mut p)
+            for j <- iter.Range(0, nl2) {
+                v := p.vls[j]
+                if mode == 1 || p.uL[v] == 1 {
+                    _ = xR1Try(mut p, v, mode)
+                }
+            }
+        }
+    }
+    if p.rtMut == MUT_R1WHOLE {
+        return
+    }
+    for v <- iter.Range(0, p.nvl) {
+        for j <- iter.Range(p.vsOff[v], p.vsOff[v + 1]) {
+            q := p.vsSeg[j]
+            if p.sgX[q] == 0 {
+                if p.tot == 0 {
+                    return
+                }
+                p.lst += 1
+                p.one = p.sgK[q]
+                p.nlx = 0
+                _ = xR1Try(mut p, v, 1)
+            }
+        }
+    }
+}
+
+// 生存（ブロックの単位）: 定義のブロックの外の使用から前任へ辿る（SSAの経路探索・最小不動点と一致）。
+// 候補ごとの生きているブロックの範囲の列（lcOff・lcR）と、ブロックごとの差分（dlE・dxE）と R1_CP ブロックごとの写し（cpS）を作る。印 1 = 入り・2 = 出。
+// 生きている (候補, ブロック) の組は値 × ブロックで増えるので、組ごとには持たない。同じ候補が同じ印で続くkの範囲を1つにまとめて持ち、
+// ブロックごとの生きている候補の列は xR1At が写しと差分から組み立てる
+func xR1Live(p mut Ra2P) {
+    nk := p.nk
+    nc := p.nc
+    // 候補ごとの使用のブロック
+    xR1Len(mut p.ucOff, nc + 1, 0)
+    for j <- iter.Range(0, p.nu) {
+        p.ucOff[p.uC[j] + 1] = p.ucOff[p.uC[j] + 1] + 1
+    }
+    for c <- iter.Range(0, nc) {
+        p.ucOff[c + 1] = p.ucOff[c + 1] + p.ucOff[c]
+    }
+    xR1Need(mut p.ucK, p.nu)
+    xR1Need(mut p.ucP, p.nu)
+    xR1Len(mut p.w0, nc, 0)
+    for k <- iter.Range(0, nk) {
+        for j <- iter.Range(p.uOff[k], p.uOff[k + 1]) {
+            c := p.uC[j]
+            p.ucK[p.ucOff[c] + p.w0[c]] = k
+            p.ucP[p.ucOff[c] + p.w0[c]] = p.uPos[j]
+            p.w0[c] = p.w0[c] + 1
+        }
+    }
+    xR1Need(mut p.mkI, nk)
+    xR1Need(mut p.mkO, nk)
+    xR1Need(mut p.mkT, nk)
+    xR1Need(mut p.wk, nk)
+    xR1Need(mut p.lcOff, nc + 1)
+    xR1Need(mut p.lcT, nk)
+    mut nr := 0
+    for c <- iter.Range(0, nc) {
+        p.lvt += 1
+        t := p.lvt
+        dk := p.defK[p.cv[c]]
+        p.lcOff[c] = nr
+        mut n := 0
+        mut nq := 0
+        for j <- iter.Range(p.ucOff[c], p.ucOff[c + 1]) {
+            k := p.ucK[j]
+            if k != dk && p.mkI[k] != t {
+                p.mkI[k] = t
+                p.mkT[k] = t
+                p.lcT[n] = k
+                n += 1
+                p.wk[nq] = k
+                nq += 1
+            }
+        }
+        while nq > 0 {
+            nq -= 1
+            k := p.wk[nq]
+            for jj <- iter.Range(p.pOff[k], p.pOff[k + 1]) {
+                pb := p.pFr[jj]
+                if p.mkT[pb] != t {
+                    p.mkT[pb] = t
+                    p.lcT[n] = pb
+                    n += 1
+                }
+                p.mkO[pb] = t
+                if pb != dk && p.mkI[pb] != t {
+                    p.mkI[pb] = t
+                    p.wk[nq] = pb
+                    nq += 1
+                }
+            }
+        }
+        // 同じ印の続くブロックを範囲にまとめる（範囲の始まりのブロックから後ろへ伸ばす。並べ替えない — 範囲の順は問わない）
+        for j <- iter.Range(0, n) {
+            k := p.lcT[j]
+            f := (if p.mkI[k] == t { 1 } else { 0 }) | (if p.mkO[k] == t { 2 } else { 0 })
+            if k > 0 && p.mkT[k - 1] == t && ((if p.mkI[k - 1] == t { 1 } else { 0 }) | (if p.mkO[k - 1] == t { 2 } else { 0 })) == f {
+                continue
+            }
+            mut k1 := k + 1
+            while k1 < nk && p.mkT[k1] == t && ((if p.mkI[k1] == t { 1 } else { 0 }) | (if p.mkO[k1] == t { 2 } else { 0 })) == f {
+                k1 += 1
+            }
+            xR1Put(mut p.lcR, nr, (k << 32) | (k1 << 2) | f)
+            nr += 1
+        }
+    }
+    p.lcOff[nc] = nr
+    // ブロックごとの差分（候補の昇順に積むので、各ブロックの中も候補の昇順）
+    xR1Len(mut p.dlOff, nk + 1, 0)
+    xR1Len(mut p.dxOff, nk + 1, 0)
+    for j <- iter.Range(0, nr) {
+        k0 := p.lcR[j] >> 32
+        k1 := (p.lcR[j] & 4294967295) >> 2
+        p.dlOff[k0 + 1] = p.dlOff[k0 + 1] + 1
+        if k1 < nk {
+            p.dxOff[k1 + 1] = p.dxOff[k1 + 1] + 1
+        }
+    }
+    for k <- iter.Range(0, nk) {
+        p.dlOff[k + 1] = p.dlOff[k + 1] + p.dlOff[k]
+        p.dxOff[k + 1] = p.dxOff[k + 1] + p.dxOff[k]
+    }
+    xR1Need(mut p.dlE, p.dlOff[nk])
+    xR1Need(mut p.dxE, p.dxOff[nk])
+    xR1Len(mut p.w0, nk, 0)
+    xR1Len(mut p.dxN, nk, 0)
+    for c <- iter.Range(0, nc) {
+        for j <- iter.Range(p.lcOff[c], p.lcOff[c + 1]) {
+            k0 := p.lcR[j] >> 32
+            k1 := (p.lcR[j] & 4294967295) >> 2
+            p.dlE[p.dlOff[k0] + p.w0[k0]] = (c << 2) | (p.lcR[j] & 3)
+            p.w0[k0] = p.w0[k0] + 1
+            if k1 < nk {
+                p.dxE[p.dxOff[k1] + p.dxN[k1]] = c
+                p.dxN[k1] = p.dxN[k1] + 1
+            }
+        }
+    }
+    // 写し: ブロック i × R1_CP で生きている候補（前の写しと差分から）
+    xR1Need(mut p.lqS, nc)
+    xR1Need(mut p.lqF, nc)
+    ncp := (nk + R1_CP - 1) / R1_CP
+    xR1Len(mut p.cpOff, ncp + 1, 0)
+    mut ns := 0
+    p.lqK = -1
+    for i <- iter.Range(0, ncp) {
+        p.cpOff[i] = ns
+        m := if i == 0 { xR1AtFrom(mut p, -1, 0) } else { xR1AtFrom(mut p, i - 1, i * R1_CP) }
+        for j <- iter.Range(0, m) {
+            xR1Put(mut p.cpS, ns, p.lq[j])
+            ns += 1
+        }
+    }
+    p.cpOff[ncp] = ns
+    xR1Need(mut p.lm, nc)
+}
+
+// ブロック k で生きている候補の列を p.lq[0, n) に組み立て、n を返す（候補 << 2 | 印・候補の昇順）。
+// 前の答えのブロックが同じ写しの区切りの中で k より前なら、前の答えに差分を足す（窓と最終の表は k の昇順に引く）
+func xR1At(p mut Ra2P, k int) int {
+    base := k / R1_CP * R1_CP
+    if p.lqK < 0 || p.lqK >= k || p.lqK < base {
+        return xR1AtFrom(mut p, k / R1_CP, k)
+    }
+    t := p.lqt
+    // 差分の無いブロックだけなら、前の答えのまま
+    if p.dlOff[k + 1] == p.dlOff[p.lqK + 1] && p.dxOff[k + 1] == p.dxOff[p.lqK + 1] {
+        p.lqK = k
+        return p.lqN
+    }
+    mut ne := 0
+    for b <- iter.Range(p.lqK + 1, k + 1) {
+        for j <- iter.Range(p.dxOff[b], p.dxOff[b + 1]) {
+            p.lqS[p.dxE[j]] = 0
+        }
+        for j <- iter.Range(p.dlOff[b], p.dlOff[b + 1]) {
+            c := p.dlE[j] >> 2
+            p.lqS[c] = t
+            p.lqF[c] = p.dlE[j] & 3
+            xR1Put(mut p.lqE, ne, c)
+            ne += 1
+        }
+    }
+    if k - p.lqK > 1 {
+        xR1Sort(mut p.lqE, ne)
+    }
+    n0 := p.lqN
+    mut n := 0
+    mut ja := 0
+    mut je := 0
+    mut last := -1
+    while ja < n0 || je < ne {
+        ca := if ja < n0 { p.lq[ja] >> 2 } else { R1_BIG }
+        ce := if je < ne { p.lqE[je] } else { R1_BIG }
+        c := if ca < ce { ca } else { ce }
+        if ca == c {
+            ja += 1
+        }
+        if ce == c {
+            je += 1
+        }
+        if c != last && p.lqS[c] == t {
+            xR1Put(mut p.lqM, n, (c << 2) | p.lqF[c])
+            n += 1
+        }
+        last = c
+    }
+    sw := p.lq
+    p.lq = p.lqM
+    p.lqM = sw
+    p.lqK = k
+    p.lqN = n
+    return n
+}
+
+// 写し ci（-1 = 空の集合・ブロック −1 の後）から、ブロック ci × R1_CP + 1 .. k の差分を足して、ブロック k の列を組み立てる
+func xR1AtFrom(p mut Ra2P, ci int, k int) int {
+    p.lqt += 1
+    t := p.lqt
+    b0 := if ci < 0 { 0 } else { ci * R1_CP + 1 }
+    j0 := if ci < 0 { 0 } else { p.cpOff[ci] }
+    j1 := if ci < 0 { 0 } else { p.cpOff[ci + 1] }
+    for j <- iter.Range(j0, j1) {
+        c := p.cpS[j] >> 2
+        p.lqS[c] = t
+        p.lqF[c] = p.cpS[j] & 3
+    }
+    mut ne := 0
+    for b <- iter.Range(b0, k + 1) {
+        for j <- iter.Range(p.dxOff[b], p.dxOff[b + 1]) {
+            p.lqS[p.dxE[j]] = 0
+        }
+        for j <- iter.Range(p.dlOff[b], p.dlOff[b + 1]) {
+            c := p.dlE[j] >> 2
+            p.lqS[c] = t
+            p.lqF[c] = p.dlE[j] & 3
+            xR1Put(mut p.lqE, ne, c)
+            ne += 1
+        }
+    }
+    xR1Sort(mut p.lqE, ne)
+    // 写しの候補と足した候補を候補の昇順に併せ、いま生きているものだけを出す（同じ候補は1回）
+    mut n := 0
+    mut ja := j0
+    mut je := 0
+    mut last := -1
+    while ja < j1 || je < ne {
+        ca := if ja < j1 { p.cpS[ja] >> 2 } else { R1_BIG }
+        ce := if je < ne { p.lqE[je] } else { R1_BIG }
+        c := if ca < ce { ca } else { ce }
+        if ca == c {
+            ja += 1
+        }
+        if ce == c {
+            je += 1
+        }
+        if c != last && p.lqS[c] == t {
+            xR1Put(mut p.lq, n, (c << 2) | p.lqF[c])
+            n += 1
+        }
+        last = c
+    }
+    p.lqK = k
+    p.lqN = n
+    return n
+}
+
+// ブロック k で印 f（1 = 入り・2 = 出）の立つ候補に、新しい印 p.lmt を付ける（p.lm）
+func xR1Mark(p mut Ra2P, k int, f int) {
+    p.lmt += 1
+    for j <- iter.Range(0, xR1At(mut p, k)) {
+        if p.lq[j] & f != 0 {
+            p.lm[p.lq[j] >> 2] = p.lmt
+        }
+    }
+}
+
+// 全部のブロックの区間（窓の区間と同じ端）と最後の置き場を、値の順（候補の順）に out へ置く（区間ごとに2語: 値 << 32 | 最初のk << 3 | 印・
+// 始まり << 32 | 終わり。印 = 1 = reg・2 = 入りで生きる・4 = 出で生きる。値・k・位置は2^29未満）。置き場は、窓で決めたブロックでは窓の結果・
+// ほかのブロックでは初期解（区間の始まりの位置で引く）。
+// 値 × 生きているブロックの区間を1本ずつ置くと、関数の命令の数より速く増える。続くブロックへ生きたまま渡り、置き場が同じで、呼び出しを
+// またぐかどうかも同じなら、1本につないで置く（彩色の段の部分区間の単位。つないだ所は境目の移しが要らない）
+func xR1Final(p mut Ra2P, out mut []int) {
+    nc := p.nc
+    mut n := 0
+    for c <- iter.Range(0, nc) {
+        v := p.cv[c]
+        dk := p.defK[v]
+        // 候補の範囲を k の昇順に（lcT は作業域）
+        r0 := p.lcOff[c]
+        nr := p.lcOff[c + 1] - r0
+        for j <- iter.Range(0, nr) {
+            xR1Put(mut p.lcT, j, p.lcR[r0 + j])
+        }
+        xR1Sort(mut p.lcT, nr)
+        mut ju := p.ucOff[c]
+        ju1 := p.ucOff[c + 1]
+        mut o := -1
+        mut lk := -2
+        mut lf := 0
+        mut lcc := 0
+        mut jr := 0
+        // 範囲のブロックと、範囲に入らない定義のブロックを k の昇順に辿る
+        mut k := if nr > 0 { p.lcT[0] >> 32 } else { R1_BIG }
+        mut dpend := dk >= 0
+        while k < R1_BIG || dpend {
+            mut kk := k
+            mut fl := 0
+            if dpend && dk < k {
+                kk = dk
+            } else {
+                fl = p.lcT[jr] & 3
+                if dpend && dk == k {
+                    dpend = false
+                }
+            }
+            // 使用の数と最後の位置（ブロック kk の中）
+            while ju < ju1 && p.ucK[ju] < kk {
+                ju += 1
+            }
+            mut cnt := 0
+            mut umax := -1
+            while ju < ju1 && p.ucK[ju] == kk {
+                cnt += 1
+                if p.ucP[ju] > umax {
+                    umax = p.ucP[ju]
+                }
+                ju += 1
+            }
+            bs := p.bpos[kk]
+            be := p.bend[kk]
+            s := if fl & 1 == 1 { bs } else if dk == kk { p.defPos[v] } else { bs }
+            mut en := if fl & 2 == 2 { be } else { s }
+            if fl & 2 == 0 && cnt > 0 && umax > en {
+                en = umax
+            }
+            mut x := 0
+            if p.rsN[kk] >= 0 {
+                x = xR1RsX(mut p, kk, c)
+            } else {
+                x = if xR1Loc(mut p, c, s) == 1 { 1 } else { 0 }
+            }
+            f := x | (fl << 1)
+            cc := if xR1CallIn(mut p, s, en) { 1 } else { 0 }
+            if o >= 0 && kk == lk + 1 && (f & 1) == (lf & 1) && (lf & 4) == 4 && (f & 2) == 2 && cc == lcc {
+                // つなぐ: 終わりと出で生きる印を、今のブロックの区間のものに
+                p.fnR[2 * o] = (p.fnR[2 * o] & -5) | (f & 4)
+                p.fnR[2 * o + 1] = (p.fnR[2 * o + 1] & -4294967296) | en
+            } else {
+                xR1Put(mut p.fnR, 2 * n, (v << 32) | (kk << 3) | f)
+                xR1Put(mut p.fnR, 2 * n + 1, (s << 32) | en)
+                o = n
+                n += 1
+            }
+            lk = kk
+            lf = f
+            lcc = cc
+            if kk == k {
+                // 範囲の中の次のブロック
+                if k + 1 < (p.lcT[jr] & 4294967295) >> 2 {
+                    k += 1
+                } else {
+                    jr += 1
+                    k = if jr < nr { p.lcT[jr] >> 32 } else { R1_BIG }
+                }
+            } else {
+                dpend = false
+            }
+        }
+    }
+    xR1Need(mut out, 2 * n)
+    for i <- iter.Range(0, 2 * n) {
+        out[i] = p.fnR[i]
+    }
+}
+
+// 窓で決めたブロック k の候補 c の置き場（rsC は候補の昇順・無ければ0）
+func xR1RsX(p mut Ra2P, k int, c int) int {
+    mut lo := p.rsOff[k]
+    mut hi := p.rsOff[k] + p.rsN[k]
+    while lo < hi {
+        m := (lo + hi) / 2
+        if p.rsC[m] < c {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    return if lo < p.rsOff[k] + p.rsN[k] && p.rsC[lo] == c { p.rsX[lo] } else { 0 }
+}
+
+// [s, t) が呼び出しの位置をまたぐか（p.cp は昇順。x86.sober の xCallIn と同じ判定）
+func xR1CallIn(p mut Ra2P, s int, t int) bool {
+    mut lo := 0
+    mut hi := p.ncp
+    while lo < hi {
+        m := (lo + hi) / 2
+        if p.cp[m] <= s {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    return lo < p.ncp && p.cp[lo] < t
+}

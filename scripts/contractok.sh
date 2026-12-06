@@ -17,6 +17,16 @@ set -- "${pos[@]}"
 setb=lv=1; setarg="--level 1"
 [ -n "$carry" ] && { setb=lv=2; setarg="--level 2 --from=$carry"; }
 rev=$(git rev-parse --verify "${1:-HEAD}^{commit}" 2> /dev/null) || { echo "contractok: NG — コミットが見つからない: ${1:-HEAD}"; exit 2; }
+# 追跡されていないファイル（.gitignoreの外）がある木は断る。記録の clean（gates.sh）は追跡されているファイルの変更だけを見るので、生成物の追跡し忘れ
+# （新しい題材のゴールデンなど）は記録を clean のまま通り、きれいな木（mainへffした後）でだけゲートが落ちうる
+if [ "$(git rev-parse HEAD 2> /dev/null)" = "$rev" ]; then
+    ut=$(git status --porcelain --untracked-files=all 2> /dev/null | grep "^?? " | head -5)
+    if [ -n "$ut" ]; then
+        echo "contractok: NG — 作業木に追跡されていないファイルがある（コミットに足すか消す）:"
+        echo "$ut" | sed "s/^?? /  /"
+        exit 1
+    fi
+fi
 runs=${GATES_RUNS:-$(git rev-parse --path-format=absolute --git-common-dir)/gates-runs.tsv}
 [ "$(git rev-parse HEAD)" = "$rev" ] || echo "contractok: 注意 — この木の HEAD（$(git rev-parse --short HEAD)）は ${rev:0:12} と違う。割り方はこの木の gates.sh で計算する"
 hashof() { if [ -n "$carry" ]; then scripts/gates.sh --level 2 --from="$carry" "$@" --list; else scripts/gates.sh --level 1 "$@" --list; fi | sha256sum | cut -c1-16; }

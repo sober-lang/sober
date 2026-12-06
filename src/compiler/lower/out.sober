@@ -405,7 +405,8 @@ func buildOutDrain(st mut St) {
         kd := newBlock(mut st)
         br(mut st, kl, list1(mut st, iconst(mut st, 0)))
         setCur(mut st, kl)
-        condbr(mut st, cmp(mut st, CLt, kk, load(mut st, mnD, MN_N)), kb, -1, kd, -1)
+        // 起きたワーカーだけ（0〜MN_UP−1 — 起きていないワーカーには表が無い）
+        condbr(mut st, cmp(mut st, CLt, kk, load(mut st, mnD, MN_UP)), kb, -1, kd, -1)
         setCur(mut st, kb)
         kwp := itop(mut st, load(mut st, gepWord(mut st, mnD, bin(mut st, BAdd, kk, iconst(mut st, MN_WK))), 0))
         call(mut st, st.rtPchar, list1(mut st, iconst(mut st, 35)))

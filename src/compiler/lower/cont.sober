@@ -594,7 +594,11 @@ func index(st mut St, e desugar.NodeRef) (Val, error?) {
     if isBytes(mut st, bx.t) {
         return Val{t: elem, v: load8(mut st, gepByte(mut st, hdrPtr(mut st, bx.v), i.v), 0)}, nil
     }
-    return Val{t: elem, v: loadVal(mut st, cellAt(mut st, hdrPtr(mut st, bx.v), i.v, tWords(mut st, elem)), 0, elem)}, nil
+    ev := loadVal(mut st, cellAt(mut st, hdrPtr(mut st, bx.v), i.v, tWords(mut st, elem)), 0, elem)
+    if desugar.HeapGet(mut st.d, bx.t + 2) == 0 && isAggregate(mut st, elem) {
+        st.idxElem = ev
+    }
+    return Val{t: elem, v: ev}, nil
 }
 
 // `xs[a:b]`（imm 限定）: 同じセル列を指す新ヘッダ。0 ≤ a ≤ b ≤ len でなければ panic
@@ -923,7 +927,7 @@ func ioBuiltin(st mut St, sk int, args desugar.ListRef, at desugar.NodeRef) (int
         if k == 28 && op0 >= 14 && op0 <= 19 {
             return one1(mut st, tInt(mut st), rdlOp(mut st, op0, desugar.HeapGet(mut st.d, vs + 2), desugar.HeapGet(mut st.d, vs + 3), a0z)), nil
         }
-        if k == 28 && ((op0 >= 50 && op0 <= 70) || op0 == 74 || op0 == 75) {
+        if k == 28 && ((op0 >= 50 && op0 <= 70) || (op0 >= 74 && op0 <= 78)) {
             // 接続の受けに混ぜる子の合図（mux.sober — std/internal/mux）
             if op0 == 69 && st.taskUse {
                 needMuxDie(mut st)

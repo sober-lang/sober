@@ -614,6 +614,10 @@ def genFile : MetaM String := do
 /-- tc_gen.sober（typecheck の 1 フレームの遷移 — 段 6 P2b）。Ty 層（ty_gen.sober）の関数と手書きの読み口（check.sober）を呼ぶ -/
 def genTcFile : MetaM String := do
   let tySigs ← targets.mapM (fnSig ·)
+  -- 最上位の呼び出しをメモの関数へ送る（Config.memoCalls）
+  let tySigs := tySigs.map fun s => match memoCalls.find? (·.1 == s.name) with
+    | some (_, m) => { s with sober := m }
+    | none => s
   let tcSigs ← (tcTargets ++ walkTargets).mapM (fnSig ·)
   let shims ← shimTable.mapM fun (n, s) => shimSig n s
   let sigs := tySigs ++ tcSigs ++ shims

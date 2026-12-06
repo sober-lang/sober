@@ -1,0 +1,36 @@
+package main
+
+// 同時に少しずつ届く大きい本文の検査（scripts/httpcheck.sh）: maxBodyが4 MiBのServeConn。POSTは受けた本文の長さを返す。
+// GET /led は Ledger の pools の borrowed の和。Serve の引数は既定（region: も既定）。HTTP/1.1とHTTP/2（h2c — 事前知識）の両方に応じる。
+// "ready <port>" を出してから受ける
+
+import "std/http/server"
+import "std/net"
+import "std/task"
+
+func route(r http.server.Request) http.server.Response {
+    if r.path == "/led" {
+        mut b := 0
+        for p <- task.Ledger().pools {
+            b += p.borrowed
+        }
+        return http.server.Text("${b}")
+    }
+    return http.server.Text("${len(r.body)}")
+}
+
+func app(c net.Conn) error? {
+    return http.server.ServeConn(c, route, maxBody: 4194304, proto: http.server.Both)
+}
+
+func serve() error? {
+    for l <- net.Listen("127.0.0.1:0")? {
+        println("ready ${net.Port(l)}")
+        net.Serve(l, app)?
+    }
+    return nil
+}
+
+func main() int {
+    return if serve() == nil { 0 } else { 1 }
+}

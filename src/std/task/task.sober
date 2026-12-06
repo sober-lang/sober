@@ -396,12 +396,16 @@ type LedgerView struct {
     parkSwap int // シャロースリープする前に所有エリアとワーカーのエリアを入れ替えた回数の累計（parkShallowの内数 — ディープスリープの後の受け）
     pools []PoolView
     domains DomainView // domain の合計の行
-    streamChunks int // HTTP/2のストリームの応答を置くバッファ（全体で1つ・512 B〜16 KiBの6組のチャンク）の使っている量を、16 KiBのチャンクの数に換算した値
-    streamChunksPeak int // その最大
     ceilWaiting int // プールの節か根の天井の空きを今待っているtaskの数（net.Serveの接続の本文の受け — language.md 11 節「天井で待つ」）
     ceilWait int // 天井の空きを待った回数の累計
     ceilWaitDied int // 天井の空きを待つうちに期限が来た回数の累計（その後の確保が天井を越えれば、borrowOverとプールの節のcutにも数える）
     logs LogView // ログのsink（print.Logを使わないプログラムは0）
+    // 受信の上界（1本 RCV_UB）で全体の上限に足している接続の今の本数: io_uringの経路で、受信用のリングが尽きて読みの張りが外れた接続（次に張り直すか閉じるまで）。
+    // epollの経路の接続は、受け入れの予約にもともと受信の上界が入っているので数えない（language.md 11節「読みを張っていない接続の受信の数え」）
+    rcvHeld int
+    // 送信の上界（1本 SND_UB = tcp_wmem の上限 + 64 KiB）で全体の上限に足している接続の今の本数: 送りの累計が16 KiBを越え、送信バッファが空になる前の接続（io_uringとepollの両方の経路）
+    // （language.md 11節「送り切っていない接続の送信の数え」）
+    sndHeld int
 }
 
 // 台帳の語の番号のうち、プールの節の行の起点（行 p は ledgerPoolRow + 16p から — lower/admit.sober の POOL_K0 と同じ値）
@@ -418,7 +422,7 @@ func Ledger() LedgerView {
         ps = append(ps, PoolView{id: i, parent: ledgerWord(b + 5) - 1, cap: ledgerWord(b), used: ledgerWord(b + 1), tasks: ledgerWord(b + 2), admit: ledgerWord(b + 3), shed: ledgerWord(b + 4), fail: ledgerWord(b + 6), died: ledgerWord(b + 7), timeout: ledgerWord(b + 8), cut: ledgerWord(b + 9), borrowed: ledgerWord(b + 10), conns: ledgerWord(b + 11), evicted: ledgerWord(b + 12), acceptRetry: ledgerWord(b + 13)})
         i += 1
     }
-    return LedgerView{workers: ledgerWord(8), cap: ledgerWord(1), used: ledgerWord(2), tasks: ledgerWord(3), inline: ledgerWord(4), over: ledgerWord(5), declOver: ledgerWord(6), borrowOver: ledgerWord(16), borrowOverScope: ledgerWord(17), shed: ledgerWord(7), waits: ledgerWord(9), maxWait: ledgerWord(10), backlog: ledgerWord(12), backlogYield: ledgerWord(13), pin: ledgerWord(14), pinGroups: ledgerWord(15), parkShallow: ledgerWord(18), parkDeep: ledgerWord(19), parkDeepWin: ledgerWord(20), parkSwap: ledgerWord(21), pools: freeze(ps), domains: DomainView{waiting: ledgerWord(-1), maxWait: ledgerWord(-2), expired: ledgerWord(-3), poisoned: ledgerWord(-4)}, streamChunks: ledgerWord(-5), streamChunksPeak: ledgerWord(-6), ceilWaiting: ledgerWord(-7), ceilWait: ledgerWord(-8), ceilWaitDied: ledgerWord(-9), logs: LogView{written: ledgerWord(-10), dropped: ledgerWord(-11), maxPending: ledgerWord(-12)}}
+    return LedgerView{workers: ledgerWord(8), cap: ledgerWord(1), used: ledgerWord(2), tasks: ledgerWord(3), inline: ledgerWord(4), over: ledgerWord(5), declOver: ledgerWord(6), borrowOver: ledgerWord(16), borrowOverScope: ledgerWord(17), shed: ledgerWord(7), waits: ledgerWord(9), maxWait: ledgerWord(10), backlog: ledgerWord(12), backlogYield: ledgerWord(13), pin: ledgerWord(14), pinGroups: ledgerWord(15), parkShallow: ledgerWord(18), parkDeep: ledgerWord(19), parkDeepWin: ledgerWord(20), parkSwap: ledgerWord(21), pools: freeze(ps), domains: DomainView{waiting: ledgerWord(-1), maxWait: ledgerWord(-2), expired: ledgerWord(-3), poisoned: ledgerWord(-4)}, ceilWaiting: ledgerWord(-7), ceilWait: ledgerWord(-8), ceilWaitDied: ledgerWord(-9), logs: LogView{written: ledgerWord(-10), dropped: ledgerWord(-11), maxPending: ledgerWord(-12)}, rcvHeld: ledgerWord(-15), sndHeld: ledgerWord(-16)}
 }
 
 // プール pool の天井に入れれば子の task を生む（handle, nil）・入れなければ (nil, Shed{})（縮退しない — shed を望む境界の API ・

@@ -18,6 +18,8 @@ import "std/table"
 type S struct {
     h table.Table[int]
     types table.Table[Ty]  // 型の表（ty.sober — 参照 = TYBASE + 添字）
+    rrm table.Table[int]   // renRMemo の表（開番地法の [鍵, 値] の組。鍵 0 は空）
+    rrn int                // rrm に入っている組の数
     cty table.Table[int]   // ctyOf のメモ（脱糖器の型の添字 → 型の記録・0 = 未。空 = 使わない）
     tInt int      // int / bool / unit の型の記録
     tBool int

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # ringinst（io_uringのパスのリクエスト1件の命令の検査）: reqinstはcallgrindの下で走るのでW1・epollのパスしか測れない（ringの受け・待ち・送りのコストが漏れる）。
-# こちらはbench/httparena/main.soberを今の木のstage2でビルドし、W2（io_uringのパス — W1はringを作らない）で perf stat のinstructions:uを
-# 起動から終了まで数え、keep-aliveの1接続にリクエストを1本ずつ送るバッチK1 / K2の2本の差 ÷ (K2 − K1) =「命令/リクエスト」を
-# bench/ratchet.txtの `ring/<題材> ireq <上限>` と照合する。リクエスト1本ずつなので受け・待ち・送りのio_uringのパスがリクエストごとに1回ずつ乗る。
-# 同じELFの揺れ ±0.01命令/リクエスト（起動と終了は差で消える・暇なワーカーはringの待ちでスリープする）→ 余白は実測の最大 + 2。
+# こちらはbench/httparena/main.soberを今の木のstage2でビルドし、W2（io_uringのパス — W1はringを作らない）で、readyの後に
+# perf stat --per-thread -p を付けてkeep-aliveの1接続にリクエストを1本ずつK本送り、処理したスレッドのinstructions:u ÷ K =「命令/リクエスト」を
+# bench/ratchet.txtの線と照合する。リクエスト1本ずつなので受け・待ち・送りのio_uringのパスがリクエストごとに1回ずつ乗る。起動と終了は入らない。
+# 1接続は2本のワーカーのどちらか1本が受け、どちらが受けるかは起動ごとに変わる。値は受けたワーカーで決まる（モード — ワーカー0〔主のスレッド〕が
+# 約130命令多い）。線はモードごとに2本: `ring/<題材> ireq`（ワーカー1）・`ring/<題材> ireq_w0`（ワーカー0）。同じモードの中の揺れは2.5命令/リクエスト
+# 以下（ユーザー空間の命令は負荷に依らない）→ 余白は実測の最大 + 2。1回の起動で、当たったモードの線を照合する。
 #   scripts/ringinst.sh         照合。越えたら赤 — 正当な増えなら実測 + 2で再設定し、報告とコミットに明記して事後承認。0.5%以上下がったら仕上げ直しのnote
-#   毎回、ミュータント61（io_uringのパスの受けだけに ≈ 24命令）でビルドしたELFが、同じ実行の今のELFより命令/リクエストが多いことも確認する（自己検査）
+#   毎回、ミュータント61（io_uringのパスの受けだけに ≈ 24命令）でビルドしたELFが、同じモードの今のELFより命令/リクエストが多いことも確認する（自己検査）
 # perf（PERF → PATH → /nix/store）・io_uring・CPU 3つのどれかが無ければFAIL（SOBER_GATES_ALLOW_SKIPにperf・io_uring・cpusを書いたときだけSKIP。gatelib.shのcant）。
 set -uo pipefail
 export SOBER_HASH_SEED=0
@@ -28,40 +30,47 @@ CS="${cpus[${#cpus[@]} - 1]},${cpus[${#cpus[@]} - 2]}"
 CC=${cpus[${#cpus[@]} - 3]}
 W=$(mktemp -d)
 trap 'kill $(jobs -p) 2> /dev/null; rm -rf "$W"' EXIT
-K1=1000
-K2=21000
+K=21000
 
-# total <srv> <題材> <バッチの数> → 起動から終了までのinstructions:u
-total() {
-    local srv=$1 subj=$2 K=$3 o=$W/run pp port i
+# meas <srv> <題材> → 「<モード> <命令/リクエスト>」（モード = 処理したワーカーの番号: スレッドを tid の順に並べた位置。0 = 主のスレッド）。
+# readyの後に perf stat --per-thread を付け、K本を送り終えたら止める。数えられたスレッドが1本でなければ（2本に割れた・どれも数えない）失敗
+meas() {
+    local srv=$1 subj=$2 o=$W/run sp pt port i
     SOBER_WORKERS=2 SOBER_MDWE=0 SOBER_IO_TRACE=1 TLS_CERT=/nonexistent TLS_KEY=/nonexistent \
-        taskset -c "$CS" "$PERF" stat -x, -e instructions:u -o "$o.perf" -- "$srv" 0 0 > "$o.out" 2> "$o.err" &
-    pp=$!
+        taskset -c "$CS" "$srv" 0 0 > "$o.out" 2> "$o.err" &
+    sp=$!
     port=""
     for i in $(seq 1200); do
         port=$(awk '$1 == "ready" { print $2; exit }' "$o.out" 2> /dev/null)
         [ -n "$port" ] && break
-        kill -0 $pp 2> /dev/null || break
+        kill -0 $sp 2> /dev/null || break
         sleep 0.05
     done
-    [ -n "$port" ] || { echo "ringinst: サーバが ready を出さない（$subj）: $(tail -c 300 "$o.out" "$o.err")" >&2; kill $pp 2> /dev/null; return 1; }
+    [ -n "$port" ] || { echo "ringinst: サーバが ready を出さない（$subj）: $(tail -c 300 "$o.out" "$o.err")" >&2; kill $sp 2> /dev/null; return 1; }
     if ! grep -q 'backend=uring+net' "$o.err"; then
-        echo "ringinst: ring の道に乗らない（$(grep -m1 -o 'backend=[a-z+]*' "$o.err")）" >&2; kill $(pgrep -P $pp) 2> /dev/null; return 2
+        echo "ringinst: ring の道に乗らない（$(grep -m1 -o 'backend=[a-z+]*' "$o.err")）" >&2; kill $sp 2> /dev/null; return 2
     fi
+    "$PERF" stat --per-thread -x, -e instructions:u -p "$sp" -o "$o.pt" &
+    pt=$!
+    # perfが付くまで待つ（付く前のリクエストは数えない — 付いた印は出力のファイルが無いので、短く待つ）
+    sleep 0.3
     NODE_NO_WARNINGS=1 taskset -c "$CC" node --experimental-strip-types scripts/reqinst.ts cli "$port" "$K" "$subj" 1 2> "$o.cli" \
-        || { echo "ringinst: 客が失敗（$subj 束 $K）: $(cat "$o.cli")" >&2; kill $(pgrep -P $pp) 2> /dev/null; return 1; }
-    kill -TERM $(pgrep -P $pp)
-    wait $pp 2> /dev/null
-    awk -F, '/instructions/ { print $1; exit }' "$o.perf"
+        || { echo "ringinst: 客が失敗（$subj 束 $K）: $(cat "$o.cli")" >&2; kill -INT $pt; kill $sp 2> /dev/null; wait; return 1; }
+    kill -INT $pt
+    wait $pt 2> /dev/null
+    kill -TERM $sp
+    wait $sp 2> /dev/null
+    # 行 = 「<名前>-<tid>,<値>,…」。tidの順の位置をモードにし、数えられた（値が数の）スレッドがちょうど1本であることを求める
+    awk -F, -v k="$K" '/instructions/ { n = split($1, a, "-"); t[++m] = a[n] + 0; v[m] = $2 }
+        END { for (i = 1; i <= m; i++) for (j = i + 1; j <= m; j++) if (t[j] < t[i]) { x = t[i]; t[i] = t[j]; t[j] = x; x = v[i]; v[i] = v[j]; v[j] = x }
+              c = 0; for (i = 1; i <= m; i++) if (v[i] ~ /^[0-9]+$/ && v[i] > k * 100) { c++; mode = i - 1; val = v[i] }
+              if (c != 1) { print "split " m " " c > "/dev/stderr"; exit 1 }
+              printf "%d %.1f\n", mode, val / k }' "$o.pt" \
+        || { echo "ringinst: 処理したスレッドが1本に決まらない（$subj）: $(tr '\n' ' ' < "$o.pt")" >&2; return 1; }
 }
 
-# ireq <srv> <題材> → 命令/リクエスト（小数1桁）
-ireq() {
-    local a b
-    a=$(total "$1" "$2" $K1) || return $?
-    b=$(total "$1" "$2" $K2) || return $?
-    awk -v a="$a" -v b="$b" -v d=$((K2 - K1)) 'BEGIN { printf "%.1f\n", (b - a) / d }'
-}
+# モードの線の名前
+metric() { [ "$1" = 0 ] && echo ireq_w0 || echo ireq; }
 
 "$S2" build bench/httparena/main.sober --emit=elf --passes -o "$W/srv" > "$W/build.log" 2>&1 || { echo "ringinst: FAIL build: $(tail -c 400 "$W/build.log")"; exit 1; }
 mapfile -t subjs < <(awk '$1 ~ /^ring\// && $2 == "ireq" { sub(/^ring\//, "", $1); print $1 }' bench/ratchet.txt)
@@ -69,56 +78,79 @@ mapfile -t subjs < <(awk '$1 ~ /^ring\// && $2 == "ireq" { sub(/^ring\//, "", $1
 fail=0
 lfail=0   # 線との比較の赤（ratchet_cmp — 線の値の変更は記録の実測で再判定される）。fail = 線のほかの検査（変異61を含む）
 n=0
+# 題材ごとの今のELFの実測（モード → 値 — 変異61の対の片方に使う）
+declare -A base
 for subj in "${subjs[@]}"; do
-    v=$(ireq "$W/srv" "$subj"); ec=$?
+    r=$(meas "$W/srv" "$subj"); ec=$?
     if [ $ec = 2 ]; then cant ringinst io_uring "the ring path instruction counts" && exit 0; exit 1; fi
     [ $ec = 0 ] || { echo "FAIL ring/$subj: 計測できない"; fail=$((fail + 1)); continue; }
+    read -r mode v <<< "$r"
+    base[$subj,$mode]=$v
     n=$((n + 1))
-    ratchet_cmp bench/ratchet.txt "ring/$subj" ireq "$v"; rc=$?
+    mt=$(metric "$mode")
+    ratchet_cmp bench/ratchet.txt "ring/$subj" "$mt" "$v"; rc=$?
     lim=$RATCHET_LIM
     if [ $rc = 2 ]; then
-        echo "FAIL ring/$subj ireq = $v — bench/ratchet.txt に行が無い"; lfail=$((lfail + 1))
+        echo "FAIL ring/$subj $mt = $v（ワーカー$mode）— bench/ratchet.txt に行が無い"; lfail=$((lfail + 1))
     elif [ $rc = 1 ]; then
-        echo "FAIL ring/$subj ireq = $v > $lim（bench/ratchet.txt — ring の道の要求 1 件の固定費の増え。正当なら実測 + 2 で引き直して事後追認）"; lfail=$((lfail + 1))
+        echo "FAIL ring/$subj $mt = $v > $lim（ワーカー$mode・bench/ratchet.txt — ring の道の要求 1 件の固定費の増え。正当なら実測 + 2 で引き直して事後追認）"; lfail=$((lfail + 1))
     elif awk -v v="$v" -v l="$lim" 'BEGIN { exit !(v * 1.005 < l) }'; then
-        echo "note ring/$subj ireq = $v — 上限 $lim より下がった（bench/ratchet.txt を締め直す）"
+        echo "note ring/$subj $mt = $v — 上限 $lim より下がった（ワーカー$mode・bench/ratchet.txt を締め直す）"
     else
-        echo "ok: ring/$subj ireq = $v ≤ $lim"
+        echo "ok: ring/$subj $mt = $v ≤ $lim（ワーカー$mode）"
     fi
 done
-# 自己検査: ミュータント61（ringの道の受けだけに約24命令。差で測ると約15〜19命令/リクエスト）のELFを、同じ実行の中で今のELFと交互に対で測り、
-# 差（変異 − 今）が MUT_MIN 以上の対を「捕まえた」、未満の対を「捕まえない」と数える。絶対の上限値との比較はしない（負荷の下では両方の値が数十命令ずれる）。
-# 逐次の判定: 最初の3対が全部「捕まえた」なら検出で終わる。そうでなければ対を足し（最大 MUT_MAX = 9対）、どちらかが過半（5対）に届いた時点で決める
-# （= 9対の中央値と同じ判定。負荷で1対の片方が ±45 ずれる外れが2対あっても崩れない。際どい回だけ時間が延びる — 1対 約20秒）
+# 自己検査: ミュータント61（ringの道の受けだけに約24命令）のELFと今のELFを、同じモード（受けたワーカー）の対で比べ、
+# 差（変異 − 今）が MUT_MIN 以上の対を「捕まえた」と数える。モードの中の揺れは±0.01以下なので、対は MUT_PAIRS 本で足りる（全部が捕まえたなら検出）。
+# モードは起動ごとに変わるので、変異と今のELFを交互に起動して、モードごとの最新の値で対を作る。起動の回数は MUT_STARTS まで — 越えたら理由つきで落とす
 MUT_MIN=8
-MUT_MAX=9
+MUT_PAIRS=2
+MUT_STARTS=16
 "$S2" build bench/httparena/main.sober --rt-mutant=61 -o "$W/srv61" > "$W/build61.log" 2>&1 || { echo "ringinst: FAIL build（変異 61）: $(tail -c 400 "$W/build61.log")"; exit 1; }
 M61=$W/srv61
 # 試験用: RINGINST_M61=base で、変異の代わりに今の ELF を対の両方に置く（差は雑音だけ — 「捕まえない」になることの確かめ）
 [ "${RINGINST_M61:-}" = base ] && M61=$W/srv
 subj=${subjs[0]}
-yes=0; no=0; k=0; pairs=""; bad61=0
-need=$(( MUT_MAX / 2 + 1 ))
-while [ "$k" -lt "$MUT_MAX" ]; do
-    b=$(ireq "$W/srv" "$subj") || b=""
-    m=$(ireq "$M61" "$subj") || m=""
-    [ -n "$b" ] && [ -n "$m" ] || { bad61=1; break; }
+declare -A mv
+yes=0; k=0; starts=0; pairs=""; bad61=0
+while [ "$k" -lt "$MUT_PAIRS" ] && [ "$starts" -lt "$MUT_STARTS" ]; do
+    starts=$((starts + 1))
+    r=$(meas "$M61" "$subj") || { bad61=1; break; }
+    read -r mode m <<< "$r"
+    if [ -z "${base[$subj,$mode]:-}" ]; then
+        # このモードの今のELFの値が無い: 今のELFを起動し直してどちらかのモードの値を足す
+        starts=$((starts + 1))
+        rb=$(meas "$W/srv" "$subj") || { bad61=1; break; }
+        read -r bm bv <<< "$rb"
+        base[$subj,$bm]=$bv
+        mv[$mode]=$m
+        [ -n "${base[$subj,$mode]:-}" ] || continue
+    fi
+    b=${base[$subj,$mode]}
+    unset "base[$subj,$mode]"
     k=$((k + 1))
     d=$(awk -v b="$b" -v m="$m" 'BEGIN { printf "%.1f\n", m - b }')
-    pairs="$pairs $m−$b=$d"
-    if awk -v d="$d" -v t="$MUT_MIN" 'BEGIN { exit !(d >= t) }'; then yes=$((yes + 1)); else no=$((no + 1)); fi
-    [ "$k" = 3 ] && [ "$yes" = 3 ] && break
-    [ "$yes" -ge "$need" ] || [ "$no" -ge "$need" ] && break
+    pairs="$pairs w$mode:$m−$b=$d"
+    awk -v d="$d" -v t="$MUT_MIN" 'BEGIN { exit !(d >= t) }' && yes=$((yes + 1))
+    # 使った今のELFの値は捨てる（次の対は新しい起動の値で作る）。足りなければ今のELFを起動し直す
+    if [ "$k" -lt "$MUT_PAIRS" ]; then
+        starts=$((starts + 1))
+        rb=$(meas "$W/srv" "$subj") || { bad61=1; break; }
+        read -r bm bv <<< "$rb"
+        base[$subj,$bm]=$bv
+    fi
 done
 # 揺れの試験の道具（scripts/gatenoise.sh）が集める1行: 対の数・捕まえた対の数・差の列
-echo "gatenoise: ringinst m61 pairs=$k caught=$yes deltas=$(sed 's/[^ ]*=//g; s/^ //; s/ /,/g' <<< "$pairs")"
+echo "gatenoise: ringinst m61 pairs=$k caught=$yes starts=$starts deltas=$(sed 's/[^ ]*=//g; s/^ //; s/ /,/g' <<< "$pairs")"
 if [ "$bad61" = 1 ]; then
     echo "FAIL mutant 61 ring/$subj: 計測できない"; fail=$((fail + 1))
-elif [ "$yes" -gt "$no" ]; then
-    echo "mutant 61 ring/$subj: caught in $yes of $k pairs (Δ ≥ $MUT_MIN; pairs:$pairs) — caught"
+elif [ "$k" -lt "$MUT_PAIRS" ]; then
+    echo "FAIL mutant 61 ring/$subj: 同じモードの対が $MUT_STARTS 回の起動で $MUT_PAIRS 本取れない（取れた対 $k・pairs:$pairs）— 受けるワーカーが片方に偏っている"; fail=$((fail + 1))
+elif [ "$yes" = "$k" ]; then
+    echo "mutant 61 ring/$subj: caught in $yes of $k same-mode pairs (Δ ≥ $MUT_MIN; pairs:$pairs; starts $starts) — caught"
 else
-    echo "FAIL mutant 61 ring/$subj: caught in only $yes of $k pairs (Δ ≥ $MUT_MIN; pairs:$pairs) — not caught"; fail=$((fail + 1))
+    echo "FAIL mutant 61 ring/$subj: caught in only $yes of $k same-mode pairs (Δ ≥ $MUT_MIN; pairs:$pairs) — not caught"; fail=$((fail + 1))
 fi
-echo "ringinst: $n lines (ring/* ireq in bench/ratchet.txt), fail=$fail, ratchet fail=$lfail"
+echo "ringinst: $n lines (ring/* ireq / ireq_w0 in bench/ratchet.txt), fail=$fail, ratchet fail=$lfail"
 [ $fail = 0 ] && meas_body_ok
 [ $fail = 0 ] && [ $lfail = 0 ]

@@ -89,6 +89,7 @@ func needRdl(st mut St) {
     st.rtRdlLeave = addFunc(mut st, int(strLit(mut st, "rt.rdl_leave")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtRdlSweep = addFunc(mut st, int(strLit(mut st, "rt.rdl_sweep")), desugar.ListRef(list0(mut st)), -1)
     st.rtRdlMove = addFunc(mut st, int(strLit(mut st, "rt.rdl_move")), desugar.ListRef(list1(mut st, TyPtr)), -1)
+    st.rtConnDump = addFunc(mut st, int(strLit(mut st, "rt.conn_dump")), desugar.ListRef(list0(mut st)), -1)
     st.rtCeilNeed = addFunc(mut st, int(strLit(mut st, "rt.ceil_need")), desugar.ListRef(list2(mut st, TyI64, TyI64)), TyI64)
     st.rtCeilWake = addFunc(mut st, int(strLit(mut st, "rt.ceil_wake")), desugar.ListRef(list0(mut st)), -1)
 }
@@ -364,6 +365,7 @@ func buildRdlRt(st mut St) {
     buildRdlLeave(mut st)
     buildRdlSweep(mut st)
     buildRdlMove(mut st)
+    buildConnDump(mut st)
     buildCeilRt(mut st)
 }
 
@@ -723,6 +725,34 @@ func rdlTrim(st mut St, ap int, t int, me int) {
     ps := globaladdr(mut st, st.pstatG)
     atomicXadd(mut st, ps, PS_TRIM, iconst(mut st, 1))
     atomicMax(mut st, ps, PS_PARKHW, bin(mut st, BSub, a, live))
+    // 要求の最中の深さ: 同じtaskが前の待ちで同じエリアをtrimしていたなら、エリアの最も低い非零の語までの深さ（前のtrimで退避したrspのページより下は零に
+    // 戻ったので、前の待ちから今の待ちまでに書いた最深 — 前のrspのページの残りは零に戻らないので、その分は上に読む）。madviseの前に読む
+    // 印 = rt.ptrimの組 [前にtrimしたエリアの頂上, そのときのtaskの通し番号（TC_ID — 使い回しのチャンクで前のtaskの印に合わない）]
+    id := load(mut st, tp, TC_ID)
+    hx := bin(mut st, BAnd, bin(mut st, BXor, bin(mut st, BSar, t, iconst(mut st, 12)), bin(mut st, BSar, t, iconst(mut st, 21))), iconst(mut st, PT_N - 1))
+    mk := gepWord(mut st, globaladdr(mut st, st.ptrimG), bin(mut st, BMul, hx, iconst(mut st, 2)))
+    same := bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, mk, 0), a), cmp(mut st, CEq, load(mut st, mk, 1), id))
+    bR := branchIf(mut st, same)
+    atomicMax(mut st, ps, PS_REQHW, stackDepth(mut st, a, lo))
+    br(mut st, bR, -1)
+    setCur(mut st, bR)
+    // ミュータント199: 印を立てない（req_hwが0のまま — stackcheck）
+    if st.rtMut != 199 {
+        store(mut st, mk, 0, a)
+        store(mut st, mk, 1, id)
+    }
+    // 退避したrspのページのうちrspより下（死んだ枠 — madviseは返せない）を零にする。次のtrimのreq_hwが、前の待ちより前に書いた跡を読まない
+    zl := newBlock(mut st)
+    za := param(mut st, zl, TyI64)
+    zb := newBlock(mut st)
+    zd := newBlock(mut st)
+    br(mut st, zl, list1(mut st, hi))
+    setCur(mut st, zl)
+    condbr(mut st, cmp(mut st, CUlt, za, live), zb, -1, zd, -1)
+    setCur(mut st, zb)
+    store(mut st, itop(mut st, za), 0, zero)
+    br(mut st, zl, list1(mut st, bin(mut st, BAdd, za, iconst(mut st, 8))))
+    setCur(mut st, zd)
     br(mut st, bS, -1)
     setCur(mut st, bS)
     bM := branchIf(mut st, cmp(mut st, CUlt, lo, hi))
@@ -897,4 +927,91 @@ func rdlEvict(st mut St, ap int, n int, e int, info int, lenp int) {
     setCur(mut st, bK)
     br(mut st, bT, -1)
     setCur(mut st, bT)
+}
+
+// 開発用の出力のフラグ（SOBER_CONN_DUMP — rt.mnの読むだけのワード。0 = off）
+const MN_CDUMP = 22
+
+// rt.conn_dump()（SOBER_CONN_DUMPのとき、task.Ledger()の読みの頭で。rt.ledgerのk = 0）: 各ワーカーの期限の列のtaskの状態を標準エラーへ。
+// ゲートが止まった接続を調べるための開発用の出力で、利用者のインターフェースではない。他のワーカーの配列とTCBを鍵なしで読むので、値はその時点の近似
+//   #conn now epoch=<粗い時刻の単位>
+//   #conn worker w=<番号> ring=<1 = io_uring・0 = epoll> rtmr=<走査のタイマーを張ってある> repoch=<ワーカーの粗い時刻> n=<列のtaskの数> rcur=<処理を終えた単位>
+//   #conn task tcb=<TCBの番地 — 飛行記録のSPAWN・RUNのTCBと同じ> w=<TC_WORKER> fd=<fd・-1 = 無し> rdl=<期限の単位・0 = 期限なし> iv=<送りの間隔> rbk=<輪の区画・0 = 輪に居ない> wait=<待ちの種類 — orphan.soberのOK_*> iores=<TC_IORES> dl=<scopeの期限TC_DL>
+func buildConnDump(st mut St) {
+    begin(mut st, st.rtConnDump)
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    mn := globaladdr(mut st, st.mnG)
+    meta := globaladdr(mut st, st.meta)
+    // 今の行の残りは元の出力先へ出してから切り替える
+    bF := branchIf(mut st, cmp(mut st, CNe, load(mut st, meta, W_LINE_LEN), zero))
+    call(mut st, st.rtFlush, list0(mut st))
+    br(mut st, bF, -1)
+    setCur(mut st, bF)
+    fd0 := load(mut st, meta, W_FD)
+    store(mut st, meta, W_FD, iconst(mut st, 2))
+    nl := iconst(mut st, '\n')
+    printLit(mut st, "#conn now")
+    pfield(mut st, "epoch", bin(mut st, BSar, clockNs(mut st), iconst(mut st, RDL_SHIFT)))
+    call(mut st, st.rtPchar, list1(mut st, nl))
+    n := load(mut st, mn, MN_N)
+    lp := newBlock(mut st)
+    i := param(mut st, lp, TyI64)
+    body := newBlock(mut st)
+    bW := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, lp, list1(mut st, zero))
+    setCur(mut st, lp)
+    condbr(mut st, cmp(mut st, CLt, i, n), body, -1, done, -1)
+    setCur(mut st, body)
+    i1 := bin(mut st, BAdd, i, one)
+    // ワーカーが立つ前は番地0: 飛ばす
+    wa := load(mut st, gepWord(mut st, mn, i), MN_WK)
+    condbr(mut st, cmp(mut st, CEq, wa, zero), lp, list1(mut st, i1), bW, -1)
+    setCur(mut st, bW)
+    w := itop(mut st, wa)
+    arr := load(mut st, w, WK_RARR)
+    printLit(mut st, "#conn worker")
+    pfield(mut st, "w", i)
+    pfield(mut st, "ring", cmp(mut st, CNe, load(mut st, w, WK_RING), zero))
+    pfield(mut st, "rtmr", load(mut st, w, WK_RTMR))
+    pfield(mut st, "repoch", bin(mut st, BSar, load(mut st, w, WK_REPOCH), iconst(mut st, RDL_DSH)))
+    bNo := newBlock(mut st)
+    bArr := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, arr, zero), bNo, -1, bArr, -1)
+    setCur(mut st, bNo)
+    printLit(mut st, " n=0")
+    call(mut st, st.rtPchar, list1(mut st, nl))
+    br(mut st, lp, list1(mut st, i1))
+    setCur(mut st, bArr)
+    ap := itop(mut st, arr)
+    m := load(mut st, ap, 0)
+    pfield(mut st, "n", m)
+    pfield(mut st, "rcur", load(mut st, ap, RDL_RCUR))
+    call(mut st, st.rtPchar, list1(mut st, nl))
+    tl := newBlock(mut st)
+    j := param(mut st, tl, TyI64)
+    tb := newBlock(mut st)
+    br(mut st, tl, list1(mut st, one))
+    setCur(mut st, tl)
+    condbr(mut st, cmp(mut st, CLe, j, m), tb, -1, lp, list1(mut st, i1))
+    setCur(mut st, tb)
+    t := itop(mut st, load(mut st, gepWord(mut st, ap, j), 0))
+    ri := load(mut st, t, TC_RIDX)
+    rdl := load(mut st, t, TC_RDL)
+    printLit(mut st, "#conn task")
+    pfield(mut st, "tcb", ptoi(mut st, t))
+    pfield(mut st, "w", load(mut st, t, TC_WORKER))
+    pfield(mut st, "fd", bin(mut st, BSub, bin(mut st, BAnd, bin(mut st, BSar, ri, iconst(mut st, 32)), iconst(mut st, 1073741823)), one))
+    pfield(mut st, "rdl", bin(mut st, BSar, rdl, iconst(mut st, RDL_DSH)))
+    pfield(mut st, "iv", bin(mut st, BAnd, rdl, iconst(mut st, RDL_IVM)))
+    pfield(mut st, "rbk", bin(mut st, BSar, load(mut st, t, TC_RBK), iconst(mut st, RDL_DSH)))
+    pfield(mut st, "wait", bin(mut st, BSar, load(mut st, t, TC_ORG), iconst(mut st, 32)))
+    pfield(mut st, "iores", load(mut st, t, TC_IORES))
+    pfield(mut st, "dl", load(mut st, t, TC_DL))
+    call(mut st, st.rtPchar, list1(mut st, nl))
+    br(mut st, tl, list1(mut st, bin(mut st, BAdd, j, one)))
+    setCur(mut st, done)
+    store(mut st, meta, W_FD, fd0)
+    ret(mut st, -1)
 }

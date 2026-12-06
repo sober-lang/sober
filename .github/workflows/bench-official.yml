@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "runs-on label（基線と同じラベル — 箱の CPU の型番は bench-env.txt に残り、benchfetch が基線と照合する）"
+        description: "runs-on label（箱の CPU の型番は bench-env.txt に記録として残る — 公式の数字は同じ run の中の比だけ）"
         default: "linux-x64-16vcpu"
       rounds:
         description: "seqperf / extsort の周の数（交互）"
@@ -129,7 +129,7 @@ jobs:
             echo
             grep -E 'benchsync:(bench-go|bench-rust|bench-rust-tally|bench-rss-go)' out/bench/render/bench/README.md | sed 's/ <!--.*//'
             echo
-            echo "取り込み: \`scripts/benchfetch.sh ${{ github.run_id }}\`（型番が基線と違えば拒否される）"
+            echo "取り込み: \`scripts/benchfetch.sh ${{ github.run_id }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4

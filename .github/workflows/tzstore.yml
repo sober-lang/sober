@@ -1,7 +1,10 @@
-# tzstore — 地域の規則（tzdata）の鮮度の見張り（ユーザー裁定 2026-11-05 ⑤-11 — 信頼ストアと同じ形）。週に 1 度、IANA の tz の最新の版を
-# 焼き込みの銘（testdata/tz/SOURCE）の版と比べ、新しければ scripts/tzstore.sh --regen で作り直した PR（zic は ubuntu の libc-bin のもの） を起こす（同じタグの PR が開いていれば何もしない）。
-# dev（非公開）と公開のどちらのリポジトリでも同じファイルで動く（公開同期が workflow も運ぶ — secrets・リポジトリ名・固有のパスに依らない。リポジトリは github.repository）:
-# 非公開 = 正史の regen の PR（作れない設定なら issue に倒す）・公開 = 鮮度の信号の issue（PR は起こさない — 正史は dev の regen が公開同期で運ぶ）。GITHUB_TOKEN で作った PR では CI が自動では走らない — 取り込む前に手元で gates を回す
+# tzstore: 地域の規則（tzdata）の鮮度の見張り（ユーザー決定2026-11-05 ⑤-11。信頼ストアと同じ形）。対象はIANAのtzの最新の版と、焼き込みの銘（testdata/tz/SOURCE）の版。zicはubuntuのlibc-binのもの。
+# 週に1度、最新の版を焼き込みの銘の版と比べる。新しければ、いまのmainの上で scripts/tzstore.sh --regen で作り直し、枝 tzstore/<版> に置いてPRを起こす。
+# - 同じ版のPRが開いていれば、作り直さない。まだ取り込まれていないことを、そのPRにコメントする（週ごとに通知が出る）
+# - 開いているPRが無ければ、枝が残っていても、いまのmainの上で作り直して上書きする
+# - PRを作れなかったときは、issueを作る（既にあればコメントを足す）。実行は失敗にする
+# 動くのは非公開のリポジトリだけ。公開のリポジトリでは何もしない（作り直しは非公開の側で行い、公開への同期で運ぶ。公開の側のissueは、直せる人に届かない）。
+# GITHUB_TOKENで作ったPRではCIが自動では走らない。取り込む前に、手元でgatesを回す。
 name: tzstore
 
 on:
@@ -20,6 +23,7 @@ permissions:
 
 jobs:
   tzstore:
+    if: github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,43 +38,42 @@ jobs:
         run: |
           pinned=$(scripts/tzstore.sh --pinned)
           latest=$(scripts/tzstore.sh --latest)
+          [ -n "$latest" ] || { echo "tzstore: FAIL - could not read the latest version"; exit 1; }
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
           echo "pinned $pinned / latest $latest" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Regenerate and open a PR (or an issue)
-        if: steps.tags.outputs.latest != '' && steps.tags.outputs.latest != steps.tags.outputs.pinned
+      - name: Regenerate and open a PR
+        if: steps.tags.outputs.latest != steps.tags.outputs.pinned
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PRIVATE: ${{ github.event.repository.private }}
           LATEST: ${{ steps.tags.outputs.latest }}
           PINNED: ${{ steps.tags.outputs.pinned }}
         run: |
-          if [ "$PRIVATE" != "true" ]; then
-            title="地域の規則の更新: tz $LATEST"
-            if [ -z "$(gh issue list --repo "$GH_REPO" --search "$title in:title" --state open --json number --jq '.[].number')" ]; then
-              gh issue create --repo "$GH_REPO" --title "$title" --body "銘の版 $PINNED に対して最新は $LATEST（鮮度の信号 — 正史の regen は dev のリポジトリで行い、公開同期で運ばれる）。"
-            fi
-            echo "public repository: opened a freshness issue for $LATEST" >> "$GITHUB_STEP_SUMMARY"; exit 0
-          fi
           branch="tzstore/$LATEST"
-          if [ -n "$(gh pr list --repo "$GH_REPO" --head "$branch" --state open --json number --jq '.[].number')" ]; then
-            echo "an open PR for $LATEST exists" >> "$GITHUB_STEP_SUMMARY"; exit 0
+          today=$(date -u +%Y-%m-%d)
+          pr=$(gh pr list --repo "$GH_REPO" --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr comment "$pr" --repo "$GH_REPO" --body "$today の見張り: このPRはまだ取り込まれていない（銘の版 $PINNED・最新 $LATEST）。"
+            echo "an open PR for $LATEST exists (#$pr): commented" >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           scripts/tzstore.sh --regen "$LATEST"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
+          git checkout -B "$branch"
           git add src/std/time/zones.sober testdata/tz
-          git commit -m "std/time: 地域の規則を tz $LATEST に（scripts/tzstore.sh --regen）"
+          git commit -m "std/time: 地域の規則をtz ${LATEST}に（scripts/tzstore.sh --regen）"
           body="scripts/tzstore.sh --regen $LATEST（$PINNED から）。取り込む前に手元で scripts/gates.sh --full（tzsync・unittest の std/time・datadce）を回し、ゾーンの増減と規則の変更を確かめる。"
-          if git push origin "$branch" && gh pr create --repo "$GH_REPO" --head "$branch" --title "地域の規則を tz $LATEST に" --body "$body"; then
-            echo "opened a PR for $LATEST" >> "$GITHUB_STEP_SUMMARY"
-          else
-            title="地域の規則の更新: tz $LATEST"
-            if [ -z "$(gh issue list --repo "$GH_REPO" --search "$title in:title" --state open --json number --jq '.[].number')" ]; then
-              gh issue create --repo "$GH_REPO" --title "$title" --body "PR を作れなかった。手元で $body"
-            fi
-            echo "opened an issue for $LATEST" >> "$GITHUB_STEP_SUMMARY"
+          if git push --force origin "$branch" && gh pr create --repo "$GH_REPO" --head "$branch" --title "地域の規則をtz ${LATEST}に" --body "$body"; then
+            echo "opened a PR for $LATEST" >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
+          title="地域の規則の更新: tz $LATEST"
+          issue=$(gh issue list --repo "$GH_REPO" --search "$title in:title" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GH_REPO" --body "$today の見張り: PRを作れなかった。まだ取り込まれていない。"
+          else
+            gh issue create --repo "$GH_REPO" --title "$title" --body "PRを作れなかった。手元で $body"
+          fi
+          echo "could not open a PR for $LATEST: see the issue" >> "$GITHUB_STEP_SUMMARY"
+          exit 1

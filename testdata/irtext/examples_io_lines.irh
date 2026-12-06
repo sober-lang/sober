@@ -1,4 +1,4 @@
-@@full	19320ce21e31b8fd	10067	196348
+@@full	ff996d362107a743	10056	196118
 @globals	ca24d48257ff8a50	77	893
 main.allx	22689aacb6af4f7d	77	1291
 main.main	75eac5915bcbca88	540	11571
@@ -57,7 +57,7 @@ std/io.Open	bfd29aca39a45036	181	3343
 std/io.Raw	a22ee5772acbcf5e	19	362
 std/io.WriteFile	c0219e26d63d7630	148	2770
 std/io.chunkEnd	bb6d2e1440203a4c	8	132
-std/io.dropCR	b955af6cc5edff4e	106	1900
+std/io.dropCR	b6026b21ccd6bcd8	95	1670
 std/io.errOf	e0abc0f7d3aac949	134	2354
 std/io.joined	9b263d7c434b7526	223	4525
 std/os.Mkdir	1e7189cedf04ee79	91	1697

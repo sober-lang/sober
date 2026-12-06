@@ -146,6 +146,49 @@ func buildLeaseRt(st mut St) {
     }
     ret(mut st, zero)
     setCur(mut st, b3)
+    // op 13以上（std/internal/fcache）: 熱いop 2（取る）の前の比較を1つにまとめる
+    bHi := branchIf(mut st, cmp(mut st, CGe, op, iconst(mut st, 13)))
+    // op 13: プロセスで1つの大域の語の番地（std/internal/fcacheの置き場の頭 — ワーカーごとの表ではない・初めは0）
+    b13 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 13)))
+    ret(mut st, ptoi(mut st, globaladdrRaw(mut st, addGlobalInit(mut st, int(strLit(mut st, "rt.fcache")), 1, -1))))
+    setCur(mut st, b13)
+    // op 14: ワードへの加算（lock xadd — 結果 = 古い値。std/internal/fcacheの確保の頂上）
+    b14 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 14)))
+    ret(mut st, atomicXadd(mut st, addr, 0, 3))
+    setCur(mut st, b14)
+    // op 15（13以上の残り）: 計上の常時確保している分（std/internal/fcacheのrootごとのmemory: — 返さない）。v = 0: 結果 = プロセス全体のメモリ上限。
+    // v > 0: 足してもその上限を越えないときだけ足す（CAS — 越えるなら足さない。あふれビットが立っている間も足さない）。結果 = 1（足した）/ 0（足さない）。
+    // v < 0: −vを戻す（テストが試しに足した分）。結果 = 1。taskの無いプログラムは台帳が無い（どのvも −1）。
+    // ミュータント211（検査の自己検査 — std/internal/fcacheのTestMemoryMax）: 足さずに1を返す
+    if st.taskUse {
+        mn15 := globaladdr(mut st, st.mnG)
+        bNz := branchIf(mut st, cmp(mut st, CEq, 3, zero))
+        ret(mut st, load(mut st, mn15, MN_CAP))
+        setCur(mut st, bNz)
+        bPos := branchIf(mut st, cmp(mut st, CLt, 3, zero))
+        atomicXadd(mut st, mn15, MN_LED, 3)
+        ret(mut st, one)
+        setCur(mut st, bPos)
+        if st.rtMut == 211 {
+            ret(mut st, one)
+        } else {
+            loop := newBlock(mut st)
+            br(mut st, loop, -1)
+            setCur(mut st, loop)
+            old := load(mut st, mn15, MN_LED)
+            nw := bin(mut st, BAdd, old, 3)
+            bFit := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, nw, iconst(mut st, LED_OVF)), zero))
+            ret(mut st, zero)
+            setCur(mut st, bFit)
+            bRetry := branchIf(mut st, cmp(mut st, CEq, atomicCas(mut st, mn15, MN_LED, old, nw), old))
+            ret(mut st, one)
+            setCur(mut st, bRetry)
+            br(mut st, loop, -1)
+        }
+    } else {
+        ret(mut st, iconst(mut st, -1))
+    }
+    setCur(mut st, bHi)
     // op 2: 取る（使用中なら0）。ミュータント15（検査の自己検査 — schedfuzz）: フラグを見ずに取る（予約ページの中で譲ったtaskの格納場所を別の予約ページが共有する）
     bFree := branchIf(mut st, if st.rtMut == 15 { iconst(mut st, 0) } else { cmp(mut st, CNe, load(mut st, addr, 0), zero) })
     ret(mut st, zero)

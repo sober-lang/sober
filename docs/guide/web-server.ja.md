@@ -1101,13 +1101,12 @@ httpsで公開するには `std/tls` を使います。`tls.Serve` は接続ご�
 // examples/web_server_tls.sober
 package main
 
-// Web サーバのガイド 9 節: https で公開する。tls.Serve が handshake を済ませた接続だけを app に渡し、app はその接続（TLS の状態を持つ
+// Web サーバのガイド 9 節: https で公開する。tls.Serve が handshake を済ませた接続だけを k に渡し、k はその接続（TLS の状態を持つ
 // net.Conn）を平文の接続と同じに http.server.ServeConn へ渡す。証明書と鍵は @embed で焼き込む（起動時にファイルから読むなら tls.Load）。
 // 既定の走りは設定の確認だけ。`web_server_tls live <port>` で127.0.0.1:<port> にhttpsで待ち受ける
 // （試すなら curl --cacert testdata/crypto/httparena-server.crt https://localhost:<port>/ — 自己署名の証明書なので起点を足す）
 
 import "std/http/server"
-import "std/net"
 import "std/os"
 import "std/tls"
 
@@ -1123,11 +1122,6 @@ func route(r http.server.Request) http.server.Response {
     return if r.path == "/" { http.server.Text("hello over TLS\n") } else { http.server.Status(404) }
 }
 
-// 接続1本のhandler（handshakeは済んでいる — cは復号した後の読み書きのインターフェース）
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route)
-}
-
 func main() int {
     cfg, e := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key"))
     if e != nil {
@@ -1137,7 +1131,8 @@ func main() int {
     println("certificate and key: ok")
     args, _ := os.Args()
     if len(args) >= 3 && args[1] == "live" {
-        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), app)
+        // kのラムダの中にServeConnを直に書く（handshakeは済んでいる — cは復号した後の読み書きのインターフェース）
+        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), (c) => http.server.ServeConn(c, route))
         return if e2 == nil { 0 } else { 1 }
     }
     return 0
@@ -1152,6 +1147,7 @@ certificate and key: ok
 
 - `tls.Serve` はTLS 1.3のサーバです（X25519・AES-128-GCM / ChaCha20-Poly1305・RSAの証明書）。古い版へ降りる設定はありません
 - `tls.Serve` は `addr` で自分で待ち受けます（`net.Listen` を挟まない）。接続1本 = task 1本で、受けの約束（失敗と死の吸収・期限）は `net.Serve` と同じです
+- `tls.Serve` の3つ目の引数には、`ServeConn` を直に書いたラムダを渡します。こう書くと、次の要求を待っている接続はスタックを持たずに眠り、接続1本のメモリが小さく保たれます。`ServeConn` を呼ぶだけの名前つきの関数を渡しても動作は同じですが、待っている接続ごとにスタックのページが残ります
 - 証明書チェーンと鍵はPEMの文字列で `tls.Parse` に渡します。例は `@embed` で実行ファイルに焼き込んでいます。起動時にファイルから読むなら `tls.Load(certPath, keyPath)` です
 - `tls.Alpn(cfg, []string{"http/1.1"})` で、ALPNで選ぶプロトコルを設定します
 - TLSの接続では、`ServeConn` は受けた切片1つ分のレスポンスを積んで、次の受けの前にまとめて送ります（`net.Put` / `net.Flush`）。任意の引数の全部は [std/http/server](../std/http-server.ja.md) のリファレンスにあります
@@ -1313,7 +1309,7 @@ routeは並行に呼ばれうるので、`mut` の束縛も `mut` の中身も�
 
 std/net（したがって `std/http/server` と `std/tls`）を使うプログラムは、環境に3つのことを求めます。詳しくは [インストール](install.ja.md) の「サーバを走らせる」の節にあります。
 
-- io_uring: Dockerの既定のseccompのプロファイルはio_uringを塞ぎます。そのときSoberはepollにフォールバックして動きますが、遅くなります
+- io_uring: Dockerの既定のseccompのプロファイルはio_uringを塞ぎます。そのときSoberはepollにフォールバックして動きますが、遅くなります。受け入れられる接続の数も減ります。epollの経路では接続ごとに受信バッファの上限（約136 KiB）をメモリの天井に数えるので、待っている接続1本の数えが約20 KBから約160 KBになります（メモリ制限512 MiBで約2,700本・4 GiBで約2万4千本）。ワーカー1（`SOBER_WORKERS=1`）もepollの経路です
 - memlock: Linux 5.12より前のカーネルでは、ワーカーごとのio_uringのringがユーザー全体の `RLIMIT_MEMLOCK` で数えられます。足りないと上と同じくフォールバックします
 - nofile: 接続1本がファイル記述子1つです。softの上限（既定1024が多い）を見込む接続の数以上に上げます
 
@@ -1322,11 +1318,13 @@ std/net（したがって `std/http/server` と `std/tls`）を使うプログ�
 | 引数 | 既定 | 意味 |
 |---|---|---|
 | `budget:` | 64 KiB | 接続1本の予約（入場はこれに `task.Fixed()` を足した量で数える。越えた分は天井の空きから借り、天井が埋まっていればその接続のtaskが死ぬ） |
-| `conns:` | なし | 同時の接続の数の上限（書けば `(budget + task.Fixed()) × conns` が受け入れの天井。省くと本数の上限は無く、根の天井の残りから導いたバイトの天井で入場を決める） |
+| `conns:` | なし | 同時の接続の数の上限（書けば `conns × 2 × (budget + task.Fixed())` が受け入れの天井。2倍のうち1つ分は接続の子〔HTTP/2のストリームなど〕の余白。省くと本数の上限は無く、根の天井の残りから導いたバイトの天井で入場を決める） |
 | `reject:` | なし | 天井に達したときに、受け付けた接続に1回だけ送って閉じるバイト列（省くと、受けた接続をランタイムの列で待たせ、入場済みの接続のうち受けの無い接続と遅い接続から切って枠を空ける） |
 | `region:` | 128 MiB | 接続のtaskのregion 1つの上限（超えるとその接続のtaskが死ぬ） |
 
-根の天井は、プロセスのメモリの天井です（cgroupのmemory.max、無ければ物理メモリから決まる）。入場を待っている接続の数は `net.Waiting()` で読めます。io_uringを使えない構成（epollの経路）でも、ランタイムの列と枠の取り戻しは同じです。詳しくは [安全性ガイド](security.ja.md#9-資源の枯渇サービス拒否) の9節にあります。
+根の天井は、メモリ制限（cgroupのmemory.max、無ければ物理メモリ）から常時確保している分と余白を引いた残りで、受け入れの判定はこの値と比べます。メモリが足りないときに何が起きるかは [メモリのガイド](memory.ja.md) にあります。入場を待っている接続の数は `net.Waiting()` で読めます。io_uringを使えない構成（epollの経路）でも、ランタイムの列と枠の取り戻しは同じです。詳しくは [安全性ガイド](security.ja.md#9-資源の枯渇サービス拒否) の9節にあります。
+
+根の天井が埋まっているときに来た新しい接続は、待たせずにすぐ閉じ、`task.Ledger()` のプールの `shed` に数えます。読まないハンドラが受信のデータを持ち続ける間は、その接続が天井を占めます。相手が送り続けるのに応答の前で長く止まるハンドラ（長い眠りや、外の呼び出しの待ち）では、カーネルの受信バッファに溜まった分が数えに入ります。そういう接続が並ぶと天井が埋まり、新しい接続は断られ続けます。ハンドラの処理には期限を置きます（`task.Run` の `deadline:` で包む）。合わせて16 KiBを越える応答を送り、相手がまだ読み切っていない接続は、送信バッファの上限（カーネルの設定 tcp_wmem の上限 + 64 KiB。既定の設定で約4.1 MiB）で天井に数えます。次のリクエストを待ち始める時点で相手が読み切っていれば数えから外れ、読み切っていなければ次に待ち始めるときか閉じるまで数えたままです。
 
 `ServeConn` の `maxBody:` は、`budget:` を越えてもかまいません。予約を越える本文は、天井の空きから借りて受けます。`Content-Length` の本文は、受け始めるときに本文の分をまとめて借ります。天井が埋まっていれば、空きを来た順に `bodyWait:` まで待ちます。それでも入らなければ、その接続のtaskが `RegionExceeded{cause: budget}` で死にます（413ではありません）。`budget:` を上げるのは、借りずに済ませたいときだけです。
 

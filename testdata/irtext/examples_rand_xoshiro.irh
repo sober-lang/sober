@@ -1,5 +1,5 @@
-@@full	817406fbcd87c5bf	8252	160071
-@globals	d59cd45042f2ea00	65	1114
+@@full	14659bc70aeeda0a	8443	163768
+@globals	b4e579df6e510aa2	66	1115
 main.main	68f10209354cc6ea	674	13742
 rt.cat8	d7763d59e08dbc55	20	361
 rt.copy	17b32315347f22b4	18	269
@@ -15,6 +15,7 @@ rt.panic	4307709569470e19	240	4379
 rt.panic_mem	81af3d9454b47494	202	3821
 rt.print_char	bb60b2116b220a00	24	377
 rt.print_int	a3a50fa4912ac202	49	851
+rt.print_qstr	b0b8496c3031cc1c	47	736
 rt.print_str	add35a04ff35b7b4	20	299
 rt.read_args	7b7ce8c78acf13d4	60	1095
 rt.read_dir	0a08cb526eb7e6d0	119	2113
@@ -51,7 +52,7 @@ std/math.Bits	3c331ca9cd987c9e	15	220
 std/rand.Bool	398e8616a5cd7b6b	19	363
 std/rand.Float	e0d0bc405728eca8	20	408
 std/rand.Int62	6adc84e0ecf80558	23	468
-std/rand.Intn	2af1321c98b185b1	141	2681
+std/rand.Intn	cf287764ad9bc451	279	5647
 std/rand.New	f470ef7c1225d74d	87	1740
 std/rand.Next	80564cdf9c0554dc	57	1219
 std/rand.Split	a7fc40a840efc4ef	22	463

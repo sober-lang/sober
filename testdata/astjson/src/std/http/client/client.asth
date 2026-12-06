@@ -1,5 +1,5 @@
-@@full	c0bc8bb68a56cc51	7793	230065
-@head	34f3dbf85056cbd0	0	467
+@@full	173c76f20a199c5b	7982	237133
+@head	1920a1905927d502	0	499
 const defaultMaxBody	5dd8ec99032e15d0	5	176
 const defaultRedirects	7c4ceeccf01adb7c	1	57
 const defaultTimeout	57f6b1b94ccc4184	6	217
@@ -12,6 +12,8 @@ const kProxy	7765e21fa298b210	1	46
 const kTimeout	99e6835bed06c23b	1	48
 const kTls	8fac94c62a4aeacb	1	44
 const limitMaxBody	f7e8bc30c690032d	5	177
+const limitRedirects	bf91a266d92cac7e	1	72
+const limitTimeout	5cfa8b7b9540a347	1	70
 func CookieValue	de4e36dee3a0a95a	49	1835
 func Header	4085acea82ceb56e	24	918
 func Request	3378e5045364b17a	230	8279
@@ -30,7 +32,7 @@ func outgoingOf	007030dcb9767b99	42	1602
 func params	c5d6446369c7125b	46	1705
 func policyOf	81a95fcf2d0baa3d	13	503
 func refusedStatus	6af40a78cadc6458	10	514
-func resolve	7f1c2ef766dc3f7f	180	6249
+func resolve	865bb31214f898b3	202	7321
 func wrap	c615b4e2dedd426d	5	250
 type BadResponse	2dee3219a716fa35	1	72
 type BadUrl	55cb0086f664e85b	1	67

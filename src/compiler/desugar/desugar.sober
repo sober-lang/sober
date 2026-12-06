@@ -219,6 +219,8 @@ func prefix(st mut S) error? {
     // mutCellAhead のファイルごとの覚え（中身は使う時に埋める）
     st.cellLast = listN(mut st, len(st.trees)) + 1
     st.cellFnLast = listN(mut st, st.nfn) + 1
+    st.cellLast1 = listN(mut st, len(st.trees)) + 1
+    st.cellFnLast1 = listN(mut st, st.nfn) + 1
     // 区間の計画（PlanDefs）は型付けしない: 区間は関数表の添字で切り、費用は E2-S の上げの後の展開の有無だけで決まる
     // （上げの判定は型付けを読まない — 署名）。Defの添字の振り直し（フラグを読む）もしない
     if st.planOnly {

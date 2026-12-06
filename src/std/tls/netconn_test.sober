@@ -6,6 +6,8 @@ package tls
 
 import "std/io"
 import "std/net"
+import "std/internal/conn"
+import "std/internal/sec"
 import "std/os"
 import "std/task"
 import "std/time"
@@ -109,13 +111,12 @@ func ncPeer(port int) string {
 func ncAccept(l net.Listener, cfg Config) (string, error?) {
     mut v := "none"
     for nc <- net.Accept(l)? {
-        // acceptNetの本体と同じ（handshake → 状態 → net.Secure → 積み残しとclose_notify）
+        // acceptNetの本体と同じ（handshake → 状態 → internal.conn.Give → 積み残しとclose_notify）
         blk := handshake(nc, cfg)?
         s := stateOf(blk, workNew())
         _ = leaseOp(5, s.st.blk, fSeat + 1, leaseOp(11, []int{}, 0, 0))
-        _ = net.Secure(nc, s, (c) => {
+        internal.conn.Give(nc.fd, []internal.sec.State{s}, (c) => {
             v = ncServe(c)
-            nil
         })
         _ = flushMode(s.st, nc.fd, 0)
         _ = net.Send(nc, closeRecord(s.st))

@@ -917,16 +917,21 @@ func readExample(cfg Cfg, ex string) string {
 func genPkg(o mut builder.Builder[byte], st mut Stat, cfg Cfg, secs []bool, path string, srcs []Src, ds []Decl) (string, []string) {
     mut pg := builder.Builder[byte]{}
     builder.PushString(mut pg, "# ${path}\n\n日本語\n\n`import \"${path}\"`\n\n")
+    // packageの説明は、packageと同じ名前のファイル（std/http/server なら server.sober）の頭のチャンクを先に見る。無ければ名前の順で最初のもの
+    // （名前の順だけだと、ほかのファイルの頭のコメント〔ledger.sober・dns.sober・pkcs1.sober〕がpackageの説明に取られていた）
+    _, pbase, _ := strings.CutLast(path, "/")
     mut pdoc := mut []string{}
     mut pfile := ""
-    for k <- iter.Range(0, len(srcs)) {
-        if len(pdoc) == 0 {
-            pd := pkgDoc(srcs[k].src)
-            if len(pd) > 0 {
-                for j <- iter.Range(0, len(pd)) {
-                    pdoc = append(pdoc, pd[j])
+    for pass <- iter.Range(0, 2) {
+        for k <- iter.Range(0, len(srcs)) {
+            if len(pdoc) == 0 && (pass == 1 || strings.HasSuffix(srcs[k].path, "/${pbase}.sober")) {
+                pd := pkgDoc(srcs[k].src)
+                if len(pd) > 0 {
+                    for j <- iter.Range(0, len(pd)) {
+                        pdoc = append(pdoc, pd[j])
+                    }
+                    pfile = srcs[k].path
                 }
-                pfile = srcs[k].path
             }
         }
     }

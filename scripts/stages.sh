@@ -178,7 +178,16 @@ for p in $(cd "$M" && find std -name '*.sober' -printf '%h\n' | sort -u); do
 done
 # peak RSS は1つのCPUに縛って測る（gatelib.sh の pin1 — 縛らないとカーネルのRSSの計数の近似で数 MB 揺れる）
 read -ra PIN1 <<< "$(pin1)"
-(cd "$M" && env -u SOBER_VERIFY SOBER_WORKERS=1 SOBER_HASH_SEED=0 /usr/bin/time -f %M -o "$W/stage4.rss" "${PIN1[@]}" "${INSTP[@]}" "$W/stage3" build app --emit=elf --passes -o "$W/stage4m") || { echo "stages: FAIL stage3 build of the meas tree"; exit 1; }
+(cd "$M" && env -u SOBER_VERIFY SOBER_WORKERS=1 SOBER_HASH_SEED=0 "${INSTP[@]}" "$W/stage3" build app --emit=elf --passes -o "$W/stage4m") || { echo "stages: FAIL stage3 build of the meas tree"; exit 1; }
+# peak RSS は、上の命令数の実行の後に、perf で包まずに2回走らせて小さい方を取る（selfpar の rss_run と同じ理由: perf で包むか・1回目かで動く）。
+# peak RSS にはコンパイラのファイルの写し（RssFile）が入り、その量はファイルのページキャッシュの状態で動くので、cat で写した新しいファイルで走らせる。
+# 開発用の旗（SOBER_STAGES など）は渡さない。ELF は上の実行と照合する
+cat "$W/stage3" > "$W/stage3rss" && chmod +x "$W/stage3rss"
+for i in 1 2; do
+    (cd "$M" && env -u SOBER_VERIFY -u SOBER_STAGES SOBER_WORKERS=1 SOBER_HASH_SEED=0 /usr/bin/time -f %M -o "$W/stage4.rss.$i" "${PIN1[@]}" "$W/stage3rss" build app --emit=elf --passes -o "$W/stage4m.$i") || { echo "stages: FAIL stage3 build of the meas tree (peak RSS run $i)"; exit 1; }
+    cmp -s "$W/stage4m" "$W/stage4m.$i" || { echo "stages: FAIL the ELF of the peak RSS run $i differs from the meas tree build"; exit 1; }
+done
+sort -n "$W/stage4.rss.1" "$W/stage4.rss.2" | head -n 1 > "$W/stage4.rss"
 echo "time: meas tree + stage3 build of it $(dt "$t" "$(now)")s"
 echo "meas: $(cd "$M" && find std -name '*.sober' | wc -l) std files in the import closure ($(cd "$B" && find std -name '*.sober' | wc -l) in the tree)"
 

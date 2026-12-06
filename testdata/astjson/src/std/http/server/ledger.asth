@@ -1,0 +1,6 @@
+@@full	66fba0b979a01b81	344	8877
+@head	08212cd73e3726d3	2	243
+func Ledger	b70c0bf0b82cf472	30	1273
+type LedgerView	8824f0d3769e5e6c	3	188
+type StaticView	58761801f869fd51	4	217
+type StreamView	a13d53ee52bbcd7a	3	169

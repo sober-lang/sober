@@ -1,0 +1,55 @@
+package main
+
+import "std/iter"
+
+// framestatの @globkeep の題材: ループの外で作り、ループの中で使う文字列の定数（xGlobLoopが区間に乗せる大域の番地）。
+// lowは圧が低く、番地がレジスタに載る（作り直しに戻さない側）。highは呼び出しをまたいで多くの値が生きるループで、
+// 番地がレジスタを取れずに全部spillする（作り直しに戻す側 — x86.sober xGlobUnkeep）
+
+func sink(s string, n int) int {
+    b := bytes(s)
+    mut t := n
+    for i <- iter.Range(0, len(b)) {
+        t = t * 31 + int(b[i])
+        if t > 1000000 {
+            t = t % 1000003
+        }
+    }
+    return t
+}
+
+func low(n int) int {
+    sa := "low-a"
+    mut t := 0
+    mut i := 0
+    while i < n {
+        t += sink(sa, i)
+        i += 1
+    }
+    return t
+}
+
+func high(n int, a int, b int, c int, d int, e int, f int, g int, h int) int {
+    sa := "high-a"
+    sb := "high-b"
+    sc := "high-c"
+    sd := "high-d"
+    se := "high-e"
+    sf := "high-f"
+    sg := "high-g"
+    sh := "high-h"
+    mut t := 0
+    mut i := 0
+    while i < n {
+        t += sink(sa, a + i) + sink(sb, b + i) + sink(sc, c + i) + sink(sd, d + i)
+        t += sink(se, e + i) + sink(sf, f + i) + sink(sg, g + i) + sink(sh, h + i)
+        t += a * b + c * d + e * f + g * h + i
+        i += 1
+    }
+    return t
+}
+
+func main() int {
+    println(low(3) + high(3, 1, 2, 3, 4, 5, 6, 7, 8))
+    return 0
+}

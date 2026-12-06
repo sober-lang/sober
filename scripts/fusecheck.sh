@@ -10,6 +10,7 @@
 # その間にkeep-aliveの接続2本でN × 10本を送り、送り場に入らなかった送信バッファリング（飛行記録のPOSTのb = 0・長さ ≤ 16384）が0であること
 # --mutants: ミュータント40（送信バッファリングのMSG_WAITALLを落とす — 短い完了が誤りになり接続が切れる）・41（フラグを消費しても送信バッファリングしない）・42（チャンクを空きへ返さない）でビルドしたsrvに
 #   判定を掛け、どれも落ちることを確認する
+# 遅い読み手が28秒で読み切れなければ、その時点の記録（ソケットの列・台帳・接続のtaskの状態〔SOBER_CONN_DUMP〕・io_uringの列・スレッドの状態）を出す。
 #   scripts/fusecheck.sh [--mutants] [本数（既定 200）]
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -69,10 +70,27 @@ judge base "$W/srv" || { echo "fusecheck: FAIL — the posted send is not taken 
 # slow <名前> <srv> → 0 = 遅い読み手の接続で全レスポンスを30秒以内に読み切る
 slow() {
     local name=$1 srv=$2 port= r rc
-    env SOBER_WORKERS=2 DATASET_PATH=testdata/httpcheck/dataset.json "$srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
+    # SOBER_CONN_DUMP（開発用）: task.Ledger()の読みのたびに、rtが期限の列の接続のtaskの状態（#conn の行）を標準エラーへ出す。止まったときの /ledger の読みが合図
+    env SOBER_CONN_DUMP=1 SOBER_WORKERS=2 DATASET_PATH=testdata/httpcheck/dataset.json "$srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
     for _ in $(seq 100); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.05; done
-    r=$(SINGLES=1200 READ=4096 timeout 30 python3 -I testdata/httpcheck/slowread.py "$port" 1 2 2>&1 | tail -1); rc=${PIPESTATUS[0]}
+    SINGLES=1200 READ=4096 timeout 30 python3 -I testdata/httpcheck/slowread.py "$port" 1 2 > "$W/slow.out" 2>&1 &
+    local pp=$!
+    for _ in $(seq 280); do kill -0 $pp 2>/dev/null || break; sleep 0.1; done
+    # 28秒で読み切れなければ、止まった時点の状態を出す（ソケットの送り・受けの列・台帳〔別の接続で /ledger〕・接続のtaskの状態〔#conn — ワーカー・
+    # io_uringかepollか・期限・待ちの種類〕・スレッドの状態・io_uringの列）
+    if kill -0 $pp 2>/dev/null; then
+        echo "fusecheck: $name — slow reader stalled at 28 s; state:"
+        ss -tnioe "( sport = :$port or dport = :$port )" 2>&1 | sed 's/^/  ss: /'
+        local nd; nd=$(grep -c '^#conn now' "$W/srv.err")
+        curl -s -m 3 "http://127.0.0.1:$port/ledger" 2>&1 | sed 's/^/  ledger: /'
+        awk -v n="$nd" '/^#conn now/ { k++ } k > n && /^#conn/' "$W/srv.err" | sed 's/^/  /'
+        for f in /proc/$SP/fd/*; do echo "  fd $(basename "$f") $(readlink "$f" 2>/dev/null)"; done | grep -E 'socket|io_uring|eventpoll|timerfd'
+        for f in /proc/$SP/fdinfo/*; do grep -q '^SqMask' "$f" 2>/dev/null && { echo "  io_uring fd $(basename "$f"):"; head -12 "$f" | sed 's/^/    /'; }; done
+        for t in /proc/$SP/task/*; do echo "  thread $(basename "$t") $(cut -d' ' -f3 "$t/stat" 2>/dev/null) $(cat "$t/wchan" 2>/dev/null)"; done
+    fi
+    wait $pp; rc=$?
+    r=$(tail -1 "$W/slow.out")
     kill $SP 2>/dev/null; wait $SP 2>/dev/null; SP=
     echo "fusecheck: $name — slow reader: $r"
     case $r in "read ms:"*) return 0 ;; *) return 1 ;; esac

@@ -1196,7 +1196,7 @@ func unchunkFeedRef(u mut carry, line mut []byte, pend mut []byte, pn0 int, p []
     while i < n {
         if u.st == 1 {
             k := imin(u.rem, n - i)
-            pn = putAt(mut pend, pn, p[i:i + k])
+            pn = putAt(mut pend, pn, p[i:i + k], pendLim(mh, mb))
             u.rem -= k
             i += k
             if u.rem == 0 {
@@ -1215,7 +1215,7 @@ func unchunkFeedRef(u mut carry, line mut []byte, pend mut []byte, pn0 int, p []
         } else {
             e := lineEnd(p, i)
             if e < 0 {
-                u.ln = putAt(mut line, u.ln, p[i:n])
+                u.ln = putAt(mut line, u.ln, p[i:n], mh + 1024)
                 if u.st == 0 && u.ln > 1024 {
                     return -400, pn
                 }

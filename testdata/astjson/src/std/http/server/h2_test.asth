@@ -1,5 +1,5 @@
-@@full	7d3f3b8de03270af	42993	1570934
-@head	a246c5a3395c7002	0	425
+@@full	5c3bf03f6f86d641	44750	1642042
+@head	a97965aa59a55673	0	458
 const h2gAuths	28beb14fa28dd5e4	1	130
 const h2gMethods	c218ce6d1d7be287	1	105
 const h2gNames	a81fbad9e457b073	1	262
@@ -10,6 +10,7 @@ func TestH2CkTwice	6da5b154b029bd2c	284	9153
 func TestH2ComposeGolden	53b30890ff1a8efe	726	23091
 func TestH2FuseGolden	fe741083dbfab4f5	1106	35821
 func TestH2Head	43ec5314fa269226	134	4914
+func TestH2OwnerOverflow	3e1baefa1cf3cc5c	315	10632
 func TestH2PlainSame	13e37e3f3ba19117	117	4118
 func TestH2PutReq	415948d2c163cda5	369	11846
 func TestH2Request	6c689824f348c9a5	128	4184

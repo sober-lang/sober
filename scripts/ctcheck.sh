@@ -38,15 +38,15 @@ for f in "${FUNCS[@]}"; do INF[$f]=1; done
 VT=$(awk '$2 == "@rt.matchlen" || $2 == "@std/binary.MatchLen" || $2 == "@rt.jclean" { printf " 0x%x", strtonum("0x" $1) }' "$W/syms")
 : > "$W/vt"
 end=$(readelf -lW "$W/app" | awk '$1 == "LOAD" && $NF == "0x1000" && $(NF-1) == "E" { printf "%016x", strtonum($3) + strtonum($5); exit }')
-# tls.Serveの接続の本体（net.Serveへ渡すラムダ。秘密の状態を作って k へ渡す）はELFではspawnの通し番号の記号kid#Nになる。番号は題材とstdで動くので、
-# std/tls.stateOfを呼ぶkid#をちょうど1つ探し、@std/tls.Serve/body の名前で照合する（funcs.txtの +@std/tls.Serve/body）
-SO=$(awk '$2 == "@std/tls.stateOf" { printf "0x%x", strtonum("0x" $1) }' "$W/syms")
+# tls.Serveの接続の本体（std/internal/connのServeSecの本体。握手のopenConnを呼び、秘密の状態を k へ渡す）はELFではspawnの通し番号の記号kid#Nになる。番号は題材とstdで動くので、
+# std/tls.openConnを呼ぶkid#をちょうど1つ探し、@std/tls.Serve/body の名前で照合する（funcs.txtの +@std/tls.Serve/body）
+SO=$(awk '$2 == "@std/tls.openConn" { printf "0x%x", strtonum("0x" $1) }' "$W/syms")
 BODY=$({ sort -k1,1 "$W/syms"; echo "$end ~end"; } | awk 'NR > 1 { print pa, $1, pn } { pa = $1; pn = $2 }' | while read -r a b n; do
     case "$n" in @kid#*) ;; *) continue ;; esac
     "$OD" -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x$a --stop-address=0x$b "$W/app" | sed -n '8,$p' | cut -f3 \
         | awk -v t="$SO" '$1 == "call" && $2 == t { f = 1 } END { exit !f }' && echo "$n"
 done)
-[ -n "$SO" ] && [ "$(echo "$BODY" | grep -c .)" = 1 ] || { echo "ctcheck: FAIL — not exactly one task body (kid#) calls @std/tls.stateOf: '${BODY//$'\n'/ }'"; exit 1; }
+[ -n "$SO" ] && [ "$(echo "$BODY" | grep -c .)" = 1 ] || { echo "ctcheck: FAIL — not exactly one task body (kid#) calls @std/tls.openConn: '${BODY//$'\n'/ }'"; exit 1; }
 INF[$BODY]=1
 { sort -k1,1 "$W/syms"; echo "$end ~end"; } | awk 'NR > 1 { print pa, $1, pn } { pa = $1; pn = $2 }' | while read -r a b n; do
     [ -n "${INF[$n]:-}" ] || continue

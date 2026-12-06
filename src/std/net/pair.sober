@@ -1,5 +1,6 @@
 package net
 
+import "std/internal/conn"
 import "std/internal/sec"
 import "std/io"
 import "std/task"
@@ -19,7 +20,7 @@ func Pair(server func(c Conn) error?, client func(c Conn)) error? {
     mut sv := mut []byte{0, 0, 0, 0, 0, 0, 0, 0}
     r := sysCall(53, 1, 526337, 0, sysAddr(sv), 0, 0)
     if r < 0 {
-        return errOf(0 - r)
+        return internal.conn.ErrOf(0 - r)
     }
     fa := int(sv[0]) | int(sv[1]) << 8 | int(sv[2]) << 16 | int(sv[3]) << 24
     fb := int(sv[4]) | int(sv[5]) << 8 | int(sv[6]) << 16 | int(sv[7]) << 24
@@ -34,13 +35,15 @@ func Pair(server func(c Conn) error?, client func(c Conn)) error? {
 // Pairのserverの側（子のtask）: 接続を渡し、返ったら閉じる
 func pairServe(fd int, server func(c Conn) error?) int {
     _ = sysFdOwn(fd)
-    defer closeFd(fd)
-    _ = server(Conn{fd: fd, sec: []internal.sec.State{}, seal: netSeal{}})
+    defer internal.conn.CloseFd(fd)
+    internal.conn.Give(fd, []internal.sec.State{}, (c) => {
+        _ = server(c)
+    })
     return 0
 }
 
 // Pairのclientの側（呼び手のtask）: 接続を渡し、返ったら閉じる（clientの本体が抜けても閉じる）
 func pairClient(fd int, client func(c Conn)) {
-    defer closeFd(fd)
-    client(Conn{fd: fd, sec: []internal.sec.State{}, seal: netSeal{}})
+    defer internal.conn.CloseFd(fd)
+    internal.conn.Give(fd, []internal.sec.State{}, client)
 }

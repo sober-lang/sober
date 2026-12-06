@@ -43,7 +43,7 @@ killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; kill -9 "$c" 
 trap 'exec 2> /dev/null; killtree $$; rm -rf "$W"' EXIT
 # ジェネレータは最適化なし + コピーのバックエンドでビルドする（パス・バックエンドをわざと壊した木〔--mut〕でジェネレータそのものが壊れないように）
 "$SOBER" build fuzz/progen/main.sober --no-opt --backend=copy -o "$W/progen" > /dev/null || { echo "optdiff: FAIL build progen"; exit 1; }
-mkdir -p "$W/src" "$W/r"
+mkdir -p "$W/src" "$W/r" "$W/bt"
 # 列: 「種類 名前 ソース 引数…」（種類 = exp〔期待値と照合〕/ pair〔両方をビルドして突き合わせ〕）
 list=()
 if [ "$MUT" = 1 ]; then
@@ -86,14 +86,33 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
         local fl=--no-opt ex=0
         [ "$MUT" = 1 ] && fl=
         [ "$kind" = expx ] && ex=1
-        if ! SOBER_RAW_EXPAND=$ex timeout "$BTO" "$SOBER" build "$src" $fl -o "$W/$n.raw" > /dev/null 2>&1; then echo "BUILD FAIL $n" > "$W/r/$n"; return; fi
+        # buildの失敗は理由を残す: 時間切れ（timeoutの124）か・終了コード・かかった秒・stderrの末尾
+        local t0=$SECONDS brc=0 bto=$BTO
+        # 展開のオプションは旧の形の照合で速さを問わない。最も大きい例は負荷の下でBTOを越えるので、上限を3倍にする
+        [ "$n" = xex_http_delayed_cut ] && bto=$((BTO * 3))
+        SOBER_RAW_EXPAND=$ex timeout "$bto" "$SOBER" build "$src" $fl -o "$W/$n.raw" > /dev/null 2> "$W/$n.be" || brc=$?
+        if [ $brc != 0 ]; then
+            { echo "BUILD FAIL $n: $(if [ $brc = 124 ]; then echo "timed out (${bto} s)"; else echo "rc=$brc"; fi) after $((SECONDS - t0)) s"; tail -n 5 "$W/$n.be" | cut -c1-300 | sed 's/^/  /'; } > "$W/r/$n"
+            rm -f "$W/$n".*
+            return
+        fi
+        # 展開のオプションのbuildの秒（通った回も、上限BTOとの距離をログに残す）
+        [ "$kind" = expx ] && echo "$((SECONDS - t0)) $n" > "$W/bt/$n"
         local RUNIN=/dev/null
         [ -f "$exp.in" ] && RUNIN=$exp.in
         run "$W/$n.raw" "$W/$n.1" "$@"
         local want=0
         [ -f "$exp.exit" ] && want=$(tr -d ' \n' < "$exp.exit")
         {
-            cmp -s "$W/$n.1.o" "$exp.out" || echo "STDOUT DIFF $n (vs .out)"
+            if ! cmp -s "$W/$n.1.o" "$exp.out"; then
+                # 差の中身を残す（負荷の下でだけ出た食い違い — F-streq1。次に出たら中身で根を特定する）: 新しいstdout・stderr・終了コードを
+                # scripts/.gatecache/failed/ へ写し、.out との差の頭をログへ
+                local keep=scripts/.gatecache/failed/optdiff.$n.$(date +%Y%m%d-%H%M%S).$$
+                echo "STDOUT DIFF $n (vs .out)"
+                mkdir -p scripts/.gatecache/failed && cp "$W/$n.1.o" "$keep.out" && cp "$W/$n.1.e" "$keep.err" && cp "$W/$n.1.c" "$keep.rc" && echo "  kept: $keep.{out,err,rc}"
+                diff "$W/$n.1.o" "$exp.out" | head -20 | sed "s/^/  /"
+                head -5 "$W/$n.1.e" | sed "s/^/  stderr: /"
+            fi
             [ "$(cat "$W/$n.1.c")" = "$want" ] || echo "EXIT DIFF $n: $(cat "$W/$n.1.c") / want $want"
             if [ -f "$exp.stderr" ]; then cmp -s "$W/$n.1.e" "$exp.stderr" || echo "STDERR DIFF $n (vs .stderr)"; fi
         } > "$W/r/$n"
@@ -146,6 +165,10 @@ for f in "$W"/r/*; do
     case "$f" in *.skip) continue ;; esac
     if [ -s "$f" ]; then cat "$f"; fail=1; fi
 done
+if [ -n "$(ls "$W"/bt)" ]; then
+    read -r bs bn <<< "$(cat "$W"/bt/* | sort -n | tail -1)"
+    echo "optdiff: slowest expanded build ${bs} s ($bn) of BTO ${BTO} s"
+fi
 ran=$(ls "$W"/r | grep -vc '\.skip$')
 skipped=$(ls "$W"/r | grep -c '\.skip$')
 echo "optdiff: $ran programs no-opt ≟ opt (obs entries vs expectations — transparent and expanded ($(ls "$W"/r | grep -c '^x')), the rest pairwise; skipped $skipped that neither build), fail=$fail"

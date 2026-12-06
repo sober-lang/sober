@@ -227,10 +227,11 @@ func constIndex(p loader.Program, it Item) int {
 }
 
 // 関数を宣言ごと載せるか（展開される・総称・省略可の匿名関数型の仮引数を持つ — 依存する側のloaderが呼び出し点の有無で変換し分ける。
-// loaderの変換の後の関数表に元の宣言は載らないので、生の木の仮引数で見る — loader/optfn.sober）
+// loaderの変換の後の関数表に元の宣言は載らないので、生の木の仮引数で見る — loader/optfn.sober）。仮引数をそのまま戻り値に残す1文の関数も
+// （依存する側の宛先構築の印が本体から決まる — loader/dest.sober）
 func wholeFn(p loader.Program, it Item, fi int) bool {
     t := p.trees[it.file]
-    return (fi >= 0 && p.fn_expands[fi]) || ast.ListLen(t, t.nodes[it.node].b) > 0 || optFnDecl(t, it.node)
+    return (fi >= 0 && p.fn_expands[fi]) || ast.ListLen(t, t.nodes[it.node].b) > 0 || optFnDecl(t, it.node) || loader.ThroughDecl(t, it.node)
 }
 
 // 宣言 d が省略可の匿名関数型 `(func(…) R)?` の仮引数を持つか

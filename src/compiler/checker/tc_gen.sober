@@ -219,7 +219,7 @@ func kCall(st mut S, a0 int, a1 int, a2 int, a3 int, a4 int, a5 int) int {
         v_dfn := a1
         v_x_2 := a2
         v_d_p := (a5 - 1)
-        return if (((((tsLen(mut st, v_x_2) == defTps(mut st, v_dfn)) && kindsArgsOk(mut st, defKinds(mut st, v_dfn), v_x_2)) && sub(mut st, a3, renR(mut st, v_x, v_d_p, defParam(mut st, v_dfn, v_x_2)))) && (a4 <= v_x)) && (v_x <= v_d_p)) { relocA(mut st, v_x, v_d_p, defRet(mut st, v_dfn, v_x_2)) } else { -1 }
+        return if (((((tsLen(mut st, v_x_2) == defTps(mut st, v_dfn)) && kindsArgsOk(mut st, defKinds(mut st, v_dfn), v_x_2)) && sub(mut st, a3, renRMemo(mut st, v_x, v_d_p, defParam(mut st, v_dfn, v_x_2)))) && (a4 <= v_x)) && (v_x <= v_d_p)) { relocA(mut st, v_x, v_d_p, defRet(mut st, v_dfn, v_x_2)) } else { -1 }
     }
     // FS.kCall.eq_2
     return -1
@@ -265,7 +265,7 @@ func kCallv(st mut S, a0 int, a1 int, a2 int, a3 int, a4 int) int {
         v_x := a0
         v_r := tB(mut st, a1)
         v_d_p := (a4 - 1)
-        return if (((sub(mut st, a2, renR(mut st, v_x, v_d_p, (tA(mut st, a1)))) && (a3 <= v_x)) && (v_x <= v_d_p)) && retOk(mut st, v_r)) { relocA(mut st, v_x, v_d_p, v_r) } else { -1 }
+        return if (((sub(mut st, a2, renRMemo(mut st, v_x, v_d_p, (tA(mut st, a1)))) && (a3 <= v_x)) && (v_x <= v_d_p)) && retOk(mut st, v_r)) { relocA(mut st, v_x, v_d_p, v_r) } else { -1 }
     }
     // FS.kCallv.eq_2
     return -1

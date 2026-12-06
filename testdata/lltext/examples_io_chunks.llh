@@ -1,4 +1,4 @@
-@@full	957e0e2f64d14eed	18399	584388
+@@full	11c942dd7a0c6882	18384	583898
 @globals	e595d1ce659ab9d6	83	1551
 main.count	64d02e09b62a358a	1001	33767
 main.early	cd6cc05fc09f7bb5	1093	36341
@@ -57,7 +57,7 @@ std/io.Raw	7c1b3ead43c8d59e	38	1339
 std/io.ReadAll	49d3d9090adfb660	365	12103
 std/io.ReadFile	4b714a18711473ff	368	12264
 std/io.chunkEnd	dd92274132cc007a	12	387
-std/io.dropCR	8bfca1fe1f8d8d32	197	6038
+std/io.dropCR	bf47a223571a13cd	182	5548
 std/io.errOf	7f6c17c0eb37bba9	242	7243
 std/io.joined	1447b595a0c1de35	400	12823
 std/strings.IndexInvalid	70d8cbfdb18fc220	492	14075

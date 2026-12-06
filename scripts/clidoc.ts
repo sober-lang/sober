@@ -84,6 +84,10 @@ const VACANT: Record<number, string> = {
     190: "使われなかった番号（同上）",
     191: "並走の枝slotcap-local（未取り込み）が使う番号。取り込みのときにこの行を消す",
     192: "並走の枝slotcap-local（未取り込み）が使う番号。取り込みのときにこの行を消す",
+    216: "使われなかった番号（fixed-budget・S1の変異は217〜221を使う）",
+    234: "予約（bldのdied-fieldsのvecchk用 — died-fieldsは直し中で未取り込み。その枝が入るときにこの行を消す）",
+    237: "予約（bldのdied-fieldsのareacheck用 — died-fieldsは保留中で未取り込み。その枝が入るときにこの行を消す）",
+    238: "使われなかった番号（F1 — 展開後のmem2regを刈ったSSAにする案。効きが無く棄てた）",
 };
 const allow = new Set<number>(spec.commands.find((c: any) => c.name === "build").flags.find((f: any) => f.name === "rt-mutant").allow);
 const lowerFiles = walk("src/compiler/lower");

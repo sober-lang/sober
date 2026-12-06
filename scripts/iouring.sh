@@ -149,12 +149,14 @@ fi
 # 50 / 51 / 126 / 127の単独は止まって時間切れでしか捕まらないので、照合のビルド（144 = 照合だけ — 待ちのチェーンの前後の対・積んだ期限 ≥ 最早の期限の下界・
 # 孤児の判定と子の死の発火を出口の印の1回の読みと比べる。破れればexit 103）に入れた145〜148（= 50 / 51 / 126 / 127 + 照合）で捕まえる。
 # 145〜148の題材では、素のビルドの代わりに144を期待の出力と比べ（照合が破れない）、ミュータントは毎回exit 103と照合の行（io-check:）
-for mc in "145 testdata/dlchain/main 1" "146 examples/net_deadline_order 2" "147 examples/net_sibcut 2" "148 examples/net_sibcut 2" "128 examples/net_sibcut_try 2"; do
+# ミューテーション233（期限の時計: 最早の期限が積んだ時計より手前に縮んでもIORING_TIMEOUT_UPDATEで替えない — 1時間の時計のまま30 msの待ちが切れない）は
+# netのringのnet_deadline_order（W2）が時間切れで止まる（照合のビルドには入れない — 素のミュータントを期待の出力と比べる）
+for mc in "145 testdata/dlchain/main 1" "146 examples/net_deadline_order 2" "147 examples/net_sibcut 2" "148 examples/net_sibcut 2" "128 examples/net_sibcut_try 2" "233 examples/net_deadline_order 2"; do
     set -- $mc
     vs="o m"
     "$S2" build $2.sober --emit=elf --passes -o "$W/o$1" > "$W/buildm.log" 2>&1 || { echo "iouring: FAIL build $2"; exit 1; }
     "$S2" build $2.sober --emit=elf --passes --rt-mutant=$1 -o "$W/m$1" > "$W/buildm.log" 2>&1 || { echo "iouring: FAIL build $2 m$1"; exit 1; }
-    if [ "$1" -ge 145 ]; then
+    if [ "$1" -ge 145 ] && [ "$1" -le 148 ]; then
         "$S2" build $2.sober --emit=elf --passes --rt-mutant=144 -o "$W/c$1" > "$W/buildm.log" 2>&1 || { echo "iouring: FAIL build $2 m144"; exit 1; }
         vs="o c m"
     fi
@@ -169,8 +171,8 @@ for mc in "145 testdata/dlchain/main 1" "146 examples/net_deadline_order 2" "147
         [ $v = m ] && continue
         if ! cmp -s "$W/m$1.want" "$W/$v$1.got"; then echo "iouring: FAIL $2 W$3$([ $v = c ] && echo " (check build 144)")"; diff "$W/m$1.want" "$W/$v$1.got" | head -5; fail=1; fi
     done
-    if [ "$1" = 146 ] && [ "$auto" != uring ]; then continue; fi
-    if [ "$1" -ge 145 ]; then
+    if { [ "$1" = 146 ] || [ "$1" = 233 ]; } && [ "$auto" != uring ]; then continue; fi
+    if [ "$1" -ge 145 ] && [ "$1" -le 148 ]; then
         if ! grep -qx "exit=103" "$W/m$1.got" || ! grep -q "^io-check: " "$W/m$1.err"; then echo "iouring: FAIL — mutant $1 was not caught by the check on $2 W$3 (want exit 103): $(tail -1 "$W/m$1.got") $(head -c 120 "$W/m$1.err")"; fail=1; fi
     elif cmp -s "$W/m$1.want" "$W/m$1.got"; then echo "iouring: FAIL — mutant $1 was not caught by $2 W$3"; fail=1; fi
 done

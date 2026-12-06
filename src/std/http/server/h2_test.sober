@@ -8,6 +8,7 @@ import "std/internal/h2frame"
 import "std/internal/hpack"
 import "std/internal/mux"
 import "std/iter"
+import "std/task"
 import "std/utf8"
 
 // [名前, 値, 名前, 値, …] を internal.hpack.Decode の形（out・fs）にする
@@ -1381,4 +1382,50 @@ func TestH2TableUpdate() {
             k += 1
         }
     }
+}
+
+// 入場できずに縮退した子は接続のtaskの上で走り、枠の背圧を受けずに同じ枠へ合図を何個でも積む: 枠の列（4つ）からあふれた合図も、
+// 届いた順に送られ、全部溜めへ返る（窓が閉じていて送れない間に積み、窓が開いてから送る。TLSの形 = fd −1）
+func TestH2OwnerOverflow() {
+    rec := h2Zeros(internal.mux.Words)
+    m := internal.mux.Of(rec)
+    r, e := task.Run((s task.Scope) => {
+        mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+        h2Init(mut cs, 0, 0, 0)
+        sl := h2Slots - 1
+        cs.sst[sl] = h2Run
+        cs.sid[sl] = 5
+        cs.kids = 1
+        cs.swin[sl] = 0
+        cs.csend = 1 << 20
+        cs.peerMax = 16384
+        internal.mux.DieNext(m, sl, 0)
+        mut bad := 0
+        if internal.mux.Post(m, internal.mux.Head, 5, h2Head(Text("x"), 0, 7000), sl) != internal.mux.Ok {
+            bad += 1
+        }
+        mut i := 0
+        while i < 7 {
+            if internal.mux.Post(m, internal.mux.Resp, 5, bytes(h2tLong(1000)), sl) != internal.mux.Ok {
+                bad += 1
+            }
+            i += 1
+        }
+        if internal.mux.Post(m, internal.mux.RespEnd, 5, []byte{}, sl) != internal.mux.Ok {
+            bad += 1
+        }
+        mut out := mut []byte{}
+        if h2Sigs(0 - 1, m, mut cs, mut out) != nil {
+            bad += 1
+        }
+        held := cs.qn[sl] * 10 + cs.ovn[sl]
+        cs.swin[sl] = 1 << 20
+        if h2FlushAll(0 - 1, m, mut cs, mut out) != nil {
+            bad += 1
+        }
+        bad * 10000 + held * 10 + (if cs.sst[sl] == h2Free && cs.kids == 0 && cs.qn[sl] == 0 && cs.ovn[sl] == 0 { 1 } else { 0 })
+    }, deadline: 2000 * task.MS)
+    assert(e == nil)
+    assert(r == 4 * 100 + 4 * 10 + 1)
+    assert(internal.mux.PoolUse() == 0)
 }

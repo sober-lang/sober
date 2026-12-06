@@ -1,0 +1,14 @@
+package s4c
+
+// 状態4の見分けの題材: s4.Q を呼ぶ。s4 が状態4でも、束の計画はその中の呼び手を変わる見込みに足さないので、宣言の package のまま残る
+
+import "std/iter"
+import "testdata/incrd2/s4"
+
+func R(n int) int {
+    mut s := 3
+    for i <- iter.Range(0, n % 4 + 1) {
+        s = (s * 11 + testdata.incrd2.s4.Q(n + i)) % 1000039
+    }
+    return s
+}

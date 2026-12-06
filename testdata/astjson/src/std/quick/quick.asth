@@ -1,29 +1,30 @@
-@@full	b0de1330115f7acd	15204	471501
-@head	b7dd684121d634dc	1	493
+@@full	8e1c5129361d6c19	15501	481245
+@head	4e006156acf39289	1	525
 const defaultHang	7c2b524e45762ccb	1	54
 const defaultTrials	79f58908ef9f8f2a	1	55
 const discardRatio	2dfc5f5dd000d803	1	53
 const floatEdges	2f95690f19d827db	15	747
 const fuzzBatch	32e284a25084518a	1	52
 const listHead	2e528c5d2f439086	1	66
+const maxInt	4fe0edcf59eb6bc8	1	75
 const seedVar	5a89dd1eb8a7e70c	1	67
 const shrinkRuns	a11d5fb82dbbcbbc	1	53
 const trialsVar	1e4f9ca63d231c2f	1	71
 func Assume	cde1d82e45c6da7a	22	848
 func Bool	3af3f0ea54c80f3b	21	768
-func Bytes	44678a34047a5b57	57	2014
+func Bytes	1881a9794797f061	59	2126
 func Check	3d0d0710e8b7e910	342	11564
 func Elem	a109568090ab1023	39	1405
 func Float	a1aa3eeb7598aba5	53	1824
-func Int	51c9c4d18b69d3fb	68	2312
+func Int	a1ca0f2977197ebe	72	2480
 func Named	d7d26540d831ba3e	13	509
 func New	0fbbbf46c51aec02	5	226
-func Pick	13e559945c8026cb	34	1251
+func Pick	ec6cb65d30abcce6	42	1535
 func Reporting	a8a510ace47b0e47	5	272
-func Runes	44e0d386c4b797ca	75	2642
+func Runes	a32a1bd4540c6203	77	2754
 func Seed	985861f46dd0ccab	21	1049
-func Slice	926e1be74372e521	74	2595
-func String	d7c5603464120127	62	2191
+func Slice	c7c5ed0d98b00fba	76	2707
+func String	1510071fd08f4b80	64	2303
 func begin	604840bfa13eb29b	36	1412
 func choose	3d6ce68741b93de7	105	3420
 func copyList	193b3d98106cd4a0	19	753
@@ -55,6 +56,7 @@ func trial	713bd721f3edd5e4	12	538
 func tryHere	751493ff8e204c9e	53	2065
 func unmark	30f704bb9bac8ade	14	587
 func utf8	4e6276a66f743d9d	145	4762
+func widest	ec60f3cdd49fcdeb	24	813
 type BadArg	9fe6754339f51cf7	2	117
 type BadEnv	b23cc897cc1db27e	3	171
 type BadRange	6aab5f98565bc869	3	162

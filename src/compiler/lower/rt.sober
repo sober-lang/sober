@@ -1291,7 +1291,7 @@ func buildSleep(st mut St) {
 // チェーンに残ったfdを閉じる。チェーンの頭 = TCBのTC_FDS（fd + 1・0 = 空）・次 = @rt.fdreg[fd]（fdごとに1ワード — 別のfdのワードは別のtaskしか書かないので
 // ワーカーの間で鍵が要らない）。逐次のプログラムは使わない（deferが必ず走る — チェーンも表も足さない）
 // fd の番号の上限 = 2^FD_BITS。登録簿・接続の記録の表（netring の NT_CAP）・待ちの期限の列（rdl の RDL_CAP）の大きさと、
-// io_uring の user_data に詰める fd の欄の幅（FD_MASK）がこれに従う。std/net の fdCap は同じ値でなければならない（ゲートが照合する）。
+// io_uring の user_data に詰める fd の欄の幅（FD_MASK）がこれに従う。std/internal/conn の fdCap は同じ値でなければならない（ゲートが照合する）。
 // 表はどれも .bss か NORESERVE の写像で、触ったページだけが常駐する
 const FD_BITS = 21
 const FD_CAP = 1 << FD_BITS

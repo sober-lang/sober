@@ -3,6 +3,7 @@ package server
 import "std/compress/gzip"
 import "std/http"
 import "std/internal/deflate"
+import "std/internal/fcache"
 import "std/io"
 import "std/internal/h2frame"
 import "std/internal/hpack"
@@ -851,8 +852,9 @@ type h2C struct {
     sst mut []int
     swin mut []int
     rwin mut []int
-    // blen = 受けた本文のバイト（-1 = 上限を越えた）
+    // blen = 受けた本文のバイト（-1 = 上限を越えた）・bcl = 頭のcontent-lengthの値（maxBodyで頭打ち。無ければ0）
     blen mut []int
+    bcl mut []int
     sfa mut []int
     // 枠ごとの区間のリスト（segの添字の頭と尾 — -1 = 空）と置き場のバイトの和
     shd mut []int
@@ -861,6 +863,10 @@ type h2C struct {
     // 枠ごとの合図の列（4つまで × [合図, 送った量]）と長さ
     q mut []int
     qn mut []int
+    // 枠の列からあふれた合図（[枠, 合図] の並び・届いた順）と枠ごとの数。入場できずに縮退した子は接続のtaskの上で走り、
+    // 枠の背圧を受けずに同じ枠へ何個でも積むので、枠の列の4つを越えうる。枠の列が空くとh2Popがここから順に戻す
+    ov mut []int
+    ovn mut []int
     rdy mut []int
     rdyn int
     // TLS: 応答の全体のHEADERSがこの周の上限に収まらず、続きを次の周へ回した
@@ -897,6 +903,7 @@ func h2Init(cs mut h2C, mh int, mb int, hu int) {
     h2Fill(mut cs.swin, h2Slots, 0)
     h2Fill(mut cs.rwin, h2Slots, 0)
     h2Fill(mut cs.blen, h2Slots, 0)
+    h2Fill(mut cs.bcl, h2Slots, 0)
     h2Fill(mut cs.sfa, h2Slots, -1)
     h2Fill(mut cs.shd, h2Slots, -1)
     h2Fill(mut cs.stl, h2Slots, -1)
@@ -906,6 +913,7 @@ func h2Init(cs mut h2C, mh int, mb int, hu int) {
     h2Fill(mut cs.wq, h2Slots, 0)
     h2Fill(mut cs.wb, h2Slots, 0)
     h2Fill(mut cs.q, h2Slots * 8, 0)
+    h2Fill(mut cs.ovn, h2Slots, 0)
     cs.mh = mh
     cs.mb = mb
     cs.hu = hu
@@ -920,15 +928,57 @@ func h2Fill(a mut []int, n int, v int) {
     }
 }
 
+// 本文の来るストリームの頭（ab[a0:a1]）にcontent-lengthがあれば、置き場の長さを、受けている全ストリームの残りの本文の分まで先に取る
+// （HTTP/1.1のContent-Lengthの本文と同じ形 — 受けの合間に倍々で伸ばすと、先端を奪われたときに途中の古い列がregionに残る）。
+// 値は相手が言う量なのでmaxBodyで頭打ちにする。食い違い（短い・長い本文）の扱いは子の検査のまま。小さい本文（ceilMin未満）は取らない
+func h2Reserve(cs mut h2C, slot int, a0 int, a1 int) {
+    cl := h2HeadCl(mut cs.ab, a0, a1)
+    cs.bcl[slot] = if cl < 0 { 0 } else { imin(cl, cs.mb) }
+    if cl < ceilMin {
+        return
+    }
+    mut rest := 0
+    mut i := 0
+    while i < h2Slots {
+        if cs.sst[i] == h2Recv && cs.blen[i] >= 0 && cs.bcl[i] > cs.blen[i] {
+            rest += cs.bcl[i] - cs.blen[i]
+        }
+        i += 1
+    }
+    growLen(mut cs.ab, cs.abn + rest, cs.abn + rest)
+}
+
+// 頭のテキスト a[a0:a1]（h2Fuseが書いた「名前: 値\r\n」の行・名前は小文字）のcontent-lengthの値（無い・10進でない → -1。2^40で頭打ち）
+func h2HeadCl(a mut []byte, a0 int, a1 int) int {
+    mut p := a0
+    while p < a1 {
+        mut e := p
+        while e < a1 && a[e] != '\n' {
+            e += 1
+        }
+        if e - p > 16 && h2IsM(mut a, p, 16, "content-length: ") {
+            mut v := 0
+            mut j := p + 16
+            while j < e && a[j] >= '0' && a[j] <= '9' {
+                v = imin(v * 10 + int(a[j]) - 48, 1 << 40)
+                j += 1
+            }
+            return if j == p + 16 { -1 } else { v }
+        }
+        p = e + 1
+    }
+    return -1
+}
+
 // 論理の長さnの列aのn番目から、b[s:s+k]を書く（足りなければ伸ばす）。新しい長さを返す
 func h2Wr(a mut []byte, n int, b []byte, s int, k int) int {
+    // 足りない長さは倍々で先に取る（受けの合間に少しずつappendで伸ばすと、列が先端から外れるたびに全体を写す — growLenの注記）
+    if n + k > len(a) {
+        growLen(mut a, n + k, 2 * len(a))
+    }
     mut i := 0
     while i < k {
-        if n + i < len(a) {
-            a[n + i] = b[s + i]
-        } else {
-            a = append(a, b[s + i])
-        }
+        a[n + i] = b[s + i]
         i += 1
     }
     return n + k
@@ -964,6 +1014,7 @@ func h2Alloc(cs mut h2C, sid int) int {
             cs.swin[i] = cs.peerInit
             cs.rwin[i] = if cs.acked { cs.mb } else { 65535 }
             cs.blen[i] = 0
+            cs.bcl[i] = 0
             cs.sfa[i] = -1
             cs.qn[i] = 0
             cs.active += 1
@@ -1098,22 +1149,27 @@ func h2Cancel(cs mut h2C, m internal.mux.Mux, slot int) {
     } else if cs.sst[slot] == h2Run {
         cs.sst[slot] = h2Reset
         // 列に残った合図は捨てる（Endは子の数えのために残す。子の終わりを兼ねる合図を捨てたら、ここで終わりとして処理する）
-        mut k := 0
         mut kept := 0
         mut fin := false
-        while k < cs.qn[slot] {
-            sg := internal.mux.Sig{at: cs.q[slot * 8 + k * 2]}
-            fin = fin || h2IsFin(internal.mux.Kind(sg))
-            if internal.mux.Kind(sg) == internal.mux.End {
-                cs.q[slot * 8 + kept * 2] = cs.q[slot * 8 + k * 2]
-                cs.q[slot * 8 + kept * 2 + 1] = 0
-                kept += 1
-            } else {
-                internal.mux.Free(m, sg)
+        mut more := true
+        while more {
+            mut k := kept
+            while k < cs.qn[slot] {
+                sg := internal.mux.Sig{at: cs.q[slot * 8 + k * 2]}
+                fin = fin || h2IsFin(internal.mux.Kind(sg))
+                if internal.mux.Kind(sg) == internal.mux.End {
+                    cs.q[slot * 8 + kept * 2] = cs.q[slot * 8 + k * 2]
+                    cs.q[slot * 8 + kept * 2 + 1] = 0
+                    kept += 1
+                } else {
+                    internal.mux.Free(m, sg)
+                }
+                k += 1
             }
-            k += 1
+            cs.qn[slot] = kept
+            more = cs.ovn[slot] > 0
+            h2OvFill(mut cs, slot)
         }
-        cs.qn[slot] = kept
         if fin && kept == 0 {
             h2Fin(mut cs, slot)
         }
@@ -1433,6 +1489,9 @@ func h2Block2(cs mut h2C, dec mut internal.hpack.Dec, m internal.mux.Mux, blk []
     if meta >= 0 {
         cs.abn = a1
         h2Seg(mut cs, slot, 0, a0, a1 - a0)
+        if !cs.hbEs {
+            h2Reserve(mut cs, slot, a0, a1)
+        }
     }
     cs.sfa[slot] = meta
     if cs.hbEs {
@@ -1742,6 +1801,11 @@ func h2Sigs(fd int, m internal.mux.Mux, cs mut h2C, out mut []byte) error? {
             if fin {
                 h2Fin(mut cs, slot)
             }
+        } else if cs.qn[slot] == 4 || cs.ovn[slot] > 0 {
+            cs.ov = append(cs.ov, slot)
+            cs.ov = append(cs.ov, sg.at)
+            cs.ovn[slot] += 1
+            h2FlushSlot(fd, m, mut cs, slot, mut out)?
         } else {
             k := cs.qn[slot]
             cs.q[slot * 8 + k * 2] = sg.at
@@ -1785,6 +1849,7 @@ func h2Died(m internal.mux.Mux, cs mut h2C, out mut []byte, slot int) {
             k += 1
         }
         cs.qn[slot] = 0
+        _ = h2OvDrop(mut cs, m, slot)
         if cs.wb[slot] > 0 {
             cs.wbytes -= cs.wb[slot]
             cs.wb[slot] = 0
@@ -1858,11 +1923,14 @@ func h2FlushSlot(fd int, m internal.mux.Mux, cs mut h2C, slot int, out mut []byt
                 allow = 0
             }
             es := (k == internal.mux.RespEnd || k == internal.mux.Whole) && allow == rem
+            // 参照の合図はRespだけ（Whole・RespEndでは聞かない — rtへの呼び出しを応答ごとに足さない）
+            ref := k == internal.mux.Resp && internal.mux.IsRef(sg)
             h2oHead(fd, mut cs, mut out, allow, internal.h2frame.Data, if es { internal.h2frame.EndStream } else { 0 }, sid)
             if fd < 0 {
                 // TLS: 本文の範囲もoutへ写す（暗号化して送る — 溜めのチャンクから直に送れない）
                 h2oSig(fd, mut cs, mut out, sg, off, allow)
-            } else if allow <= h2CopyMax {
+            } else if allow <= h2CopyMax || ref {
+                // 参照の合図は写してから世代を確かめる（直に送ると、確かめる前に使い回された範囲が出ていく）
                 // 平文の小さい本文: 送りのバッファへ写す。まだ送っていない分がTLSの1周の量を越えるなら、先にそこまでを送る（1回のsendの大きさを抑える）
                 if cs.obn + allow > h2TlsCap {
                     h2Send(fd, mut cs, mut out)?
@@ -1876,6 +1944,10 @@ func h2FlushSlot(fd int, m internal.mux.Mux, cs mut h2C, slot int, out mut []byt
             cs.sdl = 0
             cs.csend -= allow
             cs.swin[slot] -= allow
+            if ref && internal.mux.Stale(sg) {
+                h2RefStale(fd, m, mut cs, slot, mut out, allow)
+                return nil
+            }
             if off + allow >= ln {
                 internal.mux.Free(m, sg)
                 h2Pop(mut cs, slot)
@@ -1904,6 +1976,42 @@ func h2FlushSlot(fd int, m internal.mux.Mux, cs mut h2C, slot int, out mut []byt
     return nil
 }
 
+// 参照の合図から写した後で、範囲の世代が変わっていた（子が死んで席が回収され、範囲が使い回されうる）: 写したallowバイトを0で塗り、
+// ストリームをRST_STREAM（INTERNAL_ERROR）で取り消す。枠の列とあふれの合図を捨て、子の終わりの合図がその中にあれば枠を空ける
+// （無ければ、子の終わりの合図か死んだ枠のビットが後で空ける）
+func h2RefStale(fd int, m internal.mux.Mux, cs mut h2C, slot int, out mut []byte, allow int) {
+    if fd < 0 {
+        mut i := len(out) - allow
+        while i < len(out) {
+            out[i] = 0
+            i += 1
+        }
+    } else {
+        mut i := cs.obn - allow
+        while i < cs.obn {
+            cs.ob[i] = 0
+            i += 1
+        }
+    }
+    internal.h2frame.PutRst(mut out, cs.sid[slot], internal.h2frame.InternalError)
+    cs.sst[slot] = h2Reset
+    mut fins := 0
+    mut k := 0
+    while k < cs.qn[slot] {
+        sg := internal.mux.Sig{at: cs.q[slot * 8 + k * 2]}
+        if h2IsFin(internal.mux.Kind(sg)) {
+            fins += 1
+        }
+        internal.mux.Free(m, sg)
+        k += 1
+    }
+    cs.qn[slot] = 0
+    fins += h2OvDrop(mut cs, m, slot)
+    if fins > 0 {
+        h2Fin(mut cs, slot)
+    }
+}
+
 // 子の終わりを兼ねる合図か（子はこの後に何も積まない）
 func h2IsFin(k int) bool {
     return k == internal.mux.End || k == internal.mux.HeadEnd || k == internal.mux.RespEnd || k == internal.mux.Whole
@@ -1926,6 +2034,56 @@ func h2Pop(cs mut h2C, slot int) {
         k += 1
     }
     cs.qn[slot] -= 1
+    h2OvFill(mut cs, slot)
+}
+
+// 枠slotの列の空きへ、あふれの列からその枠の合図を届いた順に戻す
+func h2OvFill(cs mut h2C, slot int) {
+    while cs.ovn[slot] > 0 && cs.qn[slot] < 4 {
+        mut i := 0
+        while cs.ov[i] != slot {
+            i += 2
+        }
+        k := cs.qn[slot]
+        cs.q[slot * 8 + k * 2] = cs.ov[i + 1]
+        cs.q[slot * 8 + k * 2 + 1] = 0
+        cs.qn[slot] = k + 1
+        cs.ovn[slot] -= 1
+        h2OvCut(mut cs, i)
+    }
+}
+
+// あふれの列からi番目の [枠, 合図] を除く
+func h2OvCut(cs mut h2C, i int) {
+    mut nv := mut []int{}
+    mut j := 0
+    while j < len(cs.ov) {
+        if j != i && j != i + 1 {
+            nv = append(nv, cs.ov[j])
+        }
+        j += 1
+    }
+    cs.ov = nv
+}
+
+// 枠slotのあふれの合図を全部溜めへ返す（返した中の子の終わりを兼ねる合図の数）
+func h2OvDrop(cs mut h2C, m internal.mux.Mux, slot int) int {
+    mut fins := 0
+    mut i := 0
+    while cs.ovn[slot] > 0 && i < len(cs.ov) {
+        if cs.ov[i] == slot {
+            sg := internal.mux.Sig{at: cs.ov[i + 1]}
+            if h2IsFin(internal.mux.Kind(sg)) {
+                fins += 1
+            }
+            internal.mux.Free(m, sg)
+            cs.ovn[slot] -= 1
+            h2OvCut(mut cs, i)
+        } else {
+            i += 2
+        }
+    }
+    return fins
 }
 
 // 窓が開いたかもしれない: 列の残った枠を全部送り直す
@@ -1990,6 +2148,25 @@ func h2PostData(m internal.mux.Mux, sid int, slot int, q []byte, kind int) error
         if k == 0 {
             off = 1
         }
+    }
+    return nil
+}
+
+// 置き場の記録hdの中身nバイトを、Maxずつ範囲の参照の合図で積み、最後に空のRespEndを積む（席は呼び手が持ち、これが返った後に返す。
+// RespEndの枠の待ちで最後の参照の消費が分かるので、返した後に範囲を読む合図は残らない）。積めなければ（期限・孤児）io.Expired
+func h2SendRec(m internal.mux.Mux, sid int, slot int, anc []int, hd int, n int) error? {
+    base := internal.fcache.DataAt(anc, hd)
+    internal.mux.RefGen(m, slot, internal.fcache.EpochAt(anc, hd) | (((hd >> 48) & 65535) << 48))
+    mut at := 0
+    while at < n {
+        k := if n - at > internal.mux.Max { internal.mux.Max } else { n - at }
+        if internal.mux.PostRef(m, sid, base + at, k, slot) != internal.mux.Ok {
+            return io.Expired{}
+        }
+        at += k
+    }
+    if internal.mux.Post(m, internal.mux.RespEnd, sid, []byte{}, slot) != internal.mux.Ok {
+        return io.Expired{}
     }
     return nil
 }
@@ -2066,9 +2243,13 @@ func h2Child(h int, hl int, w int, route func(Request) Response, m internal.mux.
             bad = h2PostData(m, sid, slot, tl, internal.mux.RespEnd) != nil
         }
     } else if ln != nil {
+        // 置き場の記録から送るstream（sendRec）は、本文を写さずに範囲の参照で積み、最後の空のRespEndまで積む（h2SendRec）
+        so.rm = m
+        so.rsid = sid
+        so.rslot = slot
         e := st(mut so, (o, p) => sendCounted(mut o, p, (q) => h2PostData(m, sid, slot, q, internal.mux.Resp)))
         bad = e != nil || so.over || so.n != ln
-        if !bad {
+        if !bad && !so.rfin {
             bad = h2PostData(m, sid, slot, []byte{}, internal.mux.RespEnd) != nil
         }
     } else {
@@ -2087,6 +2268,8 @@ func h2Child(h int, hl int, w int, route func(Request) Response, m internal.mux.
 
 // 接続の終わり: 走っている子が全部終わるまで合図を受けて捨てる
 func h2Drain(m internal.mux.Mux, cs mut h2C) {
+    // 受けの期限を外す（過ぎた期限が残ると、下の合図の待ちがすぐ -110 で返り、子を待たずに抜けて scope の出口で止まる）
+    _ = sysNetOp(14, 0, 0, 0)
     mut i := 0
     while i < h2Slots {
         mut k := 0
@@ -2099,6 +2282,7 @@ func h2Drain(m internal.mux.Mux, cs mut h2C) {
             k += 1
         }
         cs.qn[i] = 0
+        cs.kids -= h2OvDrop(mut cs, m, i)
         i += 1
     }
     while cs.kids > 0 {
@@ -2166,7 +2350,7 @@ func serveH2(fd int, tl bool, rx func(m internal.mux.Mux, k func([]byte)), tx fu
     rec := h2Zeros(internal.mux.Words)
     m := internal.mux.Of(rec)
     _, e := task.Run((s task.Scope) => {
-        mut cs := h2C{buf: mut []byte{}, bn: 0, hb: mut []byte{}, hbn: 0, hbSid: 0, hbEs: false, hbOld: false, ab: mut []byte{}, abn: 0, pv: mut []byte{}, seg: mut []int{}, segn: 0, live: 0, lastSid: 0, gone: -1, peerGone: false, acked: false, gotSet: false, peerMax: internal.h2frame.DefaultMaxFrame, peerInit: 65535, csend: 65535, crecv: h2ConnWin, active: 0, kids: 0, mh: 0, mb: 0, hu: 0, osent: 0, ob: mut []byte{}, obn: 0, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, rdyn: 0}
+        mut cs := h2C{buf: mut []byte{}, bn: 0, hb: mut []byte{}, hbn: 0, hbSid: 0, hbEs: false, hbOld: false, ab: mut []byte{}, abn: 0, pv: mut []byte{}, seg: mut []int{}, segn: 0, live: 0, lastSid: 0, gone: -1, peerGone: false, acked: false, gotSet: false, peerMax: internal.h2frame.DefaultMaxFrame, peerInit: 65535, csend: 65535, crecv: h2ConnWin, active: 0, kids: 0, mh: 0, mb: 0, hu: 0, osent: 0, ob: mut []byte{}, obn: 0, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, bcl: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, rdyn: 0}
         h2Init(mut cs, mh, mb, hu + su)
         mut dec := internal.hpack.Dec{}
         internal.hpack.Init(mut dec)

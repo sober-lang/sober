@@ -2,7 +2,7 @@ package lower
 
 // 割り当ての結果のダンプ（開発用のインターフェース — 公開CLIに出さない）: SOBER_XDBG=<名前>[,<名前>…] で、名前に一致する（関数名そのものか、
 // 末尾が「.<名前>」か「<名前>」）関数ごとに、吐く順のブロック（位置・ループの深さ・冷たいか）・命令と値の配置先・部分区間の表
-// （区間・重み・配置先・二段目の固定）・spillした部分区間の理由（組のレジスタごとに重なる先客）をstdoutへ `xdbg ` の行で出す。
+// （区間・重み・配置先）・spillした部分区間の理由（組のレジスタごとに重なる先客）をstdoutへ `xdbg ` の行で出す。
 // 環境変数はlowerの頭で1回だけ読み（St.xdbgPat — 群の子へはxParCfgでコピーされ、buildのキャッシュの鍵にも入る）、立っていないbuildは関数ごとの仕事を足さない。
 // 並列の群の子でも出るので、行が混ざらないよう SOBER_WORKERS=1 で。build の結果の再生・関数のキャッシュに当たると関数を吐かない（同じ値で 2 回目の build は当たる）ので SOBER_CHECK_REPLAY=0 SOBER_BUILD_CACHE=0 で
 
@@ -183,8 +183,8 @@ func xdbgList(st mut St, e mut xF, out mut []byte, l int, p int) {
     out = append(out, ')')
 }
 
-// entry = 関数の入口の位置（ブロックの機械語の位置 `+<16 進>` はここからの相対）・nsp1 = 一段目の spill の数・split = 二段目を走らせたか
-func xdbgDump(st mut St, e mut xF, f FnRef, entry int, nsp1 int, split bool, nsp int) {
+// entry = 関数の入口の位置（ブロックの機械語の位置 `+<16 進>` はここからの相対）・nsp1 = 大域の番地を作り直しに戻す前（xGlobUnkeep）の spill の数
+func xdbgDump(st mut St, e mut xF, f FnRef, entry int, nsp1 int, nsp int) {
     mut out := mut []byte{}
     xdbgStr(mut out, "fn ")
     xdbgName(mut st, f, mut out)
@@ -202,8 +202,6 @@ func xdbgDump(st mut St, e mut xF, f FnRef, entry int, nsp1 int, split bool, nsp
     xdbgInt(mut out, e.nx)
     xdbgStr(mut out, " spill1=")
     xdbgInt(mut out, nsp1)
-    xdbgStr(mut out, " split=")
-    xdbgInt(mut out, if split { 1 } else { 0 })
     xdbgStr(mut out, " spill=")
     xdbgInt(mut out, nsp)
     xdbgLine(mut out)
@@ -351,7 +349,7 @@ func xdbgDump(st mut St, e mut xF, f FnRef, entry int, nsp1 int, split bool, nsp
         xdbgStr(mut out, " pwt=")
         xdbgInt(mut out, e.pwt[c])
         for j <- iter.Range(0, nr) {
-            r := if fl { xXmmReg(j) } else { xAllocReg(j) }
+            r := if fl { mcAllocFpr(j) } else { mcAllocGpr(j) }
             out = append(out, ' ')
             xdbgReg(mut out, r)
             out = append(out, '{')

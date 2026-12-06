@@ -2,7 +2,7 @@
 // 関数のチェーンは h → g → f の順。閉じる順を逆にすると、チェーンの順に1レベルずつ判定する形では f の呼び出しの後ろが切られなくなる
 package main
 
-import "std/binary"
+import "std/arg"
 import "std/iter"
 import "std/os"
 
@@ -17,7 +17,7 @@ func h(n int) int {
         acc = acc ^ (acc >> 5)
         acc = acc + i * 11
     }
-    panic(binary.OutOfRange{i: acc, n: 0})
+    panic(arg.OutOfRange{name: "n", value: acc, lo: 0, hi: 0})
 }
 
 func g(n int) int {

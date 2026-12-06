@@ -54,7 +54,7 @@ func bverFunc(st mut St, f FnRef) {
 func bverRun(st mut St, f FnRef) {
     nv := irFnNVal(mut st, f)
     b0 := irFnBHead(mut st, f)
-    mut bw := BceW{defIns: mut []int{}, defBlk: mut []int{}, parBlk: mut []int{}, parIx: mut []int{}}
+    mut bw := BceW{defIns: mut []int{}, defBlk: mut []int{}, parBlk: mut []int{}, parIx: mut []int{}, eh: mut []int{}}
     xFill(mut bw.defIns, nv, -1)
     // inE[v] = 1: 入口のブロックで定まる値（入口の命令の結果・関数の仮引数）
     mut inE := mut []int{}

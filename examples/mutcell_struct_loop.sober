@@ -1,0 +1,36 @@
+package main
+
+// ループの中で、外のmutの値をフィールドに入れたstructを作り、展開しないmut関数へ1本だけmutで渡す（セルを外のregionに作る — language.md 26節）
+
+import "std/table"
+import "std/iter"
+
+type C struct {
+    b table.Table[byte]
+    m mut []int
+    n int
+}
+
+type F struct {
+    a int
+    c C
+}
+
+func put(c mut C, x int) {
+    c.m[c.n] = x
+    c.n = c.n + 1
+}
+
+func step(e mut F, x int) {
+    put(mut e.c, x + e.a)
+}
+
+func main() {
+    mut c := C{b: table.Table[byte]{}, m: mut []int{0, 0, 0, 0}, n: 0}
+    for i <- iter.Range(0, 2) {
+        mut e := F{a: 10, c: c}
+        step(mut e, i)
+        c = e.c
+    }
+    println(c.n * 10 + c.m[1])
+}

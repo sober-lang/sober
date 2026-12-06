@@ -271,3 +271,46 @@ func lzDieRound() int {
     assert(e == nil)
     return r
 }
+
+// mainのtaskの上の遅延の子は、子のregionをmainの深度ごとの固定のスロットから取らない（scripts/unittest.shのミュータント193の検出）。
+// 子Aがregionにnバイトを作ってから合図を待つ（昇格）。その間に、親（テストのtask = main）が同じ深度で遅延の子Bを走らせ、
+// 自分でも子より深いregionを使う。最後に合図を送り、Aが作った値のままかを検算する。並びはspawnと合図で決まり、時間に依らない。
+// ワーカー1本（協調形）では遅延の子を作らない（ふつうのspawn）ので、検査はワーカー2本以上で意味を持つ
+func TestLazyMainSlot() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, lzCount{n: 0})
+        mut bad := 0
+        mut k := 0
+        while k < 8 {
+            n := 1000 + k * 1000
+            kk := k
+            _ = sysNetOp(5, 0 - 2, 0, 0)
+            ha := task.Spawn(s, () => lzWaitKid(d, n, kk))
+            _ = sysNetOp(5, 0 - 2, 0, 0)
+            hb := task.Spawn(s, () => lzSum(pat(9, n)))
+            _ = task.Join(hb)
+            t := lzTouch(n, 2)
+            task.Update(d, (g mut lzCount) => {
+                g.n += 1
+                0
+            })
+            v := task.Join(ha)
+            if v != 0 || t != lzSum(pat(7, n)) {
+                println("lazy main slot ${n}: kid ${v}")
+                bad += 1
+            }
+            k += 1
+        }
+        bad
+    })
+    assert(e == nil)
+    assert(r == 0)
+}
+
+// 子: regionにnバイトを作り、合図（d.n > k）を待ってから検算する（0 = 作ったときのまま・1 = 変わった・2 = 待ちの失敗）
+func lzWaitKid(d task.Domain[lzCount], n int, k int) int {
+    b := pat(5, n)
+    s0 := lzSum(b)
+    _ = task.Await(d, (g mut lzCount) => 0, when: (g lzCount) => g.n > k) catch return 2
+    return if lzSum(b) == s0 && len(b) == n { 0 } else { 1 }
+}

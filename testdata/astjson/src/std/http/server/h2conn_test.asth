@@ -1,5 +1,5 @@
-@@full	d48ce6b3ef764bd2	33581	1182243
-@head	3c2d2d0d951374aa	0	474
+@@full	81d3f0cf3e5004c5	35591	1249054
+@head	332b7278e26887b7	0	515
 func TestH2BodyBig	9815f2acb9778216	117	3664
 func TestH2BodyGrow	2ddd7d81a9bf17ba	97	3030
 func TestH2ChildDeath	5e758a31c99d5578	58	1893
@@ -17,9 +17,16 @@ func TestH2Queue	c360752fce83ac9e	86	2899
 func TestH2RapidResetChunk	b332c9fb0de9cd06	60	1990
 func TestH2RstBudget	effb0365594be732	14	562
 func TestH2SlowFast	3d9bf45d85d2185b	55	1705
+func TestH2StallDrain	bb465ac6c6983d75	18	647
 func TestH2Stream	aa521ac4ccc8b232	100	3143
 func TestH2WindowStall	f8ad967dab0c580e	24	818
+func TestLedgerStreams	21a85e250b994d46	44	1490
 func h2cutReq	bff948a606946b45	100	3511
+func h2dReq	068000f3a85fd578	86	3024
+func h2dRoute	d46d1de65740756b	66	2337
+func h2dRun	71bfc7c648016560	10	393
+func h2dRun2	3aef4562b330671e	82	2712
+func h2dServe	648f705c697ca6ff	35	1161
 func h2eReq	256e0d1f6f26ddd6	108	3694
 func h2fClient	0a4e459fd795f5bf	220	7607
 func h2fReq	9d3f580796a0c619	82	2917

@@ -2,6 +2,7 @@ package net
 
 // 名前の解決の送受（UDP の問い合わせ・切り詰めなら TCP・nameserver の巡回・期限）
 
+import "std/internal/conn"
 import "std/io"
 import "std/strings"
 import "std/iter"
@@ -130,11 +131,11 @@ func udpAsk(server string, qa []byte, ia int, q6 []byte, i6 int, name string) dn
     if len(sa) == 0 {
         return none
     }
-    fd := sysCall(41, family(sa), 526338, 0, 0, 0, 0)
+    fd := sysCall(41, internal.conn.Family(sa), 526338, 0, 0, 0, 0)
     if fd < 0 {
         return none
     }
-    defer closeFd(fd)
+    defer internal.conn.CloseFd(fd)
     if sysCall(42, fd, sysAddr(sa), len(sa), 0, 0, 0) < 0 {
         return none
     }
@@ -154,7 +155,7 @@ func udpAsk(server string, qa []byte, ia int, q6 []byte, i6 int, name string) dn
     while !(ra.ok && r6.ok) && !(ra.ok && ra.rcode == 3) && !(r6.ok && r6.rcode == 3) {
         n := sysCall(45, fd, sysAddr(buf), 4096, 0, 0, 0)
         if n < 0 {
-            if again(n, fd, evIn) != 0 {
+            if internal.conn.Again(n, fd, evIn) != 0 {
                 return dnsPair{a: ra, aaaa: r6}
             }
         } else {

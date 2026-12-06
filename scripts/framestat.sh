@@ -70,6 +70,54 @@ while read -r src fn lim; do
         else echo "FAIL mutant 67 $src @shallow: $mg — not caught"; fail=$((fail + 1)); fi
         continue
     fi
+    if [ "$fn" = @answer ]; then
+        # `<題材> @answer <答えのファイル> <ミュータント>`: 題材の答えが答えのファイルと一致し、ミュータントでは違う答えになる（枠を縮める作り直し・共有が
+        # 意味を変えない条件の網）。195 = スロットの番地 + 定数の作り直しを彩色の前の変位で引く（x86.sober xRDisp）・
+        # 198 = immの列の要素の束縛の共有で右辺の形を見ない（lower.sober bindStmt — 式ブロックを経た番地も共有する）
+        read -r ans mu <<< "$lim"
+        n=$((n + 1))
+        "$S2" build "$src" -o "$W/sr" > "$W/sr.err" 2>&1 || { echo "FAIL build $src"; fail=$((fail + 1)); continue; }
+        if ! timeout 10 "$W/sr" 2>&1 | cmp -s - "$ans"; then echo "FAIL $src @answer: the answer differs from $ans"; fail=$((fail + 1)); continue; fi
+        "$S2" build "$src" --rt-mutant=$mu -o "$W/sr" > "$W/sr.err" 2>&1 || { echo "FAIL build $src --rt-mutant=$mu"; fail=$((fail + 1)); continue; }
+        if timeout 10 "$W/sr" 2>&1 | cmp -s - "$ans"; then echo "FAIL mutant $mu $src @answer: same answer — not caught"; fail=$((fail + 1))
+        else echo "mutant $mu $src @answer: the answer changed — caught"; fi
+        continue
+    fi
+    if [ "$fn" = @spillop ]; then
+        # `<題材> @spillop <関数> <種類> <下限>`（--frame-spillsの `spillop` の行）: 頂上で生きるspillの群のうち、その種類の数が下限以上。
+        # 作り直しの対象の外に置く種類を見る（fsaddr — 今のワーカーの表の番地。使う点で読み直すと、parkの後に別のワーカーで続くtaskでは定義の点と違う値になりうる。
+        # 同じ値になると示していないので対象にしない）
+        read -r body kind lo <<< "$lim"
+        n=$((n + 1))
+        sf=$(stat "$src" --frame-spills) || { fail=$((fail + 1)); continue; }
+        got=$(awk -v n="$body" -v k="$kind" '$1 == "spillop" && $2 == n && $3 == k { s += $4 } END { print s + 0 }' "$sf")
+        if [ "$got" -lt "$lo" ]; then echo "FAIL $src @spillop $body $kind: $got < $lo — the spills of this kind are gone (made rematerializable?)"; fail=$((fail + 1))
+        else [ $show = 1 ] && echo "spillop $src $body $kind: $got"; fi
+        continue
+    fi
+    if [ "$fn" = @globkeep ]; then
+        # `<題材> @globkeep <関数> <戻した数の下限> <一部がspillの数の下限> <全部レジスタの数の下限>`（x86.sober xGlobUnkeep — --frame-spillsの `globkeep` の行）:
+        # xGlobLoopが区間に乗せた大域の番地のうち、全部の部分区間がspillの値だけを作り直しに戻し、一部・全部がレジスタに載った値は戻さない。
+        # ミュータント194（戻さない）は戻した側、196（一部がspillの値も戻す）は一部の側を0にする — 下限が1以上の側で捕まえる
+        read -r body lb lp lr <<< "$lim"
+        n=$((n + 1))
+        gk() { awk -v n="$body" '$1 == "globkeep" && $2 == n { b += $3; p += $4; r += $5 } END { print b + 0, p + 0, r + 0 }' "$1"; }
+        sf=$(stat "$src" --frame-spills) || { fail=$((fail + 1)); continue; }
+        read -r gb gp gr <<< "$(gk "$sf")"
+        if [ "$gb" -lt "$lb" ] || [ "$gp" -lt "$lp" ] || [ "$gr" -lt "$lr" ]; then
+            echo "FAIL $src @globkeep $body: restored $gb · partly spilled $gp · in registers $gr (want at least $lb · $lp · $lr)"; fail=$((fail + 1))
+        else [ $show = 1 ] && echo "globkeep $src $body: $gb · $gp · $gr"; fi
+        for m in 194 196; do
+            want=$([ $m = 194 ] && echo "$lb" || echo "$lp")
+            [ "$want" -ge 1 ] || continue
+            mf=$(stat "$src" --frame-spills --rt-mutant=$m) || { fail=$((fail + 1)); continue; }
+            read -r mb mp mr <<< "$(gk "$mf")"
+            got=$([ $m = 194 ] && echo "$mb" || echo "$mp")
+            if [ "$got" -lt "$want" ]; then echo "mutant $m $src @globkeep $body: $got < $want — caught"
+            else echo "FAIL mutant $m $src @globkeep $body: $got — not caught"; fail=$((fail + 1)); fi
+        done
+        continue
+    fi
     case "$fn" in
         @sum) got=$(awk '$1 == "frame" { s += $3 } END { print s + 0 }' "$f") ;;
         @zero) got=$(awk '$1 == "frame" { s += $5 } END { print s + 0 }' "$f") ;;

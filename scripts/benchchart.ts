@@ -4,8 +4,8 @@
 //   （--seqは旧来のオプション — 公式の図はbenchsync.shで。budgetの図はofficial.tsvに無いデータなのでbenchsyncの検査の外）
 // 出力（各ライト / ダークの 2 枚 — README は <picture> で出し分ける）:
 //   bench-speed-{light,dark}.svg   9 題材の相対の実行時間（cycles:u・Rust素 = 1.0・短いほど速い）— Sober / Go の横棒と 1.0 の基準線
-//   bench-rss-{light,dark}.svg     9 題材の最大 RSS（Rust = 1.0 の相対・線形の軸 — 速度のグラフと同じ文法）— Sober / Go の横棒。ラベルは絶対値の MB と比
-//                                  （0.4 MB 級の床の小ささは比だけだと消える。対数の絶対値の軸は 3 桁の幅で差が小さく見えたので棄てた — 2026-10-10）
+//   bench-rss-{light,dark}.svg     9 題材の最大 RSS（Rust = 1.0 の相対・線形の軸 — 速度のグラフと同じ文法）— Sober / Go の横棒。ラベルは比だけ（絶対値の MB は箱で変わるので出さない — 2026-12-05。
+//                                  対数の絶対値の軸は 3 桁の幅で差が小さく見えたので棄てた — 2026-10-10）
 //   bench-budget-{light,dark}.svg  メモリの天井（budget）の時系列 — 天井の線・天井ありの RSS・天井なしの RSS（--budget を渡したとき）
 // 集計は bench/seqperf.sh の表と同じ: cycles は回の最小・RSS は回の最大。題材の順は名前の順で固定（回ごとに並びが動かない）
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -103,15 +103,14 @@ function speed(t: Theme, m: Map<string, { cyc: number; rss: number }>, axis = "C
 
 function rss(t: Theme, m: Map<string, { cyc: number; rss: number }>): string {
   const get = (p: string, k: string) => { const v = m.get(`${p}-${k}`); if (!v) throw new Error(`missing ${p}-${k}`); return v.rss; };
-  const mb = (v: number) => (v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : v.toFixed(0)) + " MB";
   const ser = (label: string, color: (t: Theme) => string, k: string): Series => {
     const rel = SUBJECTS.map(([p]) => get(p, k) / get(p, "rust"));
-    return { label, color, values: rel, labels: SUBJECTS.map(([p], i) => `${mb(get(p, k))} (${rel[i].toFixed(rel[i] < 0.01 ? 3 : 2)}×)`) };
+    return { label, color, values: rel, labels: rel.map((v) => `${v.toFixed(v < 0.01 ? 3 : 2)}×`) };
   };
   const s: Series[] = [ser("Sober", (t) => t.sober, "sober"), ser("Go", (t) => t.go, "go")];
   const mx = Math.ceil(Math.max(...s.flatMap((x) => x.values)) * 2) / 2;
   const ticks: [number, string][] = []; for (let v = 0; v <= mx + 1e-9; v += 0.5) ticks.push([v, v.toFixed(1)]);
-  return hbars(t, "Relative peak memory — Rust = 1.0 (lower is smaller)", "max RSS relative to the straightforward Rust twin (labels: absolute MB)", s, (v) => v / mx, ticks,
+  return hbars(t, "Relative peak memory — Rust = 1.0 (lower is smaller)", "max RSS relative to the straightforward Rust twin", s, (v) => v / mx, ticks,
     (v) => `${v.toFixed(2)}×`, [[1, "Rust = 1.0"]]);
 }
 

@@ -1,0 +1,53 @@
+package main
+
+// 戻り値へ流れる関数（C1で省かれる）の中で、比較の被演算子の呼び出し（task.Ledger() — プールがあればPoolViewの列を確保する）を
+// 宛先の深度に作らないこと。作ると、捨てる一時が呼び手のregionに残り、ゴミ計が鳴る
+
+import "std/task"
+import "std/io"
+import "std/iter"
+
+type R struct {
+    a []int
+    ok bool
+}
+
+func par(k int) R {
+    mut xs := mut []int{}
+    for i <- iter.Range(0, k) {
+        xs = append(xs, i)
+    }
+    return R{freeze(xs), true}
+}
+
+func parOn(n int) bool {
+    return n >= 2 && task.Ledger().workers > 1
+}
+
+func none() R {
+    return R{[]int{}, false}
+}
+
+func tryIt(k int) R {
+    if parOn(k) {
+        return par(k)
+    }
+    return none()
+}
+
+func loop() int {
+    mut n := 0
+    for i <- iter.Range(0, 3) {
+        n += len(tryIt(i + 2).a)
+    }
+    return n
+}
+
+func main() {
+    r, _ := task.Run((s task.Scope) => {
+        p := task.NewPool(64 * task.MB, nil)
+        h, _ := task.SpawnIn(s, p, () => loop(), budget: 64 * task.KB)
+        if h == nil { -1 } else { task.Join(h) }
+    })
+    _ = io.WriteStderr(bytes("r ${r}\n"))
+}

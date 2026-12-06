@@ -158,7 +158,8 @@ func stubStr(w mut builder.Builder[int], t ast.Tree, s int) {
     }
 }
 
-// ファイル t（package path）の func 宣言ごとに本体を残すか: 総称・@expand・省略可の匿名関数型の仮引数・展開される関数（ex = "path 名前" の集合）
+// ファイル t（package path）の func 宣言ごとに本体を残すか: 総称・@expand・省略可の匿名関数型の仮引数・展開される関数（ex = "path 名前" の集合）・
+// 仮引数をそのまま戻り値に残す1文の関数（dest.soberの要約 — 呼び手の宛先構築の印が呼び先の本体から決まるので、宣言の木でも同じ導出が走るように）
 func stubKeep(t ast.Tree, path string, ex map[string]int) []bool {
     root := t.nodes[t.file]
     mut out := mut []bool{}
@@ -167,17 +168,17 @@ func stubKeep(t ast.Tree, path string, ex map[string]int) []bool {
         x := t.nodes[d]
         gen := x.b >= 0 && ast.ListLen(t, x.b) > 0
         exp := x.f >= 0 && t.data[x.f] >= 8 && t.data[x.f + 8] != 0
-        out = append(out, exp || ozDeclOptParam(t, d) || ex[path + " " + Name(t, x.a)] != nil)
+        out = append(out, exp || ozDeclOptParam(t, d) || ex[path + " " + Name(t, x.a)] != nil || ThroughDecl(t, d))
     }
     return freeze(out)
 }
 
-// 宣言 d の本体を宣言の木に残すか（総称・@expand・省略可の匿名関数型の仮引数 — 宣言の木で渡す経路の残す規則の宣言の側）
+// 宣言 d の本体を宣言の木に残すか（総称・@expand・省略可の匿名関数型の仮引数・仮引数をそのまま戻り値に残す1文の関数 — 宣言の木で渡す経路の残す規則の宣言の側）
 func KeepBodyDecl(t ast.Tree, d int) bool {
     x := t.nodes[d]
     gen := x.b >= 0 && ast.ListLen(t, x.b) > 0
     exp := x.f >= 0 && t.data[x.f] >= 8 && t.data[x.f + 8] != 0
-    return gen || exp || ozDeclOptParam(t, d)
+    return gen || exp || ozDeclOptParam(t, d) || ThroughDecl(t, d)
 }
 
 // 木 t の最上位の宣言のうち drop の立つ関数の本体を空のブロックにする（節の添字を保つ — 型付けの記録・下流の γ が節を添字で指すため詰めない）。

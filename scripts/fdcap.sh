@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fdcap: 番号の大きい fd（65,536 を越える番号）で net と tls の Serve が受けて応答すること（rt の FD_CAP = 2^FD_BITS・io_uring の user_data の fd の欄）。
-#   ① 定数の照合: src/compiler/lower/rt.sober の 2^FD_BITS と src/std/net/net.sober の fdCap が同じ値
+#   ① 定数の照合: src/compiler/lower/rt.sober の 2^FD_BITS と src/std/internal/conn/conn.sober の fdCap が同じ値
 #   ② testdata/fdcap/main.sober を、先に fd を約66,000本開いたシェル（次に開く fd の番号が 65,536 を越える）で、ワーカー {1, 4} × 経路 {自動〔ring〕, SOBER_IO=1〔epoll〕} で
 #      走らせ、平文と TLS の全部の応答（/t・/d〔時刻つきの送り〕・/t）が返る。fd を開かない形でも同じ出力
 #   ③ 自己点検: ミュータント119（user_data / epoll の data から fd を取り出すマスクを16ビットに戻す）を、fd を開いた状態で走らせると出力が変わる
@@ -17,9 +17,9 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 fail=0
 bits=$(sed -n 's/^const FD_BITS = \([0-9]*\)$/\1/p' src/compiler/lower/rt.sober)
-cap=$(sed -n 's/^const fdCap = \([0-9]*\)$/\1/p' src/std/net/net.sober)
+cap=$(sed -n 's/^const fdCap = \([0-9]*\)$/\1/p' src/std/internal/conn/conn.sober)
 if [ -z "$bits" ] || [ -z "$cap" ] || [ $((1 << bits)) != "$cap" ]; then
-    echo "fdcap: FAIL constants: 2^FD_BITS (FD_BITS=$bits) != std/net fdCap ($cap)"; fail=1
+    echo "fdcap: FAIL constants: 2^FD_BITS (FD_BITS=$bits) != std/internal/conn fdCap ($cap)"; fail=1
 fi
 "$S2" build testdata/fdcap/main.sober --emit=elf --passes -o "$W/ok" > "$W/b.log" 2>&1 || { echo "fdcap: FAIL build ($(head -c 200 "$W/b.log"))"; exit 1; }
 "$S2" build testdata/fdcap/main.sober --emit=elf --passes --rt-mutant=119 -o "$W/m119" > "$W/b.log" 2>&1 || { echo "fdcap: FAIL build mutant 119 ($(head -c 200 "$W/b.log"))"; exit 1; }

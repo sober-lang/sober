@@ -1026,7 +1026,6 @@ func structFields(st mut S, dr int) ListRef {
     return lA(nodeOf(mut st, body))
 }
 
-// fieldIndex はフィールドの列 fs の名前 name の位置（無ければ -1）
 // ── compositeのフィールドの照合（buildとcheckの共有）──
 // 規則: 空の要素の列は `T{}`（全ゼロ値）・位置と名前の混在は誤り・位置はフィールドの数ちょうど・名前は重複なし・未知のフィールドなし。
 // 名前つきは一部のフィールドだけでよい（部分リテラル — 省いたフィールドはゼロ値。language.md 15 節）。
@@ -1093,13 +1092,96 @@ func fieldNames(st mut S, fs ListRef) ListRef {
     return out
 }
 
+// フィールドの列 fs の名前 name の位置（無ければ -1）。木の列（作ったら変わらない）は（列, 名前のハッシュ）のメモで引き、
+// 当たった位置の名前を1回だけ比べて確かめる（ハッシュの衝突は先頭からの探索へ戻る）。同じ構造体の欄を何度も名前で引くので、毎回の先頭からの探索を省く
 func fieldIndex(st mut S, fs ListRef, name StrRef) int {
+    if st.memoOff || int(fs) < LBASE || int(fs) >= YLBASE {
+        return fieldIndexScan(mut st, fs, name)
+    }
+    h := nameHash(mut st, name)
+    p := fimGet(mut st, int(fs), h)
+    if p >= 0 && strEq(mut st, sA(nodeOf(mut st, latN(mut st, fs, p))), name) {
+        return p
+    }
+    r := fieldIndexScan(mut st, fs, name)
+    if r >= 0 && p < 0 {
+        fimPut(mut st, int(fs), h, r)
+    }
+    return r
+}
+
+// 先頭から名前を比べる探索
+func fieldIndexScan(st mut S, fs ListRef, name StrRef) int {
     for i <- iter.Range(0, lenL(mut st, fs)) {
         if strEq(mut st, sA(nodeOf(mut st, latN(mut st, fs, i))), name) {
             return i
         }
     }
     return -1
+}
+
+// 名前のバイト列の FNV-1a（32 ビット）
+func nameHash(st mut S, name StrRef) int {
+    mut x := 1469598103
+    for i <- iter.Range(0, slen(mut st, name)) {
+        x = ((x ^ sat(mut st, name, i)) * 16777619) & 4294967295
+    }
+    return x
+}
+
+func fimSlot(fs int, h int, nb int) int {
+    return ((fs * 40503) ^ (h * 40499)) & (nb - 1)
+}
+
+// 位置（無ければ -1）
+func fimGet(st mut S, fs int, h int) int {
+    nb := table.Len(mut st.fim) / 3
+    if nb == 0 {
+        return -1
+    }
+    mut i := fimSlot(fs, h, nb)
+    while table.Get(mut st.fim, 3 * i) != 0 {
+        if table.Get(mut st.fim, 3 * i) == fs && table.Get(mut st.fim, 3 * i + 1) == h {
+            return table.Get(mut st.fim, 3 * i + 2) - 1
+        }
+        i = (i + 1) & (nb - 1)
+    }
+    return -1
+}
+
+func fimPut(st mut S, fs int, h int, p int) {
+    if (st.fin + 1) * 2 > table.Len(mut st.fim) / 3 {
+        fimGrow(mut st)
+    }
+    nb := table.Len(mut st.fim) / 3
+    mut i := fimSlot(fs, h, nb)
+    while table.Get(mut st.fim, 3 * i) != 0 {
+        i = (i + 1) & (nb - 1)
+    }
+    table.Set(mut st.fim, 3 * i, fs)
+    table.Set(mut st.fim, 3 * i + 1, h)
+    table.Set(mut st.fim, 3 * i + 2, p + 1)
+    st.fin = st.fin + 1
+}
+
+// 組の数を倍にして入れ直す（最初は 1024 組）
+func fimGrow(st mut S) {
+    old := table.Len(mut st.fim) / 3
+    mut tmp := table.Table[int]{}
+    for i <- iter.Range(0, 3 * old) {
+        table.Push(mut tmp, table.Get(mut st.fim, i))
+        table.Set(mut st.fim, i, 0)
+    }
+    add := if old == 0 { 3 * 1024 } else { 3 * old }
+    for _ <- iter.Range(0, add) {
+        table.Push(mut st.fim, 0)
+    }
+    st.fin = 0
+    for i <- iter.Range(0, old) {
+        if table.Get(mut tmp, 3 * i) != 0 {
+            fimPut(mut st, table.Get(mut tmp, 3 * i), table.Get(mut tmp, 3 * i + 1), table.Get(mut tmp, 3 * i + 2) - 1)
+        }
+    }
 }
 
 // 型パラメータ名の列 → tvar(base + i) の束縛の列

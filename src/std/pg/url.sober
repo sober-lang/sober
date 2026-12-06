@@ -3,6 +3,7 @@ package pg
 // 接続の指定: libpq の URL の部分集合（"postgres://user@host[:port]/db" — "postgresql://" も）。password・クエリ（sslmode 等）・複数のホストは書けない
 // （password は Policy に・TLS の方針も Policy に — 環境変数も読まない）
 
+import "std/arg"
 import "std/convert"
 import "std/internal/x509"
 import "std/strings"
@@ -109,8 +110,8 @@ func resolve(t target, p Policy) cfg {
     return cfg{user: t.user, db: t.db, host: t.host, port: t.port,
         password: p.password,
         roots: freeze(roots),
-        timeout: if pt == nil || pt <= 0 { defaultTimeout } else { pt },
-        maxRow: if pm == nil || pm <= 0 { defaultMaxRow } else if pm > limitMaxRow { limitMaxRow } else { pm },
+        timeout: if pt == nil { defaultTimeout } else if pt < 1 || pt > limitTimeout { panic(arg.OutOfRange{name: "timeout", value: pt, lo: 1, hi: limitTimeout}) } else { pt },
+        maxRow: if pm == nil { defaultMaxRow } else if pm < 1 || pm > limitMaxRow { panic(arg.OutOfRange{name: "maxRow", value: pm, lo: 1, hi: limitMaxRow}) } else { pm },
         appName: if pa == nil { "sober" } else { pa },
         plaintext: p.dangerouslyPlaintext, allowNoBinding: p.dangerouslyAllowNoChannelBinding, allowTls12: p.dangerouslyAllowTls12}
 }

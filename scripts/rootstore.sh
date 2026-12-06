@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 D=testdata/x509/nss
 OUT=src/std/internal/x509/roots.sober
 latest() {
-    git ls-remote --tags https://github.com/nss-dev/nss | sed -n 's|.*refs/tags/\(NSS_3_[0-9]*\(_[0-9]*\)\{0,1\}_RTM\)$|\1|p' | sort -t_ -k2,2n -k3,3n -k4,4n | tail -n 1
+    git ls-remote --tags https://github.com/mozilla/nss | sed -n 's|.*refs/tags/\(NSS_3_[0-9]*\(_[0-9]*\)\{0,1\}_RTM\)$|\1|p' | sort -t_ -k2,2n -k3,3n -k4,4n | tail -n 1
 }
 gen() { # $1 = certdata.txt → stdout
     read -r tag date sha < "$D/SOURCE"
@@ -26,7 +26,8 @@ case "${1:-}" in
         tag=${2:-$(latest)}
         [ -n "$tag" ] || { echo "rootstore: FAIL — no NSS tag"; exit 1; }
         W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-        curl -sfL -o "$W/certdata.txt" "https://raw.githubusercontent.com/nss-dev/nss/$tag/lib/ckfw/builtins/certdata.txt" || { echo "rootstore: FAIL fetch $tag"; exit 1; }
+        u="https://raw.githubusercontent.com/mozilla/nss/$tag/lib/ckfw/builtins/certdata.txt"
+        curl -sSfL --retry 3 --retry-delay 5 -o "$W/certdata.txt" "$u" || { echo "rootstore: FAIL fetch $tag (curl exit $? for $u)"; exit 1; }
         sha=$(sha256sum "$W/certdata.txt" | cut -d' ' -f1)
         mkdir -p "$D"
         echo "$tag $(date -u +%Y-%m-%d) $sha" > "$D/SOURCE"

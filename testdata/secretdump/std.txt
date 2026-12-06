@@ -1,4 +1,4 @@
-std/binary/binary.sober:12:6: secret std/binary.Load64
+std/binary/binary.sober:14:6: secret std/binary.Load64
 std/crypto/ct.sober:26:6: secret std/crypto.Equal
 std/crypto/ct.sober:40:6: secret std/crypto.NonZero
 std/crypto/ct.sober:47:6: secret std/crypto.Select
@@ -15,7 +15,7 @@ std/crypto/aesgcm/aesgcm.sober:188:6: secret std/crypto/aesgcm.SealInto
 std/crypto/aesgcm/aesgcm.sober:237:6: secret std/crypto/aesgcm.OpenAt
 std/crypto/aesgcm/aesgcm.sober:261:6: secret std/crypto/aesgcm.OpenAtInto
 std/crypto/aesgcm/aesgcm.sober:313:6: secret std/crypto/aesgcm.newState
-std/crypto/aesgcm/aesgcm.sober:338:6: secret std/crypto/aesgcm.putEdge
+std/crypto/aesgcm/aesgcm.sober:346:6: secret std/crypto/aesgcm.putEdge
 std/crypto/chacha20/chacha20.sober:13:6: secret std/crypto/chacha20.Block
 std/crypto/chacha20/chacha20.sober:31:6: secret std/crypto/chacha20.XorKeyStream
 std/crypto/chacha20/chacha20.sober:38:6: secret std/crypto/chacha20.XorKeyStreamAt
@@ -116,33 +116,33 @@ std/crypto/x25519/x25519.sober:262:6: secret std/crypto/x25519.fsqrn
 std/crypto/x25519/x25519.sober:274:6: secret std/crypto/x25519.unpack
 std/crypto/x25519/x25519.sober:286:6: secret std/crypto/x25519.pack
 std/http/client/link.sober:325:6: secret std/http/client.putConn
-std/pg/pg.sober:197:6: secret std/pg.startup
+std/pg/pg.sober:199:6: secret std/pg.startup
 std/pg/transport.sober:337:6: secret std/pg.putConn
 std/session/session.sober:141:6: secret std/session.KeyFrom
 std/session/session.sober:153:6: secret std/session.Mint
 std/session/session.sober:200:6: secret std/session.Open
-std/tls/tls.sober:183:6: secret std/tls.Serve
-std/tls/tls.sober:239:6: secret std/tls.stateOf
-std/tls/tls.sober:333:6: secret std/tls.newBlk
-std/tls/tls.sober:359:6: secret std/tls.putDir
-std/tls/tls.sober:382:6: secret std/tls.recvNet
-std/tls/tls.sober:534:6: secret std/tls.putAt
-std/tls/tls.sober:548:6: secret std/tls.carryTo
-std/tls/tls.sober:562:6: secret std/tls.seatUp
-std/tls/tls.sober:573:6: secret std/tls.pendAt
-std/tls/tls.sober:583:6: secret std/tls.pendCopy
-std/tls/tls.sober:604:6: secret std/tls.pendShift
-std/tls/tls.sober:654:6: secret std/tls.hbufOf
-std/tls/tls.sober:666:6: secret std/tls.putHbuf
-std/tls/tls.sober:679:6: secret std/tls.putNet
-std/tls/tls.sober:717:6: secret std/tls.sendNow
-std/tls/tls.sober:802:6: secret std/tls.flags
-std/tls/tls.sober:806:6: secret std/tls.setFlags
-std/tls/tls.sober:811:6: secret std/tls.setSeq
-std/tls/tls.sober:817:6: secret std/tls.writeDir
-std/tls/tls.sober:836:6: secret std/tls.writeBytes
-std/tls/tls.sober:856:6: secret std/tls.bview
-std/tls/tls.sober:861:6: secret std/tls.view
+std/tls/tls.sober:206:6: secret std/tls.openConn
+std/tls/tls.sober:252:6: secret std/tls.stateOf
+std/tls/tls.sober:346:6: secret std/tls.newBlk
+std/tls/tls.sober:372:6: secret std/tls.putDir
+std/tls/tls.sober:395:6: secret std/tls.recvNet
+std/tls/tls.sober:560:6: secret std/tls.putAt
+std/tls/tls.sober:574:6: secret std/tls.carryTo
+std/tls/tls.sober:588:6: secret std/tls.seatUp
+std/tls/tls.sober:599:6: secret std/tls.pendAt
+std/tls/tls.sober:609:6: secret std/tls.pendCopy
+std/tls/tls.sober:630:6: secret std/tls.pendShift
+std/tls/tls.sober:680:6: secret std/tls.hbufOf
+std/tls/tls.sober:692:6: secret std/tls.putHbuf
+std/tls/tls.sober:705:6: secret std/tls.putNet
+std/tls/tls.sober:743:6: secret std/tls.sendNow
+std/tls/tls.sober:828:6: secret std/tls.flags
+std/tls/tls.sober:832:6: secret std/tls.setFlags
+std/tls/tls.sober:837:6: secret std/tls.setSeq
+std/tls/tls.sober:843:6: secret std/tls.writeDir
+std/tls/tls.sober:862:6: secret std/tls.writeBytes
+std/tls/tls.sober:882:6: secret std/tls.bview
+std/tls/tls.sober:887:6: secret std/tls.view
 std/internal/pbkdf2/pbkdf2.sober:11:6: secret std/internal/pbkdf2.macPad
 std/internal/pbkdf2/pbkdf2.sober:25:6: secret std/internal/pbkdf2.mac
 std/internal/pbkdf2/pbkdf2.sober:39:6: secret std/internal/pbkdf2.Key
@@ -172,12 +172,11 @@ std/internal/record/record.sober:240:6: secret std/internal/record.sealOne
 std/internal/record/record.sober:278:6: secret std/internal/record.nonceOf
 std/internal/record/record.sober:294:6: secret std/internal/record.Open
 std/internal/record/record.sober:309:6: secret std/internal/record.OpenInto
-std/internal/record/record.sober:348:6: secret std/internal/record.room
-std/internal/record/record.sober:359:6: secret std/internal/record.openBody
-std/internal/record/record.sober:370:6: secret std/internal/record.strip
-std/internal/record/record.sober:386:6: secret std/internal/record.stripTail
-std/internal/record/record.sober:539:6: secret std/internal/record.Pack
-std/internal/record/record.sober:603:6: secret std/internal/record.packBytes
+std/internal/record/record.sober:353:6: secret std/internal/record.room
+std/internal/record/record.sober:366:6: secret std/internal/record.strip
+std/internal/record/record.sober:382:6: secret std/internal/record.stripTail
+std/internal/record/record.sober:535:6: secret std/internal/record.Pack
+std/internal/record/record.sober:599:6: secret std/internal/record.packBytes
 std/internal/record/record12.sober:17:6: secret std/internal/record.seal12
 std/internal/record/record12.sober:36:6: secret std/internal/record.sealInto12
 std/internal/record/record12.sober:60:6: secret std/internal/record.open12Into
@@ -308,4 +307,4 @@ std/internal/p256/p256.sober:35:6: field fe.l1 from the @secret parameter 'key' 
 std/internal/p256/p256.sober:35:6: field fe.l2 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
 std/internal/p256/p256.sober:35:6: field fe.l3 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
 std/internal/cbcrec/cbcrec.sober:33:6: field Keys.mac from the @secret parameter 'mac' of 'std/internal/cbcrec.New'
-summary atoms=87 secret-fns=272 secret-fields=38 violations=0 walks=4373
+summary atoms=87 secret-fns=271 secret-fields=38 violations=0 walks=4513

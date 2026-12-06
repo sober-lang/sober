@@ -2,6 +2,7 @@ package net
 
 // 名前の解決のテスト（white-box — 純粋な部品の単体と、/etc/hostsのlocalhostでDialが繋がること）
 
+import "std/internal/conn"
 import "std/internal/ip"
 import "std/io"
 import "std/iter"
@@ -240,7 +241,7 @@ func fakeUdp(fd int) int {
         mut fl := mut []byte{28, 0, 0, 0}
         n := sysCall(45, fd, sysAddr(buf), 512, 0, sysAddr(from), sysAddr(fl))
         if n < 0 {
-            if again(n, fd, evIn) != 0 {
+            if internal.conn.Again(n, fd, evIn) != 0 {
                 return 0
             }
         } else {
@@ -287,7 +288,7 @@ func viaFakeRun(host string, name string) (string, error?) {
     for l <- Listen(serverAddr(host, 0))? {
         p := Port(l)
         sa := sockaddr(serverAddr(host, p))
-        fd := sysCall(41, family(sa), 526338, 0, 0, 0, 0)
+        fd := sysCall(41, internal.conn.Family(sa), 526338, 0, 0, 0, 0)
         _ = sysCall(49, fd, sysAddr(sa), len(sa), 0, 0, 0)
         r, e := task.Run((s task.Scope) => {
             u := task.Spawn(s, () => fakeUdp(fd))
@@ -309,7 +310,7 @@ func viaFakeRun(host string, name string) (string, error?) {
 func lookQuit(host string, name string, p int, sa []byte) string {
     cf := dnsConf{servers: []string{host}, search: []string{}, ndots: 1, timeout: 300 * task.MS, attempts: 1}
     ips, e := resolveIn(name, cf, "", p)
-    q := sysCall(41, family(sa), 526338, 0, 0, 0, 0)
+    q := sysCall(41, internal.conn.Family(sa), 526338, 0, 0, 0, 0)
     quit := bytes("quit")
     _ = sysCall(44, q, sysAddr(quit), 4, 0, sysAddr(sa), len(sa))
     _ = sysCall(3, q, 0, 0, 0, 0, 0)

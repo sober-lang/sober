@@ -1,0 +1,339 @@
+package lower
+
+// 制約の解決のフェーズ。命令選択は、値の出し入れ（xGet・xGetInto・xPut・メモリの形の読み）を
+// 疑似命令（MP_V〜）として列に積み、ここで割り当ての結果（xLocAt）を見て、load・store・コピー・作り直しに展開する。
+// 覚え書き（作業用のレジスタが持つ値・直前のstoreの読み元）は、展開する順に書き換わるので、このフェーズだけが読み書きする。
+// 展開の間はc.rsを下ろし、出し入れの関数（xGet・xMemK・xSrcQほか）は疑似命令を積まずに、その場で命令を書く。
+
+import "std/iter"
+import "x86"
+
+// 覚え書きの区切り（k = 0: 名簿の外の命令の頭・1: 名簿の命令の頭・2: ブロックの頭・3: 終端の頭）
+func xMemK(e mut xF, c mut XCode, k int) {
+    if c.rs {
+        mcPseudoV(mut c, MP_VMEM, k, 0, 0, 0)
+        return
+    }
+    if k == 2 {
+        e.putAt = -1
+        if e.rtMut != MUT_MEMOKEEP {
+            xMemoClear(mut e)
+        }
+    } else if k == 3 {
+        e.memOn = false
+    } else {
+        e.memOn = k == 1
+        if !e.memOn && e.rtMut != MUT_MEMOKEEP {
+            xMemoClear(mut e)
+        }
+    }
+}
+
+// vを読む仮のレジスタ（解決のフェーズで、vがGPRに居ればそのレジスタ・居なければscratchへ読む）
+func xTok(e mut xF, c mut XCode, v int, scratch int) int {
+    t := e.nvt
+    e.nvt += 1
+    if t >= len(e.vtR) {
+        e.vtR = append(e.vtR, -1)
+    }
+    mcPseudoV(mut c, MP_VGET, v, scratch, e.pos, t)
+    return MC_VR + t
+}
+
+// vを書く仮のレジスタ。書き終えたら xPut(v, トークン)（vがレジスタに居ればコピーは要らない・居なければstore）
+// 写しのバックエンド（!e.opt）はいつもscratchで作る
+func xDef(e mut xF, c mut XCode, v int, scratch int) int {
+    return if e.opt { xDefAny(mut e, mut c, v, scratch) } else { scratch }
+}
+
+func xDefAny(e mut xF, c mut XCode, v int, scratch int) int {
+    t := e.nvt
+    e.nvt += 1
+    if t >= len(e.vtR) {
+        e.vtR = append(e.vtR, -1)
+    }
+    mcPseudoV(mut c, MP_VDEF, v, scratch, e.pos, t)
+    return MC_VR + t
+}
+
+// vをメモリの形（[rbp + 変位]）で読めるかを決め、読めなければscratchへ読む。決定の番号を返す（xSrcOpに渡す）
+func xSrcQ(e mut xF, c mut XCode, v int, scratch int) int {
+    s := e.nvs
+    e.nvs += 1
+    if s >= len(e.vsMd) {
+        e.vsMd = append(e.vsMd, 0)
+        e.vsR = append(e.vsR, 0)
+    }
+    if c.rs {
+        mcPseudoV(mut c, MP_VSRC, v, scratch, e.pos, s)
+        return s
+    }
+    xSrcDo(mut e, mut c, v, scratch, s)
+    return s
+}
+
+func xSrcDo(e mut xF, c mut XCode, v int, scratch int, s int) {
+    md := xMemSrc(mut e, v, scratch, mcSeq(mut c))
+    e.vsMd[s] = md
+    e.vsR[s] = if md == 0 { xGet(mut e, mut c, v, scratch) } else { -1 }
+}
+
+// op dst, v（opはレジスタの形の種類 MOP_AddRegReg・Sub・Imul・And・Or・Xor・Cmp。決定sがメモリの形なら [rbp + 変位] を読む形）
+func xSrcOp(e mut xF, c mut XCode, op int, dst int, s int) {
+    if c.rs {
+        mcPseudoV(mut c, MP_VOP, op, dst, s, 0)
+        return
+    }
+    xSrcOpDo(mut e, mut c, op, dst, s)
+}
+
+func xSrcOpDo(e mut xF, c mut XCode, op int, dst int, s int) {
+    md := e.vsMd[s]
+    if md != 0 {
+        if op == MOP_AddRegReg {
+            mAddRegMem(mut c, dst, mcFrameReg(), md)
+        } else if op == MOP_SubRegReg {
+            mSubRegMem(mut c, dst, mcFrameReg(), md)
+        } else if op == MOP_ImulRegReg {
+            mImulRegMem(mut c, dst, mcFrameReg(), md)
+        } else if op == MOP_AndRegReg {
+            mAndRegMem(mut c, dst, mcFrameReg(), md)
+        } else if op == MOP_OrRegReg {
+            mOrRegMem(mut c, dst, mcFrameReg(), md)
+        } else if op == MOP_XorRegReg {
+            mXorRegMem(mut c, dst, mcFrameReg(), md)
+        } else if op == MOP_CmpRegReg {
+            mCmpRegMem(mut c, dst, mcFrameReg(), md)
+        } else {
+            panic(InvariantBroken{})
+        }
+        return
+    }
+    xOpRR(mut c, op, dst, e.vsR[s])
+}
+
+// op dst, y（種類はxSrcOpと同じ）
+func xOpRR(c mut XCode, op int, dst int, y int) {
+    if op == MOP_AddRegReg {
+        mAddRegReg(mut c, dst, y)
+    } else if op == MOP_SubRegReg {
+        mSubRegReg(mut c, dst, y)
+    } else if op == MOP_ImulRegReg {
+        mImulRegReg(mut c, dst, y)
+    } else if op == MOP_AndRegReg {
+        mAndRegReg(mut c, dst, y)
+    } else if op == MOP_OrRegReg {
+        mOrRegReg(mut c, dst, y)
+    } else if op == MOP_XorRegReg {
+        mXorRegReg(mut c, dst, y)
+    } else if op == MOP_CmpRegReg {
+        mCmpRegReg(mut c, dst, y)
+    } else {
+        panic(InvariantBroken{})
+    }
+}
+
+// a（BAdd・BSub・BMul・BAnd・BOr・BXor）のレジスタの形の種類
+func xBinMop(a int) int {
+    return if a == BAdd { MOP_AddRegReg } else if a == BSub { MOP_SubRegReg } else if a == BMul { MOP_ImulRegReg } else if a == BAnd { MOP_AndRegReg } else if a == BOr { MOP_OrRegReg } else { MOP_XorRegReg }
+}
+
+// 列の疑似命令を展開する（積んだ列を読み、展開した列をc.mへ書き直す）。位置e.posは疑似命令が持つ値に戻す
+func xRes(e mut xF, c mut XCode) {
+    if !c.pend {
+        e.nvs = 0
+        e.nvt = 0
+        return
+    }
+    src := c.m
+    n := c.n
+    c.m = c.m2
+    c.n = 0
+    c.rs = false
+    c.pend = false
+    p0 := e.pos
+    // 検査用（c.ck）: トークンtの値（VGET = 使用・VDEF = 定義。解決の前の列の語）と種類（1 = VGET・2 = VDEF）、決定sの値
+    mut tV := mut []int{}
+    mut tK := mut []int{}
+    mut sV := mut []int{}
+    if c.ck {
+        xFill(mut tV, e.nvt, -1)
+        xFill(mut tK, e.nvt, 0)
+        xFill(mut sV, e.nvs, -1)
+    }
+    mut k := 0
+    while k < n {
+        op := src[k]
+        w := mcOpLen(op)
+        if op == MP_VGET {
+            e.pos = src[k + 3]
+            t := src[k + 4]
+            xCkB(mut c, 0, 0)
+            e.vtR[t] = xGet(mut e, mut c, src[k + 1], src[k + 2])
+            if c.ck {
+                tV[t] = src[k + 1]
+                tK[t] = 1
+                xCk(mut e, mut c, MP_CKU, t, src[k + 1], e.vtR[t])
+            }
+            xCkB(mut c, 0, 2)
+        } else if op == MP_VINTO {
+            e.pos = src[k + 3]
+            d := xTk(mut e, src[k + 2])
+            xCkB(mut c, mcBit(d), 0)
+            xGetInto(mut e, mut c, src[k + 1], d)
+            xCkB(mut c, 0, 2)
+        } else if op == MP_VPUT {
+            e.pos = src[k + 3]
+            r := xTk(mut e, src[k + 2])
+            xCkB(mut c, xCkLocBit(mut e, src[k + 1]), 0)
+            xPut(mut e, mut c, src[k + 1], r)
+            t := src[k + 2] - MC_VR
+            if c.ck && t >= 0 && tK[t] == 2 {
+                xCk(mut e, mut c, MP_CKD, t, src[k + 1], r)
+            }
+            xCkB(mut c, 0, 2)
+        } else if op == MP_VSRC {
+            e.pos = src[k + 3]
+            xCkB(mut c, 0, 0)
+            xSrcDo(mut e, mut c, src[k + 1], src[k + 2], src[k + 4])
+            if c.ck {
+                sV[src[k + 4]] = src[k + 1]
+            }
+            xCkB(mut c, 0, 2)
+        } else if op == MP_VOP {
+            d := xTk(mut e, src[k + 2])
+            s := src[k + 3]
+            if c.ck && e.vsMd[s] == 0 {
+                xCk(mut e, mut c, MP_CKU, -1, sV[s], e.vsR[s])
+            }
+            xCkB(mut c, mcBit(d), 0)
+            xSrcOpDo(mut e, mut c, src[k + 1], d, s)
+            xCkB(mut c, 0, 2)
+        } else if op == MP_VDEF {
+            e.pos = src[k + 3]
+            l := xLocAt(mut e, src[k + 1], e.pos)
+            e.vtR[src[k + 4]] = if xIsGpr(l) { xLocVal(l) } else { src[k + 2] }
+            if c.ck {
+                tV[src[k + 4]] = src[k + 1]
+                tK[src[k + 4]] = 2
+            }
+        } else if op == MP_VMEM {
+            if src[k + 1] == 2 {
+                xCkB(mut c, 0, 1)
+            }
+            xMemK(mut e, mut c, src[k + 1])
+        } else if op == MP_VBIN {
+            e.pos = src[k + 5]
+            xCkB(mut c, xCkLocBit(mut e, src[k + 1]), 0)
+            if !xDirectBin(mut e, mut c, src[k + 1], src[k + 2], src[k + 3], src[k + 4]) {
+                xBinRax(mut e, mut c, src[k + 1], src[k + 2], src[k + 3], src[k + 4])
+            }
+            xCkB(mut c, 0, 2)
+        } else if op == MP_VCOPY {
+            e.pos = src[k + 3]
+            xCkB(mut c, xCkLocBit(mut e, src[k + 1]), 0)
+            xCopyDo(mut e, mut c, src[k + 1], src[k + 2])
+            xCkB(mut c, 0, 2)
+        } else if op == MP_VCST {
+            e.pos = src[k + 3]
+            xCkB(mut c, xCkLocBit(mut e, src[k + 1]), 0)
+            xConst32(mut e, mut c, src[k + 1], src[k + 2])
+            xCkB(mut c, 0, 2)
+        } else {
+            if c.ck && op >= MOP_FIRST {
+                // 命令選択の命令が読むトークン（使用のトークン）: その点で、トークンのレジスタがまだ値を持つこと
+                ugm := mcGprMask(op) & (mcDefMask(op) ^ -1)
+                for j <- iter.Range(0, w) {
+                    x := src[k + j]
+                    if (ugm >> j) & 1 == 1 && x >= MC_VR && tK[x - MC_VR] == 1 {
+                        xCk(mut e, mut c, MP_CKU, -1, tV[x - MC_VR], xTokReg(mut e, x))
+                    }
+                }
+            }
+            mcIns(mut c, w)
+            if op < MOP_FIRST && op != MP_NOP {
+                c.seq = c.seq - 1
+            }
+            gm := if op >= MOP_FIRST { mcGprMask(op) } else { 0 }
+            for j <- iter.Range(0, w) {
+                x := src[k + j]
+                c.m[c.n - w + j] = if (gm >> j) & 1 == 1 && x >= MC_VR { xTokReg(mut e, x) } else { x }
+            }
+        }
+        k += w
+    }
+    if c.ck {
+        xCkRun(mut e, mut c, 0, e.nvt)
+    }
+    c.m2 = src
+    c.rs = true
+    e.pos = p0
+    e.nvs = 0
+    for t <- iter.Range(0, e.nvt) {
+        e.vtR[t] = -1
+    }
+    e.nvt = 0
+}
+
+// res = a op c をraxで作って格納する（右がspill先なら op rax, [rbp + d]）
+func xBinRax(e mut xF, c mut XCode, res int, a int, b int, cc int) {
+    xGetInto(mut e, mut c, b, x86.Rax)
+    if b != cc {
+        xSrcOp(mut e, mut c, xBinMop(a), x86.Rax, xSrcQ(mut e, mut c, cc, x86.Rcx))
+    } else {
+        xOpRR(mut c, xBinMop(a), x86.Rax, xGet(mut e, mut c, cc, x86.Rcx))
+    }
+    xPut(mut e, mut c, res, x86.Rax)
+}
+
+// imm32の定数aをresの場所へ（xmmならraxを経る）。即値の位置を覚える（xTagAt）
+func xConst32(e mut xF, c mut XCode, res int, a int) {
+    l := xLocAt(mut e, res, e.pos)
+    if xIsXmm(l) {
+        mMovRegImm32(mut c, x86.Rax, a)
+        xTagAt(mut e, res, mcHereD(mut c, -4))
+        xPut(mut e, mut c, res, x86.Rax)
+    } else if xIsReg(l) {
+        mMovRegImm32(mut c, xLocVal(l), a)
+        xTagAt(mut e, res, mcHereD(mut c, -4))
+    } else {
+        mMovMemImm32(mut c, mcFrameReg(), xLocVal(l), a)
+        xTagAt(mut e, res, mcHereD(mut c, -4))
+    }
+}
+
+// res = v（ptoi・itop）。resがGPRならそこへ直に読み、でなければvのレジスタ（かrax）から格納する
+func xCopyDo(e mut xF, c mut XCode, res int, v int) {
+    if e.opt && xIsGpr(xLocAt(mut e, res, e.pos)) {
+        r := xLocVal(xLocAt(mut e, res, e.pos))
+        xGetInto(mut e, mut c, v, r)
+        xPut(mut e, mut c, res, r)
+    } else {
+        x := xGet(mut e, mut c, v, x86.Rax)
+        xPut(mut e, mut c, res, x)
+    }
+}
+
+// レジスタの語x（物理レジスタかトークン）の物理レジスタ
+func xTk(e mut xF, x int) int {
+    return if x >= MC_VR { xTokReg(mut e, x) } else { x }
+}
+
+func xTokReg(e mut xF, x int) int {
+    r := e.vtR[x - MC_VR]
+    if r < 0 {
+        panic(InvariantBroken{})
+    }
+    return r
+}
+
+// 列を符号化した実際の位置。呼ぶ点では疑似命令が展開済み（前の関数の終わりかxEmitBlkの終わりのxResの後）でなければならない。
+// ここでxResを呼ばないのは、mutの引数が2つの関数はcheckが呼び出し点ごとに展開するため（xResの展開の数を増やさない）
+func xPos(e mut xF, c mut XCode) int {
+    if c.pend {
+        panic(InvariantBroken{})
+    }
+    e.nvs = 0
+    e.nvt = 0
+    return mcPos(mut c)
+}

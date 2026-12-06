@@ -13,6 +13,8 @@ package desugar
 
 import "ast"
 import "std/iter"
+import "std/os"
+import "std/table"
 
 // 束縛 b が割った mut 束縛か
 func isSplitB(st mut S, b int) bool {
@@ -113,7 +115,146 @@ func assignAll(st mut S, refs CoreRef, v0 CoreRef, dr int) CoreRef {
 
 // refの木の型（葉 = ref true r（フィールドの型を束縛点の点座標で読む）、structのフィールド = 入れ子の木）。
 // point = falseならフィールドの型をそのまま（Defの仮引数の型 — 座標はDefのbase）
+// 同じ中身の宣言の参照と (r, point) には前の結果を返す（ジェネリックな構造体は引くたびに型環境の記録が作り直されるので、参照でなく中身で引く）
 func splitTy(st mut S, dr int, r int, point bool, at NodeRef) (TyRef, error?) {
+    // 監査の口（dkCur ≠ 0）の間は、型の解決が読んだ項目を記録するので、メモで省かずに組む
+    if st.memoOff || st.dkCur != 0 || dr < 0 || r < 0 || r >= 4096 {
+        return splitTy0(mut st, dr, r, point, at)
+    }
+    h := declHash(mut st, dr, 8)
+    if h < 0 {
+        return splitTy0(mut st, dr, r, point, at)
+    }
+    rp := r * 2 + if point { 1 } else { 0 }
+    hk := ((h * 8191 + rp) & 1099511627775) | 1
+    v := stmGet(mut st, hk, dr, rp)
+    if v != 0 {
+        return TyRef(v), nil
+    }
+    t := splitTy0(mut st, dr, r, point, at)?
+    stmPut(mut st, hk, dr, rp, int(t))
+    return t, nil
+}
+
+// 宣言の参照の中身のハッシュ（節・package・型環境の束縛の型と型引数の宣言。型は intern されるので参照で足りる）。
+// 型引数の宣言の入れ子が d を越えたら -1（メモしない）
+func declHash(st mut S, dr int, d int) int {
+    if dr < 0 {
+        return 7
+    }
+    if d < 0 {
+        return -1
+    }
+    mut x := ((int(hgetN(mut st, dr)) & 4294967295) * 1000003 + (hget(mut st, dr + 1) & 1048575)) & 1099511627775
+    env := hget(mut st, dr + 2)
+    if env < 0 {
+        return x
+    }
+    for i <- iter.Range(0, hget(mut st, env)) {
+        x = ((x * 1000033) ^ (hget(mut st, env + 2 + i * 3) & 4294967295)) & 1099511627775
+        a := declHash(mut st, hget(mut st, env + 3 + i * 3), d - 1)
+        if a < 0 {
+            return -1
+        }
+        x = ((x * 1000037) ^ a) & 1099511627775
+    }
+    return x
+}
+
+// 2 つの宣言の参照の中身が同じか（declHash と同じ項目を構造で比べる）
+func declSame(st mut S, a int, b int) bool {
+    if a == b {
+        return true
+    }
+    if a < 0 || b < 0 {
+        return false
+    }
+    if hget(mut st, a) != hget(mut st, b) || hget(mut st, a + 1) != hget(mut st, b + 1) {
+        return false
+    }
+    ea := hget(mut st, a + 2)
+    eb := hget(mut st, b + 2)
+    if ea < 0 || eb < 0 {
+        return ea == eb
+    }
+    n := hget(mut st, ea)
+    if hget(mut st, eb) != n {
+        return false
+    }
+    for i <- iter.Range(0, n) {
+        if hget(mut st, ea + 1 + i * 3) != hget(mut st, eb + 1 + i * 3) || hget(mut st, ea + 2 + i * 3) != hget(mut st, eb + 2 + i * 3) {
+            return false
+        }
+        if !declSame(mut st, hget(mut st, ea + 3 + i * 3), hget(mut st, eb + 3 + i * 3)) {
+            return false
+        }
+    }
+    return true
+}
+
+// メモの型（無ければ 0）。同じハッシュの組は、代表の宣言の参照と中身を比べて確かめる
+func stmGet(st mut S, hk int, dr int, rp int) int {
+    nb := table.Len(mut st.stm) / 4
+    if nb == 0 {
+        return 0
+    }
+    mut i := hk & (nb - 1)
+    while table.Get(mut st.stm, 4 * i) != 0 {
+        if table.Get(mut st.stm, 4 * i) == hk && table.Get(mut st.stm, 4 * i + 2) == rp && declSame(mut st, table.Get(mut st.stm, 4 * i + 1), dr) {
+            return table.Get(mut st.stm, 4 * i + 3)
+        }
+        i = (i + 1) & (nb - 1)
+    }
+    return 0
+}
+
+func stmPut(st mut S, hk int, dr int, rp int, t int) {
+    if (st.stn + 1) * 2 > table.Len(mut st.stm) / 4 {
+        stmGrow(mut st)
+    }
+    nb := table.Len(mut st.stm) / 4
+    mut i := hk & (nb - 1)
+    while table.Get(mut st.stm, 4 * i) != 0 {
+        i = (i + 1) & (nb - 1)
+    }
+    table.Set(mut st.stm, 4 * i, hk)
+    table.Set(mut st.stm, 4 * i + 1, dr)
+    table.Set(mut st.stm, 4 * i + 2, rp)
+    table.Set(mut st.stm, 4 * i + 3, t)
+    st.stn = st.stn + 1
+}
+
+// 組の数を倍にして入れ直す（最初は 256 組）
+func stmGrow(st mut S) {
+    old := table.Len(mut st.stm) / 4
+    mut tmp := table.Table[int]{}
+    for i <- iter.Range(0, 4 * old) {
+        table.Push(mut tmp, table.Get(mut st.stm, i))
+        table.Set(mut st.stm, i, 0)
+    }
+    add := if old == 0 { 4 * 256 } else { 4 * old }
+    for _ <- iter.Range(0, add) {
+        table.Push(mut st.stm, 0)
+    }
+    st.stn = 0
+    for i <- iter.Range(0, old) {
+        if table.Get(mut tmp, 4 * i) != 0 {
+            stmPut(mut st, table.Get(mut tmp, 4 * i), table.Get(mut tmp, 4 * i + 1), table.Get(mut tmp, 4 * i + 2), table.Get(mut tmp, 4 * i + 3))
+        }
+    }
+}
+
+// 開発用のオプション SOBER_DESUGAR_MEMO=0（脱糖器のメモを切る）
+func memoEnvOff() bool {
+    v, err := os.Getenv("SOBER_DESUGAR_MEMO")
+    if err != nil || v == nil {
+        return false
+    }
+    return v == "0"
+}
+
+// splitTy の本体（メモを通らない）
+func splitTy0(st mut S, dr int, r int, point bool, at NodeRef) (TyRef, error?) {
     n := lenL(mut st, structFields(mut st, dr))
     ts := ListRef(listN(mut st, n))
     for i <- iter.Range(0, n) {

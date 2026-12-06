@@ -10,8 +10,8 @@ import "std/io"
 import "std/net"
 import "std/internal/sec"
 
-// 記録の大きさ（int の数 — 頭8 + ストリームの枠 Slots × 2 + 死んだ枠のビット2 + 直の列の頭と尾・持ち主）
-const Words = 269
+// 記録の大きさ（int の数 — 頭8 + ストリームの枠 Slots × 2 + 死んだ枠のビット2 + 直の列の頭と尾・持ち主 + 枠ごとの参照の世代 Slots）
+const Words = 397
 
 // ストリームの枠の数。応答のバイト列（Resp・RespEnd）は枠ごとにチャンク1つまで積め、前の応答がFreeされるまで次のPostが待つ
 const Slots = 128
@@ -110,6 +110,34 @@ func PostWhole(m Mux, sid int, h []byte, b []byte, slot int) int {
     return sysNetOp(74, m.at, Whole + len(h) * 256 + sid * 16777216, addrn(d))
 }
 
+// 枠slot（0 ≤ slot < Slots）のこれからの参照の合図（PostRef）の世代を置く。gen = 世代の語の番地 | 世代の値 << 48。
+// 語の下位16ビットが世代の値と違ってきたら、範囲は使い回されうる — 写した側はStaleで確かめて、写した中身を捨てる
+func RefGen(m Mux, slot int, gen int) {
+    if slot >= 0 && slot < Slots {
+        _ = sysNetOp(78, m.at, slot, gen)
+    }
+}
+
+// 番地atからnバイト（n ≤ Max）の範囲を、写さずにResp（子の終わりを兼ねない）の合図で枠slotに積む（世代は先にRefGenで枠に置く）。結果はPostと同じ。
+// 範囲は、その合図がFreeされるまで書き換えない（積み手が範囲の持ち主の席を持ち続ける。次のPostの枠の待ちで消費が分かる）。
+// 溜めの予算にはnバイトを写す合図と同じ量を数える。記述を確保しない（待って眠る子が深度を余分に持たない）
+func PostRef(m Mux, sid int, at int, n int, slot int) int {
+    if n > Max || slot < 0 || slot >= Slots {
+        return TooLong
+    }
+    return sysNetOp(76, m.at, Resp + n * 256 + sid * 16777216, at + (slot + 1) * 281474976710656)
+}
+
+// PostRefで積んだ合図の範囲の世代が変わったか（範囲を写した後に確かめる。参照でない合図は偽）
+func Stale(s Sig) bool {
+    return sysNetOp(77, s.at, 0, 0) != 0
+}
+
+// PostRefで積んだ合図か（バイト列が溜めの外の範囲 — 送る前に写し、写した後でStaleを確かめる）
+func IsRef(s Sig) bool {
+    return sysNetOp(77, s.at, 1, 0) != 0
+}
+
 // 到着の順で次の合図を取る（無ければ at = 0）
 func Take(m Mux) Sig {
     return Sig{at: sysNetOp(51, m.at, 0, 0)}
@@ -187,7 +215,7 @@ func Send(c net.Conn, s Sig, off int, n int) error? {
     return SendFd(c.fd, s, off, n)
 }
 
-// Sendのfd版（std/http/serverのHTTP/2の送りのhelper — net.Connを持たずに接続のfdで送る）
+// Sendのfd版（std/http/serverのHTTP/2の送りのhelper — net.Connを持たずに接続のfdで送る）。参照の合図（PostRef）には使わない（写してからStaleを確かめる）
 @errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, nondet)
 func SendFd(fd int, s Sig, off int, n int) error? {

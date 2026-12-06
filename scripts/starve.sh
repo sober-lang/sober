@@ -75,4 +75,12 @@ fail=0
 for r in $(seq ${ROUNDS:-1}); do
     run base-$r || fail=1
 done
+# lazywake: Serveのプログラムは、acceptのループを置く前に全部のワーカーを起こす（起きていないワーカーには受け箱が無い）。W8で走らせて
+# SOBER_PAR_STATSの #par root の up（起きたワーカーの数）= 8
+if [ -x "$W/base-1" ]; then
+    SOBER_WORKERS=8 SOBER_PAR_STATS=1 timeout 60 "$W/base-1" > /dev/null 2> "$W/lz.err"; ec=$?
+    up=$(grep '^#par root' "$W/lz.err" | tr ' ' '\n' | sed -n 's/^up=//p')
+    if [ $ec = 0 ] && [ "$up" = 8 ]; then echo "starve: ok lazywake: Serve woke all 8 workers"
+    else echo "starve: FAIL lazywake: exit $ec · up=${up:-?} (want 8 — Serve wakes every worker)"; fail=1; fi
+fi
 [ $fail = 0 ] && echo "starve: PASS" || { echo "starve: FAIL"; exit 1; }

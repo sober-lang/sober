@@ -59,15 +59,27 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SRV_WORK=1" "SOB
     kill $SP 2>/dev/null
     wait $SP 2>/dev/null
     SP=
-    # 落ちた構成の飛行記録（SOBER_FLIGHT — report-1176）: 読み（--anomaly と落ちの lport= ごとの --conn の頭）を出し、HTTPCHECK_KEEP があればファイルをそこへ
+    # 落ちた構成の飛行記録（SOBER_FLIGHT）: 読み（panic の前後・--anomaly・落ちの lport= ごとの --conn の頭）を出し、ファイルを残す
+    # （HTTPCHECK_KEEP があればそこへ・無ければ scripts/.gatecache/failed/ へ — 負荷の下でだけ出る落ちは再現しにくいので、落ちた回の記録をその場で残す。
+    # failed/ の飛行記録は新しい5本まで。site をソースの位置に戻すには、同じコミットでビルドした srv の --emit=ir が要る — 名前にコミットを入れる）
     if [ -n "${FL_KEEP:-}" ] && [ -f "$W/flight" ]; then
         echo "--- flight（scripts/flight.ts — $cfg）"
         node --experimental-strip-types --no-warnings scripts/flight.ts "$W/flight" --summary
+        # panic があれば、srv と同じ形でビルドした IR で点の種類と位置を足す（落ちた回だけ・1回）
+        fir=
+        if node --experimental-strip-types --no-warnings scripts/flight.ts "$W/flight" --summary | grep -q "PANIC="; then
+            [ -f "$W/srv.ir" ] || "$S2" build testdata/httpcheck/srv.sober --emit=ir --passes -o "$W/srv.ir" > /dev/null 2>&1
+            [ -f "$W/srv.ir" ] && fir="--ir $W/srv.ir"
+        fi
+        node --experimental-strip-types --no-warnings scripts/flight.ts "$W/flight" --panic $fir | grep -v "^flight: no PANIC" | head -64
         node --experimental-strip-types --no-warnings scripts/flight.ts "$W/flight" --anomaly | head -20
         for lp in $(echo "$out" | sed -n 's/.* lport=\([1-9][0-9]*\).*/\1/p' | head -3); do
             node --experimental-strip-types --no-warnings scripts/flight.ts "$W/flight" --conn "$lp" | tail -40
         done
-        [ -n "${HTTPCHECK_KEEP:-}" ] && mkdir -p "$HTTPCHECK_KEEP" && cp "$W/flight" "$HTTPCHECK_KEEP/flight-$(echo "$cfg" | tr ' =' '_-').bin"
+        fkd=${HTTPCHECK_KEEP:-scripts/.gatecache/failed}
+        fkn="flight-httpcheck.$(date +%Y%m%d-%H%M%S).$$.$(git rev-parse --short=9 HEAD 2> /dev/null || echo norev).$(echo "$cfg" | tr ' =' '_-').bin"
+        mkdir -p "$fkd" && cp "$W/flight" "$fkd/$fkn" && echo "flight kept: $fkd/$fkn"
+        if [ -z "${HTTPCHECK_KEEP:-}" ]; then ls -t "$fkd"/flight-httpcheck.*.bin 2> /dev/null | tail -n +6 | xargs -r rm -f; fi
     fi
     FL_KEEP=
 done
@@ -185,6 +197,33 @@ if [ -f "$W/unread" ]; then
         wait $up 2>/dev/null
     done
     sum="$sum [unread W1 W8]"
+fi
+# 同時に少しずつ届く大きい本文（testdata/httpcheck/bodyconc）: maxBody 4 MiB・既定の region: のサーバーへ、20本の接続が4 MiBの本文を8 KiBずつ2 ms間隔で送る
+# （Content-Length・chunked・HTTP/2のDATA〔content-lengthの有無〕）。全部が受け終え、最後の1バイトの手前でのサーバーのRssAnonの増えが、1本あたり本文の、長さの分かる本文で1.5倍・chunkedとcontent-lengthの無いh2で3倍以下
+# （直した形で1.0〜1.25倍・約2.0〜2.1倍。長さの分からない本文は倍々で取るので約2倍）。
+# 持ち越しの列を受けの合間にappendで伸ばす形では、列が先端から外れるたびに全体を写し、接続のregionが上限を越えて死ぬ（20本中1〜2本しか受け終えない）
+"$S2" build testdata/httpcheck/bodyconc.sober --emit=elf --passes -o "$W/bodyconc" > "$W/build.bodyconc.log" 2>&1 || { echo "httpcheck: FAIL build bodyconc"; fail=1; }
+if [ -f "$W/bodyconc" ]; then
+    for w in 1 8; do
+        for m in "cl 20 4194304 8192 2 1.5" "chunked 20 4194304 8192 2 3" "h2 20 4194304 8192 2 3" "h2cl 20 4194304 8192 2 1.5"; do
+            SOBER_WORKERS=$w "$W/bodyconc" > "$W/bodyconc.out" 2>&1 &
+            bp=$!
+            p=""
+            for i in $(seq 200); do
+                p=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/bodyconc.out")
+                [ -n "$p" ] && break
+                sleep 0.05
+            done
+            if [ -z "$p" ]; then
+                echo "httpcheck: FAIL bodyconc W$w: server did not start"; fail=1
+            else
+                r=$(timeout 120 node --experimental-strip-types --no-warnings testdata/httpcheck/bodyconc.ts "$p" $bp $m 2>&1) || { echo "httpcheck: FAIL bodyconc W$w: $r"; fail=1; }
+            fi
+            kill $bp 2>/dev/null
+            wait $bp 2>/dev/null
+        done
+    done
+    sum="$sum [bodyconc W1 W8]"
 fi
 # 天井で死ぬ形（testdata/httpcheck/ceiling — language.md 11 節「予算と admission」）: conns: 256のServeで、① 予約を越えて32 MiBを積む接続は何も送らずに閉じられ
 # ② 120,000バイトの本文を1回受けてアイドルになった接続を8本と40本の2点にして（使い捨ての32本で温めた後）、RSSの傾き ≤ Ledgerの傾き（予約 + 借り = 固定費 + 計上済みの上限の和）≤ 1.5 × RSSの傾き（W1だけ — W8の傾きはワーカーの間の配り方で揺れる）

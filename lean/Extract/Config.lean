@@ -162,6 +162,10 @@ theorem tsubst_nil (t : FS.Ty) : t.tsubst [] = t := by
 
 def shortcuts : List (Name × Name) := [(``FS.Ty.tsubst, ``Extract.tsubst_nil), (``FS.Ty.sub, ``FS.Ty.sub_refl)]
 
+/-- tc_gen（遷移の規則）から呼ぶときだけ、手書きのメモの関数へ送る関数（ty_gen の中の再帰はそのまま）。
+メモの関数は手書きの側（ty.sober）が持ち、同じ引数には前の結果を返す。型の記録は作ったら変えないので、値は変わらない（観測等価） -/
+def memoCalls : List (Name × String) := [(``FS.Ty.renR, "renRMemo")]
+
 /-- 構造の等しさ（`deriving DecidableEq`）を生成する inductive と Sober の名前 -/
 def eqTargets : List (Name × String) := [(``FS.Ty, "tyEq")]
 

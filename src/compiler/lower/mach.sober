@@ -1,0 +1,114 @@
+package lower
+
+// x86-64の機械の表: レジスタのクラス・割り当てる順・呼び出し規約・命令ごとに壊すレジスタの集合。割り当て器・検査器・MIRの符号化は
+// レジスタの性質をここから引く（aarch64は同じ形の表を1つ足す）。lowerのほかのファイルに依存しない。
+//
+// レジスタの番号 = クラス × MC_CLSW + クラスの中の番号（mcReg）。x86はGPR = 0〜15（x86の番号）・FPR（xmm k）= 16 + k。
+// レジスタの集合は番号のビットの和（1語。番号の空間 MC_NREG が64以下なら足りる）
+
+import "std/iter"
+import "x86"
+
+// クラス（GPR = 汎用レジスタ・FPR = 浮動小数とベクトルのレジスタ）
+const MC_GPR = 0
+const MC_FPR = 1
+const MC_NCLS = 2
+// 1つのクラスの番号の幅（クラスのレジスタの本数の最大）
+const MC_CLSW = 16
+// 番号の空間の大きさ。ここから上の番号は、MIRの仮のレジスタ（MC_VR + k）に使う
+const MC_NREG = MC_NCLS * MC_CLSW
+const MC_VR = MC_NREG
+// FPRの0番
+const MC_X0 = MC_FPR * MC_CLSW
+
+func mcReg(cls int, k int) int { return cls * MC_CLSW + k }
+func mcClass(r int) int { return r / MC_CLSW }
+func mcNum(r int) int { return r % MC_CLSW }
+func mcBit(r int) int { return 1 << r }
+func mcHas(set int, r int) bool { return (set >> r) & 1 == 1 }
+
+// 吐く処理の作業用に予約するレジスタの集合（GPR = 除算・シフト・符号拡張・並行コピーの循環。FPR = floatの演算）。割り当てには使わない
+func mcScratch(cls int) int {
+    return if cls == MC_GPR { mcBit(x86.Rax) | mcBit(x86.Rcx) | mcBit(x86.Rdx) } else { mcBit(MC_X0) | mcBit(MC_X0 + 1) }
+}
+
+// callee-savedのレジスタの集合: rbx・r12〜r15と、全部のFPR（Soberの規約では、使ったFPRを入口で退避して出口で戻す）
+func mcCalleeSet() int {
+    return mcBit(x86.Rbx) | mcBit(x86.R12) | mcBit(x86.R13) | mcBit(x86.R14) | mcBit(x86.R15) | mcAllFpr()
+}
+
+func mcCalleeSaved(r int) bool { return mcHas(mcCalleeSet(), r) }
+
+// フレームのスロット（spill先・退避域・引数の格納場所）の番地の基点のレジスタ。スロットの番地 = 基点 + 変位
+func mcFrameReg() int { return x86.Rbp }
+
+// ── 汎用レジスタ ──
+
+// 割り当てる順（syscallの引数に使うrsi・rdi・r8〜r10は後ろ）。最後のr11は、r11を作業に使う命令に触れない区間だけに使う
+func mcAllocGpr(k int) int {
+    regs := []int{x86.Rbx, x86.R12, x86.R13, x86.R14, x86.R15, x86.Rsi, x86.Rdi, x86.R8, x86.R9, x86.R10, x86.R11}
+    return regs[k]
+}
+// 割り当てる本数（r11を除く）
+const MC_NALLOC = 10
+// 割り当てる順の前から何本がcallee-savedか（mcCalleeSet）
+const MC_NCALLEE = 5
+
+// ── 呼び出し規約 ──
+
+// 引数をレジスタで渡す本数と、k番目の引数のレジスタ。残りはスタック（呼び手が後ろからpushする）
+const MC_NARGREG = 4
+func mcArgReg(k int) int {
+    regs := []int{x86.Rsi, x86.R8, x86.R9, x86.R10}
+    return regs[k]
+}
+func mcRetReg() int { return x86.Rax }
+
+// 呼び出しが壊すGPRのうち、割り当てに使うもの（caller-saved: rsi・rdi・r8〜r11）
+func mcCallClob() int {
+    return mcBit(x86.Rsi) | mcBit(x86.Rdi) | mcBit(x86.R8) | mcBit(x86.R9) | mcBit(x86.R10) | mcBit(x86.R11)
+}
+
+// 切替・罠が積む候補のGPR（積む順）
+func mcCtxGpr() []int {
+    return []int{x86.Rbp, x86.Rbx, x86.R12, x86.R13, x86.R14, x86.R15, x86.Rsi, x86.Rdi, x86.R8, x86.R9, x86.R10}
+}
+
+// syscall（vc = 偽）とvcall（vc = 真）が壊すGPR。先頭のraxは結果、続きは引数と命令自身が壊すもの
+func mcSysClob(vc bool) []int {
+    return if vc { []int{x86.Rax, x86.Rdi, x86.Rsi, x86.R8, x86.R9, x86.R10, x86.R11} } else { []int{x86.Rax, x86.Rdi, x86.Rsi, x86.Rdx, x86.R10, x86.R8, x86.R9, x86.R11} }
+}
+
+// ── FPR（xmm） ──
+
+// 割り当ての組: xmm8〜15。scanbとcrcfoldを含まない関数は、続けてxmm2〜7も使う（広い組）。xmm0・xmm1は作業用（mcScratch）
+const MC_NFPR = 8
+const MC_NFPR_WIDE = 14
+func mcAllocFpr(k int) int { return if k < 8 { MC_X0 + 8 + k } else { MC_X0 + 2 + (k - 8) } }
+
+// xmmを作業に使う塊が書くxmmの番号のビット（xmm kはビットk）。crcfold = xmm2〜5・scanb = xmm2〜7（上位ビットだけを見る形はxmm0だけ）
+func mcCrcFoldXmm() int { return 0x3c }
+func mcScanBXmm(hb bool) int { return if hb { 0 } else { 0xfc } }
+
+// ── 命令の種類ごとに壊すレジスタ（割り当てに使うレジスタの上の集合。作業用のレジスタは含まない） ──
+
+// scanb・crcfold: r11とxmm0〜7
+func mcScanClob() int {
+    mut s := mcBit(x86.R11)
+    for k <- iter.Range(0, 8) {
+        s = s | mcBit(MC_X0 + k)
+    }
+    return s
+}
+
+// 全部のFPR（AES・多倍長のxmmを作業に使う種類・シャロースリープの点）
+func mcAllFpr() int {
+    mut s := 0
+    for k <- iter.Range(0, MC_CLSW) {
+        s = s | mcBit(mcReg(MC_FPR, k))
+    }
+    return s
+}
+
+// AES・多倍長の塊: r11（xmmを作業に使う種類は全部のxmmも）
+func mcBlkClob(xmm bool) int { return mcBit(x86.R11) | if xmm { mcAllFpr() } else { 0 } }

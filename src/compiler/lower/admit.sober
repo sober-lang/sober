@@ -50,6 +50,7 @@ func buildAdmitRt(st mut St) {
         buildLedger(mut st)
         buildSmGive(mut st)
         buildSmTake(mut st)
+        buildSmTrim(mut st)
         if st.winOn {
             buildWinRt(mut st)
         }
@@ -101,8 +102,8 @@ func buildPoolNew(st mut St) {
     setCur(mut st, bFull)
     ret(mut st, iconst(mut st, -1))
     setCur(mut st, bOk)
-    // 最初の節（i = 0）で1度: 返した小さいスロットに残す常駐（ワーカーごとにRES_CAPまで — task.sober smallPush）は、taskの計上の外にある。
-    // 根の計上に定数（ワーカー数 × RES_CAP）として入れる（プールの節の天井には数えない — 常駐はワーカーごとの量で、プールをまたいで共有される）。
+    // 最初の節（i = 0）で1度: 返した小さいスロットに残す常駐（ワーカーごとにRES_HIまで — task.sober smallPush）は、taskの計上の外にある。
+    // 根の計上に定数（ワーカー数 × 上限 — 上限は根の天井から決める。task.sober RES_HIの注記）として入れる（プールの節の天井には数えない — 常駐はワーカーごとの量で、プールをまたいで共有される）。
     // 小さいスロットはプールから入場するtaskだけが持つので、プールを作らないプログラムには残る常駐が無い。入口（mnInit）では足せない: 入口は本体より先に組むので、
     // プールのrtが要るかがまだ決まっていない
     bFirst := newBlock(mut st)
@@ -110,7 +111,15 @@ func buildPoolNew(st mut St) {
     condbr(mut st, cmp(mut st, CEq, i, iconst(mut st, 0)), bFirst, -1, bRest, -1)
     setCur(mut st, bFirst)
     mnR := globaladdr(mut st, st.mnG)
-    atomicXadd(mut st, mnR, MN_LED, bin(mut st, BMul, load(mut st, mnR, MN_N), iconst(mut st, RES_CAP)))
+    // ワーカーごとの上限 = min(RES_HI, 根の天井 / (RES_DIV × ワーカー数))（8 KiB単位に切り下げ）・戻す量 = 上限 × RES_CAP / RES_HI
+    nwR := imax(mut st, load(mut st, mnR, MN_N), iconst(mut st, 1))
+    rhiC := imin(mut st, bin(mut st, BSar, bin(mut st, BDiv, load(mut st, mnR, MN_CAP), bin(mut st, BMul, nwR, iconst(mut st, RES_DIV))), iconst(mut st, 13)), iconst(mut st, RES_HI >> 13))
+    // ミュータント217: 天井と比べない定数（RES_HI）に戻す（parbudgetの⑯で鳴る）
+    rhi := if st.rtMut == 217 { iconst(mut st, RES_HI >> 13) } else { rhiC }
+    smR := globaladdr(mut st, st.ssmG)
+    store(mut st, smR, SSM_RLO, bin(mut st, BDiv, bin(mut st, BMul, rhi, iconst(mut st, RES_CAP >> 13)), iconst(mut st, RES_HI >> 13)))
+    store(mut st, smR, SSM_RHI, rhi)
+    atomicXadd(mut st, mnR, MN_LED, bin(mut st, BMul, load(mut st, mnR, MN_N), bin(mut st, BShl, rhi, iconst(mut st, 13))))
     br(mut st, bRest, -1)
     setCur(mut st, bRest)
     slot := gepWord(mut st, pg, bin(mut st, BAdd, bin(mut st, BMul, i, iconst(mut st, POOL_W)), iconst(mut st, 1)))
@@ -133,12 +142,19 @@ func buildPoolNew(st mut St) {
 // rt.ledger(k)（std/taskのledgerWord — @intrinsic "par_ledger"・Ledgerの読みのインターフェース）: k = 0プールの数・1根の天井・2計上中のバイト・
 // 3 計上中の task の数・4 縮退・5 天井を超えた入場・6 宣言超過・7 shed・8 ワーカー数・9 wait の待ち・10 待ちの最大（ns — 全ワーカーの WK_MAXW を
 // xchgで0に戻して集める）・12未着手の子・13譲った回数・14 CPUの固定の形・15固定した群の数・18 / 19 / 20 / 21シャロースリープ・ディープスリープ・ウィンドウで深くした待ち・シャロースリープの前の交換の数（全ワーカーのWK_PSHAL / WK_PDEEP / WK_PDWIN / WK_PSWAPの和）・22 = ワーカーごとの作業の分（WK_WORK — std/netのServeが天井に ワーカー数 × この値 を足す）・23 + 16p + f = プールpの {0天井, 1計上中のバイト, 2 taskの数,
-// 3入場, 4 shed, 5親の番号 + 1, 6失敗, 7死, 8期限で切った数, 9天井で切った数, 10今借りている量の和, 11 taskの数の天井〔0 = 無し〕}（範囲の外は0）・負 = domainの合計の行（-1待っている数・-2到着から入るまでの最大・-3満了・-4毒）
+// 3入場, 4 shed, 5親の番号 + 1, 6失敗, 7死, 8期限で切った数, 9天井で切った数, 10今借りている量の和, 11 taskの数の天井〔0 = 無し〕}（範囲の外は0）・負 = domainの合計の行（-1待っている数・-2到着から入るまでの最大・-3満了・-4毒）・-13 / -14 = 待ち受けのループの和の検査（下の注記）
 func buildLedger(st mut St) {
     begin(mut st, st.rtLedger)
     k := 0
     pg := globaladdr(mut st, st.poolG)
     mn := globaladdr(mut st, st.mnG)
+    // 開発用の出力（SOBER_CONN_DUMP・rdl.sober）: Ledger()の読みの頭（k = 0）で、期限の列のtaskの状態を標準エラーへ
+    if st.rdlOn {
+        bD := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CEq, k, iconst(mut st, 0)), cmp(mut st, CNe, load(mut st, mn, MN_CDUMP), iconst(mut st, 0))))
+        call(mut st, st.rtConnDump, list0(mut st))
+        br(mut st, bD, -1)
+        setCur(mut st, bD)
+    }
     cnt := imin(mut st, load(mut st, pg, 0), iconst(mut st, POOL_MAX))
     led := load(mut st, mn, MN_LED)
     usedB := bin(mut st, BAdd, load(mut st, mn, MN_CAP), bin(mut st, BSub, bin(mut st, BAnd, led, iconst(mut st, 2 * LED_BMAX + 1)), iconst(mut st, LED_BMAX)))
@@ -175,10 +191,18 @@ func buildLedger(st mut St) {
     ledgerPick(mut st, bin(mut st, BSub, iconst(mut st, -1), k), []int{load(mut st, mn, MN_DWAITING), iconst(mut st, 0), load(mut st, mn, MN_DEXP), load(mut st, mn, MN_DPOIS)})
     // -7 / -8 / -9 = 天井の空きを今待っている数・待った回数の累計・待ちの期限で戻った数（ceil.sober）
     ledgerPick(mut st, bin(mut st, BSub, iconst(mut st, -7), k), []int{load(mut st, mn, MN_CWN), load(mut st, mn, MN_CWCNT), load(mut st, mn, MN_CWDIE)})
-    // -5 / -6 = 子の応答の溜め（mux.sober）の使っているチャンクの数・その最大（溜めを使わないプログラムは0）
+    // -13 = メモリ制限のうち全体の上限に入れない分（入口のRSS + PCAP_SLACK）・-14 = 待ち受けのループの和に許す量（全体の上限の1/8）。
+    // std/internal/connのServeが、和がこれを越えたら必要な最小のメモリ制限を出して終える
+    // ミュータント218: 許す量を無限にする（越えても終えない）・219: 必要な最小から余白を落とす（どちらもparbudgetの⑰で鳴る）
+    resv := if st.rtMut == 219 { load(mut st, mn, MN_RSS0) } else { bin(mut st, BAdd, load(mut st, mn, MN_RSS0), iconst(mut st, PCAP_SLACK)) }
+    loopsMax := if st.rtMut == 218 { iconst(mut st, 1 << 62) } else { bin(mut st, BSar, load(mut st, mn, MN_CAP), iconst(mut st, 3)) }
+    ledgerPick(mut st, bin(mut st, BSub, iconst(mut st, -13), k), []int{resv, loopsMax})
+    // −15 / −16 = 受信の上界・送信の上界で数えている接続の今の本数（Ledgerの rcvHeld・sndHeld）
+    ledgerPick(mut st, bin(mut st, BSub, iconst(mut st, -15), k), []int{load(mut st, mn, MN_RCVH), load(mut st, mn, MN_SNDH)})
+    // -5 / -6 = 子の応答の溜め（mux.sober）の使っているバイト・その最大（http.serverのLedgerのstreams。溜めを使わないプログラムは0）
     if st.muxG != -1 {
         mpl := globaladdr(mut st, st.muxG)
-        ledgerPick(mut st, bin(mut st, BSub, iconst(mut st, -5), k), []int{mpChunks(mut st, mpUseLive(mut st)), mpChunks(mut st, load(mut st, mpl, MP_PEAK))})
+        ledgerPick(mut st, bin(mut st, BSub, iconst(mut st, -5), k), []int{bin(mut st, BMul, mpUseLive(mut st), iconst(mut st, MUX_SMALL)), bin(mut st, BMul, load(mut st, mpl, MP_PEAK), iconst(mut st, MUX_SMALL))})
     }
     // -10 / -11 / -12 = ログのwritten・dropped・maxPending（logsink.sober — ログを使わないプログラムは0）
     logLedger(mut st, k)
@@ -337,11 +361,12 @@ type Adm struct {
 // 足す量e = 宣言があれば宣言（偶数へ丸め）+ 固定費（EST_FLOOR）+ 1 task・無ければspawnの点の見積もり（観測の前はEST_MARK — 奇数のマーク）。天井の節（scopeのbudget: —
 // 今の task の TC_CNODE から SR_PNODE を辿る）と根の台帳の全部に足し、どれかがあふれたら足した分を全部戻して rt.task_new から 0 を返す（縮退 — 呼び手が
 // rt.task_inline）。give: の子は戻さず超過を記帳して入場（端点を受け取る子は縮退しない）。
-// poolの形: 節のチェーン = プールの節から親のプールへ（scopeの天井の節は見ない）・節であふれたら全部戻して0（shed — 呼び手が (nil, Shed{})）・根であふれたら
-// 超過で入場（縮退しない — give: と同じ）。入場・shed の数をプールの節（葉）に数える。
+// poolの形: 節のチェーン = プールの節から親のプールへ（scopeの天井の節は見ない）・節か根であふれたら全部戻して0（shed — 呼び手が (nil, Shed{})）。
+// 入場・shed の数をプールの節（葉）に数える。
 // pw（poolの形だけ — 値 0〜3・std/net の Serve の受け付けのループだけ — rt.netop 20）: ビット0 = 節であふれても shed せずに入場の待ちのチェーンで待つ・
 // ビット1 = 入れなくても shed に数えない（受け付けを止める前の試し）。
 // 待つのは、今の task があふれた節に計上されていないときだけ（計上されていれば shed — 自分の返しを待つデッドロックを構造で避ける）。
+// 根であふれたときは待たずに shed（全体の上限に入らない接続はすぐ断る）。
 // 上界 > 節の天井（自分だけであふれた — 待っても入れない）も shed
 func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
     mn := globaladdr(mut st, st.mnG)
@@ -363,13 +388,18 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
     bDecl := newBlock(mut st)
     bEst := newBlock(mut st)
     bE := newBlock(mut st)
-    e := param(mut st, bE, TyI64)
+    mut e := param(mut st, bE, TyI64)
     condbr(mut st, cmp(mut st, CGt, decl, zero), bDecl, -1, bEst, -1)
     setCur(mut st, bDecl)
     br(mut st, bE, list1(mut st, bin(mut st, BAdd, bin(mut st, BAdd, decl, bin(mut st, BAnd, decl, one)), iconst(mut st, EST_FLOOR + LED_ONE))))
     setCur(mut st, bEst)
     br(mut st, bE, list1(mut st, load(mut st, gepWord(mut st, globaladdr(mut st, st.pestG), bin(mut st, BSar, code, iconst(mut st, 2))), 0)))
     setCur(mut st, bE)
+    // epollの経路の Serve の接続（pw のビット2）は読みを張らないので、受け入れの時点から受信の上界を足す（待つ間も parkHeld が残す）
+    if pool >= 0 && st.areaOn {
+        epA := bin(mut st, BAnd, netNoRing(mut st), bin(mut st, BAnd, bin(mut st, BSar, pw, iconst(mut st, 2)), one))
+        e = bin(mut st, BAdd, e, bin(mut st, BMul, epA, iconst(mut st, RCV_UB)))
+    }
     // 天井の節 = 今の task の今効いている節（TC_CNODE — budget: の無いプログラムは 0 = 根だけ）。rootOnly = 1 なら根だけ
     mut n0 := pool
     mut me := zero
@@ -446,7 +476,7 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
         atomicXadd(mut st, np, SR_LED, bin(mut st, BSub, zero, en))
         ledUndo(mut st, n0, n, e, zero)
         if awFn(st.rtD3) != 0 {
-            poolWait(mut st, n, nw, bin(mut st, BAnd, pw, one), g0, bTry)
+            poolWait(mut st, n, nw, bin(mut st, BAnd, pw, one), g0, bTry, false)
         }
         quiet := cmp(mut st, CNe, bin(mut st, BAnd, pw, iconst(mut st, 2)), zero)
         atomicXadd(mut st, mn, MN_LSHED, bin(mut st, BXor, quiet, one))
@@ -492,9 +522,6 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
     br(mut st, loop, list4(mut st, load(mut st, np, SR_PNODE), fv, cv, iv))
     // 根
     setCur(mut st, bRoot)
-    if pool >= 0 {
-        atomicXadd(mut st, itop(mut st, n0), PL_ADMIT, one)
-    }
     rw := bin(mut st, BAdd, atomicXadd(mut st, mn, MN_LED, e), e)
     bOk := newBlock(mut st)
     bNo := newBlock(mut st)
@@ -502,6 +529,9 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
     rOv := cmp(mut st, CNe, bin(mut st, BAnd, rw, iconst(mut st, LED_OVF)), zero)
     condbr(mut st, rOv, bNo, -1, bFit, -1)
     setCur(mut st, bFit)
+    if pool >= 0 {
+        atomicXadd(mut st, itop(mut st, n0), PL_ADMIT, one)
+    }
     condbr(mut st, cmp(mut st, CEq, f, zero), bOk, -1, bNo, -1)
     // 計上の高水位（計測のときだけ — 入場の時点のワードは入場済みの和の上界〔並行に足しかけて戻す途中の分も含む〕で、入場はワードがあふれないときだけなので
     // 高水位 ≤ 天井。天井の外の超過〔give:・縮退〕は over / inline の側）
@@ -517,7 +547,27 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
     bGive := newBlock(mut st)
     mut bInl := BlkRef(-1)
     if pool >= 0 {
-        br(mut st, bGive, -1)
+        // 根であふれた: 節であふれたときと同じく、根とチェーンの節から戻してshed。待つ入場（Serveの受け付けのループ）も根では待たない:
+        // 全体の上限は、攻撃の接続が持ち続ける限り空かないので、待つと新しい接続が応答も閉じも無いまま残る。
+        // ミュータント220: 戻さずに超過で入場する（conns: のプールの天井が全体の上限を越えて入場する — mapcapの段で鳴る）
+        if st.rtMut == 220 {
+            atomicXadd(mut st, itop(mut st, n0), PL_ADMIT, one)
+            br(mut st, bGive, -1)
+        } else {
+            atomicXadd(mut st, mn, MN_LED, bin(mut st, BSub, zero, e))
+            ledUndo(mut st, n0, zero, e, zero)
+            // ミュータント230: 根でも待つ形に戻す（mapcapの⑤のsendの段の、攻撃の間の新しい接続の決着で鳴る）
+            if awFn(st.rtD3) != 0 && st.rtMut == 230 {
+                poolWait(mut st, zero, rw, bin(mut st, BAnd, pw, one), g0, bTry, true)
+            }
+            quietR := cmp(mut st, CNe, bin(mut st, BAnd, pw, iconst(mut st, 2)), zero)
+            atomicXadd(mut st, mn, MN_LSHED, bin(mut st, BXor, quietR, one))
+            atomicXadd(mut st, itop(mut st, n0), PL_SHED, bin(mut st, BXor, quietR, one))
+            if awFn(st.rtD3) != 0 {
+                _ = ledWakeG(mut st)
+            }
+            ret(mut st, itop(mut st, zero))
+        }
     } else {
         bInl = newBlock(mut st)
         condbr(mut st, give, bGive, -1, bInl, -1)
@@ -639,28 +689,33 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
 // プールの節 n（足した後のワード nw）であふれた入場の待ち（admitIn の pw）: pw = 1・自分だけであふれていない・今の task が n から根へのチェーンに
 // 計上されていない（TC_ADM = 0 か、入場した節 TC_NODE から根へのチェーンに n が無い）なら、待ちのチェーンに積んで譲り、起きたら bTry で試し直す。
 // どれかが成り立たなければ戻る（呼び手が shed）。足した分は呼び手が戻した後
-func poolWait(st mut St, n int, nw int, pw int, g0 int, bTry BlkRef) {
+func poolWait(st mut St, n int, nw int, pw int, g0 int, bTry BlkRef, root bool) {
     mn := globaladdr(mut st, st.mnG)
     zero := iconst(mut st, 0)
     one := iconst(mut st, 1)
     me := itop(mut st, waitSelf(mut st))
-    alone := cmp(mut st, CEq, poolTasks(mut st, gepWord(mut st, itop(mut st, n), iconst(mut st, SR_LED)), nw), one)
+    alone := if root { cmp(mut st, CEq, bin(mut st, BAdd, load(mut st, mn, MN_TCAP), bin(mut st, BSub, bin(mut st, BAnd, bin(mut st, BSar, nw, iconst(mut st, LED_TSHIFT)), iconst(mut st, 2 * LED_TMAX + 1)), iconst(mut st, LED_TMAX))), one) } else { cmp(mut st, CEq, poolTasks(mut st, gepWord(mut st, itop(mut st, n), iconst(mut st, SR_LED)), nw), one) }
     bNo := newBlock(mut st)
     bChk := newBlock(mut st)
     condbr(mut st, bin(mut st, BAnd, cmp(mut st, CNe, pw, zero), cmp(mut st, CEq, alone, zero)), bChk, -1, bNo, -1)
     setCur(mut st, bChk)
-    cl := newBlock(mut st)
-    m := param(mut st, cl, TyI64)
-    cb := newBlock(mut st)
-    ch := newBlock(mut st)
     bW := newBlock(mut st)
-    br(mut st, cl, list1(mut st, bin(mut st, BMul, load(mut st, me, TC_NODE), cmp(mut st, CNe, load(mut st, me, TC_ADM), zero))))
-    setCur(mut st, cl)
-    condbr(mut st, cmp(mut st, CEq, m, zero), bW, -1, ch, -1)
-    setCur(mut st, ch)
-    condbr(mut st, cmp(mut st, CEq, m, n), bNo, -1, cb, -1)
-    setCur(mut st, cb)
-    br(mut st, cl, list1(mut st, load(mut st, itop(mut st, m), SR_PNODE)))
+    if root {
+        // 根（ミュータント230だけ）: 計上の照合をしない
+        br(mut st, bW, -1)
+    } else {
+        cl := newBlock(mut st)
+        m := param(mut st, cl, TyI64)
+        cb := newBlock(mut st)
+        ch := newBlock(mut st)
+        br(mut st, cl, list1(mut st, bin(mut st, BMul, load(mut st, me, TC_NODE), cmp(mut st, CNe, load(mut st, me, TC_ADM), zero))))
+        setCur(mut st, cl)
+        condbr(mut st, cmp(mut st, CEq, m, zero), bW, -1, ch, -1)
+        setCur(mut st, ch)
+        condbr(mut st, cmp(mut st, CEq, m, n), bNo, -1, cb, -1)
+        setCur(mut st, cb)
+        br(mut st, cl, list1(mut st, load(mut st, itop(mut st, m), SR_PNODE)))
+    }
     setCur(mut st, bW)
     // 自分の戻しも番号を進める（自分の足しで塞がった他の待ち手のため）。進める前の番号が g0 でなければ、試しの後に返しがあった — 待たずに試し直す
     gp := ledWakeG(mut st)
@@ -879,6 +934,9 @@ func buildTaskInline(st mut St) {
     // 期限は親の上で走る子もそのまま継ぐ — 子が deadline: の scope の中で死ぬと戻らないので、出口で戻す（TC_CNODE と同じ）
     dl0 := if dlFn(st.rtD3) != 0 { load(mut st, me, TC_DL) } else { zero }
     store(mut st, me, TC_FRAME, ptoi(mut st, frame))
+    // 子の枠のFR_JOINERに親の枠を置く（子のscopeを開いたのはこのtask自身なので、孤児の判定〔rt.orph_walk〕はここから親の枠へ上る。
+    // 子のhandleはまだ誰も持っていないので、Join / Tryの待ち手は来ない — 出口で0に戻す）
+    store(mut st, frame, FR_JOINER, f0)
     store(mut st, me, TC_KID, 1)
     store(mut st, me, TC_KOFF, 3)
     store(mut st, me, TC_CUTOK, zero)
@@ -957,8 +1015,9 @@ func buildTaskInline(st mut St) {
     store(mut st, frame, FR_STATE, bin(mut st, BAdd, bin(mut st, BAdd, r, iconst(mut st, 1)), bin(mut st, BMul, cut, bin(mut st, BSub, iconst(mut st, 2), r))))
     rec := itop(mut st, load(mut st, frame, FR_SREC))
     deadAdd(mut st, rec, dead)
-    frameDrop(mut st, frame, rec, dead)
     store(mut st, me, TC_FRAME, f0)
+    store(mut st, frame, FR_JOINER, zero)
+    frameDrop(mut st, frame, rec, dead)
     store(mut st, me, TC_KID, k0)
     store(mut st, me, TC_KOFF, o0)
     store(mut st, me, TC_CUTOK, c0)
@@ -1364,9 +1423,15 @@ func parkShrink(st mut St, t int) {
     onw := load(mut st, t, TC_ONW)
     // 縮めるのは: Serve の接続（bit 0）・まだ返していない（ONW_GONE なし）・縮めていない（d の欄が 0）・予約が PARK_RES より大きい
     ok := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CGt, rb, iconst(mut st, PARK_RES)), cmp(mut st, CEq, bin(mut st, BAnd, onw, iconst(mut st, -1 - ((1 << ONW_DSHIFT) - 1) + ONW_GONE)), zero)), cmp(mut st, CNe, bin(mut st, BAnd, onw, iconst(mut st, 1)), zero))
-    d := bin(mut st, BMul, bin(mut st, BSub, rb, iconst(mut st, PARK_RES)), ok)
+    d0 := bin(mut st, BMul, bin(mut st, BSub, rb, iconst(mut st, PARK_RES)), ok)
+    bH := newBlock(mut st)
     bS := newBlock(mut st)
     bJ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, d0, zero), bH, -1, bJ, -1)
+    setCur(mut st, bH)
+    // 待っている間も持ち続ける region とページテーブルの分は縮めない（ミュータント221 = 見ない — 頭の途中で待つ接続が数えから落ちる）
+    held := if st.rtMut == 221 { zero } else { parkHeld(mut st, t) }
+    d := bin(mut st, BMul, bin(mut st, BSub, d0, held), cmp(mut st, CGt, d0, held))
     condbr(mut st, cmp(mut st, CNe, d, zero), bS, -1, bJ, -1)
     setCur(mut st, bS)
     wk := globaladdr(mut st, st.wkG)
@@ -1387,6 +1452,52 @@ func parkShrink(st mut St, t int) {
     // 入場を待つ task は起こさない（ここは rt.task_switch の途中 — 起こす処理を切り替えの中で呼ばない）。縮めた分は、次に台帳を返す点〔task の終わり〕の起こしで使われる
     br(mut st, bJ, -1)
     setCur(mut st, bJ)
+}
+
+// 待つ接続のソケットのslabの分（tcp_sock・ファイル・epitem などの実測 約3 KB/本の切り上げ）
+const SOCK_SLAB = 4096
+
+// 待つ task t が持ち続ける量: 生きている自前の深度 (TC_BASE, min(TC_OWN, TC_DEPTH)] の region のページと、本物のスロットに乗った深度のページテーブルの分と、
+// 接続のカーネルの分（SOCK_SLAB・epollの経路では受信の上界 RCV_UB も）。退避の列（TC_SAVE + 2k・+1）から読むので、t の退避が済んだ後に呼ぶ。
+// 本物のスロットの深度は計上済みの上限（表のフィールド + 大きさ）までのページを数える: 走っていた間に触って使った量より上に残るページと、使った量が0でも
+// 触った深度のページが常駐し、そのページテーブルも残る（頭の途中で待つ接続は、そういう深度を2つ持つ）。予約ページの深度は使った量（ページに切り上げ）だけ。
+// ページテーブルの分は大きさ S（2 の冪）のスロット1本が使う PTE と PMD のページ: PTE は使った 2 MiB ごとに1ページ（S < 2 MiB なら S / 2 MiB を共有）、
+// PMD は 1 GiB を覆う1ページを S / 1 GiB で共有する（S = 128 MiB で 4 KiB + 512 B）。予約ページ（チャンクの中）の深度はページテーブルを足さない
+func parkHeld(st mut St, t int) int {
+    zero := iconst(mut st, 0)
+    sz := load(mut st, t, TC_SLOTSZ)
+    rs := RsPre{sz: sz, anc: winAnchor(mut st, ptoi(mut st, t)), neg: bin(mut st, BMul, sz, iconst(mut st, -1))}
+    pmd := bin(mut st, BSar, imin(mut st, sz, iconst(mut st, 1 << 30)), iconst(mut st, 18))
+    pteMax := bin(mut st, BSar, sz, iconst(mut st, 9))
+    hi := imin(mut st, load(mut st, t, TC_OWN), load(mut st, t, TC_DEPTH))
+    loop := newBlock(mut st)
+    k := param(mut st, loop, TyI64)
+    acc := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    sum := param(mut st, done, TyI64)
+    br(mut st, loop, list2(mut st, bin(mut st, BAdd, load(mut st, t, TC_BASE), iconst(mut st, 1)), zero))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLe, k, hi), body, -1, done, list1(mut st, acc))
+    setCur(mut st, body)
+    sv := gepWord(mut st, t, bin(mut st, BMul, k, iconst(mut st, 2)))
+    f := load(mut st, sv, TC_SAVE)
+    s0 := if winArm(mut st) { regionStartW(mut st, rs, f) } else { alignUp(mut st, f, sz) }
+    real := if winArm(mut st) { cmp(mut st, CEq, cmp(mut st, CUlt, bin(mut st, BSub, bin(mut st, BAdd, f, sz), rs.anc), iconst(mut st, (WIN_N - 1) * WIN_SZ + 1)), zero) } else { iconst(mut st, 1) }
+    u0 := imax(mut st, bin(mut st, BSub, load(mut st, sv, TC_SAVE + 1), s0), zero)
+    // ミュータント223: 本物のスロットも使った量だけを数え、slabも数えない（頭の途中で待つ接続の触ったページと2つ目の深度とソケットが数えから落ちる — mapcap ⑤のheadの段で鳴る）
+    hw := if st.rtMut == 223 { zero } else { real }
+    // 計上済みの上限は bump 以上（越える確保は上限を上げてから）なので、本物のスロットは上限 − 先頭をそのまま使う
+    u := bin(mut st, BAdd, u0, bin(mut st, BMul, bin(mut st, BSub, bin(mut st, BSub, bin(mut st, BAdd, f, sz), s0), u0), hw))
+    pg := bin(mut st, BAnd, bin(mut st, BAdd, u, iconst(mut st, 4095)), iconst(mut st, -4096))
+    pte := imin(mut st, bin(mut st, BShl, bin(mut st, BSar, bin(mut st, BAdd, u, iconst(mut st, (1 << 21) - 1)), iconst(mut st, 21)), iconst(mut st, 12)), pteMax)
+    pt := bin(mut st, BMul, bin(mut st, BAdd, pte, pmd), real)
+    br(mut st, loop, list2(mut st, bin(mut st, BAdd, k, iconst(mut st, 1)), bin(mut st, BAdd, acc, bin(mut st, BAdd, pg, pt))))
+    setCur(mut st, done)
+    // 接続のカーネルの分: ソケットのslab（読みを張っている接続 — 受信の列はリングへ移るので0）。epollの経路の接続は読みを張らないので、受信の上界も足す
+    epl := netNoRing(mut st)
+    slab := if st.rtMut == 223 { 0 } else { SOCK_SLAB }
+    return bin(mut st, BAdd, sum, bin(mut st, BAdd, iconst(mut st, slab), bin(mut st, BMul, epl, iconst(mut st, RCV_UB))))
 }
 
 // このワーカーの未反映の縮め（WK_PDEBT）を根と節のチェーン（WK_PNODE から親へ）から引いて0にする。Serve のプールの無いプログラムは何もしない（IR は不変）

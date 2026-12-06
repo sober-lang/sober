@@ -1,0 +1,41 @@
+package main
+
+// 待ち受けのループの和の検査（parbudgetの⑰）: 引数の数（既定1）だけServeを始め、listenerごとに "ready <port>" を出す。
+// 和が全体の上限の1/8を越えたServeで、原因の1行を出して終了コード102で終わる
+import "std/convert"
+import "std/http/server"
+import "std/io"
+import "std/net"
+import "std/os"
+import "std/task"
+
+func route(r http.server.Request) http.server.Response {
+    return http.server.Text("ok\n")
+}
+
+func app(c net.Conn) error? {
+    return http.server.ServeConn(c, route)
+}
+
+func serve() error? {
+    for l <- net.Listen("127.0.0.1:0")? {
+        // printlnはspawnの木の順に並べるので、終わらないtaskの行は出ない。直書きで出す
+        io.WriteStdout(bytes("ready ${net.Port(l)}\n"))?
+        net.Serve(l, app)?
+    }
+    return nil
+}
+
+func main() int {
+    args := os.Args() catch return 2
+    k := if len(args) >= 2 { convert.ParseInt(args[1]) catch 1 } else { 1 }
+    _, se := task.Run((s task.Scope) => {
+        mut i := 0
+        while i < k {
+            _ = task.Spawn(s, () => if serve() == nil { 0 } else { 1 })
+            i += 1
+        }
+        0
+    })
+    return if se != nil { 1 } else { 0 }
+}

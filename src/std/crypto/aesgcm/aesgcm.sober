@@ -323,15 +323,23 @@ func newState(s mut []byte, k Key, nonce []byte, ad []byte, e16 int, n int) {
         i += 1
     }
     s[15] = 2
-    putLe64(mut s, stKey, sysAddr(k.ctx))
+    // 8 バイトの値の書き込みは関数に分けずにここで書く（復号の連鎖の最も深い枠を作らない）
+    kc := sysAddr(k.ctx)
+    for q <- iter.Range(0, 8) {
+        s[stKey + q] = byte((kc >> (8 * q)) & 0xff)
+    }
     af := len(ad) - len(ad) % 16
     mut j := 0
     while j < len(ad) - af {
         s[stAd + j] = ad[af + j]
         j += 1
     }
-    putBe64(mut s, stEdge + e16, 8 * len(ad))
-    putBe64(mut s, stEdge + e16 + 8, 8 * n)
+    la := 8 * len(ad)
+    ln := 8 * n
+    for q <- iter.Range(0, 8) {
+        s[stEdge + e16 + q] = byte((la >> (56 - 8 * q)) & 0xff)
+        s[stEdge + e16 + 8 + q] = byte((ln >> (56 - 8 * q)) & 0xff)
+    }
 }
 
 // 平文 pt ‖ tail の [full, len) を状態の端の席へ
@@ -346,18 +354,6 @@ func putEdge(s mut []byte, pt []byte, tail []byte, full int) {
     while v < len(tail) {
         s[stEdge + p + v - full] = tail[v]
         v += 1
-    }
-}
-
-func putLe64(m mut []byte, at int, v int) {
-    for i <- iter.Range(0, 8) {
-        m[at + i] = byte((v >> (8 * i)) & 0xff)
-    }
-}
-
-func putBe64(m mut []byte, at int, v int) {
-    for i <- iter.Range(0, 8) {
-        m[at + i] = byte((v >> (56 - 8 * i)) & 0xff)
     }
 }
 

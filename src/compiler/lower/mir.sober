@@ -1,0 +1,275 @@
+package lower
+
+// MIR（機械の命令の列）と、その符号化。吐く処理（x86.sober）は、機械語のバイト列に直接書く代わりに、XCodeへ命令を1つずつ書く
+// （mirop.soberのm〈名前〉 — x86パッケージの符号化の関数と1対1）。関数の中（on）では、命令はMIRの列に積まれ、
+// ブロックを吐き終えた所（mcFlush）でまとめて符号化される。関数の外（モジュールの頭・関数の継ぎ）は、その場で符号化する。
+//
+// 位置: MIRが立っているとき、吐く途中の位置はまだ決まらない。後埋めの位置・ブロックの番地・飛び先は、位置の印（mcHere / mcHereD が返す番号）で持ち、
+// 符号化のときに印の番号から位置が決まる（mcRes）。後埋め（mcPatchRel32ほか）と整列（mcAlignTo）も疑似命令として列に積み、符号化の順に行う。
+// 位置を数値として読む所（線の跨ぎの詰め物・関数の入口）は、mcPosで列を符号化してから実際の位置を読む。
+// 立っていないときは、印の番号 = 位置（mcHere = x86.Here・mcRes = 恒等）。
+//
+// 覚え書きの同一性（「前の命令から何も吐いていない」の判定）はmcSeqで読む: 立っているときはバイトを吐く命令の数・立っていないときは位置。
+// どちらも、バイトを吐く命令の後でだけ変わる（疑似命令とnop 0個は変えない）。
+
+import "std/table"
+import "x86"
+
+type XCode struct {
+    b table.Table[byte]
+    on bool
+    // 符号化を待つMIRの列（[種類, 被演算子…]の語）とその長さ。関数をまたいで使い回す
+    m mut []int
+    n int
+    // 位置の印の表（印の番号 → 位置。符号化の前は -1）と、その関数で使った数
+    tp mut []int
+    ntp int
+    // バイトを吐く命令の数（mcSeq）
+    seq int
+    // 出し入れを疑似命令（MP_V〜）で積み、制約の解決のフェーズ（mirres.soberのxRes）で展開する（関数の本体を吐く間。展開の間は下ろす）。
+    // pend = 列に展開していない疑似命令がある。m2 = 解決のフェーズが書く側の列（mと入れ替えて使い回す）
+    rs bool
+    pend bool
+    // 検査用の疑似命令（MP_CK〜。racheckmir.sober）を積む（SOBER_RACHECK。rsのときだけ）
+    ck bool
+    m2 mut []int
+    // ミュータント212（符号化のときに mov reg, reg の被演算子を入れ替える — ゲートx86encの自己検査）
+    mt bool
+}
+
+// 疑似命令（番号はMOP_の生成物より前）
+const MP_MARK = 3   // [MARK, 印, 差]: 印の位置 = いまの位置 + 差
+const MP_P32 = 4    // [P32, 印at, 印target]: atのrel32をtargetへ
+const MP_P8 = 5     // [P8, 印at, 印target]
+const MP_PIMM = 6   // [PIMM, 印at, 値]: atの4バイトを値に
+const MP_ALIGN = 7  // [ALIGN, 基点, a]: x86.AlignTo
+const MP_NOP = 1    // [NOP, n]
+const MP_D8 = 9     // [D8, 印at, 印from, 印to]: atの1バイトを、fromからtoまでの距離に
+// 仮のレジスタ（MC_VR + k。mach.sober）: GPRの被演算子の語（mcGprMask）にだけ現れる
+// 出し入れの疑似命令（rsのときだけ積む。符号化の前に解決のフェーズが展開する。posは命令選択のときの位置 e.pos）
+const MP_VGET = 15   // [VGET, v, scratch, pos, トークン]: xGet。読んだレジスタがトークンの物理レジスタになる
+const MP_VINTO = 10  // [VINTO, v, dst, pos]: xGetInto
+const MP_VPUT = 11  // [VPUT, v, src, pos]: xPut
+const MP_VSRC = 16  // [VSRC, v, scratch, pos, slot]: vをメモリの形で読めるか決め、読めなければscratchに読む（xSrcQ）
+const MP_VOP = 12   // [VOP, 種類, dst, slot]: op dst, v（種類はレジスタの形のMOP_。slotの決定でメモリの形かレジスタの形）
+const MP_VDEF = 17  // [VDEF, v, scratch, pos, トークン]: vを書く仮のレジスタ（vがGPRに居ればそのレジスタ・居なければscratch。書き終えたらxPut）
+const MP_VMEM = 2  // [VMEM, k]: 覚え書きの区切り（k = 0 名簿の外の命令・1 名簿の命令・2 ブロックの頭）
+const MP_VBIN = 20  // [VBIN, res, 演算, 左, 右, pos]: 2番地の演算（add・sub・mul・and・or・xor）。結果と被演算子の場所を見て、lea・3番地のimul・op d, [mem]・raxを経る形を選ぶ
+const MP_VCOPY = 13 // [VCOPY, res, v, pos]: res = v（ptoi・itop）。resがGPRならそこへ読み、でなければvのレジスタ（かrax）から格納する
+const MP_VCST = 14  // [VCST, res, 値, pos]: imm32の定数をresの場所へ（レジスタ・フレーム・xmmはrax経由）
+
+// 関数の始め: 印の表を空にして、MIRの形を立てる（on）。関数の外（モジュールの頭・関数の継ぎ）はいつもその場で符号化する
+func mcBegin(c mut XCode, mt bool) {
+    c.ntp = 0
+    c.on = true
+    c.mt = mt
+}
+
+const MUT_MIR = 212
+
+// MIRの列に命令の語をw個分あける（書き込みは呼び手）。バイトを吐く命令なので数える
+func mcIns(c mut XCode, w int) {
+    if c.n + w > len(c.m) {
+        mcGrow(mut c, w)
+    }
+    c.n = c.n + w
+    c.seq = c.seq + 1
+}
+
+// 列の長さをc.n + w以上に（伸ばす分は倍々）
+func mcGrow(c mut XCode, w int) {
+    mut k := len(c.m) + w + 64
+    while k > 0 {
+        c.m = append(c.m, 0)
+        k -= 1
+    }
+}
+
+// 疑似命令の語の数（MP_V〜と検査用のMP_CK〜を含む）。番号は語の数の順に振ってある（2語 = NOP・VMEM、3語 = MARK〜CKB、
+// 4語 = D8〜VCST、5語 = VGET〜CKD、6語 = VBIN）
+func mcPseudoLen(op int) int {
+    return if op <= MP_VMEM { 2 } else if op <= MP_CKB { 3 } else if op <= MP_VCST { 4 } else if op <= MP_CKD { 5 } else { 6 }
+}
+
+// 出し入れの疑似命令を積む（数えない）
+func mcPseudoV(c mut XCode, op int, a int, b int, d int, s int) {
+    w := mcPseudoLen(op)
+    mcIns(mut c, w)
+    c.seq = c.seq - 1
+    c.pend = true
+    c.m[c.n - w] = op
+    if w >= 2 {
+        c.m[c.n - w + 1] = a
+    }
+    if w >= 3 {
+        c.m[c.n - w + 2] = b
+    }
+    if w >= 4 {
+        c.m[c.n - w + 3] = d
+    }
+    if w >= 5 {
+        c.m[c.n - w + 4] = s
+    }
+}
+
+// 語が6つの出し入れの疑似命令（MP_VBIN）
+func mcPseudoV6(c mut XCode, op int, a int, b int, d int, s int, t int) {
+    mcPseudoV(mut c, op, a, b, d, s)
+    c.m[c.n - 1] = t
+}
+
+// 疑似命令（数えない）
+func mcPseudo(c mut XCode, op int, a int, b int) {
+    mcIns(mut c, 3)
+    c.seq = c.seq - 1
+    c.m[c.n - 3] = op
+    c.m[c.n - 2] = a
+    c.m[c.n - 1] = b
+}
+
+func mcSeq(c mut XCode) int {
+    return if c.on { c.seq } else { table.Len(mut c.b) }
+}
+
+// いまの位置 + dの印
+func mcHereD(c mut XCode, d int) int {
+    if !c.on {
+        return table.Len(mut c.b) + d
+    }
+    t := c.ntp
+    if t < len(c.tp) {
+        c.tp[t] = -1
+    } else {
+        c.tp = append(c.tp, -1)
+    }
+    c.ntp = t + 1
+    mcPseudo(mut c, MP_MARK, t, d)
+    return t
+}
+
+func mcHere(c mut XCode) int {
+    return mcHereD(mut c, 0)
+}
+
+// 印tの位置（符号化の後でだけ読む）
+func mcRes(c mut XCode, t int) int {
+    return if c.on { c.tp[t] } else { t }
+}
+
+// 列を符号化して、いまの実際の位置
+func mcPos(c mut XCode) int {
+    mcFlush(mut c)
+    return table.Len(mut c.b)
+}
+
+func mcPatchRel32(c mut XCode, at int, to int) {
+    if c.on {
+        mcPseudo(mut c, MP_P32, at, to)
+    } else {
+        x86.PatchRel32(mut c.b, at, to)
+    }
+}
+
+func mcPatchRel8(c mut XCode, at int, to int) {
+    if c.on {
+        mcPseudo(mut c, MP_P8, at, to)
+    } else {
+        x86.PatchRel8(mut c.b, at, to)
+    }
+}
+
+func mcPatchImm32(c mut XCode, at int, v int) {
+    if c.on {
+        mcPseudo(mut c, MP_PIMM, at, v)
+    } else {
+        x86.PatchImm32(mut c.b, at, v)
+    }
+}
+
+// atの1バイトを、印fromから印toまでの距離に
+func mcPatchDiff8(c mut XCode, at int, from int, to int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.seq = c.seq - 1
+        c.m[c.n - 4] = MP_D8
+        c.m[c.n - 3] = at
+        c.m[c.n - 2] = from
+        c.m[c.n - 1] = to
+    } else {
+        table.Set(mut c.b, at, byte((to - from) & 255))
+    }
+}
+
+// 整列のnop（量は位置で決まるので、数えない — 吐いたかどうかを覚え書きは見ない所でだけ使う）
+func mcAlignTo(c mut XCode, base int, a int) {
+    if c.on {
+        mcPseudo(mut c, MP_ALIGN, base, a)
+    } else {
+        x86.AlignTo(mut c.b, base, a)
+    }
+}
+
+func mNop(c mut XCode, n int) {
+    if n > 0 {
+        if c.on {
+            mcIns(mut c, 2)
+            c.m[c.n - 2] = MP_NOP
+            c.m[c.n - 1] = n
+        } else {
+            x86.Nop(mut c.b, n)
+        }
+    }
+}
+
+// 印のうちt0以降で、位置がp0以上のものをnずらす（線の跨ぎの詰め物をウィンドウの頭へ挿したとき）
+func mcShift(c mut XCode, t0 int, p0 int, n int) {
+    mut t := t0
+    while t < c.ntp {
+        if c.tp[t] >= p0 {
+            c.tp[t] = c.tp[t] + n
+        }
+        t += 1
+    }
+}
+
+// 列を順に符号化して空にする
+func mcFlush(c mut XCode) {
+    if c.pend {
+        panic(InvariantBroken{})
+    }
+    mut k := 0
+    while k < c.n {
+        if c.mt && c.m[k] == MOP_MovRegReg {
+            x := c.m[k + 1]
+            c.m[k + 1] = c.m[k + 2]
+            c.m[k + 2] = x
+        }
+        k = mcEncOp(mut c, c.m[k], k)
+    }
+    c.n = 0
+}
+
+func mcEncPseudo(c mut XCode, op int, k int) int {
+    if op == MP_MARK {
+        c.tp[c.m[k + 1]] = table.Len(mut c.b) + c.m[k + 2]
+    } else if op == MP_P32 {
+        x86.PatchRel32(mut c.b, c.tp[c.m[k + 1]], c.tp[c.m[k + 2]])
+    } else if op == MP_P8 {
+        x86.PatchRel8(mut c.b, c.tp[c.m[k + 1]], c.tp[c.m[k + 2]])
+    } else if op == MP_PIMM {
+        x86.PatchImm32(mut c.b, c.tp[c.m[k + 1]], c.m[k + 2])
+    } else if op == MP_ALIGN {
+        x86.AlignTo(mut c.b, c.m[k + 1], c.m[k + 2])
+    } else if op == MP_NOP {
+        x86.Nop(mut c.b, c.m[k + 1])
+        return k + 2
+    } else if op == MP_D8 {
+        table.Set(mut c.b, c.tp[c.m[k + 1]], byte((c.tp[c.m[k + 3]] - c.tp[c.m[k + 2]]) & 255))
+        return k + 4
+    } else if op >= MP_CKB && op <= MP_CKD {
+        return k + mcPseudoLen(op)
+    } else {
+        panic(InvariantBroken{})
+    }
+    return k + 3
+}

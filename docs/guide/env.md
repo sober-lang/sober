@@ -14,8 +14,9 @@ Declare the variables your own program reads in a [std/env](../std/env.ja.md) ta
 
 | Variable | Meaning |
 | --- | --- |
-| `SOBER_WORKERS` | the number of workers (default the number of cores). Standard output stays byte-for-byte the same when it changes |
+| `SOBER_WORKERS` | the maximum number of workers (default the number of cores). Workers are started when they are needed. Standard output stays byte-for-byte the same when it changes |
 | `SOBER_PIN` | pin the workers (2 forces one CPU per worker, 1 forces each worker onto the CPUs that share its L3 cache, 0 turns pinning off; by default only Serve-shaped programs with enough allowed CPUs are pinned, one CPU per worker) |
+| `SOBER_SLICE_NS` | the scheduler slice that workers pinned to a CPU ask for (nanoseconds, default 100000 = 100 µs, 0 = do not ask; takes effect on Linux 6.12 and later; workers that are not pinned do not ask) |
 | `SOBER_REGION_MB` | the size limit of the main region (MiB, default 4096; rounded up to a power of two) |
 | `SOBER_TASK_REGION_MB` | the size limit of a task's region (MiB, rounded up to a power of two; never above main's) |
 | `SOBER_MADV_MB` | when returning the pages of a dropped region to the OS, the amount kept touched from the start (MiB, 0 = return all) |
@@ -38,6 +39,7 @@ Declare the variables your own program reads in a [std/env](../std/env.ja.md) ta
 | `SOBER_SCHED_TRACE` | 1 prints the scheduler events to standard error |
 | `SOBER_CHAOS_SEED` | the seed of the failures injected into network sends, receives and accepts (for tests, 0 = none) |
 | `SOBER_PAR_STATS` | 1 counts the usage of each task and prints it to standard error |
+| `SOBER_CONN_DUMP` | 1 prints, on each `task.Ledger()` read, the state of the connection tasks on each worker's deadline list (worker, fd, io_uring or epoll, deadline, wait kind) to standard error (for development: the record of a gate that finds a stalled connection) |
 | `SOBER_DEPTH_REPORT` | when true, print the region depth measurement to standard error at main's normal exit |
 | `SOBER_NOAES` / `SOBER_NOCLMUL` / `SOBER_NOMULX` / `SOBER_NOSHA` | 1 falls back from the CPU's AES-NI / PCLMULQDQ / MULX / SHA-NI (for comparison) |
 | `SOBER_DATE_SEC` | fixes the clock of the Date line of HTTP responses at this value (epoch seconds; for tests. The Date in the guide's example outputs is fixed at 784111777) |

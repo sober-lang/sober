@@ -11,7 +11,7 @@ import "loader"
 import "std/io"
 import "std/iter"
 
-const DFS_TAG = 5270498306774157604   // パスで引くソースのハッシュの控えの鍵の種
+const DFS_TAG = 5270498306774157605   // パスで引くソースのハッシュの控えの鍵の種
 
 // package のパス path の控えの枠 n の鍵
 func dfsKey(path string, n int) []int {
@@ -38,7 +38,9 @@ func dfsSlot(st mut St, path string) (int, int) {
     return prev, slot
 }
 
-// 最後の枠の控えの語（[ファイルの数, (序数, ファイルの木のハッシュ)…, 関数の数, (名前のハッシュ, ソースのハッシュ)…] — 無ければ空）
+// 最後の枠の控えの語（[ファイルの数, (序数, ファイルの木のハッシュ)…, 関数の数, (名前のハッシュ, ソースのハッシュ)…, γ の package の数, パスのハッシュ…] — 無ければ空。
+// K0 が見た別の package の届く関数の組 [package のパスのハッシュ, 名前のハッシュ, 根が無いか]…〔bxKeyPlan〕と、package の中の呼び出しの辺の列 [語の数, (呼び手, 呼び先)…]。
+// 印を求めなかったビルドでは2つの列が無い）
 func dfsLast(st mut St, path string) []int {
     e, _ := dfsSlot(mut st, path)
     if e < 0 {
@@ -65,7 +67,7 @@ func dfsWrite(st mut St, pl BxPlan) int {
         if len(pl.src[b]) > 0 && b < len(pl.names) {
             path := string(pl.names[b]) catch ""
             if path != "" {
-                vb := bxSrcBytes(pl.src[b])
+                vb := dfsBytes(mut st, pl.src[b], if 4 * b < len(pl.pk) { pl.pk[4 * b] } else { -1 })
                 e, slot := dfsSlot(mut st, path)
                 if slot < DFP_SLOTS && (e < 0 || !bcSameS(mut st, e, vb)) {
                     k := dfsKey(path, slot)
@@ -76,6 +78,99 @@ func dfsWrite(st mut St, pl BxPlan) int {
         }
     }
     return nw
+}
+
+// 控えの値: bxSrcBytes の語の列に、package q の K0 が見た届く関数の組の列 [語の数, 組…] を足す（印〔st.bx.g4〕が無ければ足さない）
+func dfsBytes(st mut St, l []int, q int) []byte {
+    mut w := mut []int{}
+    for k <- iter.Range(0, 1 + 2 * l[0]) {
+        w = append(w, l[k])
+    }
+    at := 1 + 2 * l[0]
+    w = append(w, l[at])
+    for k <- iter.Range(0, l[at]) {
+        w = append(w, l[at + 2 + 3 * k])
+        w = append(w, l[at + 3 + 3 * k])
+    }
+    if q >= 0 && q < len(st.bx.g4) && q < len(st.bx.ge) {
+        hs := st.bx.g4[q]
+        w = append(w, len(hs))
+        for h <- hs {
+            w = append(w, h)
+        }
+        es := st.bx.ge[q]
+        w = append(w, len(es))
+        for h <- es {
+            w = append(w, h)
+        }
+    }
+    return bcVarints(freeze(w))
+}
+
+// 控えの語 r の届く関数の組の列（列が無ければ空 — 分からない）
+func dfsG4(r []int) []int {
+    if len(r) == 0 {
+        return []int{}
+    }
+    at := 1 + 2 * r[0]
+    if at >= len(r) {
+        return []int{}
+    }
+    rt := at + 1 + 2 * r[at]
+    if rt >= len(r) {
+        return []int{}
+    }
+    mut o := mut []int{}
+    for k <- iter.Range(0, r[rt]) {
+        if rt + 1 + k < len(r) {
+            o = append(o, r[rt + 1 + k])
+        }
+    }
+    return freeze(o)
+}
+
+// 控えの語 r の package の中の呼び出しの辺の列（列が無ければ空）
+func dfsEdges(r []int) []int {
+    if len(r) == 0 {
+        return []int{}
+    }
+    at := 1 + 2 * r[0]
+    if at >= len(r) {
+        return []int{}
+    }
+    rt := at + 1 + 2 * r[at]
+    if rt >= len(r) {
+        return []int{}
+    }
+    et := rt + 1 + r[rt]
+    if et >= len(r) {
+        return []int{}
+    }
+    mut o := mut []int{}
+    for k <- iter.Range(0, r[et]) {
+        if et + 1 + k < len(r) {
+            o = append(o, r[et + 1 + k])
+        }
+    }
+    return freeze(o)
+}
+
+// 関数 g の名前（パス.名前 — 変種の印 $ の前）のハッシュ（控えの関数の名前のハッシュと同じ形）
+func dfsFnHash(st mut St, g int) int {
+    mut gx := mut []byte{}
+    roStr(mut st, mut gx, pkgPath(mut st, desugar.FnPkgOf(mut st.d, g)))
+    gx = append(gx, '.')
+    mut gn := mut []byte{}
+    roStr(mut st, mut gn, fnName(mut st, g))
+    for c <- gn {
+        if c == '$' {
+            break
+        }
+        gx = append(gx, c)
+    }
+    mut gf := mut []int{}
+    ckBytesTo(mut gf, freeze(gx))
+    return gf[0]
 }
 
 // 名前の変種の印 `$` の前（変種の無い名前はそのまま）
@@ -101,6 +196,8 @@ func dfPredict(st mut St, p loader.Program, dcl []bool, dff [][]int) []bool {
     mut fof := mut map[int][]int{}
     mut g := mut map[string]int{}
     mut all := mut map[string]int{}
+    mut sc := mut []int{}   // ソースの変わった package
+    mut chg := mut map[int]int{}   // 変わった関数の名前（パス.名前）のハッシュ
     mut hp := mut []bool{}
     mut mv := mut []bool{}
     for _ <- iter.Range(0, np) {
@@ -147,11 +244,15 @@ func dfPredict(st mut St, p loader.Program, dcl []bool, dff [][]int) []bool {
                     }
                 }
                 lo := p.pkg_lo[q]
+                mut seeds := mut []int{}
                 for f <- iter.Range(lo, p.pkg_hi[q]) {
                     t := p.trees[f]
                     o := ofl[f - lo]
                     tk := desugar.TreeKey(t)
                     same := o != nil && o == tk
+                    if !same && (len(sc) == 0 || sc[len(sc) - 1] != q) {
+                        sc = append(sc, q)
+                    }
                     fl0 := fof[f]
                     fl := if fl0 != nil { fl0 } else { []int{} }
                     if !same && len(fl) > 0 {
@@ -163,17 +264,50 @@ func dfPredict(st mut St, p loader.Program, dcl []bool, dff [][]int) []bool {
                             y := ofn[nh[0]]
                             if !(y != nil && y == ks[k]) {
                                 g["${path} ${name}"] = 1
+                                chg[nh[0]] = 1
+                                seeds = append(seeds, nh[0])
                                 hp[q] = true
                                 ns += 1
                             }
                         }
                     }
                 }
+                // 事実が変わりうる関数: 変わった関数を package の中で推移的に呼ぶ関数（前のビルドの呼び出しの辺 — 束の計画の投機のやり直しの見込み）
+                if len(seeds) > 0 {
+                    es := dfsEdges(r)
+                    mut callers := mut map[int][]int{}
+                    for k <- iter.Range(0, len(es) / 2) {
+                        c0 := callers[es[2 * k + 1]]
+                        mut l := mut []int{}
+                        if c0 != nil {
+                            for x <- c0 {
+                                l = append(l, x)
+                            }
+                        }
+                        l = append(l, es[2 * k])
+                        callers[es[2 * k + 1]] = freeze(l)
+                    }
+                    mut si := 0
+                    while si < len(seeds) {
+                        cs := callers[seeds[si]]
+                        if cs != nil {
+                            for c <- cs {
+                                if chg[c] == nil {
+                                    chg[c] = 1
+                                    seeds = append(seeds, c)
+                                }
+                            }
+                        }
+                        si += 1
+                    }
+                }
             }
         }
     }
     mut nm := 0
-    if ns > 0 || nall > 0 {
+    mut n4 := 0
+    mut nr := 0
+    if ns > 0 || nall > 0 || len(sc) > 0 {
         mut imps := mut [][]int{}
         for _ <- iter.Range(0, np) {
             imps = append(imps, []int{})
@@ -185,11 +319,87 @@ func dfPredict(st mut St, p loader.Program, dcl []bool, dff [][]int) []bool {
                 imps[q] = append(imps[q], d)
             }
         }
+        // 状態 4 の見込み: 前のビルドの K0 が、ソースの変わった package の γ を混ぜていた宣言の package は、事前の引きで K0 が外れて全部を下ろす。
+        // 束の計画（bxCLowerCallers）と同じく、その中の呼び手は g に足さない（閉包を伸ばさない）。見るのは、ソースの変わった package を推移的に import する package だけ
+        mut s4 := mut []bool{}
+        mut up := mut []bool{}
+        mut rimp := mut [][]int{}
+        for _ <- iter.Range(0, np) {
+            s4 = append(s4, false)
+            up = append(up, false)
+            rimp = append(rimp, []int{})
+        }
+        for q <- iter.Range(0, np) {
+            for d <- imps[q] {
+                rimp[d] = append(rimp[d], q)
+            }
+        }
+        // sch = ソースの変わった package（控えの無い package を含む）のパスのハッシュ・allh = 控えの無い package（どの関数が変わったか分からない）
+        mut sch := mut map[int]int{}
+        mut allh := mut map[int]int{}
+        mut stk := mut []int{}
+        for d <- sc {
+            mut nh := mut []int{}
+            ckBytesTo(mut nh, bytes(p.pkg_path[d]))
+            sch[nh[0]] = 1
+            stk = append(stk, d)
+        }
+        for pth <- keys(all) {
+            mut nh := mut []int{}
+            ckBytesTo(mut nh, bytes(pth))
+            sch[nh[0]] = 1
+            allh[nh[0]] = 1
+            d := pix[pth]
+            if d != nil {
+                stk = append(stk, d)
+            }
+        }
+        mut si := 0
+        while si < len(stk) {
+            for q <- rimp[stk[si]] {
+                if !up[q] {
+                    up[q] = true
+                    stk = append(stk, q)
+                }
+            }
+            si += 1
+        }
+        for q <- iter.Range(0, np) {
+            if dcl[q] && up[q] {
+                // 前のビルドの K0 が見た届く関数の組: 根の無い関数の package のソースが変われば状態4（事前の引きで K0 が外れて全部を下ろす —
+                // 束の計画と同じく、その中の呼び手は g に足さず、閉包を伸ばさない）。状態4でなく、届いた関数そのものが変われば（控えの無い package の
+                // 関数を含む）、束の計画の投機のやり直し（変わった package の要約に届いた package を下ろす）の側 — q を移す。閉包は下の参照の行で伸ばす
+                hs := dfsG4(dfsLast(mut st, p.pkg_path[q]))
+                mut four := false
+                mut prop := false
+                for k <- iter.Range(0, len(hs) / 3) {
+                    if hs[3 * k + 2] == 1 && sch[hs[3 * k]] != nil {
+                        four = true
+                    }
+                    if chg[hs[3 * k + 1]] != nil || allh[hs[3 * k]] != nil {
+                        prop = true
+                    }
+                }
+                s4[q] = four
+                if four || prop {
+                    if lsEnvInt("SOBER_PKG_DECL_STAT") == 1 {
+                        _ = io.WriteStderr(bytes("#pkgdecl ${if four { "state4" } else { "reach" }} ${p.pkg_path[q]}\n"))
+                    }
+                    mv[q] = true
+                    nm += 1
+                    if four {
+                        n4 += 1
+                    } else {
+                        nr += 1
+                    }
+                }
+            }
+        }
         mut more := true
         while more {
             more = false
             for q <- iter.Range(0, np) {
-                if dcl[q] && len(dff[q]) > 0 {
+                if dcl[q] && !s4[q] && len(dff[q]) > 0 {
                     mut near := mv[q] && hp[q]
                     for d <- imps[q] {
                         if hp[d] {
@@ -220,6 +430,9 @@ func dfPredict(st mut St, p loader.Program, dcl []bool, dff [][]int) []bool {
                                     hp[q] = true
                                     more = true
                                     if !mv[q] {
+                                        if lsEnvInt("SOBER_PKG_DECL_STAT") == 1 {
+                                            _ = io.WriteStderr(bytes("#pkgdecl caller ${p.pkg_path[q]}\n"))
+                                        }
                                         mv[q] = true
                                         nm += 1
                                     }
@@ -233,7 +446,7 @@ func dfPredict(st mut St, p loader.Program, dcl []bool, dff [][]int) []bool {
         }
     }
     if lsEnvInt("SOBER_PKG_DECL_STAT") == 1 {
-        _ = io.WriteStderr(bytes("#pkgdecl predict changed-fns=${ns} unknown-pkgs=${nall} moved=${nm}\n"))
+        _ = io.WriteStderr(bytes("#pkgdecl predict changed-fns=${ns} unknown-pkgs=${nall} state4=${n4} reach=${nr} moved=${nm}\n"))
     }
     return freeze(mv)
 }

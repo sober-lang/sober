@@ -20,6 +20,7 @@ package quick
 // 死んだら、バッチを二分探索して最初に死ぬ試行を決め、その試行の選択の列を記録し、列を1つずつ再生する子で同じ死に方か検証しながらシュリンクする。
 // プロパティの偽はバッチの子の中でシュリンクする。試行はシードと番号で決まるので、走らせ直せば同じ所で同じ死に方をする
 
+import "std/arg"
 import "std/rand"
 import "std/os"
 import "std/io"
@@ -52,7 +53,7 @@ type Src struct {
 // プロパティが偽になった（反例は panic の前に標準エラーへ印字済み）
 type Falsified panic
 
-// 引き出しの範囲が空（Int の lo > hi・Pick の n < 1・Elem の空の列・Slice の負の max）
+// Elem の列が空（引き出せる要素が無い。整数の引数の範囲の違反は arg.OutOfRange）
 type BadRange panic {
     lo int
     hi int
@@ -396,7 +397,7 @@ func Reporting(q Src) bool {
 @effects(io, panic, nondet)
 func Int(q mut Src, lo int, hi int) int {
     if lo > hi || tooWide(lo, hi) {
-        return panic(BadRange{lo: lo, hi: hi})
+        return panic(arg.OutOfRange{name: "hi", value: hi, lo: lo, hi: widest(lo)})
     }
     c := choose(mut q, hi - lo + 1)
     v := if lo > 0 {
@@ -462,8 +463,8 @@ func floatDyadic(q mut Src) float {
 // [0, n) の添字（シュリンクは0へ）— 分岐を選ぶインターフェース: `switch quick.Pick(mut q, 3) { case 0: … }`
 @effects(io, panic, nondet)
 func Pick(q mut Src, n int) int {
-    if n < 1 {
-        return panic(BadRange{lo: 0, hi: n - 1})
+    if n < 1 || n > 1 << 62 {
+        return panic(arg.OutOfRange{name: "n", value: n, lo: 1, hi: 1 << 62})
     }
     v := choose(mut q, n)
     if q.show {
@@ -489,7 +490,7 @@ func Elem[T](q mut Src, xs []T) T {
 @effects(io, panic, nondet)
 func Bytes(q mut Src, max int) []byte {
     if max < 0 {
-        return panic(BadRange{lo: 0, hi: max})
+        return panic(arg.OutOfRange{name: "max", value: max, lo: 0, hi: maxInt})
     }
     mut out := []byte{}
     while len(out) < max && more(mut q) {
@@ -505,7 +506,7 @@ func Bytes(q mut Src, max int) []byte {
 @effects(io, panic, nondet)
 func String(q mut Src, max int) string {
     if max < 0 {
-        return panic(BadRange{lo: 0, hi: max})
+        return panic(arg.OutOfRange{name: "max", value: max, lo: 0, hi: maxInt})
     }
     mut out := []byte{}
     while len(out) < max && more(mut q) {
@@ -522,7 +523,7 @@ func String(q mut Src, max int) string {
 @effects(io, panic, nondet)
 func Runes(q mut Src, max int) string {
     if max < 0 {
-        return panic(BadRange{lo: 0, hi: max})
+        return panic(arg.OutOfRange{name: "max", value: max, lo: 0, hi: maxInt})
     }
     mut out := []byte{}
     mut k := 0
@@ -542,7 +543,7 @@ func Runes(q mut Src, max int) string {
 @effects(io, panic, nondet)
 func Slice[T](q mut Src, max int, g func() T) []T {
     if max < 0 {
-        return panic(BadRange{lo: 0, hi: max})
+        return panic(arg.OutOfRange{name: "max", value: max, lo: 0, hi: maxInt})
     }
     if q.show {
         line(q, "Slice:")
@@ -661,6 +662,13 @@ func set(xs []int, i int, v int) []int {
 }
 
 // [lo, hi] の値の数が 2^62 を超える（引き算の溢れを避けて比べる）
+// Int の hi に置ける最大（lo からの値の数が 2^62 まで・intの最大で頭打ち）
+func widest(lo int) int {
+    return if lo > maxInt - ((1 << 62) - 1) { maxInt } else { lo + ((1 << 62) - 1) }
+}
+
+const maxInt = 0x7fffffffffffffff
+
 func tooWide(lo int, hi int) bool {
     return if lo >= 0 || hi < 0 { hi - lo > (1 << 62) - 1 } else { hi > lo + ((1 << 62) - 1) }
 }

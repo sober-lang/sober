@@ -1,5 +1,5 @@
-@@full	ba1e273b609c70e2	7039	205272
-@globals	4e9854934c620d15	59	1010
+@@full	1e11c3ad73a78196	7323	214691
+@globals	7d007ef93258b30c	60	1011
 main.main	366db7343e034e10	593	20096
 rt.cat8	8e67ba05682822cf	32	783
 rt.copy	3de19df856ca0737	27	640
@@ -15,6 +15,7 @@ rt.panic	375abc779b1c9647	404	12120
 rt.panic_mem	3390a5b1c035e7b0	368	11528
 rt.print_char	16bc2b4d2973b5a4	40	960
 rt.print_int	fcf4f40fed38131b	85	2225
+rt.print_qstr	a4da5e5c5ed8290d	71	1653
 rt.print_str	5babf653806d4e12	31	756
 rt.read_args	9c8b6858421a8786	93	2708
 rt.read_dir	b42747d42b5cafec	191	5404
@@ -35,8 +36,8 @@ rt.write_all	86bfd44897da62e9	58	1390
 rt.write_fd	50346736cb5c6f69	9	276
 rt.write_file	2426a5f18cf5ccce	75	2065
 sober_entry	745a659157ae2d4d	1863	51851
-std/binary.Load64	6b5882598e7775c3	64	1855
-std/binary.outOfRange	e0ead4dae3d6bce3	208	7472
+std/binary.Load64	3f87664cae4cdebe	90	2807
+std/binary.outOfRange	7d7014c6a45de576	391	14215
 std/convert.FormatInt	85e74a469462b98a	119	3724
 std/convert.decWord	e30a055678204a0d	184	5523
 std/convert.formatUint	e1e7a8d5ffec6123	642	20856

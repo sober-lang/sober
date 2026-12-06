@@ -1,4 +1,4 @@
-@@full	21770244ddec174b	4324	150471
+@@full	afda117a23d1d430	4367	154109
 @head	faf3ec81f88a9055	0	401
 func TestConnTlsBoth	bb2d9c4513feaa53	46	1553
 func TestConnTlsBothH11	17e880f68decc44b	15	592
@@ -10,4 +10,4 @@ func ctH1	1da0286c4e20fed2	13	519
 func ctH1Peer	fab3857ffad4abca	260	8975
 func ctH2	412582874587c49c	15	586
 func ctHugePeer	eb5c8ab7533443dc	92	3331
-func ctServe	f7d32d73368ea4b6	185	6144
+func ctServe	2cea68af8f6bef4a	192	6370

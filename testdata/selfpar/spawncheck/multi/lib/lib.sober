@@ -1,0 +1,5 @@
+package lib
+
+func Two(i int) []int {
+    return []int{i, i}
+}

@@ -14,8 +14,9 @@
 
 | 変数 | 意味 |
 | --- | --- |
-| `SOBER_WORKERS` | ワーカーの数（既定はコア数）。変えても標準出力は同じバイトになる |
+| `SOBER_WORKERS` | ワーカーの数の上限（既定はコア数）。ワーカーは必要になったときに起こす。変えても標準出力は同じバイトになる |
 | `SOBER_PIN` | ワーカーのCPUの固定（2 = 強制でCPU 1つへ・1 = 強制でL3キャッシュを共有するCPUのグループへ・0 = 切る。既定はServeの形のプログラムで許可数が足りるときだけCPU 1つへ） |
+| `SOBER_SLICE_NS` | CPUに固定したワーカーが要求するスケジューラのスライス（ナノ秒・既定100000 = 100 µs・0 = 要求しない。Linux 6.12以降で効く。固定しないワーカーは要求しない） |
 | `SOBER_REGION_MB` | mainのregionの大きさの上限（MiB・既定4096。2の冪に切り上げる） |
 | `SOBER_TASK_REGION_MB` | taskのregionの大きさの上限（MiB。2の冪に切り上げる。mainより大きくはならない） |
 | `SOBER_MADV_MB` | 捨てたregionのページをOSへ返すときに、先頭から触れたまま残す量（MiB・0 = 全部返す） |
@@ -38,6 +39,7 @@
 | `SOBER_SCHED_TRACE` | 1でスケジューラの出来事を標準エラーへ |
 | `SOBER_CHAOS_SEED` | ネットワークの送り・受け・acceptへの失敗注入のシード（試験用・0 = 注入しない） |
 | `SOBER_PAR_STATS` | 1でtaskごとの使用量を数えて標準エラーへ |
+| `SOBER_CONN_DUMP` | 1で、`task.Ledger()` を読むたびに、各ワーカーの期限の列に居る接続のtaskの状態（ワーカー・fd・io_uringかepollか・期限・待ちの種類）を標準エラーへ（開発用。止まった接続を調べるゲートの記録） |
 | `SOBER_DEPTH_REPORT` | 真ならmainの正常終了でregionの深さの計測を標準エラーへ |
 | `SOBER_NOAES` / `SOBER_NOCLMUL` / `SOBER_NOMULX` / `SOBER_NOSHA` | 1でCPUのAES-NI / PCLMULQDQ / MULX / SHA-NIを使わないパスにフォールバックする（照合用） |
 | `SOBER_DATE_SEC` | HTTPのレスポンスのDateの行の時計を、この値（エポック秒）に固定する（試験用。ガイドの例の出力のDateは、784111777で固定した値） |

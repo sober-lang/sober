@@ -8,7 +8,6 @@ package diag
 
 import "lexer"
 import "std/iter"
-import "std/strings"
 
 // ファイル file（loader の Program のファイルの番号 — 無ければ -1）の字句 tok
 type Pos struct {
@@ -865,17 +864,18 @@ func Format(err error?, where string) string {
 // 同一性の種類の表（i行目 = packageのpath・型の名前・種類の番号・資源か・作れるAPI。種類の番号11〔旧いtls.Conn〕は欠番）。loaderのゼロ値の検査・desugarの捕捉の検査とfilecheck・
 // lowerのクロージャの照合・このpackageの文面はみなこの表を読む（名前の集合を1か所に — diagはその全部がimportする底のpackage）。
 // 資源 = 開いた接続やファイルの類（filecheckがコピー・持ち出し・composite・捕獲・give: を見る）— taskの札・handle・端点・Pool・Localは資源でない（taskの規則が見る）
-const IdPaths = []string{"std/task", "std/task", "std/task", "std/task", "std/task", "std/task", "std/io", "std/io", "std/net", "std/net", "std/http/client", "std/pg"}
+const IdPaths = []string{"std/task", "std/task", "std/task", "std/task", "std/task", "std/task", "std/io", "std/io", "std/net", "std/internal/conn", "std/http/client", "std/pg"}
+// 診断の綴りのpackage（実体がstdの内側にある型は、公開の別名のpackage — net.Conn = internal.conn.Conn）
+const IdShows = []string{"task", "task", "task", "task", "task", "task", "io", "io", "net", "net", "client", "pg"}
 const IdNames = []string{"Scope", "Handle", "Sender", "Receiver", "Pool", "Local", "File", "Root", "Listener", "Conn", "Session", "Conn"}
 const IdFamilies = []int{1, 2, 3, 4, 5, 7, 6, 8, 9, 10, 12, 13}
 const IdResources = []bool{false, false, false, false, false, false, true, true, true, true, true, true}
 const IdMakers = []string{"task.Run (the body's parameter)", "task.Spawn", "task.NewChannel", "task.NewChannel", "task.NewPool", "task.NewLocal", "io.Open", "io.OpenRoot",
     "net.Listen (the parameter of its function)", "net.Accept, net.Dial or tls.Serve (the parameter of its function)", "client.Open (the parameter of its function)", "pg.Open (the parameter of its function)"}
 
-// 表の i 行目の型の綴り（package の path の最後の段 + 名前 — "client.Session"）
+// 表の i 行目の型の綴り（IdShowsのpackage + 名前 — "client.Session"）
 func idSpelling(i int) string {
-    _, last, _ := strings.CutLast(IdPaths[i], "/")
-    return "${last}.${IdNames[i]}"
+    return "${IdShows[i]}.${IdNames[i]}"
 }
 
 func idRow(k int) int {

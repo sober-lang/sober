@@ -30,16 +30,62 @@ type CkCache struct {
     view loader.PCache
     self []byte
     aud bool     // 検証 =2（扉の監査 — 外れの子のDefの脱糖が読んだ項目 ∈ 鍵の届く集合。外は専用の診断で拒否する）
+    memo CkMemo  // 同じcheckの前の周回が書いた値（E2-Sの逃げの周回の間で引く）
+}
+
+// 前の周回の書く値を鍵で引く表。鍵K-Dは逃げのフラグと、逃げた呼び先の本体の項目を含むので、鍵が同じ値は今の周回で検査し直した値と同じ
+type CkMemo struct {
+    pt []int
+    k2 []int
+    v [][]byte
+}
+
+func ckMemoOf(puts []loader.PcPut) CkMemo {
+    mut ks := mut []int{}
+    mut k2 := mut []int{}
+    mut v := mut [][]byte{}
+    for x <- puts {
+        ks = append(ks, x.k1)
+        k2 = append(k2, x.k2)
+        v = append(v, x.v)
+    }
+    return CkMemo{pt: loader.PcTable(freeze(ks)), k2: freeze(k2), v: freeze(v)}
+}
+
+func ckMemoNone() CkMemo {
+    return CkMemo{pt: []int{}, k2: []int{}, v: [][]byte{}}
+}
+
+// 鍵 [k1, k2] の値の添字（無ければ -1）
+func ckMemoFind(m CkMemo, k1 int, k2 int) int {
+    cap := len(m.pt) / 2
+    if cap == 0 {
+        return -1
+    }
+    mut h := (k1 >> 7) & (cap - 1)
+    while m.pt[2 * h + 1] != 0 {
+        if m.pt[2 * h] == k1 {
+            e := m.pt[2 * h + 1] - 1
+            return if m.k2[e] == k2 { e } else { -1 }
+        }
+        h = (h + 1) & (cap - 1)
+    }
+    return -1
+}
+
+// ccの表を、それまでの周回の書く値 puts にしたもの
+func ckWithMemo(cc CkCache, puts []loader.PcPut) CkCache {
+    return CkCache{on: cc.on, view: cc.view, self: cc.self, aud: cc.aud, memo: if cc.on { ckMemoOf(puts) } else { ckMemoNone() }}
 }
 
 // キャッシュを使わない check
 func CkOff() CkCache {
-    return CkCache{on: false, view: loader.PcOff(), self: []byte{}, aud: false}
+    return CkCache{on: false, view: loader.PcOff(), self: []byte{}, aud: false, memo: ckMemoNone()}
 }
 
 // 読みの表 view とコンパイラの鍵 self の check のキャッシュ
 func CkWith(view loader.PCache, self []byte, aud bool) CkCache {
-    return CkCache{on: true, view: view, self: self, aud: aud}
+    return CkCache{on: true, view: view, self: self, aud: aud, memo: ckMemoNone()}
 }
 
 // 区間の子の落ちの記録 [関数, マーク, 名前付きの位置, 持ち上げの位置]…（関数 = nfnは根・-1は帰す先の無い持ち上げの落ち・
@@ -255,6 +301,7 @@ func checkRoundCk(p loader.Program, excl []int, trust bool, plan desugar.DefPlan
     mut rt := mut []int{}
     mut rk := mut []int{}
     mut ve := mut []int{}
+    mut vm := mut []int{}
     mut skip := mut []bool{}
     mut cost := mut []int{}
     mut nhit := 0
@@ -267,6 +314,7 @@ func checkRoundCk(p loader.Program, excl []int, trust bool, plan desugar.DefPlan
         mut t := 0
         mut q := 0
         mut e := -1
+        mut u := -1
         if desugar.CkHas(plan, i) {
             s = 2
             e = loader.PcFind(cc.view, desugar.CkK1(plan, i), desugar.CkK2(plan, i))
@@ -282,6 +330,21 @@ func checkRoundCk(p loader.Program, excl []int, trust bool, plan desugar.DefPlan
                     q = d[4]
                 }
             }
+            if s == 2 {
+                u = ckMemoFind(cc.memo, desugar.CkK1(plan, i), desugar.CkK2(plan, i))
+                if u >= 0 && !vfy {
+                    ws, ok := loader.Unvarints(cc.memo.v[u], 0, len(cc.memo.v[u]))
+                    d := if ok { ckDec(plan, ws) } else { []int{} }
+                    if len(d) == 5 {
+                        s = 1
+                        f = d[0]
+                        a = d[1]
+                        b = d[2]
+                        t = d[3]
+                        q = d[4]
+                    }
+                }
+            }
         }
         stt = append(stt, s)
         fl = append(fl, f)
@@ -290,6 +353,7 @@ func checkRoundCk(p loader.Program, excl []int, trust bool, plan desugar.DefPlan
         rt = append(rt, t)
         rk = append(rk, q)
         ve = append(ve, if vfy { e } else { -1 })
+        vm = append(vm, if vfy { u } else { -1 })
         skip = append(skip, s == 1)
         cost = append(cost, if s == 1 { 0 } else { cost0[i] })
         if s == 1 {
@@ -429,6 +493,11 @@ func checkRoundCk(p loader.Program, excl []int, trust bool, plan desugar.DefPlan
                     if !loader.PcSame(cc.view, ve[i], v) {
                         stale = append(stale, i)
                     }
+                } else if vm[i] >= 0 {
+                    // 前の周回の値の検証（書く値は前の周回の puts にある）
+                    if !ckSameBytes(cc.memo.v[vm[i]], v) {
+                        stale = append(stale, i)
+                    }
                 } else {
                     puts = append(puts, loader.PcPut{st: 2, k1: desugar.CkK1(plan, i), k2: desugar.CkK2(plan, i), v: v, path: ""})
                 }
@@ -484,4 +553,16 @@ func checkRoundCk(p loader.Program, excl []int, trust bool, plan desugar.DefPlan
     }
     r := outs[0]
     return Round{r.out, r.def, r.back, r.all, r.at, []int{}, freeze(puts), cnt, freeze(stale), []int{}}, nil
+}
+
+func ckSameBytes(a []byte, b []byte) bool {
+    if len(a) != len(b) {
+        return false
+    }
+    for k <- iter.Range(0, len(a)) {
+        if a[k] != b[k] {
+            return false
+        }
+    }
+    return true
 }

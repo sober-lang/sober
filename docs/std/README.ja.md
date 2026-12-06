@@ -20,6 +20,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 
 | package | 概要 |
 |---|---|
+| [std/arg](arg.ja.md) | 引数の範囲の違反を表す、stdで共通のpanicラベル。 |
 | [std/base64](base64.ja.md) | base64（RFC 4648）の符号化と復号: 標準の字母（RFC 4648 4 節 — 詰め '=' つき）の Encode ⇄ Decode と、URL・ファイル名に安全な字母（RFC 4648 5 節 — '-' '\_'・詰めなし）のEncodeUrl ⇄ DecodeUrl。 |
 | [std/binary](binary.ja.md) | バイト列のワード単位の読み（1バイトずつの読みを1回の検査 + 1回のloadに）と末尾へのワードの書き（AppendWord）。 |
 | [std/builder](builder.ja.md) | コピーせずに成長する可変長の列 Builder[T]（積んでから Build で 1 本の slice にする — 添字で読み書きする大きな表なら std/table） |
@@ -37,7 +38,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 | [std/crypto/password](crypto-password.ja.md) | パスワードの保存用のハッシュ（Argon2id・bcrypt・PBKDF2-HMAC-SHA256）と照合。 |
 | [std/crypto/pem](crypto-pem.ja.md) | PEM（RFC 7468 — "-----BEGIN \<label>-----" 〜 "-----END \<label>-----" の間のbase64）の読み。 |
 | [std/crypto/poly1305](crypto-poly1305.ja.md) | Poly1305 の一回の MAC（RFC 8439 2.5 — 鍵 32 バイト = r ‖ s・tag 16 バイト）。 |
-| [std/crypto/rsa](crypto-rsa.ja.md) | RSASSA-PKCS1-v1\_5 の署名（RFC 8017 8.2 — TLS 1.2 の ServerKeyExchange の rsa\_pkcs1\_sha1 / sha256 / sha384）と、TLS 1.2 の RSA 鍵交換の premaster の復号（RFC 5246 7.4.7.1 — Bleichenbacher / ROBOT の対策: 形の検査を分岐なしで畳み、外れたら呼び手が渡した乱数に定数時間で差し替える。 |
+| [std/crypto/rsa](crypto-rsa.ja.md) | RSA の秘密鍵の読み（PKCS#8 の DER）と RSASSA-PSS（RFC 8017 8.1 — SHA-256・MGF1-SHA256）の署名と検証。 |
 | [std/crypto/sha256](crypto-sha256.ja.md) | SHA-256（FIPS 180-4）のインクリメンタル API。 |
 | [std/crypto/x25519](crypto-x25519.ja.md) | X25519（RFC 7748 5 節 — Curve25519 の Montgomery ladder）。 |
 | [std/env](env.ja.md) | 環境変数の宣言の表: プログラムが読む環境変数を const の表で宣言し（StrVar・IntVar・BoolVar・Table）、Load が入場で 1 回だけ全部を読んで検査し、凍った値の表（Values）を返す。 |
@@ -45,14 +46,14 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 | [std/hash/crc32](hash-crc32.ja.md) | CRC-32（IEEE 802.3 の多項式）の検査和 |
 | [std/hex](hex.ja.md) | バイト列の小文字の 16 進表記（Format）と、その逆向きの読み（Parse） |
 | [std/http](http.ja.md) | HTTP の語彙のうちサーバ（std/http/server）とクライアント（std/http/client）が共に使うもの: ヘッダの 1 本・書けないヘッダの panic ラベル・状態の番号 |
-| [std/http/client](http-client.ja.md) | HTTP/1.1のクライアント（httpとhttps — TLSは1.3が既定・証明書のチェーンは常に検証する〔検証を切るフィールドは無い〕）。 |
-| [std/http/server](http-server.ja.md) | multipart/form-data の受け（RFC 7578 — 本文の切り方は RFC 2046 5.1.1）。 |
+| [std/http/client](http-client.ja.md) | HTTPのクライアント（httpとhttps — httpsではALPNでh2も申し出て、相手が選べばHTTP/2〔1接続で1ストリームずつ〕・ほかはHTTP/1.1・TLSは1.3が既定・証明書のチェーンは常に検証する〔検証を切るフィールドは無い〕）。 |
+| [std/http/server](http-server.ja.md) | HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2も受ける〔平文のh2c・TLSではALPNでh2に決まった接続〕）: 接続1本のリクエストを順にrouteへ渡し、レスポンスを書く。 |
 | [std/io](io.ja.md) | ファイル・標準ストリーム・ディレクトリの読み書き（[language.md 28 節](../language.md)）と根の下の開き（OpenRoot / OpenUnder）。 |
 | [std/iter](iter.ja.md) | push 型の生産者 Iter[T] と、for 式の生成元（Slice・Range）・消費（Each・Count・Sum） |
 | [std/json](json.ja.md) | JSON（RFC 8259）の読みと決定的な印字（[language.md 16 節](../language.md)）。 |
 | [std/layout](layout.ja.md) | @layout（[language.md 36 節](../language.md)）の裏方: 利用者は `layout.Decode[T](b, off)`・`layout.DecodeAt[T](b, off, i)`・`layout.Encode[T](mut out, v)`・`layout.Size[T]` を書き、loaderの固定テンプレート（compiler/loader/layout.sober）が @layoutのstructごとの変換の関数（普通のSober）を合成し、呼び出しをその関数の呼び出しに変換する。 |
 | [std/math](math.ja.md) | float の数学（[language.md 37 節](../language.md)）: 基本演算で書けないものだけを組み込みで（sqrtsd・ビット列の読み替え）。 |
-| [std/net](net.ja.md) | 名前の解決（スタブリゾルバ — libc の getaddrinfo を使わない）: Dial が IPv4 の綴りでないホストを受けたときに、/etc/hosts → /etc/resolv.conf の nameserver（IPv4かIPv6・最大3本を順に・1回の問い合わせは期限つき）へAとAAAAを1つのUDPのsocketから同時に問う。 |
+| [std/net](net.ja.md) | TCP のリスナーと接続（[language.md 28 節](../language.md)の net）: 寿命は for の本体で言う（閉じる関数は無い）。 |
 | [std/os](os.ja.md) | プロセスとOSのAPI: 引数（Args）・子プロセス（Run・RunTo・RunToEnv）・環境変数（Getenv）・ファイルの属性と名前（WriteMode・Mkdir・Rename・Remove・RemoveDir・ModTime）・スリープ（Sleep）・期限（Alarm）・単調時計（Monotonic） |
 | [std/pg](pg.ja.md) | PostgreSQL のクライアント（wire protocol 3.0・extended query・TLS 1.3 + SCRAM-SHA-256-PLUS が既定）。 |
 | [std/pool](pool.ja.md) | スロットを使い回す資源のプール Pool[T]（region-domain-pool.md 2・4 節の最小形）。 |
@@ -67,7 +68,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 | [std/testing](testing.ja.md) | テストの語彙の裏方: `_test.sober` の `assert(e)` は loader の固定テンプレート（compiler/loader/assert.sober）が「部分式を束縛 → 偽ならReportしてassertの位置でpanic」に変換する。 |
 | [std/testing/cell](testing-cell.ja.md) | テストの構成（`_test.sober`・`_double.sober`）の状態の格納場所（[language.md 41 節](../language.md)「状態を貯めるfake」）。 |
 | [std/time](time.ja.md) | 時刻: 壁時計の Time（UNIX 時刻 — 秒 + ns・UTC）と経過を測る Instant（単調時計）を別の型で持つ（壁時計の差で期限を測る事故を型で消す）。 |
-| [std/tls](tls.ja.md) | TLS 1.3 のサーバ（RFC 9846 — X25519・AES-128-GCM / ChaCha20-Poly1305・RSA-PSS の証明書・resumption / 0-RTT なし）。 |
+| [std/tls](tls.ja.md) | TLS 1.3 のサーバ（RFC 9846 — X25519・AES-128-GCM / ChaCha20-Poly1305・葉の鍵は RSA〔署名は RSA-PSS〕か P-256 の ECDSA・resumption / 0-RTT なし・DangerouslyAllowTls12 で TLS 1.2 のクライアントも受ける〔既定は 1.3 だけ〕）。 |
 | [std/url](url.ja.md) | URL の部品の符号化: percent-encoding（RFC 3986 2.1）の Escape ⇄ Unescape と、クエリ文字列（application/x-www-form-urlencoded — `k=v&…`）の全部の組を読む ParseQuery。 |
 | [std/utf8](utf8.ja.md) | 検査済みの UTF-8 のビュー（View — 全体を 1 回検査すれば、文字境界で切った部分列は検査し直さずに string にできる）。 |
 | [std/uuid](uuid.ja.md) | UUID（RFC 9562）。 |
@@ -99,6 +100,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`aesgcm.Seal`](crypto-aesgcm.ja.md#seal) — pt を暗号化して tag を付けたもの（暗号文 ‖ tag）。
 - [`aesgcm.SealInto`](crypto-aesgcm.ja.md#sealinto) — SealTo の宛先を呼び手の列 dst[at:] にした形（head ‖ 暗号文 ‖ tag を dst へ書いて、書いたバイト数を返す — 入らなければ −1・nonce の長さが違えば −1）。
 - [`aesgcm.SealTo`](crypto-aesgcm.ja.md#sealto) — head ‖ 暗号文 ‖ tag（平文 = pt ‖ tail — tailはTLS 1.3の内側の型と詰め物のような後ろの数バイトを、呼び手がptに繋いでコピーせずに渡すAPI。
+- [`arg.OutOfRange`](arg.ja.md#outofrange) — 引数nameの値valueが、範囲 [lo, hi]（両端を含む）の外
 - [`base64.Bad`](base64.ja.md#bad) — Decode / DecodeUrl の入力が綴りの規則に合わない（字母の外の文字・長さ・詰めの位置と数・最後の文字の使わない bit が 0 でない — RFC 4648 3.3・3.5）
 - [`base64.Decode`](base64.ja.md#decode) — 標準の字母の base64 の s のバイト列（長さは 4 の倍数・'=' の詰めは端の 1〜2 文字だけ — Encode の綴りだけを受ける）
 - [`base64.DecodeUrl`](base64.ja.md#decodeurl) — URL・ファイル名に安全な字母の base64 の s のバイト列（詰めの '=' は受けない — EncodeUrl の綴りだけを受ける）
@@ -107,7 +109,6 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`binary.AppendWord`](binary.ja.md#appendword) — v の下位 k バイトを b の末尾に積む（v の最下位のバイトが先 — little-endian）。
 - [`binary.Load64`](binary.ja.md#load64) — b[i]〜b[i + 7] の 8 バイトを little-endian で読んだ int（b[i] が最下位のバイト）。
 - [`binary.MatchLen`](binary.ja.md#matchlen) — b[i:i+n] と b[j:j+n] の先頭からの一致の長さ（0〜n — 最初に食い違うバイトの位置・全部一致なら n）。
-- [`binary.OutOfRange`](binary.ja.md#outofrange) — Load64 / MatchLen の読みが b の外にはみ出した・AppendWord の k が 0〜8 の外（呼び手の契約違反 — panic ラベル。
 - [`builder.Build`](builder.ja.md#build) — 積んだ要素を連続した imm slice にして返す（現在の最内 region へ 1 回コピー）。
 - [`builder.Builder`](builder.ja.md#builder) — コピーせずに成長する可変長の列（[language.md 21 節](../language.md)の緩和策 2）。
 - [`builder.Get`](builder.ja.md#get) — i 番目（0 起点）に積んだ要素。
@@ -189,7 +190,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`client.Open`](http-client.ja.md#open) — at の origin（"https://host[:port]" — path は見ない）へ接続を張り（proxy があれば proxy を通す）、Session を k に渡す（k が返ったら TLS なら close\_notify を送って閉じる）。
 - [`client.ParseProxy`](http-client.ja.md#parseproxy) — proxy の URL s（"http://host:port" か "https://host:port" — https なら proxy へも TLS）の Proxy。
 - [`client.Part`](http-client.ja.md#part) — Streamの生成元の要素（head = レスポンスの頭〔bodyは空 — 要素ごとに同じ値〕・chunk = 本文の切片）
-- [`client.Policy`](http-client.ja.md#policy) — 方針（省いたフィールド・nilは既定）: timeout = リクエスト1本の全体の期限30秒〔ns・0以下も既定〕・redirects = 追う回数10〔0 = 追わない — 3xxをそのまま返す〕・maxBody = 本文の上限8 MiB〔上限1 GiB — 無制限は書けない〕・userAgent = "sober"・extraRoots = 焼き込みのWebPKIのルート〔Mozilla NSS — チェーンのleafにCA/Bの規則を掛ける〕に足す起点〔私的PKI — tls.ParseRootsの値。
+- [`client.Policy`](http-client.ja.md#policy) — 方針（省いたフィールド・nilは既定）: timeout = リクエスト1本の全体の期限30秒〔ns・1〜2^62の外は panic(arg.OutOfRange)〕・redirects = 追う回数10〔0 = 追わない — 3xxをそのまま返す・負は panic(arg.OutOfRange)〕・maxBody = 本文の上限8 MiB〔0〜1 GiB・外は panic(arg.OutOfRange) — 無制限は書けない〕・userAgent = "sober"・extraRoots = 焼き込みのWebPKIのルート〔Mozilla NSS — チェーンのleafにCA/Bの規則を掛ける〕に足す起点〔私的PKI — tls.ParseRootsの値。
 - [`client.Proxy`](http-client.ja.md#proxy) — 通す proxy（ParseProxy が作る — 封の型。
 - [`client.ProxyRefused`](http-client.ja.md#proxyrefused) — proxyがCONNECTを断った（status = proxyのレスポンスの状態 — 407は認証の要求）
 - [`client.Request`](http-client.ja.md#request) — urlへリクエストを送ってレスポンスを返す（methodの既定 = GET・headersはHost / Content-Length / Transfer-Encoding / Connectionを書けない〔stdが書く — 書くと panic(http.BadHeader)〕・body があれば Content-Length をつけて送る・cookies は Cookie の頭に載せる・policy の既定 = Policy{}）。
@@ -240,13 +241,12 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`env.Undeclared`](env.ja.md#undeclared) — 引いた把手が表に無い・値の無いことがある把手を値の要る引き（Str・Int）で引いた
 - [`env.Values`](env.ja.md#values) — 読んだ値の表。
 - [`flate.Bad`](compress-flate.ja.md#bad) — Decode の入力が DEFLATE の列でない（ブロックの型 3・stored の LEN と NLEN の不一致・Huffman の符号の長さの表が過剰 / 不完全・使えない記号〔長さ 286 / 287・距離 30 / 31〕・出力の頭より前を指す距離・最後のブロックの前で入力が尽きた〔切り詰め〕・最後のブロックの後に余りのバイト）
-- [`flate.BadLevel`](compress-flate.ja.md#badlevel) — Encode の level が 0〜9 の外（呼び手の契約違反 — panic ラベル。
 - [`flate.Decode`](compress-flate.ja.md#decode) — DEFLATE（RFC 1951 — 頭も検査和もない生の圧縮列。
 - [`flate.Encode`](compress-flate.ja.md#encode) — data を DEFLATE（RFC 1951 — 頭も検査和もない生の圧縮列）に符号化する。
 - [`flate.EncodeHistory`](compress-flate.ja.md#encodehistory) — Encode と同じ符号化を記録 h つきで行う（History の注釈）
 - [`flate.EncodeWith`](compress-flate.ja.md#encodewith) — Encode と同じ符号化を作業域 w で行う（w の中身は入口で捨てる — 結果は w に依らず Encode(data, level) と同じバイト列）
 - [`flate.EncodeWithHistory`](compress-flate.ja.md#encodewithhistory) — EncodeHistory を作業域 w で行う（EncodeWith と同じ作業域 — 結果は w に依らない）
-- [`flate.History`](compress-flate.ja.md#history) — 直近の符号化で作った動的 Huffman の木の記録（最大 4 本・1 本 ≈ 300 バイト — 最初の記録で確保・ゼロ値 = 空）。
+- [`flate.History`](compress-flate.ja.md#history) — 直近の符号化で作った動的 Huffman の木の記録（最大 4 本・1 本 ≈ 360 バイト — 最初の記録で確保・ゼロ値 = 空）。
 - [`flate.NewWork`](compress-flate.ja.md#newwork) — wを最大の入力（ウィンドウ32 KiBのチェーン・2^15のハッシュの表・ブロック1つの記号）の容量に整える（task.NewLocalの整え方）
 - [`flate.TooLarge`](compress-flate.ja.md#toolarge) — Decode の出力が maxSize バイトを越える（展開爆弾の封 — 越える書きの手前で止める。
 - [`flate.Work`](compress-flate.ja.md#work) — 符号器の作業域（ハッシュチェーンと記号のバッファ — 8 KiBの本文で ≈ 70 KB・最大 ≈ 200 KB）。
@@ -405,7 +405,6 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`net.Port`](net.ja.md#port) — l が bind している port（"…:0" で listen したときの割り当ての読み — getsockname）
 - [`net.Put`](net.ja.md#put) — bをcの送信バッファに積む（送りの2段階の1段目）。
 - [`net.Recv`](net.ja.md#recv) — c の受信を切片ずつ k へ渡す（失敗しうる生成元 — `for chunk <- net.Recv(c)? { … }`）。
-- [`net.Secure`](net.ja.md#secure) — cと同じ接続に、TLSの状態sを持たせてkへ渡し、kの結果を返す（std/tlsのServeがhandshakeの後に呼ぶ。
 - [`net.Send`](net.ja.md#send) — b を全部 c へ送る（同期 — 短い書きは続きから・MSG\_NOSIGNAL で相手が閉じた後の書きは io.Closed）。
 - [`net.Serve`](net.ja.md#serve) — lの接続を受けるたびに接続1本 = task 1本でhを走らせる（acceptのループはstdが持つ — ワーカーごとに1本・lと同じ番地にSO\_REUSEPORTで足したlistenerで受ける）。
 - [`net.WaitView`](net.ja.md#waitview) — 受け付けを待っている接続の数（読んだ時点の値）と、その上限
@@ -465,7 +464,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`pg.Open`](pg.ja.md#open) — at（URL "postgres://user@host[:port]/db" — "postgresql://" も・port の既定 5432・db の既定 = user）の PostgreSQL へ繋ぎ、認証まで済ませて Conn を k に渡す（k が返ったら Terminate して閉じる）。
 - [`pg.OpenPool`](pg.ja.md#openpool) — at（Open と同じ URL・Policy）の接続を最大 size 本（既定 10・1 未満は 1）まで張って共有するプールを k に渡す。
 - [`pg.OutOfRange`](pg.ja.md#outofrange) — Scaled の結果が int に収まらない
-- [`pg.Policy`](pg.ja.md#policy) — 方針（省いたフィールド・nil は既定）: password = SCRAM の password（URL には書かない・"" = 無し — サーバが SCRAM を求めれば 28P01 で断られる）・extraRoots = 焼き込みの WebPKI のルートに足す起点（私的 PKI — tls.ParseRoots の値）・timeout = 1 回の呼び出し〔Open の握手と認証・Query / Exec / Script の往復 — Query は k の時間も含む〕の期限 ns・既定 30 秒〔0 以下も既定〕・maxRow = 1 つのメッセージ〔行〕の上限バイト・既定 16 MiB・上限 1 GiB・appName = application\_name〔既定 "sober"〕・dangerouslyPlaintext = TLS を使わない・dangerouslyAllowNoChannelBinding = TLS の上で SCRAM-SHA-256-PLUS を出さないサーバ〔PgBouncer 等〕も受ける・dangerouslyAllowTls12 = TLS 1.2 も申し出る（どれも既定は安全な側 — 綴りで緩めたことが grep で拾え、check が毎回警告する）
+- [`pg.Policy`](pg.ja.md#policy) — 方針（省いたフィールド・nil は既定）: password = SCRAM の password（URL には書かない・"" = 無し — サーバが SCRAM を求めれば 28P01 で断られる）・extraRoots = 焼き込みの WebPKI のルートに足す起点（私的 PKI — tls.ParseRoots の値）・timeout = 1 回の呼び出し〔Open の握手と認証・Query / Exec / Script の往復 — Query は k の時間も含む〕の期限 ns・既定 30 秒・1 ns〜2^62 ns の外は panic(arg.OutOfRange)・maxRow = 1 つのメッセージ〔行〕の上限バイト・既定 16 MiB・1〜1 GiB の外は panic(arg.OutOfRange)・appName = application\_name〔既定 "sober"〕・dangerouslyPlaintext = TLS を使わない・dangerouslyAllowNoChannelBinding = TLS の上で SCRAM-SHA-256-PLUS を出さないサーバ〔PgBouncer 等〕も受ける・dangerouslyAllowTls12 = TLS 1.2 も申し出る（どれも既定は安全な側 — 綴りで緩めたことが grep で拾え、check が毎回警告する）
 - [`pg.Pool`](pg.ja.md#pool) — プール（domain と預かり所の組 — 捕獲でき、関数の実引数にできる。
 - [`pg.Protocol`](pg.ja.md#protocol) — サーバのレスポンスが wire protocol の形でない
 - [`pg.Query`](pg.ja.md#query) — 行を 1 行ずつ k に渡す呼び出し形の生成元: `for r <- pg.Query(c, sql, args: …)? { … }`。
@@ -486,7 +485,6 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`poly1305.Sum`](crypto-poly1305.ja.md#sum) — key（32 バイト — 1 回だけ使う鍵。
 - [`poly1305.SumAead`](crypto-poly1305.ja.md#sumaead) — AEAD の MAC の入力（ad ‖ 0 埋め ‖ msg[off, off + n) ‖ 0 埋め ‖ len(ad) ‖ n — 長さは各 64 bit の小さい端・RFC 8439 2.8）の tag。
 - [`pool.Acquire`](pool.ja.md#acquire) — v を空きスロット（無ければ末尾に足す）に置き、そのスロットの Handle を返す
-- [`pool.BadScratch`](pool.ja.md#badscratch) — Store の値が 0〜2^32−1 の外（呼び手の契約違反 — panic ラベル）
 - [`pool.Cap`](pool.ja.md#cap) — s の項目の数（NewScratch の n）
 - [`pool.Get`](pool.ja.md#get) — h のスロットの中身。
 - [`pool.Handle`](pool.ja.md#handle) — Pool のスロットを指すハンドル（index + 世代）。
@@ -512,7 +510,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`quick.Assume`](quick.ja.md#assume) — 試行を捨てる条件: cond が偽ならこの試行は不成立（失敗とは数えない）。
 - [`quick.BadArg`](quick.ja.md#badarg) — `quick:` の指示の引数の形が違う
 - [`quick.BadEnv`](quick.ja.md#badenv) — SOBER\_QUICK\_SEED / SOBER\_QUICK\_TRIALS の値が整数でない（trials は 1 以上）
-- [`quick.BadRange`](quick.ja.md#badrange) — 引き出しの範囲が空（Int の lo > hi・Pick の n \< 1・Elem の空の列・Slice の負の max）
+- [`quick.BadRange`](quick.ja.md#badrange) — Elem の列が空（引き出せる要素が無い。
 - [`quick.Bool`](quick.ja.md#bool) — 真偽（シュリンクは偽の側へ）
 - [`quick.Bytes`](quick.ja.md#bytes) — 長さ max 以下のバイト列（シュリンクは短く・0 のバイトへ）
 - [`quick.Check`](quick.ja.md#check) — prop を trials 回（既定 100・SOBER\_QUICK\_TRIALS で上書き）試す。
@@ -534,10 +532,9 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`rand.Bool`](rand.ja.md#bool) — 真偽を 1 つ
 - [`rand.Float`](rand.ja.md#float) — [0, 1) のfloat（2^-53刻みの2^53通りが等確率）。
 - [`rand.Int62`](rand.ja.md#int62) — [0, 2^62) の値（Next 2 回 — 上位 30 bit + 下位 32 bit）
-- [`rand.Intn`](rand.ja.md#intn) — [0, n) の値（n は 1 以上 — 0 以下は panic(NonPositiveBound{n})）。
+- [`rand.Intn`](rand.ja.md#intn) — [0, n) の値（n は 1〜2^62 — 外は panic(arg.OutOfRange)。
 - [`rand.New`](rand.ja.md#new) — シードseed（任意のint — 負でもよい）のRand。
 - [`rand.Next`](rand.ja.md#next) — 次の 32 bit の値（[0, 2^32)）
-- [`rand.NonPositiveBound`](rand.ja.md#nonpositivebound) — Intn の上限 n が 1 未満（呼び手の契約違反 — panic ラベル。
 - [`rand.Rand`](rand.ja.md#rand) — シードを明示する決定的な擬似乱数（`xoshiro128**` — Blackman / Vigna。
 - [`rand.Split`](rand.ja.md#split) — r から独立した列の Rand を作る（r も 1 歩進む — ジェネレータの部分木に別のシードを配る用途）
 - [`rsa.BadKey`](crypto-rsa.ja.md#badkey) — 鍵の DER の形が違う（PKCS#8 の RSA でない・長さが合わない）
@@ -559,7 +556,6 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`server.After`](http-server.ja.md#after) — ハンドラの後に走るコールバック（内側が返したレスポンスwを受けてレスポンスを返す）
 - [`server.Authorization`](http-server.ja.md#authorization) — r の Authorization ヘッダの値（認証の源 — 最初の行。
 - [`server.BadEvent`](http-server.ja.md#badevent) — Eventのevent / idにCR・LF・NULがある（呼び手の契約違反 — イベントの差し込みの封: 行の区切りを値に書けると、受け手に別のイベントやフィールドを足せる。
-- [`server.BadLevel`](http-server.ja.md#badlevel) — Gzip の level が 0〜9 の外（呼び手の契約違反 — panic ラベル。
 - [`server.BadMultipart`](http-server.ja.md#badmultipart) — Multipart が読めない本文（Content-Type が multipart/form-data でない・boundary が無いか形が違う・境界の行や部分の頭の形の誤り・閉じの境界が無い・部分の数か部分の頭の大きさが上限を超える）。
 - [`server.Before`](http-server.ja.md#before) — ハンドラの前に走るコールバック（nil = 続ける・レスポンスを返すとshort-circuit — 内側のmiddlewareとハンドラは走らない）
 - [`server.Both`](http-server.ja.md#both) — 両方: 最初の24バイトが接続の前置きならHTTP/2、でなければHTTP/1.1。
@@ -580,6 +576,8 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`server.Headers`](http-server.ja.md#headers) — 任意ヘッダの列（Responseのフィールドをoptionの包みにしてあるのは、フィールドを持たないレスポンス〔大半〕のパスに空の列の確保とregionの付け替えを積まないため）
 - [`server.Json`](http-server.ja.md#json) — 200・application/jsonのレスポンス（sは組み上がったJSON — std/jsonのPut… / Done）
 - [`server.JsonDoc`](http-server.ja.md#jsondoc) — 本文を JSON として読んだ表（std/json の Doc — 型へは `json.Decode[T](d, json.Root(d))`。
+- [`server.Ledger`](http-server.ja.md#ledger) — 読んだ値はスケジュールと時刻に依る
+- [`server.LedgerView`](http-server.ja.md#ledgerview) — Ledger()の結果（機能ごとの組）
 - [`server.Merge`](http-server.ja.md#merge) — a と b を繋いだ表
 - [`server.Middleware`](http-server.ja.md#middleware) — ルートの前後に挟む処理（beforeとafterの組 — どちらも省ける）。
 - [`server.Mount`](http-server.ja.md#mount) — routes の各行の path の前に prefix を付け、mw を各行の middleware の列の頭に足した表（純関数 — 足した mw は元の行の mw より外側で走る）。
@@ -596,8 +594,10 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`server.ServeConn`](http-server.ja.md#serveconn) — cのリクエストを順にrouteに渡してレスポンスを書く（keep-alive）。
 - [`server.SetCookie`](http-server.ja.md#setcookie) — Set-Cookieの1本（Response.cookiesの要素。
 - [`server.Static`](http-server.ja.md#static) — prefix の下の GET を root の下のファイルで返すルートの表（1 行 — `GET <prefix>/*path` — Mount / Merge で合成する。
+- [`server.StaticView`](http-server.ja.md#staticview) — Staticのファイルの置き場（rootごとの領域の合計）
 - [`server.Status`](http-server.ja.md#status) — 本文なしのレスポンス（http.NotFound / http.MethodNotAllowed …）
 - [`server.Stream`](http-server.ja.md#stream) — レスポンスの本文の供給（emitは借り — 呼ぶ・借りの位置へ渡すだけ。
+- [`server.StreamView`](http-server.ja.md#streamview) — HTTP/2のストリームの応答を置くバッファ（プロセスで1つ）
 - [`server.Text`](http-server.ja.md#text) — 200・text/plainのレスポンス
 - [`server.Validators`](http-server.ja.md#validators) — レスポンスの検証子（ETagとLast-Modified — Staticが作る。
 - [`server.WorkNoCompress`](http-server.ja.md#worknocompress) — ServeConn の work: を compression: なしで渡した（作業域は圧縮の符号器のもの — 呼び手の契約違反。
@@ -758,7 +758,6 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`tls.Closed`](tls.ja.md#closed) — handshakeの途中で接続が閉じた（相手の切断・転送路の失敗）
 - [`tls.Config`](tls.ja.md#config) — サーバの設定（Load / Parseが作る — 証明書のチェーン・葉の鍵・受けるALPN）
 - [`tls.DangerouslyAllowTls12`](tls.ja.md#dangerouslyallowtls12) — TLS 1.2 のクライアントも受ける Config（既定は 1.3 だけ）。
-- [`tls.Handler`](tls.ja.md#handler) — handshake の済んだ接続 1 本の処理（名前つきの関数型 — 値として接続の task へ渡る。
 - [`tls.HandshakeFailed`](tls.ja.md#handshakefailed) — handshake が失敗した（alert = 送った alert の番号 — RFC 9846 6）
 - [`tls.Load`](tls.ja.md#load) — Parse のファイル版（certPath / keyPath を読む）
 - [`tls.Overflow`](tls.ja.md#overflow) — 方向のワードの列が席に入らない（stdの内部の約束違反 — panicラベル）

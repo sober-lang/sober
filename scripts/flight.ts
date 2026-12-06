@@ -1,11 +1,14 @@
 // flight.ts — rt の飛行記録（SOBER_FLIGHT=<path> — lower/flight.sober・report-1176）の読み手。1 イベント 1 行の構造化テキスト。
-//   node --experimental-strip-types scripts/flight.ts <file> [--conn <相手の port>] [--around <CLOCK_MONOTONIC ns> [--window <ms>]] [--anomaly] [--summary]
+//   node --experimental-strip-types scripts/flight.ts <file> [--conn <相手の port>] [--around <CLOCK_MONOTONIC ns> [--window <ms>]] [--anomaly] [--summary] [--panic] [--ir <file.ir>]
 // - 既定 = 全イベントを時刻順に
 // - --conn P: ACCEPT の相手の port = P の接続（undici の cause.socket.localPort — check.ts の lport=）の列: ACCEPT → その fd の RECV / SEND / PARK / CLOSE と、
 //   ACCEPT の直後の SPAWN の子・PARK の待ち手の TCB の RUN / WAKE / END（fd の使い回しは ACCEPT 〜 CLOSE で切る）
 // - --around T: [T − window, T + 50 ms] のイベント（window 既定 1000 ms — check.ts の t= と同じ時計）
 // - --anomaly: ウェイクアップの取りこぼし（epollが返した待ち手〔READY〕に対のWAKEが無い）・ウェイクアップされないPARK（同じTCBのWAKE / 後のRUNが無い — listenerの待ちは除く）・
-//   短い SEND（結果 < 頼んだ長さ）を並べる
+//   短い SEND（結果 < 頼んだ長さ）を並べる。panic（PANIC）があれば先頭に並べる
+// - --panic: panic（rt.panic の点 — site = 点の番号）ごとに、同じワーカーの前の20件と後の10件。予算のあふれの死（rt.panic_mem）は PANIC を書かない
+// - --ir F: 記録を書いた実行ファイルと同じ形でビルドした --emit=ir の F から @rt.psites（点ごとの語 = 種類 | ファイル << 8 | 行 << 24 | 列 << 48）を読み、
+//   panic の行に種類と位置（file#k = 点を持つファイルのうちプログラムのファイルの順で k 番目・行:列）を足す
 // 時刻: TSC → CLOCK_MONOTONICは頭の組とCLOCKのイベント（スリープの前）の区間ごとの線形の補い
 import { readFileSync } from "node:fs";
 
@@ -20,7 +23,7 @@ const args = process.argv.slice(2);
 const opt = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const file = args[0];
 if (!file) {
-    console.error("usage: flight.ts <file> [--conn P] [--around T [--window ms]] [--anomaly] [--summary]");
+    console.error("usage: flight.ts <file> [--conn P] [--around T [--window ms]] [--anomaly] [--summary] [--panic] [--ir F]");
     process.exit(2);
 }
 const buf = readFileSync(file);
@@ -71,6 +74,20 @@ function toNs(tsc: bigint): number {
 for (const e of evs) e.t = toNs(e.tsc);
 evs.sort((x, y) => x.t - y.t || x.w - y.w || x.seq - y.seq);
 
+// panic の点の種類（lower/panic.sober の PK_*）
+const PKIND = ["?", "index", "slice", "byte", "shift", "div", "explicit", "unreachable", "label", "ftoint", "taskdied", "stale", "sendclosed", "close2", "budget", "poisoned"];
+const irFile = opt("--ir");
+const psites: bigint[] = [];
+if (irFile !== undefined) {
+    const m = /^global @rt\.psites \[\d+\] = \{([^}]*)\}/m.exec(readFileSync(irFile, "latin1"));
+    if (m) for (const x of m[1].split(",")) psites.push(BigInt(x.trim()));
+    else console.error(`flight: ${irFile}: no @rt.psites`);
+}
+function siteAt(id: bigint): string {
+    const w = psites[Number(id)];
+    if (w === undefined) return "";
+    return ` kind=${PKIND[Number(w & 255n)] ?? w & 255n} at=file#${(w >> 8n) & 65535n}:${(w >> 24n) & 16777215n}:${(w >> 48n) & 32767n}`;
+}
 const tcb = (x: bigint) => `0x${BigInt.asUintN(64, x).toString(16)}`;
 function fmt(e: Ev): string {
     const a = e.a, b = e.b;
@@ -87,7 +104,7 @@ function fmt(e: Ev): string {
         case "EPWAIT": f = `n=${a} tmo=${b}`; break;
         case "CLOCK": f = `mono=${a}`; break;
         case "END": f = `tcb=${tcb(a)} trap=${b}`; break;
-        case "PANIC": f = `site=${a} tcb=${tcb(b)}`; break;
+        case "PANIC": f = `site=${a} tcb=${tcb(b)}${siteAt(a)}`; break;
         case "READY": f = `tcb=${tcb(a)} pending=${b}`; break;
         case "SIG": f = `kind=${SIGK[Number(a & 255n)] ?? a & 255n} sid=${(a >> 8n) & 2147483647n} slot=${((a >> 40n) & 255n) - 1n} len=${b}${(a >> 48n) > 0n ? ` head=${a >> 48n}` : ""}`; break;
         default: f = `a=${a} b=${b}`;
@@ -131,7 +148,17 @@ if (args.includes("--summary")) {
     const c = new Map<string, number>();
     for (const e of out) c.set(e.kind, (c.get(e.kind) ?? 0) + 1);
     console.log([...c].map(([k, n]) => `${k}=${n}`).join(" "));
+} else if (args.includes("--panic")) {
+    const ps = out.filter((e) => e.kind === "PANIC");
+    if (ps.length === 0) console.log("flight: no PANIC");
+    for (const p of ps) {
+        const same = out.filter((e) => e.w === p.w);
+        const i = same.indexOf(p);
+        console.log(`panic ${fmt(p)}`);
+        for (const e of same.slice(Math.max(0, i - 20), i + 11)) console.log(`  ${e === p ? ">" : " "} ${fmt(e)}`);
+    }
 } else if (args.includes("--anomaly")) {
+    for (const e of out) if (e.kind === "PANIC") console.log(`panic ${fmt(e)}`);
     // ウェイクアップされないPARK: そのTCBの後のWAKEもRUNも無い（listenerのfd〔ACCEPTのlfd〕の待ちは除く — 止められたサーバの最後の待ち）
     const lfds = new Set<number>();
     for (const e of evs) if (e.kind === "ACCEPT") lfds.add(lo32(e.a));

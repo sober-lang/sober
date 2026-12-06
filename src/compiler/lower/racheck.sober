@@ -1,0 +1,460 @@
+package lower
+
+// 割り当ての検査器（最適化のバックエンド・開発用 SOBER_RACHECK）: 割り当ての後、吐く前に、各点で各場所（割り当てるレジスタ・spill先と引数の格納場所）が
+// どの値を持つかを記号的に前向きに追い、各使用の場所が使う値を持つことを確かめる。合流は場所ごとの一致（違えば不明）。ループは不動点（場所ごとに
+// 値 → 不明の1段しか下がらないので周は浅い）。
+//
+// 読むのは割り当ての結果（位置つきの格納場所 xLocAt）と、吐く段と共有する計画の関数（辺のコピー xEdgeMoves / xSplitMoves・冷たい呼び出しの退避の組
+// xColdMask・切替と罠が積む組 xCtxRegs・syscallが積む組 xSysSaved）だけ。命令ごとに壊れる場所は機械の表（mach.sober）から引く（実際に壊すものの上の集合）:
+//   - 呼び出し（xIsCallOp）: caller-savedのGPR（rsi・rdi・r8〜r11）。冷たい呼び出しは退避の組を結果の書きの後で戻す。xmmは呼ばれ側が保つ
+//   - 切替・開始・罠: caller-savedに加え、積む組（xCtxRegs）に無いGPRと、xSaveXmmに無いxmm。シャロースリープの点は積む組の外のGPRと全部のxmm
+//   - syscall / vcall: 壊すレジスタの組のうち積まないもの（xSysSaved）。AES・多倍長の塊はr11（xmmを作業に使う種類は全部のxmm）
+//   - scanb・crcfold: r11とxmm0〜7。r11を作業に使う命令（xInsUsesR11）はr11
+// 見ないもの: 吐く段の作業用のレジスタ（rax・rcx・rdx・xmm0 / xmm1。割り当てない）とその出し入れ（xGet・xPut・xMemo）・命令の中の作業
+// （手書きの塊が使うGPRの退避・rtの手書きの本体）・入口と出口のcallee-savedの退避・並行コピーの順序（並行の意味で読む）・IRスロット・--backend=copy。
+
+import "std/iter"
+import "x86"
+
+const RC_TOP = -1
+
+// 格納場所lの状態の添字（レジスタ = 番号・フレーム = MC_NREG + fdの中の順位）。追わない場所は -1
+func xRcIdx(fd mut []int, l int) int {
+    if l == xSpill || l >= xRemat {
+        return -1
+    }
+    if xIsReg(l) {
+        r := xLocVal(l)
+        return if r >= 0 && r < MC_NREG { r } else { -1 }
+    }
+    d := xLocVal(l)
+    mut lo := 0
+    mut hi := len(fd)
+    while lo < hi {
+        m := (lo + hi) / 2
+        if fd[m] < d {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    return if lo < len(fd) && fd[lo] == d { MC_NREG + lo } else { -1 }
+}
+
+// 状態sの（off からの）場所から値vを消す。vの新しい定義の点で、前の周のvのコピーを読ませない。vが居うる場所 = レジスタとvの部分区間のフレーム・引数の格納場所
+func xRcKill(e mut xF, fd mut []int, s mut []int, off int, v int) {
+    for r <- iter.Range(0, MC_NREG) {
+        if s[off + r] == v {
+            s[off + r] = RC_TOP
+        }
+    }
+    mut k := v
+    while k >= 0 {
+        if e.ivS[k] >= 0 && !xIsReg(e.loc[k]) {
+            x := xRcIdx(mut fd, e.loc[k])
+            if x >= 0 && s[off + x] == v {
+                s[off + x] = RC_TOP
+            }
+        }
+        k = e.pnx[k]
+    }
+    if v < e.np && v >= e.nreg {
+        x := xRcIdx(mut fd, xLocFrame(xParamHome(mut e, v)))
+        if x >= 0 && s[off + x] == v {
+            s[off + x] = RC_TOP
+        }
+    }
+}
+
+// 集合m（機械の表の形）のレジスタを不明に
+func xRcClob(s mut []int, m int) {
+    for r <- iter.Range(0, MC_NREG) {
+        if mcHas(m, r) {
+            s[r] = RC_TOP
+        }
+    }
+}
+
+// caller-savedのGPR（最適化のバックエンドの規約）を不明に
+func xRcCallerSaved(s mut []int) {
+    xRcClob(mut s, mcCallClob())
+}
+
+// 組rsに無い割り当てのGPRを不明に
+func xRcKeepOnly(s mut []int, rs []int) {
+    for k <- iter.Range(0, xNAlloc + 1) {
+        r := mcAllocGpr(k)
+        mut keep := false
+        for j <- iter.Range(0, len(rs)) {
+            if rs[j] == r {
+                keep = true
+            }
+        }
+        if !keep {
+            s[r] = RC_TOP
+        }
+    }
+}
+
+// 誤りの行（関数・ブロック・位置・値・場所・場所が持っていた値）
+func xRcBad(st mut St, e mut xF, bi int, p int, v int, l int, has int, what string) {
+    mut out := mut []byte{}
+    xPutName(mut st, mut out, e.f)
+    loc := if l == xSpill { "unset" } else if xIsReg(l) { "r${xLocVal(l)}" } else { "[rbp${if xLocVal(l) < 0 { "" } else { "+" }}${xLocVal(l)}]" }
+    println("racheck", "${string(freeze(out)) catch "?"} ${what} b=${bi} p=${p} v=${v} loc=${loc} has=${has}")
+}
+
+// MIRの版（racheckmir.sober）の最初の誤りを racheck の行で出す
+func xRcBadMir(st mut St, e mut xF) {
+    mut out := mut []byte{}
+    xPutName(mut st, mut out, e.f)
+    b := e.ckBad
+    println("racheck", "${string(freeze(out)) catch "?"} ${xCkName(b[0])} b=-1 p=${b[3]} v=${b[1]} loc=r${b[2]} has=${b[4]}")
+}
+
+// 使用: 位置pで値vの格納場所がvを持つか（作り直す定数・融合した比較は格納場所を持たない）
+func xRcUse(st mut St, e mut xF, fd mut []int, s mut []int, bi int, p int, v int) bool {
+    if v < 0 || e.remat[v] != 0 || e.fuse[v] != 0 {
+        return true
+    }
+    l := xLocAt(mut e, v, p)
+    x := xRcIdx(mut fd, l)
+    if x < 0 {
+        xRcBad(mut st, mut e, bi, p, v, l, RC_TOP, "use-noloc")
+        return false
+    }
+    if s[x] != v {
+        xRcBad(mut st, mut e, bi, p, v, l, s[x], "use")
+        return false
+    }
+    return true
+}
+
+// 関数eの割り当てを検査する。誤りがあれば最初の1つを `racheck` の行で出して偽を返す
+func xRaCheck(st mut St, e mut xF, frecs []int) bool {
+    p00 := e.pos
+    // フレームの場所（spill先・スタックで来る引数の格納場所）
+    mut fd0 := mut []int{}
+    for k <- iter.Range(0, e.npc) {
+        if e.ivS[k] >= 0 && !xIsReg(e.loc[k]) && e.loc[k] != xSpill {
+            fd0 = append(fd0, xLocVal(e.loc[k]))
+        }
+    }
+    for k <- iter.Range(e.nreg, e.np) {
+        fd0 = append(fd0, xParamHome(mut e, k))
+    }
+    xSortInts(mut fd0)
+    mut fd := mut []int{}
+    for k <- iter.Range(0, len(fd0)) {
+        if k == 0 || fd0[k] != fd0[k - 1] {
+            fd = append(fd, fd0[k])
+        }
+    }
+    nl := MC_NREG + len(fd)
+    nb := e.nb
+    mut ins := mut []int{}
+    xFill(mut ins, nb * nl, RC_TOP)
+    mut reached := mut []int{}
+    xFill(mut reached, nb, 0)
+    mut kOf := mut []int{}
+    xFill(mut kOf, nb, -1)
+    for k <- iter.Range(0, e.norder) {
+        kOf[e.order[k]] = k
+    }
+    // 入口: レジスタで来る引数は引数レジスタに・スタックで来る引数は格納場所に。xArgMovesの並行コピーと、スタックの引数のレジスタへのload
+    b0 := e.order[0]
+    mut cs := mut []int{}
+    xFill(mut cs, nl, RC_TOP)
+    for k <- iter.Range(0, e.nreg) {
+        cs[mcArgReg(k)] = k
+    }
+    for k <- iter.Range(e.nreg, e.np) {
+        x := xRcIdx(mut fd, xLocFrame(xParamHome(mut e, k)))
+        if x >= 0 {
+            cs[x] = k
+        }
+    }
+    for k <- iter.Range(0, e.nreg) {
+        if e.pnx[k] >= 0 || e.ivE[k] > e.ivS[k] {
+            x := xRcIdx(mut fd, xLocAt(mut e, k, e.bpos[b0]))
+            if x >= 0 {
+                ins[b0 * nl + x] = k
+            }
+        }
+    }
+    for x <- iter.Range(0, nl) {
+        // 並行コピーの書き先でない場所は入口の値のまま
+        if ins[b0 * nl + x] == RC_TOP {
+            ins[b0 * nl + x] = cs[x]
+        }
+    }
+    for k <- iter.Range(e.nreg, e.np) {
+        l := xLocAt(mut e, k, e.bpos[b0])
+        if xIsReg(l) {
+            x := xRcIdx(mut fd, l)
+            if x >= 0 {
+                ins[b0 * nl + x] = k
+            }
+        }
+    }
+    reached[b0] = 1
+    mut nx := mut []int{}
+    xFill(mut nx, nl, RC_TOP)
+    mut hs := mut []int{}
+    xFill(mut hs, nl, RC_TOP)
+    mut sv := mut []int{}
+    xFill(mut sv, 16, RC_TOP)
+    mut dirty := mut []int{}
+    xFill(mut dirty, nb, 0)
+    dirty[b0] = 1
+    mut eS := mut []int{}
+    xFill(mut eS, 2 * nb, -1)
+    mut eE := mut []int{}
+    xFill(mut eE, 2 * nb, -1)
+    mut em := mut []int{}
+    mut ok := true
+    mut again := true
+    while again && ok {
+        again = false
+        mut kk := 0
+        while kk < e.norder && ok {
+            bi := e.order[kk]
+            if dirty[bi] == 1 {
+                dirty[bi] = 0
+                for x <- iter.Range(0, nl) {
+                    cs[x] = ins[bi * nl + x]
+                }
+                blk := BlkRef(e.blk[bi])
+                mut i := xbIHead(mut st, blk)
+                mut n := 0
+                while i != -1 && ok {
+                    p := e.bpos[bi] + 2 * (n + 1)
+                    for j <- iter.Range(0, xNOps(mut st, i)) {
+                        v0 := xOpnd(mut st, i, j)
+                        if ok && v0 >= 0 && e.fold[v0] == 1 {
+                            ok = xRcUse(mut st, mut e, mut fd, mut cs, bi, p, e.fA[v0]) && xRcUse(mut st, mut e, mut fd, mut cs, bi, p, e.fB[v0])
+                        } else if ok {
+                            ok = xRcUse(mut st, mut e, mut fd, mut cs, bi, p, v0)
+                        }
+                    }
+                    // 命令が壊す場所
+                    op := xiOp(mut st, i)
+                    mut cm := 0
+                    if op == OpCall && xIsCallOp(mut st, i) {
+                        g := FnRef(xiA(mut st, i))
+                        if xRegCc(mut st, g, frecs) && xShCall(mut st, mut e, g, p) {
+                            xRcKeepOnly(mut cs, xCtxRegs(mut e, p, 0))
+                            xRcClob(mut cs, mcAllFpr())
+                        }
+                        cm = xColdMask(mut e, p)
+                        for r <- iter.Range(0, 16) {
+                            sv[r] = cs[r]
+                        }
+                        xRcCallerSaved(mut cs)
+                    } else if op == OpCallI || op == OpClone {
+                        xRcCallerSaved(mut cs)
+                    } else if op == OpTSwitch || op == OpTStart || op == OpTrapI {
+                        xRcCallerSaved(mut cs)
+                        xRcKeepOnly(mut cs, xCtxRegs(mut e, p, st.xXmm))
+                        xs := xSaveXmm(mut st)
+                        for k <- iter.Range(2, 16) {
+                            mut keep := false
+                            for j <- iter.Range(0, len(xs)) {
+                                if xs[j] == k {
+                                    keep = true
+                                }
+                            }
+                            if !keep {
+                                cs[mcReg(MC_FPR, k)] = RC_TOP
+                            }
+                        }
+                    } else if op == OpSyscall {
+                        sb := xiB(mut st, i)
+                        if sb == AES_B || sb == MM_B {
+                            xRcClob(mut cs, mcBlkClob((sb == AES_B && xiC(mut st, i) != AK_CPU) || (sb == MM_B && xMmXmm(xiC(mut st, i)))))
+                        } else if sb != CY_B && sb != PF_B {
+                            vc := sb == 1
+                            clob := mcSysClob(vc)
+                            saved := xSysSaved(mut e, vc, p)
+                            for k <- iter.Range(0, len(clob)) {
+                                mut keep := false
+                                for j <- iter.Range(0, len(saved)) {
+                                    if saved[j] == clob[k] {
+                                        keep = true
+                                    }
+                                }
+                                if !keep {
+                                    cs[clob[k]] = RC_TOP
+                                }
+                            }
+                        }
+                    } else if op == OpScanB || op == OpCrcFold {
+                        xRcClob(mut cs, mcScanClob())
+                    }
+                    if xInsUsesR11(mut st, i) {
+                        cs[x86.R11] = RC_TOP
+                    }
+                    // 結果の書き
+                    r := xiRes(mut st, i)
+                    if ok && r >= 0 && e.fold[r] == 0 && e.remat[r] == 0 && e.fuse[r] == 0 {
+                        l := xLocAt(mut e, r, p)
+                        x := xRcIdx(mut fd, l)
+                        xRcKill(mut e, mut fd, mut cs, 0, r)
+                        if x >= 0 {
+                            cs[x] = r
+                        } else {
+                            xRcBad(mut st, mut e, bi, p, r, l, RC_TOP, "def-noloc")
+                            ok = false
+                        }
+                    }
+                    // 冷たい呼び出しの退避の組は結果の書きの後で戻る
+                    for r2 <- iter.Range(0, if cm == 0 { 0 } else { 16 }) {
+                        if (cm >> r2 & 1) == 1 {
+                            cs[r2] = sv[r2]
+                        }
+                    }
+                    n += 1
+                    i = xiNext(mut st, i)
+                }
+                pe := e.bpos[bi] + 2 * (n + 1)
+                for j <- iter.Range(0, xNTermOps(mut st, blk)) {
+                    if ok {
+                        ok = xRcUse(mut st, mut e, mut fd, mut cs, bi, pe, xTermOpnd(mut st, blk, j))
+                    }
+                }
+                // 条件分岐のブロックの終わりにまとめた割れた値のコピー（xB1Plan）: 比較の後に並行コピーで当て、辺のコピーはその後の状態から読む
+                for x <- iter.Range(0, nl) {
+                    hs[x] = cs[x]
+                }
+                if len(e.hoD) > 0 && e.hoPos[bi] == pe {
+                    for j <- iter.Range(e.hoI[bi], e.hoI[bi] + e.hoN[bi]) {
+                        if e.hoS[j] >= xRemat || e.hoD[j] >= xRemat {
+                            xRcBad(mut st, mut e, bi, pe, -1, e.hoD[j], RC_TOP, "b1-kind")
+                            ok = false
+                        }
+                        xd := xRcIdx(mut fd, e.hoD[j])
+                        if xd >= 0 {
+                            xs := xRcIdx(mut fd, e.hoS[j])
+                            hs[xd] = if xs >= 0 { cs[xs] } else { RC_TOP }
+                        }
+                    }
+                }
+                // 辺: 仮引数のコピーと割れた値のコピー。xEdgeMovesが偽の辺では、吐く段はコピーを出さない。書き先 = 読み元のものだけが仮引数の値になる
+                t := xbTerm(mut st, blk)
+                for j <- iter.Range(0, if ok { xNSucc(mut st, blk) } else { 0 }) {
+                    sb := xSucc(mut st, blk, j)
+                    to := BlkRef(e.blk[sb])
+                    args := if t == TmBr { xTermX(mut st, blk, 2) } else if j == 0 { xTermX(mut st, blk, 3) } else { xTermX(mut st, blk, 5) }
+                    // 辺の記録（ブロックの辺ごとに1回だけ作り、周をまたいで使う）: 5語ずつ [種類 0 = 仮引数のコピーを消す・1 = 仮引数のコピー・2 = 割れた値のコピー,
+                    // 書き先の添字, 読み元の添字（-1 = 作り直す定数か追わない場所）, 実引数, 仮引数]
+                    ek := bi * 2 + j
+                    if eS[ek] < 0 {
+                        eS[ek] = len(em)
+                        e.pos = pe
+                        mv := xEdgeMoves(mut st, mut e, to, args)
+                        mut q := xbPHead(mut st, to)
+                        mut np := 0
+                        while q >= 0 {
+                            pv := xParamVal(mut st, q)
+                            a := xAt(mut st, args, np)
+                            if a != pv {
+                                xRcRec(mut em, 0, -1, -1, a, pv)
+                            }
+                            np += 1
+                            q = xParamNext(mut st, q)
+                        }
+                        np = 0
+                        q = xbPHead(mut st, to)
+                        while q >= 0 {
+                            pv := xParamVal(mut st, q)
+                            a := xAt(mut st, args, np)
+                            d := xLocAt(mut e, pv, e.bpos[sb])
+                            s := xSrcLoc(mut e, a)
+                            xd := xRcIdx(mut fd, d)
+                            if xd >= 0 && (mv || d == s) {
+                                xRcRec(mut em, 1, xd, if s >= xRemat { -2 } else { xRcIdx(mut fd, s) }, a, pv)
+                            }
+                            np += 1
+                            q = xParamNext(mut st, q)
+                        }
+                        if mv {
+                            e.pos = pe
+                            nm := xSplitMoves(mut st, mut e, to, 0)
+                            for k <- iter.Range(0, nm) {
+                                xd := xRcIdx(mut fd, e.mvD[k])
+                                if xd >= 0 {
+                                    xRcRec(mut em, 2, xd, xRcIdx(mut fd, e.mvS[k]), -1, -1)
+                                }
+                            }
+                        }
+                        eE[ek] = len(em)
+                    }
+                    for x <- iter.Range(0, nl) {
+                        nx[x] = hs[x]
+                    }
+                    mut r0 := eS[ek]
+                    while r0 < eE[ek] {
+                        kd := em[r0]
+                        xd := em[r0 + 1]
+                        xs := em[r0 + 2]
+                        if kd == 0 {
+                            xRcKill(mut e, mut fd, mut nx, 0, em[r0 + 4])
+                        } else if kd == 1 {
+                            nx[xd] = if xs == -2 || xs >= 0 && hs[xs] == em[r0 + 3] { em[r0 + 4] } else { RC_TOP }
+                        } else {
+                            nx[xd] = if xs >= 0 { hs[xs] } else { RC_TOP }
+                        }
+                        r0 += 5
+                    }
+                    // 合流
+                    mut ch := false
+                    if reached[sb] == 0 {
+                        reached[sb] = 1
+                        ch = true
+                        for x <- iter.Range(0, nl) {
+                            ins[sb * nl + x] = nx[x]
+                        }
+                    } else {
+                        for x <- iter.Range(0, nl) {
+                            if ins[sb * nl + x] != nx[x] && ins[sb * nl + x] != RC_TOP {
+                                ins[sb * nl + x] = RC_TOP
+                                ch = true
+                            }
+                        }
+                    }
+                    if ch {
+                        dirty[sb] = 1
+                        if kOf[sb] <= kk {
+                            again = true
+                        }
+                    }
+                }
+            }
+            kk += 1
+        }
+    }
+    e.pos = p00
+    return ok
+}
+
+func xRcRec(em mut []int, kd int, xd int, xs int, a int, pv int) {
+    em = append(em, kd)
+    em = append(em, xd)
+    em = append(em, xs)
+    em = append(em, a)
+    em = append(em, pv)
+}
+
+// ミュータント206（検査器の自己検査）: 区間の重なる2つの値の部分区間（両方GPR）の片方を、もう片方のレジスタに置き直す（関数ごとに最初の組だけ）
+func xRaMutSame(e mut xF) {
+    for a <- iter.Range(0, e.npc) {
+        if e.ivS[a] >= 0 && xIsGpr(e.loc[a]) {
+            for b <- iter.Range(a + 1, e.npc) {
+                if e.ivS[b] >= 0 && xIsGpr(e.loc[b]) && e.pv[a] != e.pv[b] && e.loc[a] != e.loc[b] && e.ivS[a] < e.ivE[b] && e.ivS[b] < e.ivE[a] {
+                    e.loc[b] = e.loc[a]
+                    return
+                }
+            }
+        }
+    }
+}

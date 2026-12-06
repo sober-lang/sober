@@ -1,0 +1,773 @@
+package conn
+
+// 接続の型と、net.Serve・tls.Serveの受け付けのループ（stdの内側 — 利用者はimportしない。公開の名前はstd/netのConn・Serveと、std/tlsのServe）。
+// 接続を組めるのはこのpackageだけなので、TLSの接続（握手の後の状態を持つConn）を組むループもここに置く。std/netとstd/tlsがここを呼ぶ
+
+import "std/arg"
+import "std/internal/sec"
+import "std/io"
+import "std/task"
+
+@intrinsic("syscall")
+func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
+
+@intrinsic("addr")
+func sysAddr(b []byte) int
+
+@intrinsic("deadline")
+func sysDeadline() int
+
+@intrinsic("wait_fd")
+func sysWaitFd(fd int, ev int) int
+
+@intrinsic("fd_own")
+func sysFdOwn(fd int) int
+
+// rtのnetのAPI（番号の意味はstd/netのsysNetOpの注記）
+@intrinsic("net_op")
+func sysNetOp(op int, fd int, a int, b int) int
+
+@intrinsic("read_fd")
+func sysReadFd(fd int, n int) []byte
+
+@intrinsic("errno")
+func sysErrno() int
+
+// rt.netop の読むだけの op（23〜25 — net.Waiting。読んだ時点の値: nondet）
+@intrinsic("net_peek")
+func sysNetPeek(op int, fd int, a int, b int) int
+
+// 台帳の1ワード（std/taskのledgerWordと同じ組み込み。Serveが読むのはワード22 = ワーカーごとの作業の分）
+@intrinsic("par_ledger")
+func ledgerWord(k int) int
+
+// rt の登録簿の大きさ（lower/rt.sober の FD_CAP = 2^FD_BITS と同じ値でなければならない。これ以上の番号は登録できない）
+const fdCap = 2097152
+
+// EPOLLIN / EPOLLOUT（poll の POLLIN / POLLOUT と同じ値）
+const evIn = 1
+
+// syscall の結果 r が「待てばやり直せる」（EAGAIN / EINTR）なら fd の向き ev の readiness を待って 0（やり直す）、
+// 待ちが失敗したら（期限 = -110 も — waitErr が io.Expired に）その負の errno、それ以外は 1（r が結果）
+func Again(r int, fd int, ev int) int {
+    if r != -11 && r != -4 && r != -115 {
+        return 1
+    }
+    w := sysWaitFd(fd, ev)
+    return if w < 0 { w } else { 0 }
+}
+
+// 接続（公開の名前はstd/netの別名net.Conn。同一性の型 — net.Listener と同じ規則。net.Accept / net.Dial / net.Serve・tls.Serve の k の仮引数としてだけ生まれる）。
+// 組めるのはこのpackageだけ（Serveと、Give）（封connSealはこのpackageの非公開の型 — 利用者はstd/internalをimportできない）。
+// secはTLSの接続の状態（tls.Serveが渡す接続だけが要素を1つ持つ — 平文の接続は空）。Recv / Send / Put / Flushはsecを見てTLSの読み書きへ分ける。
+// 列（参照の2ワード）にするのは、状態の値（20ワード余り）を平文の接続のtaskの枠に置かないため
+type Conn struct {
+    fd int
+    sec []internal.sec.State
+    seal connSeal
+}
+
+// 封（非公開 — 外で値を書けない）
+type connSeal struct {
+}
+
+// errno → ラベル（相手がもういない = io.Closed — EPIPE / ECONNRESET / ECONNREFUSED・相手の事情のタイムアウト〔connect の不達等〕= io.Timeout。
+// 110はここにも2つのパスで来る: syscall自身のETIMEDOUT（相手の事情）と、ringの中の待ち（netrecvの列・SENDの完了・acceptの列 — nrWaitRt / netop）を
+// 自分の期限が切ったマーク（rtは -110をerrnoで返す — sysWaitFdを経ないのでwaitErrに乗らない）。自分の期限が過ぎていればio.Expired —
+// 「期限の後のioのAPIはExpired」の約束（language.md 28 節）と同じ方針で、相手のETIMEDOUTと重なっても読みは一意（過ぎた期限の中のリトライは無駄）
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func ErrOf(e int) error {
+    if e == 32 || e == 104 || e == 111 {
+        return io.Closed{}
+    }
+    if e == 110 {
+        return if sysDeadline() != 0 { io.Expired{} } else { io.Timeout{} }
+    }
+    // 125（ECANCELED）はrtが孤児の待ちを切ったマーク（親のtaskが死んだscopeの下 — language.md 28 節「キャンセルは協調的」・lower/orphan.sober）。
+    // 呼び手の行動は期限と同じ（この scope ではもう無意味・上へ抜ける）なので io.Expired。socket の syscall 自身は ECANCELED を返さない
+    if e == 125 {
+        return io.Expired{}
+    }
+    if e == 13 || e == 1 {
+        return io.Denied{}
+    }
+    return io.Other{errno: e}
+}
+
+// 待ち（sysWaitFdの待ち。againの負の結果）の失敗のラベル。-110はrtが期限で待ちを切ったマーク: 自分のscopeの期限が過ぎていればio.Expired、
+// でなければServeの期限（std/http・std/tlsが置く相手の遅さの上限。lower/rdl.sober）でio.Timeout（相手の事情）。errOfの110と同じ読み
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func WaitErr(w int) error {
+    if w == 0 - 110 {
+        return if sysDeadline() != 0 { io.Expired{} } else { io.Timeout{} }
+    }
+    return ErrOf(0 - w)
+}
+
+// sa の family（sockaddr の長さで決まる: 28 = AF_INET6・ほか = AF_INET）
+func Family(sa []byte) int {
+    return if len(sa) == 28 { 10 } else { 2 }
+}
+
+// sockaddr sa で listen した非ブロックの socket（SO_REUSEADDR・SO_REUSEPORT・TCP_NODELAY・backlog 65535。IPv6 は IPV6_V6ONLY = v6only〔0 か 1〕）か負の errno
+func ListenFd(sa []byte, v6only int) int {
+    fd := sysCall(41, Family(sa), 526337, 0, 0, 0, 0)
+    if fd < 0 {
+        return fd
+    }
+    mut one := mut []byte{1, 0, 0, 0}
+    r1 := sysCall(54, fd, 1, 2, sysAddr(one), 4, 0)
+    r1p := if r1 < 0 { r1 } else { sysCall(54, fd, 1, 15, sysAddr(one), 4, 0) }
+    // TCP_NODELAYはlistenerに1回（受けた接続へ継承 — レスポンスは1回の送りで出し切るのでNagleのバッファは遅延だけ）
+    r1b := if r1p < 0 { r1p } else { sysCall(54, fd, 6, 1, sysAddr(one), 4, 0) }
+    // IPV6_V6ONLY は sysctl の bindv6only に任せず、常に明示する（同じ綴りが環境で違う意味にならない）
+    mut only := mut []byte{byte(v6only), 0, 0, 0}
+    r1c := if r1b < 0 || len(sa) != 28 { r1b } else { sysCall(54, fd, 41, 26, sysAddr(only), 4, 0) }
+    r2 := if r1c < 0 { r1c } else { sysCall(49, fd, sysAddr(sa), len(sa), 0, 0, 0) }
+    r3 := if r2 < 0 { r2 } else { sysCall(50, fd, 65535, 0, 0, 0, 0) }
+    if r3 < 0 {
+        _ = sysCall(3, fd, 0, 0, 0, 0, 0)
+        return r3
+    }
+    return fd
+}
+
+// fd を閉じる（生成元の後始末 — 本体の break / return / `?` は生成元の展開ごと抜けるので、k の後の文でなく defer で書く）
+func CloseFd(fd int) {
+    _ = sysNetOp(2, fd, 0, 0)
+}
+
+// fd の IPV6_V6ONLY（getsockopt）。IPv4 の socket では読めないので 1 を返す（IPv4 の listenFd は v6only を見ない）
+func V6onlyOf(fd int) int {
+    mut v := mut []byte{1, 0, 0, 0}
+    mut ln := mut []byte{4, 0, 0, 0}
+    r := sysCall(55, fd, 41, 26, sysAddr(v), sysAddr(ln), 0)
+    return if r < 0 { 1 } else { int(v[0]) }
+}
+
+// fd が bind している sockaddr（sockaddr_in の 16 バイトか sockaddr_in6 の 28 バイト。getsockname・失敗は空）
+func BoundAddr(fd int) []byte {
+    // カーネルが書く作業域はmutのslice（字面の定数のimmは読み出し専用の格納場所に載りうる）
+    mut sa := mut []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+    mut ln := mut []byte{28, 0, 0, 0}
+    r := sysCall(51, fd, sysAddr(sa), sysAddr(ln), 0, 0, 0)
+    n := int(ln[0])
+    if r < 0 || (n != 16 && n != 28) {
+        return []byte{}
+    }
+    f := freeze(sa)
+    return f[0:n]
+}
+
+// net.Serveの本体（lfd = net.Listenのlistener。意味と既定はnet.Serveの注記）。ServeSecと同じ形（片方を直したらもう片方も）
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func Serve(lfd int, h func(Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?) error? {
+    b := if budget != nil { budget } else { 64 * task.KB }
+    rj := if reject != nil { bytes(reject) } else { []byte{} }
+    rg := slotBytes(regionArg(region))
+    bl := backlogArg(backlog)
+    pl := servePlan(lfd, b, conns)
+    pool := task.ServePool(pl.cap, pl.n, pl.parent)
+    // 終わりの理由（負のerrno）は外のmutで運ぶ — ループのtaskの死は無い（接続の死はループのscopeが吸収する）
+    mut code := 0
+    _, _ = task.Run((s task.Scope) => {
+        // ループは全部spawn（wait: true — 縮退してその場で回ると後のループが生まれず、足したlistenerに振られた接続が残る。serveOnの呼び出し点を1つに — 2つにするとhごと接続のtaskの本体が呼び出し点ごとに特殊化されて2本になる）
+        mut hs := mut []task.Handle[int]{}
+        mut i := 0
+        while i < len(pl.all) {
+            fd := pl.all[i]
+            own := i > 0
+            // 格納場所のマーク（net_op 5。次のspawn 1回）: ループ0（l）は今のワーカー・ループiは自分を除いたi − 1番目のワーカー
+            _ = sysNetOp(5, i - 1, 0, 0)
+            hs = append(hs, task.Spawn(s, () => serveOn(fd, own, pl.all, h, pool, b, rj, rg, pl.bk), budget: loopBudget))
+            i += 1
+        }
+        // JoinでなくTry（ループは死なない — Join の死の文面の枝を rt.panic に足さない）
+        mut j := 0
+        while j < len(hs) {
+            c := switch task.Try(hs[j]) {
+            case task.Ok{v}: v
+            case task.Failed{}: 0
+            case task.Died{}: 0
+            }
+            code = loopCode(code, c)
+            j += 1
+        }
+        0
+    }, wait: true, backlog: bl)
+    return WaitErr(code)
+}
+
+// tls.Serveの本体: 接続ごとに open（握手。nilなら失敗 — hを呼ばずに閉じ、Ledgerのfailに数える）→ TLSの状態を持つConnでh → hが返ったらshut（close_notify）。
+// hが死んだらshutは呼ばない。open・shutは値の呼び出しの1つだけを本体に置く形で渡す（握手の局所を接続の本体の枠に載せない）。Serveと同じ形（片方を直したらもう片方も）
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func ServeSec(lfd int, h func(Conn) error?, open func(c Conn) internal.sec.State?, shut func(fd int, s internal.sec.State), budget int?, conns int?, reject string?, region int?, backlog int?) error? {
+    b := if budget != nil { budget } else { 64 * task.KB }
+    rj := if reject != nil { bytes(reject) } else { []byte{} }
+    rg := slotBytes(regionArg(region))
+    bl := backlogArg(backlog)
+    pl := servePlan(lfd, b, conns)
+    pool := task.ServePool(pl.cap, pl.n, pl.parent)
+    // 終わりの理由（負のerrno）は外のmutで運ぶ — ループのtaskの死は無い（接続の死はループのscopeが吸収する）
+    mut code := 0
+    _, _ = task.Run((s task.Scope) => {
+        // ループは全部spawn（wait: true — 縮退してその場で回ると後のループが生まれず、足したlistenerに振られた接続が残る。serveOnSecの呼び出し点を1つに — 2つにするとhごと接続のtaskの本体が呼び出し点ごとに特殊化されて2本になる）
+        mut hs := mut []task.Handle[int]{}
+        mut i := 0
+        while i < len(pl.all) {
+            fd := pl.all[i]
+            own := i > 0
+            // 格納場所のマーク（net_op 5。次のspawn 1回）: ループ0（l）は今のワーカー・ループiは自分を除いたi − 1番目のワーカー
+            _ = sysNetOp(5, i - 1, 0, 0)
+            hs = append(hs, task.Spawn(s, () => serveOnSec(fd, own, pl.all, h, pool, b, rj, rg, pl.bk, open, shut), budget: loopBudget))
+            i += 1
+        }
+        // JoinでなくTry（ループは死なない — Join の死の文面の枝を rt.panic に足さない）
+        mut j := 0
+        while j < len(hs) {
+            c := switch task.Try(hs[j]) {
+            case task.Ok{v}: v
+            case task.Failed{}: 0
+            case task.Died{}: 0
+            }
+            code = loopCode(code, c)
+            j += 1
+        }
+        0
+    }, wait: true, backlog: bl)
+    return WaitErr(code)
+}
+
+// ServeとServeSecの共通の準備: ワーカーごとのlistenerを足し、待ち行列とランタイムの列の大きさを置き直し、入場のプールの天井を計算する。
+// b = 接続1本の予算・lfd = net.Listenのlistener
+func servePlan(lfd int, b int, conns int?) servePlanOf {
+    // 送りの数えの上界は listener を作る前に1回だけ読む（読みは io で task が譲る — 登録の途中で譲ると、並べて始まった Serve の登録が入り混じり、
+    // 待ち受けのループの和の検査が数える listener の本数が始まりの順に依って変わる）
+    sb := sndBound()
+    nw := sysNetOp(8, 0, 0, 0)
+    // ワーカーごとのlistener: l + 同じ番地にSO_REUSEPORTで足した分（作れなかったらそこまで — 足りないワーカーはループを持たず接続を受けない）
+    sa := BoundAddr(lfd)
+    mut fs := mut []int{lfd}
+    mut more := len(sa) == 16 || len(sa) == 28
+    v6only := V6onlyOf(lfd)
+    while more && len(fs) < nw {
+        fd := ListenFd(sa, v6only)
+        if fd < 0 {
+            more = false
+        } else {
+            fs = append(fs, fd)
+        }
+    }
+    all := freeze(fs)
+    // net.Waiting の登録簿へ（外すのは serveOn / serveOnSec の終わり）
+    for f <- all {
+        _ = sysNetOp(21, f, sb, 0)
+    }
+    loopsCheck()
+    // listener ごとの待ち行列とランタイムの列の大きさ B を箱から導き（boxSplit — L はこのプロセスの Serve の全部の listener）、
+    // 全部の listener の backlog とランタイムの列の上限を B に置き直す（Linux は listen の呼び直しで backlog を変える）。
+    // 入場は本数でなくバイトの天井で決まる: conns: があれば (budget + 固定費) × conns・無ければ箱の使える量から待ち行列とランタイムの列の分を引いた量
+    // （本数の天井は conns: を書いたときだけ）
+    ab := boxSplit(boxAvail(), kernelConn(), b + task.Fixed(), lsnCount(), somaxconn())
+    mut li := 0
+    mut lf := sysNetPeek(23, 0, 0, 0)
+    while lf >= 0 {
+        _ = sysCall(50, lf, ab[1], 0, 0, 0, 0)
+        // ランタイムの列の上限 = B（列と待ち行列を合わせて listener ごとに 2·B + 1 — multishot ACCEPT が一斉の到着を全部列へ移さない）
+        _ = sysNetOp(28, lf, ab[1], 0)
+        li += 1
+        lf = sysNetPeek(23, li, 0, 0)
+    }
+    // Serve の全部の親の節（本数の天井なし — Serve が複数でも根の天井を1つの箱として見る）
+    pw := sysNetOp(29, 0, 0, 0)
+    lc := lsnCount()
+    qb := (3 * lc * (ab[1] + 1) + lc) * kernelConn()
+    room := boxAvail() - qb
+    // conns: があれば、接続の分と、接続ごとに子1本分（進行の保証 — 上の注記）
+    pb := if conns != nil { (b + task.Fixed()) * conns * 2 } else if room > b + task.Fixed() { room } else { b + task.Fixed() }
+    // 天井の余白（ワーカー数 × ワーカーごとの作業の分）: ワーカーで走っているtaskが予約を越えて借りる分。入場は本数かバイトの天井（pb）で決まり、余白は借りだけに使われる
+    return servePlanOf{all: all, bk: ab[1], cap: pb + nw * ledgerWord(22), n: if conns != nil { conns } else { 0 }, parent: if pw < 0 { 0 } else { pw }}
+}
+
+// servePlanの結果（all = ワーカーごとのlistener・bk = listenerのbacklog・cap / n / parent = 入場のプールの天井・本数の天井・親の節）
+type servePlanOf struct {
+    all []int
+    bk int
+    cap int
+    n int
+    parent int
+}
+
+// ループの終わりの理由を1つに: 理由はlのループのもの。他のループの失敗が止めた（shutdownのEINVAL）なら、その失敗の理由
+func loopCode(code int, c int) int {
+    return if code == 0 || (code == 0 - 22 && c != 0 - 22 && c != 0) { c } else { code }
+}
+
+// msミリ秒スリープする（std/osのSleepと同じ組み込み: ワーカーを譲る・期限つきのscopeの中なら期限で早く起きて110）
+@intrinsic("sleep")
+func netSleep(ms int) int
+
+// 時計（clk = 1: 単調時計の ns — std/time の Mono と同じ組み込み）
+@intrinsic("clock")
+func netClock(clk int) int
+
+// accept の一時的な失敗の診断の文の間隔の下限（ns）: 空きと枯渇が交互に来る間、連続の始まりのたびに行を出さない
+const diagGap = 10 * 1000 * 1000 * 1000
+
+// 受け付けのループ1本の宣言。ループは終わらないので使用量の観測が無く、宣言が無いとspawnの点の見積もり（1 MiB）で計上され続ける。
+// ループが触るのはacceptと接続のspawnの分だけ（接続のtaskはプールの節に計上される）
+const loopBudget = 16 * task.KB
+
+// 待ち受けのループの計上の和（このプロセスの全部のServeのlistener 1本につきループ1本）が、台帳の許す量（ワード-14 = 全体の上限の1/8）を越えたら、
+// 必要な最小のメモリ制限を1行出して、終了コード102で終える。和は登録簿のlistenerの数から数えるので、複数のServeをまたぐ
+// （各Serveは自分のlistenerを登録した後に数えるので、最後に登録したServeが全体を見る）
+func loopsCheck() {
+    n := lsnCount()
+    per := loopBudget + task.Fixed()
+    need := n * per
+    if need > ledgerWord(0 - 14) {
+        // 必要な最小 = メモリ制限のうち全体の上限に入れない分（ワード-13）+ 8 × 和（和が全体の上限の1/8に入る値）。
+        // 越えた時点の和で出す（後から始まるServeは数えられない）。listenerが1つ増えるごとの増分（8 × ワーカー数 × 1本の量）も出し、利用者が1回で直せるようにする
+        nw := sysNetOp(8, 0, 0, 0)
+        least := ledgerWord(0 - 13) + 8 * need
+        _ = io.WriteStderr(bytes(loopsDiag(n, (n + nw - 1) / nw, per, need, ledgerWord(1), least, 8 * nw * per)))
+        _ = sysCall(231, 102, 0, 0, 0, 0, 0)
+    }
+}
+
+// 待ち受けのループの和が全体の上限に入らないときの1行（n = ループの本数・ls = それまでに始まったlistenerの数・step = listener 1つごとの増分。必要な量は切り上げ・全体の上限と許す量は切り下げ）。
+// 全体の上限はメモリ制限から固定の項を引いた残りなので、小さい制限では0になる — 「プロセスの上限」と書くと制限と食い違って見える
+func loopsDiag(n int, ls int, per int, need int, cap int, least int, step int) string {
+    pl := if ls == 1 { "" } else { "s" }
+    return "sober: memory limit too small: listen loops need ${mibUp(need)} MiB (${n} loops for ${ls} listener${pl}, ${per / task.KB} KiB each) but at most ${cap / 8 / task.MB} MiB (1/8 of the ${cap / task.MB} MiB that the memory limit leaves after fixed costs) is allowed; set the memory limit to at least ${mibUp(least)} MiB (plus ${mibUp(step)} MiB for each additional listener)\n"
+}
+
+func mibUp(b int) int {
+    return (b + task.MB - 1) / task.MB
+}
+
+
+// accept の一時的な失敗（資源が尽きた形 — e = 正の errno）の診断の文。Serve のループ0が、続いた失敗の始まりに1回 stderr へ出す
+func acceptDiag(e int) string {
+    what := if e == 24 { "too many open files (EMFILE)" } else if e == 23 { "the system file table is full (ENFILE)" } else if e == 105 { "out of kernel buffer space (ENOBUFS)" } else { "out of kernel memory (ENOMEM)" }
+    hint := if e == 24 { " Raise the open-file limit (ulimit -n, LimitNOFILE=) to at least the number of connections you expect." } else if e == 23 { " Raise fs.file-max or close files held elsewhere." } else { "" }
+    return "net.Serve: accept failed: ${what}; waiting and retrying.${hint}\n"
+}
+
+// listener lfdのacceptのループ（今のワーカーで回す）: 受けた接続1本 = task 1本を今のワーカーの実行待ちの列へ。終わりの理由（負のerrno。-110 = 期限）を返す。
+// acceptの一時的な失敗（EMFILE・ENFILE・ENOBUFS・ENOMEM・ECONNABORTED）では終わらずに受け直す（task.ServeAcceptRetry — 待つ量と Ledger の acceptRetry）。
+// 期限でなければallのlistenerを全部shutdownして他のループを止める（受けていないlistenerがカーネルの振り分けの先に残らないように — 他のループはEINVALで抜ける）。
+// own = lfdはServeが足したlistener — ループの終わりに閉じる（ACCEPTを張ったringのワーカーで閉じる: rt.netop 2。ループのtaskは死なないのでdeferにしない）
+// bk = listener の backlog: 入場を待った後、このループが次に受ける 2·bk 本（待っている間にランタイムの列と待ち行列に溜まりうる上限）は「待った接続」
+// serveOnSecと同じ形（接続のtaskの本体だけが違う — 片方を直したらもう片方も）
+func serveOn(lfd int, own bool, all []int, h func(Conn) error?, pool task.Pool, b int, rj []byte, rg int, bk int) int {
+    mut code := 0
+    mut waited := 0
+    // accept の一時的な失敗（fd の上限・カーネルのメモリ）が続いた数（受けられたら 0 に戻す — 待ちの後退の段）と、診断の文を最後に出した時刻（単調時計の ns）
+    mut streak := 0
+    mut said := 0 - diagGap
+    _, _ = task.Run((s task.Scope) => {
+        while code == 0 {
+            if sysDeadline() != 0 {
+                code = 0 - 110
+            } else {
+                fd := sysNetOp(3, lfd, 0, 0)
+                a := Again(fd, lfd, evIn)
+                if a < 0 {
+                    code = a
+                } else if a == 1 && fd < 0 {
+                    // 一時的な失敗では終わらずに受け直す（資源が尽きたなら待ってから — 待っている間に来た接続はカーネルの待ち行列に残る）。
+                    // 待ちは期限つきの scope の中なら期限で早く起き、次の周の sysDeadline で今どおり -110 で返る。それ以外の失敗はループの終わりの理由
+                    w := task.ServeAcceptRetry(pool, 0 - fd, streak)
+                    if w < 0 {
+                        code = fd
+                    } else if w > 0 {
+                        if streak == 0 && !own {
+                            now := netClock(1)
+                            if now - said >= diagGap {
+                                said = now
+                                _ = io.WriteStderr(bytes(acceptDiag(0 - fd)))
+                            }
+                        }
+                        streak += 1
+                        _ = netSleep(w)
+                    }
+                } else if a == 1 {
+                    streak = 0
+                    // 接続 1 本の task（fd を task の登録簿に積んで h を直に走らせる — 閉じるのは task の出口の rt.fd_drain〔死でも — defer は死では走らない〕。
+                    // hの失敗はここで吸収して数え（task.MarkFailed — Ledgerのfail）、hの死はこのtaskの死で、ループのscopeが吸収する（数えるのはrt — Ledgerのdied）: errは見ない。
+                    // 接続ごとに内側の scope + 子にすると、孫の入場が観測前の見積もり〔1 MiB〕でプールの節にあふれて縮退の記帳が残り、後の接続が shed される）
+                    // 入場: reject: があれば1回試して、入れなければ断る。無ければ、まず shed に数えない試し（net_op 20 の 2）。入れなければ待つ入場
+                    // （net_op 20 の 1）でプールの天井の空きを待つ（プロセス全体のメモリ上限であふれたら待たずに shed — rt の admitIn）。受け付けは止めない: 待っている間に来た接続はランタイムの列に積まれ、列が上限 B を越えると
+                    // まだ受けていない接続の古い順（無ければ頭の近くで未読のいちばん多い接続）から閉じられる（rt の lsnPush）。次の accept は列のいちばん新しい接続を返す。
+                    // 待つのは、このループのtaskがプールに計上されていないから成り立つ（rt の poolWait が照合する）。
+                    // SpawnIn の呼び出し点は1つ（2つにすると h ごと接続の task の本体が2本に特殊化される）
+                    mut shed := fd >= fdCap
+                    mut try := if shed { 2 } else if len(rj) > 0 { 1 } else { 0 }
+                    mut pk := waited > 0
+                    if waited > 0 {
+                        waited -= 1
+                    }
+                    while try < 2 {
+                        // 格納場所のマーク（net_op 5。次のspawn 1回）: 接続のtaskを自分のワーカーの実行待ちの列へ（rt.task_go_mnの注記）
+                        _ = sysNetOp(5, -1, 0, 0)
+                        // スロットの大きさのマーク（net_op 6 — 次のspawn 1回）: 接続のtaskのregion 1つの上限
+                        _ = sysNetOp(6, rg, 0, 0)
+                        // エリアのマーク（net_op 10 — 次のspawn 1回）: 接続のtaskの本体より下のスタックをワーカーのエリアで走らせる
+                        _ = sysNetOp(10, 0, 0, 0)
+                        if len(rj) == 0 {
+                            _ = sysNetOp(20, if try == 0 { 2 } else { 1 }, 0, 0)
+                        }
+                        pkv := pk
+                        _, e := task.SpawnIn(s, pool, () => {
+                            _ = sysFdOwn(fd)
+                            if !(pkv && peerGone(fd)) && serveDone(fd, h(Conn{fd: fd, sec: []internal.sec.State{}, seal: connSeal{}})) != nil {
+                                task.MarkFailed(pool)
+                            }
+                            0
+                        }, budget: b)
+                        shed = e != nil
+                        if try == 1 && len(rj) == 0 {
+                            _ = sysNetOp(26, -1, 0, 0)
+                        }
+                        if shed && try == 0 {
+                            // 手に持って待つ（net.Waiting が数える）
+                            _ = sysNetOp(26, 1, 0, 0)
+                            try = 1
+                            pk = true
+                            waited = 2 * bk
+                        } else {
+                            try = 2
+                        }
+                    }
+                    if shed {
+                        // reject: 送れる分だけ 1 回（待たない — MSG_DONTWAIT）・閉じる。reject: が無ければ閉じるだけ（待っても入れない — 1本がプールの天井を越える・fd の番号が表の外）
+                        if len(rj) > 0 {
+                            _ = sysCall(44, fd, sysAddr(rj), len(rj), 16448, 0, 0)
+                        }
+                        CloseFd(fd)
+                    }
+                }
+            }
+        }
+        0
+    })
+    if code != 0 - 110 {
+        // shutdown(SHUT_RD) は listen を止める（fd は残る — 閉じるのは持ち主）。止まった listener の ACCEPT は EINVAL で終わる
+        for f <- all {
+            _ = sysCall(48, f, 0, 0, 0, 0, 0)
+        }
+    }
+    _ = sysNetOp(22, lfd, 0, 0)
+    if own {
+        CloseFd(lfd)
+    }
+    return code
+}
+
+// listener lfdのacceptのループ（今のワーカーで回す）: 受けた接続1本 = task 1本を今のワーカーの実行待ちの列へ。終わりの理由（負のerrno。-110 = 期限）を返す。
+// acceptの一時的な失敗（EMFILE・ENFILE・ENOBUFS・ENOMEM・ECONNABORTED）では終わらずに受け直す（task.ServeAcceptRetry — 待つ量と Ledger の acceptRetry）。
+// 期限でなければallのlistenerを全部shutdownして他のループを止める（受けていないlistenerがカーネルの振り分けの先に残らないように — 他のループはEINVALで抜ける）。
+// own = lfdはServeが足したlistener — ループの終わりに閉じる（ACCEPTを張ったringのワーカーで閉じる: rt.netop 2。ループのtaskは死なないのでdeferにしない）
+// bk = listener の backlog: 入場を待った後、このループが次に受ける 2·bk 本（待っている間にランタイムの列と待ち行列に溜まりうる上限）は「待った接続」
+// TLSの接続: 握手（open）→ h → 後始末（shut）。serveOnと同じ形（接続のtaskの本体だけが違う — 片方を直したらもう片方も）
+func serveOnSec(lfd int, own bool, all []int, h func(Conn) error?, pool task.Pool, b int, rj []byte, rg int, bk int, open func(c Conn) internal.sec.State?, shut func(fd int, s internal.sec.State)) int {
+    mut code := 0
+    mut waited := 0
+    // accept の一時的な失敗（fd の上限・カーネルのメモリ）が続いた数（受けられたら 0 に戻す — 待ちの後退の段）と、診断の文を最後に出した時刻（単調時計の ns）
+    mut streak := 0
+    mut said := 0 - diagGap
+    _, _ = task.Run((s task.Scope) => {
+        while code == 0 {
+            if sysDeadline() != 0 {
+                code = 0 - 110
+            } else {
+                fd := sysNetOp(3, lfd, 0, 0)
+                a := Again(fd, lfd, evIn)
+                if a < 0 {
+                    code = a
+                } else if a == 1 && fd < 0 {
+                    // 一時的な失敗では終わらずに受け直す（資源が尽きたなら待ってから — 待っている間に来た接続はカーネルの待ち行列に残る）。
+                    // 待ちは期限つきの scope の中なら期限で早く起き、次の周の sysDeadline で今どおり -110 で返る。それ以外の失敗はループの終わりの理由
+                    w := task.ServeAcceptRetry(pool, 0 - fd, streak)
+                    if w < 0 {
+                        code = fd
+                    } else if w > 0 {
+                        if streak == 0 && !own {
+                            now := netClock(1)
+                            if now - said >= diagGap {
+                                said = now
+                                _ = io.WriteStderr(bytes(acceptDiag(0 - fd)))
+                            }
+                        }
+                        streak += 1
+                        _ = netSleep(w)
+                    }
+                } else if a == 1 {
+                    streak = 0
+                    // 接続 1 本の task（fd を task の登録簿に積んで h を直に走らせる — 閉じるのは task の出口の rt.fd_drain〔死でも — defer は死では走らない〕。
+                    // hの失敗はここで吸収して数え（task.MarkFailed — Ledgerのfail）、hの死はこのtaskの死で、ループのscopeが吸収する（数えるのはrt — Ledgerのdied）: errは見ない。
+                    // 接続ごとに内側の scope + 子にすると、孫の入場が観測前の見積もり〔1 MiB〕でプールの節にあふれて縮退の記帳が残り、後の接続が shed される）
+                    // 入場: reject: があれば1回試して、入れなければ断る。無ければ、まず shed に数えない試し（net_op 20 の 2）。入れなければ待つ入場
+                    // （net_op 20 の 1）でプールの天井の空きを待つ（プロセス全体のメモリ上限であふれたら待たずに shed — rt の admitIn）。受け付けは止めない: 待っている間に来た接続はランタイムの列に積まれ、列が上限 B を越えると
+                    // まだ受けていない接続の古い順（無ければ頭の近くで未読のいちばん多い接続）から閉じられる（rt の lsnPush）。次の accept は列のいちばん新しい接続を返す。
+                    // 待つのは、このループのtaskがプールに計上されていないから成り立つ（rt の poolWait が照合する）。
+                    // SpawnIn の呼び出し点は1つ（2つにすると h ごと接続の task の本体が2本に特殊化される）
+                    mut shed := fd >= fdCap
+                    mut try := if shed { 2 } else if len(rj) > 0 { 1 } else { 0 }
+                    mut pk := waited > 0
+                    if waited > 0 {
+                        waited -= 1
+                    }
+                    while try < 2 {
+                        // 格納場所のマーク（net_op 5。次のspawn 1回）: 接続のtaskを自分のワーカーの実行待ちの列へ（rt.task_go_mnの注記）
+                        _ = sysNetOp(5, -1, 0, 0)
+                        // スロットの大きさのマーク（net_op 6 — 次のspawn 1回）: 接続のtaskのregion 1つの上限
+                        _ = sysNetOp(6, rg, 0, 0)
+                        // エリアのマーク（net_op 10 — 次のspawn 1回）: 接続のtaskの本体より下のスタックをワーカーのエリアで走らせる
+                        _ = sysNetOp(10, 0, 0, 0)
+                        if len(rj) == 0 {
+                            _ = sysNetOp(20, if try == 0 { 2 } else { 1 }, 0, 0)
+                        }
+                        pkv := pk
+                        _, e := task.SpawnIn(s, pool, () => {
+                            _ = sysFdOwn(fd)
+                            if !(pkv && peerGone(fd)) {
+                                ss := open(Conn{fd: fd, sec: []internal.sec.State{}, seal: connSeal{}})
+                                if ss == nil {
+                                    task.MarkFailed(pool)
+                                } else {
+                                    r := h(Conn{fd: fd, sec: []internal.sec.State{ss}, seal: connSeal{}})
+                                    shut(fd, ss)
+                                    closeGently(fd)
+                                    if r != nil {
+                                        task.MarkFailed(pool)
+                                    }
+                                }
+                            }
+                            0
+                        }, budget: b)
+                        shed = e != nil
+                        if try == 1 && len(rj) == 0 {
+                            _ = sysNetOp(26, -1, 0, 0)
+                        }
+                        if shed && try == 0 {
+                            // 手に持って待つ（net.Waiting が数える）
+                            _ = sysNetOp(26, 1, 0, 0)
+                            try = 1
+                            pk = true
+                            waited = 2 * bk
+                        } else {
+                            try = 2
+                        }
+                    }
+                    if shed {
+                        // reject: 送れる分だけ 1 回（待たない — MSG_DONTWAIT）・閉じる。reject: が無ければ閉じるだけ（待っても入れない — 1本がプールの天井を越える・fd の番号が表の外）
+                        if len(rj) > 0 {
+                            _ = sysCall(44, fd, sysAddr(rj), len(rj), 16448, 0, 0)
+                        }
+                        CloseFd(fd)
+                    }
+                }
+            }
+        }
+        0
+    })
+    if code != 0 - 110 {
+        // shutdown(SHUT_RD) は listen を止める（fd は残る — 閉じるのは持ち主）。止まった listener の ACCEPT は EINVAL で終わる
+        for f <- all {
+            _ = sysCall(48, f, 0, 0, 0, 0, 0)
+        }
+    }
+    _ = sysNetOp(22, lfd, 0, 0)
+    if own {
+        CloseFd(lfd)
+    }
+    return code
+}
+
+// 送りの数えの上界（ランタイムが、送り切っていない接続をこの量で全体の上限に数える）: tcp_wmem の上限 + 64 KiB
+// （カーネルは送信の溜まりが sk_sndbuf を越えるまで積むので、上界は sk_sndbuf の上限〔自動調整の上限 = tcp_wmem の3つ目〕+ skb 1つ）。
+// 読めなければ既定の設定の値（4 MiB + 64 KiB）
+func sndBound() int {
+    b, e := io.ReadFile("/proc/sys/net/ipv4/tcp_wmem")
+    mut k := 0
+    mut v := 0
+    mut i := 0
+    while e == nil && i < len(b) {
+        c := int(b[i])
+        if c >= 48 && c <= 57 {
+            if k == 2 {
+                v = v * 10 + c - 48
+            }
+        } else if i > 0 && int(b[i - 1]) >= 48 && int(b[i - 1]) <= 57 {
+            k += 1
+        }
+        i += 1
+    }
+    return (if v > 0 { v } else { 4194304 }) + 65536
+}
+
+// 接続1本の kernel・slab の分（ソケット・TCP の状態・ファイル・io_uring の記録 — 4 GiB の箱の json-bignum で
+// (kernel + slab) ÷ established ≈ 11.4 KB を測った。起動のときに読めないので測った値を置く）
+const slabConn = 12 * 1024
+
+// 接続1本のカーネルの分: 受信の上界 + slabConn。受信の上界 = max(tcp_rmem の初期値, SO_RCVBUF 64 KiB を置いた後の値 131072)
+// （受信の溜まりは skb の truesize で数えて sk_rcvbuf まで — 受け付ける前は tcp_rmem の初期値・受け付けた後は 64 KiB の 2 倍）
+func kernelConn() int {
+    b, e := io.ReadFile("/proc/sys/net/ipv4/tcp_rmem")
+    // 2 つ目の数（初期値）
+    mut i := 0
+    while e == nil && i < len(b) && int(b[i]) >= 48 && int(b[i]) <= 57 {
+        i += 1
+    }
+    while e == nil && i < len(b) && (int(b[i]) < 48 || int(b[i]) > 57) {
+        i += 1
+    }
+    mut v := 0
+    while e == nil && i < len(b) && int(b[i]) >= 48 && int(b[i]) <= 57 {
+        v = v * 10 + int(b[i]) - 48
+        i += 1
+    }
+    return (if v > 131072 { v } else { 131072 }) + slabConn
+}
+
+// 箱の使える量（バイト）: Serve の開始の時点の根の天井の残り。根の天井 = cgroup の memory.max（無ければ MemTotal）から入口の RSS と余白を引いた値（rt の pcap_init）
+func boxAvail() int {
+    lv := task.Ledger()
+    return lv.cap - lv.used
+}
+
+// 待った接続の相手が、何も送らずに去ったか（1バイトの覗き読み 1 回 — MSG_PEEK | MSG_DONTWAIT）: 0 = 何も届かずに FIN・-104 = RST。
+// データが届いていれば（後に FIN が来ていても）去っていない — リクエストの後に送る側だけを閉じる相手にも応答する（Go の net/http・nginx の静的な応答と同じ）
+// 接続の task の h が返った後（平文）: 閉じる前に送りを閉じて相手の残りを読み捨て、h の結果をそのまま返す
+func serveDone(fd int, r error?) error? {
+    closeGently(fd)
+    return r
+}
+
+// 閉じる前の後始末（lingering close）: 送りを閉じて（FIN — 送り残しの完了を待ってから）、相手の閉じか 64 KiB か 2 秒まで受けを読み捨てる。
+// 相手の送りを読み残したまま閉じると、カーネルが RST を返し、相手がまだ読んでいない応答の末尾を失うことがある。送りを閉じられなければ（相手がもういない）すぐ戻る
+func closeGently(fd int) {
+    if sysNetOp(33, fd, 0, 0) != 0 {
+        return
+    }
+    _, _ = task.Run((s task.Scope) => {
+        drainFd(fd)
+        0
+    }, deadline: 2000 * task.MS)
+}
+
+func drainFd(fd int) {
+    mut n := 0
+    mut go := true
+    while go && n <= 65536 {
+        if sysDeadline() != 0 {
+            go = false
+        } else {
+            k := {
+                // ringを通さないread（net.Recv と同じフラグ）
+                b := sysReadFd(fd, 4096 + 1099511627776)
+                e := sysErrno()
+                if e != 0 { 0 - e } else { len(b) }
+            }
+            if k > 0 {
+                n += k
+            } else if k == 0 || Again(k, fd, evIn) != 0 {
+                go = false
+            }
+        }
+    }
+}
+
+func peerGone(fd int) bool {
+    mut one := mut []byte{0}
+    r := sysCall(45, fd, sysAddr(one), 1, 66, 0, 0)
+    return r == 0 || r == 0 - 104
+}
+
+// 使える量 m から listener ごとの backlog B を導く（返す [A, B] の A は B を導く中の入場の見積もりで、入場の上限には使わない — 入場はバイトの天井で決まる。
+// k = 接続1本のカーネルの分・e = 入場した接続の予約〔budget + task の固定費〕・
+// L = listener の数・sm = somaxconn）。待ち行列とランタイムの列の接続はカーネルの分だけを持ち、入場した接続はカーネルの分と予約を持つ:
+// m ≥ A·(k + e) + Q·k・Q = 3·L·(B + 1) + L（待ち行列は B + 1 本まで・ランタイムの列は B 本まで — rt.netop 28・取り消しの遅れが B + 1 本まで・
+// 待つ入場で手に持つ fd が L 本）。取り消しの遅れの分は、取り消しを無くした後も余白として残す。
+// B = min(sm, ⌊n ÷ 6L⌋)（n = m ÷ (k + e) — 待ち行列と列と遅れで n の約半分。入場 A ≈ n/2 を保つ。大きい箱では somaxconn で頭打ち）
+func boxSplit(m int, k int, e int, l int, sm int) []int {
+    n := m / (k + e)
+    q := n / (6 * l)
+    bk := if q < 1 { 1 } else if q > sm { sm } else { q }
+    a := (m - (3 * l * (bk + 1) + l) * k) / (k + e)
+    return []int{if a < 1 { 1 } else { a }, bk}
+}
+
+// /proc/sys/net/core/somaxconn（読めなければ 4096 — Linux 5.4 からの既定）
+func somaxconn() int {
+    b, e := io.ReadFile("/proc/sys/net/core/somaxconn")
+    mut v := 0
+    mut i := 0
+    while e == nil && i < len(b) && int(b[i]) >= 48 && int(b[i]) <= 57 {
+        v = v * 10 + int(b[i]) - 48
+        i += 1
+    }
+    return if v < 1 { 4096 } else { v }
+}
+
+// このプロセスの Serve の全部の listener の数（net.Waiting の登録簿）
+func lsnCount() int {
+    mut k := 0
+    while sysNetPeek(23, k, 0, 0) >= 0 {
+        k += 1
+    }
+    return if k < 1 { 1 } else { k }
+}
+
+// region: の値（省略 = 128 MiB）。1 MiB〜512 MiB（子の task の既定のスロット）の外は panic(arg.OutOfRange)
+func regionArg(region int?) int {
+    if region == nil {
+        return 128 * task.MB
+    }
+    if region < task.MB || region > 512 * task.MB {
+        return panic(arg.OutOfRange{name: "region", value: region, lo: task.MB, hi: 512 * task.MB})
+    }
+    return region
+}
+
+// backlog: の値（省略 = 255）。1〜255 の外は panic(arg.OutOfRange)
+func backlogArg(backlog int?) int {
+    if backlog == nil {
+        return 255
+    }
+    if backlog < 1 || backlog > 255 {
+        return panic(arg.OutOfRange{name: "backlog", value: backlog, lo: 1, hi: 255})
+    }
+    return backlog
+}
+
+// region: の値をスロットの大きさに揃える: 1 MiB 以上の 2 の冪に切り上げ（rt は子の task の既定より大きくはしない）
+func slotBytes(r int) int {
+    mut p := task.MB
+    while p < r && p < 1 << 40 {
+        p = p * 2
+    }
+    return p
+}
+
+// 接続fdの値をkに渡す（secはTLSの状態 — 平文は空・TLSは要素1つ。接続の値は同一性の型なので、返さずにkの仮引数として渡す）
+func Give(fd int, sec []internal.sec.State, k func(c Conn)) {
+    k(Conn{fd: fd, sec: sec, seal: connSeal{}})
+}
+
+// net.Waitingの数え: [待っている接続の数, 待ち行列の大きさの和]（意味はnet.Waitingの注記）
+func WaitCounts() []int {
+    mut w := sysNetPeek(27, 0, 0, 0)
+    mut lim := 0
+    mut i := 0
+    mut fd := sysNetPeek(23, 0, 0, 0)
+    while fd >= 0 {
+        w += sysNetPeek(25, fd, 0, 0) + sysNetPeek(24, fd, 0, 0)
+        lim += sysNetPeek(25, fd, 1, 0)
+        i += 1
+        fd = sysNetPeek(23, i, 0, 0)
+    }
+    return []int{w, lim}
+}

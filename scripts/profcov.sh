@@ -65,7 +65,7 @@ rbuild() { # rbuild <出力> → 再生の当たりの表示（1/1・0/1）
 r1=$(rbuild "$W/r1"); r2=$(rbuild "$W/r2")
 [ "$r1" = 0/1 ] && [ "$r2" = 1/1 ] || { echo "FAIL: 答えの再生が1回目 0/1・2回目 1/1 でない（$r1・$r2）"; fail=$((fail + 1)); }
 cmp -s "$W/r1" "$W/pnc" && cmp -s "$W/r2" "$W/pnc" || { echo "FAIL: 再生の相のELFが格納場所なしと違う"; fail=$((fail + 1)); }
-big=$(awk 'NR > 1 { print NR, $4 }' "$W/rp.prof" | sort -k2 -n -r | head -1 | cut -d' ' -f1)
+big=$(awk 'NR > 1 && $1 == "f" { print NR, $4 }' "$W/rp.prof" | sort -k2 -n -r | head -1 | cut -d' ' -f1)
 sed -i "${big}d" "$W/rp.prof"
 r3=$(rbuild "$W/r3")
 [ "$r3" = 0/1 ] || { echo "FAIL: プロファイルを編集しても答えの再生が外れない（$r3）"; fail=$((fail + 1)); }
@@ -79,7 +79,7 @@ diag() { # diag <プロファイル> <stderr に要る文字列>
     fi
 }
 diag "$W/none.prof" "cannot read the profile"
-printf 'sober-profile 2\n' > "$W/hd.prof"; diag "$W/hd.prof" "not a profile, because the first line is not"
+printf 'sober-profile 3\n' > "$W/hd.prof"; diag "$W/hd.prof" "not a profile, because the first line is not"
 printf 'sober-profile 1\nf 1 2 3 4 5 @k\n' > "$W/ln.prof"; diag "$W/ln.prof" "ln.prof:2: not a profile line"
 # 指紋の合う関数が無い: 警告の1文・終了0・プロファイルなしと同じELF。格納場所つきの2回目も警告を出す（答えを覚えない）。
 # 格納場所はプロファイルつきのビルド1回だけで温めたもの（束の鍵がプロファイルの中身を含むことを見る — 束を書くのはK0の外れたビルドなので、

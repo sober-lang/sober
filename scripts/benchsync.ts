@@ -190,11 +190,12 @@ function build(rows: Row[], env: Record<string, string>) {
 
   // bench/README — 逐次の表（対 Go）
   const seqGo = TC
-    ? ["| 題材（規模） | CPU 時間 中央 s Sober / Go | 比 | wall 中央 s Sober / Go | 比 | 最大 RSS MB Sober / Go | 比 |", "|---|---|---|---|---|---|---|"]
+    ? ["| 題材（規模） | CPU 時間の比（Sober / Go） | 最大 RSS の比（Sober / Go） |", "|---|---|---|"]
     : [`| 題材（規模） | cycles:u G Sober / Go | 比 | wall 中央 s Sober / Go | 比 |${SHOW_INSTS ? " 命令 比 |" : ""} 最大 RSS MB Sober / Go | 比 |`, `|---|---|---|---|---|${SHOW_INSTS ? "---|" : ""}---|---|`];
   for (const b of SEQ) {
     const s = get("seqperf", b, "sober"), o = get("seqperf", b, "go");
-    const speed = TC ? `${s3(n(s, "taskclock_med_ns"))} / ${s3(n(o, "taskclock_med_ns"))}` : `${g(n(s, "cycles_min"))} / ${g(n(o, "cycles_min"))}`;
+    if (TC) { seqGo.push(`| ${NAME[b]}${SCALE[b] ?? ""} | ${x(ratio(rel("seqperf", b, "sober", "go")))} | ${rx(n(s, "rss_kb"), n(o, "rss_kb"))} |`); continue; }
+    const speed = `${g(n(s, "cycles_min"))} / ${g(n(o, "cycles_min"))}`;
     seqGo.push(`| ${NAME[b]}${SCALE[b] ?? ""} | ${speed} | ${x(ratio(rel("seqperf", b, "sober", "go")))} | ` +
       `${n(s, "wall_med").toFixed(2)} / ${n(o, "wall_med").toFixed(2)} | ${x(ratio(n(s, "wall_med") / n(o, "wall_med")))} | ` +
       (!TC && SHOW_INSTS ? `${x(ratio(n(s, "insts") / n(o, "insts")))} | ` : "") +
@@ -204,7 +205,7 @@ function build(rows: Row[], env: Record<string, string>) {
   gen["bench-method"] = TC
     ? `${ghaEnv} の 1 つの vCPU（最後の vCPU）に固定し、Sober → Go → Rust の交互で 5 周測った（準備の後に loadavg が 1.5 を割るまで待ってから）。` +
       "指標は CPU 時間（task-clock — カーネルの時間を含む）で、比は同じ周の対（Sober の周 i / 相手の周 i）の比の 5 周の中央をとる（周ごとに全実装に同時に乗るマシンの揺れが打ち消される — 同じマシンで 3 run の比の幅は最大 3.7%・report-922）。" +
-      "表の CPU 時間と wall は中央、RSS は最大。GitHub Actions の VM はハードウェアのカウンタを出さないので cycles と命令数は無い（命令数の規律は gates のラチェットが見る）。" +
+      "公式の表と図に出すのは比だけで、CPU 時間・wall・RSS の絶対値は raw（bench/data/raw/）と data/official.tsv に残す（RSS の比は最大どうし）。" + "比は同じ run の中の対で取る。箱の型番が変わると、比も題材により 1〜2 割動く。勝敗の分類は ±5% を互角とする。" + "GitHub Actions の VM はハードウェアのカウンタを出さないので cycles と命令数は無い（命令数の規律は gates のラチェットが見る）。" +
       "数字の正は [data/official.tsv](data/official.tsv) で、表と要約の行は `scripts/benchsync.sh` が生成する（gates の benchsync が文書との一致を見る）。" +
       "出力は毎回 Sober ≡ Go ≡ Rust で、fasta / revcomp / k-nucleotide / n-body / spectral-norm / mandelbrot は benchmarks game の公式の期待出力とも一致する。" +
       "公式の再現: `.github/workflows/bench-official.yml`（workflow_dispatch）→ `scripts/benchfetch.sh <run-id>`。手元: `scripts/bench.sh -n 5`（実行ファイルと入力を置く）→ `bench/seqperf.sh -n 5 --rust`。"
@@ -213,18 +214,19 @@ function build(rows: Row[], env: Record<string, string>) {
       "出力は毎回 Sober ≡ Go で、fasta / revcomp / k-nucleotide / n-body / spectral-norm / mandelbrot は benchmarks game の公式の期待出力とも一致する。" +
       "再現: `scripts/bench.sh -n 5`（実行ファイルと入力を置く）→ `bench/seqperf.sh -n 5 --rust`。";
   gen["bench-metric-note"] = TC
-    ? "- 指標は CPU 時間（task-clock）。2026-10-19 までの手元（WSL2）の cycles:u は利用者の空間だけを数えたが、task-clock はカーネルの時間（ファイルの読み込み・ページフォールト）も含む — 入力を読む題材（1BRC・Web 3 本）は比が動く。wall は参考"
+    ? "- 指標は CPU 時間（task-clock）。2026-10-19 までの手元（WSL2）の cycles:u は利用者の空間だけを数えたが、task-clock はカーネルの時間（ファイルの読み込み・ページフォールト）も含む — 入力を読む題材（1BRC・Web 3 本）は比が動く"
     : "- 指標は cycles。命令数は 3 題材で Sober の方が多いが、cycles では互角かそれ以下に収まる（1 命令あたりの仕事が軽い — 依存チェーン・メモリ待ちで律速する形）。wall は同居の負荷（今回の loadavg 1.2〜1.9）で揺れるので参考";
 
   // bench/README — Rustの比較用の実装の表 + 勝敗の行
   const rt = TC
     ? [`### Rust の実装との比較（${date} — 木 ${commit}）`, "",
-      "| 題材 | CPU 時間 中央 s Sober / Go / Rust | Sober / Rust | Go / Rust | wall 中央 s Sober / Go / Rust | 最大 RSS MB Sober / Go / Rust |", "|---|---|---|---|---|---|"]
+      "| 題材 | CPU 時間の比（Sober / Rust） | CPU 時間の比（Go / Rust） | 最大 RSS の比（Sober / Rust） | 最大 RSS の比（Go / Rust） |", "|---|---|---|---|---|"]
     : [`### Rust の実装との比較（${date} — 木 ${commit}）`, "",
       `| 題材 | cycles:u G Sober / Go / Rust | Sober / Rust | Go / Rust |${SHOW_INSTS ? " 命令 Sober / Rust |" : ""} wall 中央 s Sober / Go / Rust | 最大 RSS MB Sober / Go / Rust |`, `|---|---|---|---|${SHOW_INSTS ? "---|" : ""}---|---|`];
   for (const b of SEQ) {
     const s = get("seqperf", b, "sober"), o = get("seqperf", b, "go"), r = get("seqperf", b, "rust");
-    const speed = TC ? [s, o, r].map((y) => s3(n(y, "taskclock_med_ns"))).join(" / ") : [s, o, r].map((y) => g(n(y, "cycles_min"))).join(" / ");
+    if (TC) { rt.push(`| ${NAME[b]}${b === "1brc" ? " ※" : ""} | ${x(ratio(rel("seqperf", b, "sober", "rust")))} | ${x(ratio(rel("seqperf", b, "go", "rust")))} | ${rx(n(s, "rss_kb"), n(r, "rss_kb"))} | ${rx(n(o, "rss_kb"), n(r, "rss_kb"))} |`); continue; }
+    const speed = [s, o, r].map((y) => g(n(y, "cycles_min"))).join(" / ");
     rt.push(`| ${NAME[b]}${b === "1brc" ? " ※" : ""} | ${speed} | ${x(ratio(rel("seqperf", b, "sober", "rust")))} | ${x(ratio(rel("seqperf", b, "go", "rust")))} | ` +
       (!TC && SHOW_INSTS ? `${x(ratio(n(s, "insts") / n(r, "insts")))} | ` : "") +
       `${n(s, "wall_med").toFixed(2)} / ${n(o, "wall_med").toFixed(2)} / ${n(r, "wall_med").toFixed(2)} | ${mb(n(s, "rss_kb"))} / ${mb(n(o, "rss_kb"))} / ${mb(n(r, "rss_kb"))} |`);
@@ -238,10 +240,11 @@ function build(rows: Row[], env: Record<string, string>) {
   // bench/README — 外部ソートの表
   const e0 = get("extsort", "extsort-1024m", "sober");
   const et = [`### 外部ソート（${e0.date} — 木 ${e0.commit}・\`bench/extsort.sh -n ${e0.n}\`・入力 1 GiB・ウィンドウ 64 MiB・W1・warm・交互 ${e0.n} 回）`, "",
-    TC ? "| 実装 | wall 中央 s | CPU 時間 中央 s | 最大 RSS MB | CPU 時間 対 Rust素 |" : `| 実装 | wall 中央 s | task-clock 中央 s | cycles:u G |${SHOW_INSTS ? " 命令 G |" : ""} 最大 RSS MB | wall 対 Rust素 |`,
-    TC ? "|---|---|---|---|---|" : `|---|---|---|---|${SHOW_INSTS ? "---|" : ""}---|---|`];
+    TC ? "| 実装 | CPU 時間の比（対 Rust素） | 最大 RSS の比（対 Rust素） |" : `| 実装 | wall 中央 s | task-clock 中央 s | cycles:u G |${SHOW_INSTS ? " 命令 G |" : ""} 最大 RSS MB | wall 対 Rust素 |`,
+    TC ? "|---|---|---|" : `|---|---|---|---|${SHOW_INSTS ? "---|" : ""}---|---|`];
   for (const im of ["sober", "go", "rust", "gnu"]) {
     const r = get("extsort", "extsort-1024m", im);
+    if (TC) { et.push(`| ${EXT_IMPL[im]} | ${x(ratio(rel("extsort", "extsort-1024m", im, "rust")))} | ${rx(n(r, "rss_kb"), n(get("extsort", "extsort-1024m", "rust"), "rss_kb"))} |`); continue; }
     et.push(`| ${EXT_IMPL[im]} | ${n(r, "wall_med").toFixed(1)} | ${(n(r, "taskclock_med_ns") / 1e9).toFixed(1)} | ` +
       (TC ? "" : `${(n(r, "cycles_min") / 1e9).toFixed(1)} | ${SHOW_INSTS ? `${(n(r, "insts") / 1e9).toFixed(1)} | ` : ""}`) +
       `${(n(r, "rss_kb") / 1024).toFixed(1)} | ${x(ratio(rel("extsort", "extsort-1024m", im, "rust")))} |`);
@@ -250,11 +253,10 @@ function build(rows: Row[], env: Record<string, string>) {
 
   // bench/README — 逐次の生データ
   const rw = TC
-    ? [`### 逐次の生データ（${date} — 木 ${commit}・${ghaEnv}）`, "", `bench/seqperf.sh -n 5 --rust（raw = ${raw}・CPU 時間は task-clock の中央・RSS は最大・wall は中央）:`, "",
-      "| 題材 | wall 中央 s Sober / Go | CPU 時間 中央 s Sober / Go | 最大 RSS MB Sober / Go |", "|---|---|---|---|"]
+    ? [`### 逐次の生データ（${date} — 木 ${commit}・${ghaEnv}）`, "", `bench/seqperf.sh -n 5 --rust の生の値（周ごとの CPU 時間・wall・RSS）は raw = ${raw} と [data/official.tsv](data/official.tsv) にある。絶対値は箱ごとに違うので、表にはしない。`]
     : [`### 逐次の生データ（${date} — 木 ${commit}）`, "", `bench/seqperf.sh -n 5 --rust（raw = ${raw}・RSS は最大・wall は中央）:`, "",
       `| 題材 | wall 中央 s Sober / Go | cycles:u G Sober / Go |${SHOW_INSTS ? " 命令 G Sober / Go |" : ""} 最大 RSS MB Sober / Go |`, `|---|---|---|${SHOW_INSTS ? "---|" : ""}---|`];
-  for (const b of SEQ) {
+  for (const b of TC ? [] : SEQ) {
     const s = get("seqperf", b, "sober"), o = get("seqperf", b, "go");
     rw.push(`| ${b} | ${n(s, "wall_med").toFixed(3)} / ${n(o, "wall_med").toFixed(3)} | ` +
       (TC ? `${s3(n(s, "taskclock_med_ns"))} / ${s3(n(o, "taskclock_med_ns"))} | `
@@ -263,13 +265,13 @@ function build(rows: Row[], env: Record<string, string>) {
   }
   gen["bench-raw"] = rw.join("\n");
   gen["bench-raw-note"] = TC
-    ? "指標は CPU 時間（task-clock）の、同じ周の対の比の 5 周の中央。wall は 5 回の中央（参考）。cycles と命令数は GitHub Actions の VM では取れない（命令数の規律は gates のラチェット〔bench/ratchet.txt〕が見る）。"
+    ? "指標は CPU 時間（task-clock）の、同じ周の対の比の 5 周の中央。cycles と命令数は GitHub Actions の VM では取れない（命令数の規律は gates のラチェット〔bench/ratchet.txt〕が見る）。"
     : "主の指標は cycles（命令数は決定的な値だが表からは外した — 命令数の規律は gates のラチェット〔bench/ratchet.txt〕が見る）。wall は 5 回の中央（EPOCHREALTIME の差 — 同居の負荷で揺れ、壊れた値を含むことがある）。";
 
   // bench/README — 計測環境（2 つのレジームの同居を明示する — 逐次の公式と手元の節）
   gen["bench-env"] = [
     TC ? `- 逐次・外部ソート（[data/official.tsv](data/official.tsv)）: ${ghaEnv}・Go ${(env.go ?? "?").replace(/^go/, "")}・Rust ${env.rust ?? "?"}・perf ${env.perf ?? "?"}。` +
-        "1 つの vCPU（最後の vCPU）に固定。同じラベルでもマシンの CPU の型番が run で変わるので、公式に取り込むのはベースラインと同じ型番の run だけ（`scripts/benchfetch.sh` が照合）"
+        "1 つの vCPU（最後の vCPU）に固定。同じラベルでもマシンの CPU の型番が run で変わる（型番は記録として残し、比だけを公式の数字にする）"
       : `- 逐次・外部ソート（[data/official.tsv](data/official.tsv) — ${date}）: 手元 ${LOCAL_SEQ_ENV}。1 つの論理 CPU（最後のコア）に固定。loadavg は 2〜5 で同居の負荷があり、wall は ±50% 揺れるので主の指標は cycles:u とした`,
     `- 並列・コンパイラ自身・イディオムギャップ（[par/README.md](par/README.md)・本ファイルの 2・3・5 節）: 手元 ${LOCAL_PAR_ENV}。並列は物理コアごとに 1 論理 CPU の 8 つに固定した`,
     "- 逐次の表は `SOBER_WORKERS=1` で走らせる（std の内側の並列 — 大きい入力の utf8.Check の区間分割 — を逐次の列に混ぜない。並列の効果は [par/README.md](par/README.md) の W 軸で見る）",

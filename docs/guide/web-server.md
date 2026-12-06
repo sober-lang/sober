@@ -1101,13 +1101,12 @@ To publish over https, use `std/tls`. `tls.Serve` completes the handshake on eac
 // examples/web_server_tls.sober
 package main
 
-// Web サーバのガイド 9 節: https で公開する。tls.Serve が handshake を済ませた接続だけを app に渡し、app はその接続（TLS の状態を持つ
+// Web サーバのガイド 9 節: https で公開する。tls.Serve が handshake を済ませた接続だけを k に渡し、k はその接続（TLS の状態を持つ
 // net.Conn）を平文の接続と同じに http.server.ServeConn へ渡す。証明書と鍵は @embed で焼き込む（起動時にファイルから読むなら tls.Load）。
 // 既定の走りは設定の確認だけ。`web_server_tls live <port>` で127.0.0.1:<port> にhttpsで待ち受ける
 // （試すなら curl --cacert testdata/crypto/httparena-server.crt https://localhost:<port>/ — 自己署名の証明書なので起点を足す）
 
 import "std/http/server"
-import "std/net"
 import "std/os"
 import "std/tls"
 
@@ -1123,11 +1122,6 @@ func route(r http.server.Request) http.server.Response {
     return if r.path == "/" { http.server.Text("hello over TLS\n") } else { http.server.Status(404) }
 }
 
-// 接続1本のhandler（handshakeは済んでいる — cは復号した後の読み書きのインターフェース）
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route)
-}
-
 func main() int {
     cfg, e := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key"))
     if e != nil {
@@ -1137,7 +1131,8 @@ func main() int {
     println("certificate and key: ok")
     args, _ := os.Args()
     if len(args) >= 3 && args[1] == "live" {
-        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), app)
+        // kのラムダの中にServeConnを直に書く（handshakeは済んでいる — cは復号した後の読み書きのインターフェース）
+        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), (c) => http.server.ServeConn(c, route))
         return if e2 == nil { 0 } else { 1 }
     }
     return 0
@@ -1152,6 +1147,7 @@ certificate and key: ok
 
 - `tls.Serve` is a TLS 1.3 server (X25519, AES-128-GCM / ChaCha20-Poly1305, RSA certificates). There is no setting to fall back to older versions
 - `tls.Serve` listens on `addr` itself (no `net.Listen` in between). One connection is one task, and the promises about accepting (absorbing failures and deaths, deadlines) are the same as for `net.Serve`
+- Pass `tls.Serve` a lambda that calls `ServeConn` directly, as the third argument. Written this way, a connection waiting for its next request sleeps without holding a stack, which keeps the memory per connection small. A named function that only calls `ServeConn` behaves the same, but each waiting connection keeps its stack pages
 - Pass the certificate chain and the key to `tls.Parse` as PEM strings. The example bakes them into the executable with `@embed`. To read them from files at startup, use `tls.Load(certPath, keyPath)`
 - `tls.Alpn(cfg, []string{"http/1.1"})` sets the protocols to select with ALPN
 - On a TLS connection, `ServeConn` queues the responses for one received chunk and sends them together before the next receive (`net.Put` / `net.Flush`). Every optional field is in the [std/http/server](../std/http-server.ja.md) reference
@@ -1313,7 +1309,7 @@ When a stream's child dies (the route panics or exceeds its budget), the server 
 
 A program that uses std/net (and so `std/http/server` and `std/tls`) asks three things of its environment. The details are in the "Running servers" section of [Install](install.md).
 
-- io_uring: Docker's default seccomp profile blocks io_uring. Sober then falls back to epoll and works, but more slowly
+- io_uring: Docker's default seccomp profile blocks io_uring. Sober then falls back to epoll and works, but more slowly. It also accepts fewer connections: on the epoll path each connection counts the bound of its receive buffer (about 136 KiB) against the memory ceiling, so one waiting connection counts about 160 KB instead of about 20 KB (about 2,700 connections with a 512 MiB memory limit, about 24,000 with 4 GiB). One worker (`SOBER_WORKERS=1`) also uses the epoll path
 - memlock: on kernels before Linux 5.12, the io_uring ring of each worker counts against the whole user's `RLIMIT_MEMLOCK`. When it runs short, Sober falls back as above
 - nofile: one connection is one file descriptor. Raise the soft limit (1024 by default in many places) to at least the number of connections you expect
 
@@ -1322,11 +1318,13 @@ The fields of `net.Serve` set the limits on accepting connections.
 | Field | Default | Meaning |
 |---|---|---|
 | `budget:` | 64 KiB | the reservation of one connection (admission counts it plus `task.Fixed()`; the excess is borrowed from the free part of the ceiling, and if the ceiling is full, that connection's task dies) |
-| `conns:` | none | cap on simultaneous connections (when written, `(budget + task.Fixed()) × conns` is the ceiling for accepting; left out, there is no cap on the count, and a byte ceiling derived from what remains of the root ceiling decides admission) |
+| `conns:` | none | cap on simultaneous connections (when written, `conns × 2 × (budget + task.Fixed())` is the ceiling for accepting, one of the two shares being room for the connection's children such as HTTP/2 streams; left out, there is no cap on the count, and a byte ceiling derived from what remains of the root ceiling decides admission) |
 | `reject:` | none | at the ceiling, bytes sent once to a new connection before closing it (left out, accepted connections wait in a runtime queue, and admitted connections that receive nothing or receive slowly are cut first to free slots) |
 | `region:` | 128 MiB | limit on one region of a connection's task (beyond it, that connection's task dies) |
 
-The root ceiling is the memory ceiling of the process (from the cgroup memory.max, or else physical memory). `net.Waiting()` reports the number of connections waiting for admission. Setups that cannot use io_uring (the epoll path) have the same runtime queue and take slots back the same way. The details are in section 9 of the [security guide](security.md#9-resource-exhaustion-denial-of-service).
+The root ceiling is what remains of the memory limit (the cgroup memory.max, or else physical memory) after the amounts kept at all times and a margin; admission is decided against this value. What happens when memory runs short is in the [memory guide](memory.md). `net.Waiting()` reports the number of connections waiting for admission. Setups that cannot use io_uring (the epoll path) have the same runtime queue and take slots back the same way. The details are in section 9 of the [security guide](security.md#9-resource-exhaustion-denial-of-service).
+
+A new connection that arrives while the root ceiling is full is closed at once, without waiting, and counted in `shed` of the pool in `task.Ledger()`. While a handler that does not read keeps holding received data, its connection occupies the ceiling. With a handler that stops for a long time before responding while the peer keeps sending (a long sleep, or waiting on an outside call), what piles up in the kernel's receive buffer counts. When such connections line up, the ceiling fills and new connections keep being refused. Put a deadline on the handler's work (wrap it with `task.Run`'s `deadline:`). A connection that was sent more than 16 KiB of responses that the peer has not read yet counts against the ceiling at the send buffer's upper bound (the kernel's tcp_wmem maximum + 64 KiB, about 4.1 MiB with the default settings). If the peer has read it all by the time the connection starts waiting for the next request, it stops counting; otherwise it keeps counting until the next such wait or the close.
 
 `ServeConn`'s `maxBody:` may exceed `budget:`. A body beyond the reservation is received by borrowing from the free part of the ceiling. A `Content-Length` body borrows its whole amount when it starts. If the ceiling is full, it waits for room in arrival order until `bodyWait:`. If it still does not fit, that connection's task dies with `RegionExceeded{cause: budget}` (not 413). Raise `budget:` only when you want to avoid borrowing.
 

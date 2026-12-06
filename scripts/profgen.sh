@@ -3,7 +3,7 @@
 #   scripts/profgen.sh <出力のファイル> [--check]
 # 題材 = bench/httparena/main.sober のサーバ。今の木のstage2で、プロファイルなしのELF・関数の先頭番地の表（--emit=syms）・ブロックの番地の表
 # （--blkmap）を作り、callgrind（reqinstと同じ形 — W1・SOBER_IO=2・SOBER_HASH_SEED=0・客とサーバを別のCPUに固定）で題材ごとに
-# 束の少と多の2本を流して、scripts/profgen.ts が冷たいブロックの集合を書く。
+# 束の少と多の2本を流して、scripts/profgen.ts が冷たいブロックの集合と、ブロックごとの実行の比（版2の w の行 — 割り当ての重み）を書く。
 #   題材: pipeline・hdr（束 20 / 220）・jsoncomp（gzipの符号器 — 束 2 / 22）・bget・bpost・bchunk（HttpArenaのbaselineの3本 — keep-aliveで1本ずつ 320 / 3520。受けの待ちを通る）。ringのパス（SOBER_IO=2でないパス）はcallgrindで測れないので、
 #   そこでだけ通る関数には行が付かない（静的な判定のまま）
 #   冷たい = どの題材でも1要求あたりPROFGEN_TH（既定 1/64）回未満。プロファイルを取るELFはプロファイルなしでビルドする（プロファイルは

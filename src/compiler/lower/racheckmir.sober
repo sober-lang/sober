@@ -1,0 +1,171 @@
+package lower
+
+// 割り当ての検査器のMIRの版（開発用 SOBER_RACHECK）: 制約の解決のフェーズ（xRes）が展開した後の列を読み、作業用のGPR
+// （mcScratch(MC_GPR)）が持つ値を命令ごとに前向きに追う。xResは展開の前後に検査用の疑似命令（MP_CK〜。バイトを吐かない）を積む。
+// 疑似命令の値の番号は解決の前の列（VGET・VDEF・VPUT・VINTOの語）から取り、解決のフェーズの覚え書きの表からは取らない。場所だけを解決のフェーズが言う。
+// 状態はGPRごとの値（定義とこの段の読みで値が入り、命令の書きで不明になる）。確かめること:
+//   - 使用（CKU）: その展開が場所を書いていない限り、場所が値を持つこと（覚え書きの当たりの正しさ）。状態が値を持たない割り当てたGPRは、xLocAtのレジスタであること
+//   - 書き: 展開（種類0のCKBから種類2のCKBまで）の中の命令が書くGPRは、作業用のGPRか、その展開が宣言した書き先だけ
+//   - 抜け: 解決の前の列のトークン1つにつき、トークンの番号つきのCKUかCKDがちょうど1つあること
+// 割り当てた場所が値を持つことは、IRの段の検査器（racheck.sober）が確かめる。覚え書きはブロックの頭で消えるので、状態はブロックをまたがない。xmmは追わない。
+
+import "std/iter"
+
+// 検査用の疑似命令（番号はMP_V〜の後ろ）
+const MP_CKB = 8   // [CKB, 宣言した書き先の集合, 種類]: 種類 0 = 展開の始め・1 = ブロックの頭（状態を消す）・2 = 展開の終わり
+const MP_CKU = 18   // [CKU, トークン, v, r, pos]: 展開の後、rがvを持つ（トークンでない所は -1・r = -1 は確かめない）
+const MP_CKD = 19   // [CKD, トークン, v, r, pos]: vの定義。前のvの写しを消し、rがvを持つ（r = -1 は消すだけ）
+
+const MUT_CKDROP = 213   // ミュータント: 関数ごとに最初のトークンつきのCKUを積まない（抜けの検査が鳴る）
+const MUT_MEMOKEEP = 214 // ミュータント: 覚え書きを白名簿の外でも保ち、消さない（使用の検査が鳴る）
+
+// 誤りの種類（e.ckBad[0]）
+const CKE_USE = 1
+const CKE_LOC = 2
+const CKE_CLOB = 3
+const CKE_COUNT = 4
+
+func xCkName(k int) string {
+    return if k == CKE_USE { "mir-use" } else if k == CKE_LOC { "mir-loc" } else if k == CKE_CLOB { "mir-clobber" } else { "mir-count" }
+}
+
+// 展開の区切り（種類はMP_CKB）
+func xCkB(c mut XCode, allow int, kind int) {
+    if c.ck {
+        mcPseudo(mut c, MP_CKB, allow, kind)
+    }
+}
+
+// 使用（CKU）と定義（CKD）。本体はmutの引数が1つの2つの関数に分ける（xGet・xPutの中から呼ばれ、checkが呼び出し点ごとに展開するため）
+func xCk(e mut xF, c mut XCode, op int, t int, v int, r int) {
+    if c.ck && !xCkDrop(mut e, op, t) {
+        xCkPut(mut c, op, t, v, r, e.pos)
+    }
+}
+
+// ミュータント213: 関数ごとに最初のトークンつきのCKUを落とす
+func xCkDrop(e mut xF, op int, t int) bool {
+    if op == MP_CKU && t >= 0 && e.rtMut == MUT_CKDROP && !e.ckDrop {
+        e.ckDrop = true
+        return true
+    }
+    return false
+}
+
+// トークンの無い使用と定義（t = −1）は、x86の吐く段からこれを直に呼ぶ
+func xCkPut(c mut XCode, op int, t int, v int, r int, pos int) {
+    if !c.ck {
+        return
+    }
+    mcIns(mut c, 5)
+    c.seq = c.seq - 1
+    c.m[c.n - 5] = op
+    c.m[c.n - 4] = t
+    c.m[c.n - 3] = v
+    c.m[c.n - 2] = r
+    c.m[c.n - 1] = pos
+}
+
+// 値vの場所がGPRならそのレジスタの集合（宣言した書き先）
+func xCkLocBit(e mut xF, v int) int {
+    if v < 0 || e.remat[v] != 0 {
+        return 0
+    }
+    l := xLocAt(mut e, v, e.pos)
+    return if xIsGpr(l) { mcBit(xLocVal(l)) } else { 0 }
+}
+
+func xCkFail(e mut xF, kind int, v int, r int, pos int, has int) {
+    if len(e.ckBad) == 0 {
+        e.ckBad = append(append(append(append(append(e.ckBad, kind), v), r), pos), has)
+    }
+}
+
+// c.m[k0, c.n) を読む（xResの終わり）。トークンの数 nvt の数え上げもここで確かめる
+func xCkRun(e mut xF, c mut XCode, k0 int, nvt int) {
+    e.ckN = mut []int{}
+    xFill(mut e.ckN, nvt, 0)
+    scr := mcScratch(MC_GPR)
+    mut inExp := false
+    mut allow := 0
+    mut wr := 0
+    mut k := k0
+    while k < c.n {
+        op := c.m[k]
+        if op == MP_CKB {
+            kind := c.m[k + 2]
+            if kind == 1 {
+                for x <- iter.Range(0, MC_CLSW) {
+                    e.ckS[x] = -1
+                }
+            }
+            inExp = kind == 0
+            allow = c.m[k + 1]
+            wr = 0
+            k += 3
+        } else if op == MP_CKU || op == MP_CKD {
+            t := c.m[k + 1]
+            v := c.m[k + 2]
+            r := c.m[k + 3]
+            pos := c.m[k + 4]
+            if t >= 0 && t < nvt {
+                e.ckN[t] = e.ckN[t] + 1
+            }
+            if op == MP_CKD {
+                for x <- iter.Range(0, MC_CLSW) {
+                    if e.ckS[x] == v {
+                        e.ckS[x] = -1
+                    }
+                }
+                if r >= 0 && r < MC_CLSW {
+                    e.ckS[r] = v
+                }
+            } else if r >= 0 && v >= 0 {
+                if mcHas(wr, r) {
+                    // 展開がrを書いた: rへvを読んだ（load・作り直し・コピー）
+                    e.ckS[r] = v
+                } else if e.ckS[r] == v {
+                    // 前の定義か読みの後、rは書かれていない
+                } else if mcHas(scr, r) {
+                    if e.ckS[r] != v {
+                        xCkFail(mut e, CKE_USE, v, r, pos, e.ckS[r])
+                    }
+                } else if e.remat[v] == 0 && e.fuse[v] == 0 {
+                    l := xLocAt(mut e, v, pos)
+                    if !xIsGpr(l) || xLocVal(l) != r {
+                        xCkFail(mut e, CKE_LOC, v, r, pos, -1)
+                    }
+                }
+            }
+            k += 5
+        } else if op >= MOP_FIRST {
+            w := mcOpLen(op)
+            dm := mcDefMask(op)
+            mut wset := mcImplicitDef(op)
+            for j <- iter.Range(0, w) {
+                if (dm >> j) & 1 == 1 && c.m[k + j] >= 0 && c.m[k + j] < MC_CLSW {
+                    wset = wset | mcBit(c.m[k + j])
+                }
+            }
+            for x <- iter.Range(0, MC_CLSW) {
+                if mcHas(wset, x) {
+                    if inExp {
+                        wr = wr | mcBit(x)
+                        if !mcHas(scr, x) && !mcHas(allow, x) {
+                            xCkFail(mut e, CKE_CLOB, -1, x, -1, -1)
+                        }
+                    }
+                    e.ckS[x] = -1
+                }
+            }
+            k += w
+        } else {
+            k += mcOpLen(op)
+        }
+    }
+    for t <- iter.Range(0, nvt) {
+        if e.ckN[t] != 1 {
+            xCkFail(mut e, CKE_COUNT, t, -1, -1, e.ckN[t])
+        }
+    }
+}

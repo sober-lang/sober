@@ -1,1 +1,1 @@
-panic: binary.OutOfRange{i: -1, n: 16} at std/binary/binary.sober:21:10
+panic: arg.OutOfRange{name: "i", value: -1, lo: 0, hi: 8} at std/binary/binary.sober:23:10

@@ -5,6 +5,8 @@ package tls
 // 合図が半端なrecordの持ち越しを壊さないこと・相手のclose_notifyで列が終わること
 
 import "std/net"
+import "std/internal/conn"
+import "std/internal/sec"
 import "std/os"
 import "std/task"
 import "std/time"
@@ -165,14 +167,14 @@ func rmDrain(m internal.mux.Mux, acc mut []int) {
 func rmAccept(l net.Listener, cfg Config, wk []int, n int) (int, error?) {
     mut v := 0 - 3
     for nc <- net.Accept(l)? {
-        // acceptNetの本体と同じ（handshake → 状態 → net.Secure → k → 積み残しとclose_notify）
+        // acceptNetの本体と同じ（handshake → 状態 → internal.conn.Give → k → 積み残しとclose_notify）
         blk := handshake(nc, cfg)?
         st := stateOf(blk, wk)
         // 持ち越しの席を置く深度 = 格納場所の深度（acceptNetと同じ）
         _ = leaseOp(5, st.st.blk, fSeat + 1, leaseOp(11, []int{}, 0, 0))
-        _ = net.Secure(nc, st, (c) => {
+        internal.conn.Give(nc.fd, []internal.sec.State{st}, (c) => {
             v = rmConn(c, n)
-            net.Flush(c)
+            _ = net.Flush(c)
         })
         _ = net.Send(nc, closeRecord(st.st))
         break
@@ -227,9 +229,8 @@ func apAccept(l net.Listener, cfg Config) (string, error?) {
     for nc <- net.Accept(l)? {
         blk := handshake(nc, cfg)?
         st := stateOf(blk, workNew())
-        _ = net.Secure(nc, st, (c) => {
+        internal.conn.Give(nc.fd, []internal.sec.State{st}, (c) => {
             v = if Protocol(c) == "h2" { "s:h2" } else { "s:-" }
-            nil
         })
         _ = net.Send(nc, closeRecord(st.st))
         break

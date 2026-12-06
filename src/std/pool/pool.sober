@@ -12,6 +12,7 @@ package pool
 // - 単一スレッド（task をまたいで共有しない）。T は loc-free（型引数の制約 — language.md 25 節）
 // - Len は未返却の個数
 
+import "std/arg"
 import "std/iter"
 
 // Pool のスロットを指すハンドル（index + 世代）。スロットの世代は偶数 = 空き・奇数 = 使用中で、Acquire と Release で 1 ずつ進む。
@@ -146,7 +147,7 @@ func Load(s mut Scratch, i int) int {
     return if x >> 32 == 0 { x } else { 0 }
 }
 
-// s の i 番目を v にする。v が 0〜2^32−1 の外なら panic(BadScratch{v})（呼び手の契約違反 — language.md 27 節）
+// s の i 番目を v にする。v が 0〜2^32−1 の外なら panic(arg.OutOfRange{name: "v", …})（呼び手の契約違反 — language.md 27 節）
 @effects(panic)
 func Store(s mut Scratch, i int, v int) {
     if v >> 32 != 0 {
@@ -157,7 +158,7 @@ func Store(s mut Scratch, i int, v int) {
 
 // Storeの契約違反のpanic（Storeの本体を小さく保つ — 呼び出し点に展開される大きさに。panicの値の組み立ては低速パスのここだけ）
 func badScratch(v int) {
-    panic(BadScratch{v: v})
+    panic(arg.OutOfRange{name: "v", value: v, lo: 0, hi: 4294967295})
 }
 
 // s の全部の項目を 0 に戻す（世代を 1 つ進める — 2^32 回目の一周だけ本当に消す）
@@ -245,10 +246,6 @@ func RenewDense(s mut Scratch, n int) {
     }
 }
 
-// Store の値が 0〜2^32−1 の外（呼び手の契約違反 — panic ラベル）
-type BadScratch panic {
-    v int
-}
 
 // NewScratch を容量のある Scratch に呼んだ（容量は 1 回だけ — 呼び手の契約違反）
 type ScratchSized panic

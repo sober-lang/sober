@@ -1,5 +1,5 @@
-@@full	2316c0a41a01f2a8	10876	372062
-@head	7689a711a4a1d272	0	754
+@@full	32a510572ae9469d	11378	390478
+@head	27e1184d433ebf25	0	795
 const h2lCerts	74a628fae9014def	3	138
 func TestH2Tls	3fe77c401e2877b7	31	1040
 func TestH2TlsChildDeath	7d31e8f166820447	24	883
@@ -7,6 +7,7 @@ func TestH2TlsClient	c352961407d6f40c	12	489
 func TestH2TlsEmptyEnd	241b6d95b221f16e	48	1629
 func TestH2TlsHeadCap	b59a0372fec4ffa6	39	1319
 func TestH2TlsHuge	f6de350d251708d7	15	549
+func TestH2TlsStaticRef	0ddc7383c1b46eca	76	2575
 func h2cPeer	64acec3dd0a40ade	401	13771
 func h2lCat	2598c6be0f4190ad	33	1217
 func h2lChunk	1bfb09935a36f5a0	10	436
@@ -17,7 +18,7 @@ func h2lFile	5e5a86fceeccb827	16	582
 func h2lOk	a39ec8d610a9fb4b	47	1751
 func h2lPeer	d285c1317bd0348d	82	2983
 func h2lPort	d722ad5befac1ee5	22	776
-func h2lRoute	4c2028f32500dffa	133	4917
+func h2lRoute	03e46cc20b6af146	145	5297
 func h2lRun	3d9ca9fcef4288de	18	757
 func h2lServe	78ce00a6efa38acb	156	5272
 func h2lStep	d4d647c7e9bef0f4	144	4684

@@ -101,7 +101,7 @@ A-14. `@effects(…)` は関数の前置と、名前付き関数型の後置（`
 拒否: [`examples/effects_neg_mixed.sober`](../../examples/effects_neg_mixed.sober)・[`examples/effects_neg_word.sober`](../../examples/effects_neg_word.sober)・[`examples/effects_neg_negtype.sober`](../../examples/effects_neg_negtype.sober)・[`examples/effects_neg_target.sober`](../../examples/effects_neg_target.sober)
 決定: [language.md 12節「関数のエフェクトの宣言」](../language.md)
 
-A-15. 関数のエフェクトは導出する: `block` = std/taskの待つ関数（Run・Join・Try・Send・Recv）と待つio、`io` = プロセスの外との入出力（`println` を含む）、`panic` = `panic(L{…})`、`nondet` = ioの入力を固定しても値が揺れる読み（時刻・domainの呼び出し・ランタイムの観測〔`task.Ledger()`・`task.Fixed()`・`net.Waiting()`〕）、`obs` = 読み戻せない観測の出力（print.Log）。呼んだ関数のエフェクトは呼び手のエフェクト。匿名の関数型の仮引数の呼び出しは透過で、渡した実引数（ラムダ・関数）のエフェクトを呼び手が持つ。名前付き関数型の値の呼び出しは、その型の契約か、契約が無ければその型の値になりうる全部の関数・ラムダのエフェクトの合併。匿名の関数型のフィールド・局所の値の呼び出しは、プログラムの全部の関数値のエフェクトの合併。
+A-15. 関数のエフェクトは導出する: `block` = std/taskの待つ関数（Run・Join・Try・Send・Recv）と待つio、`io` = プロセスの外との入出力（`println` を含む）、`panic` = `panic(L{…})`、`nondet` = ioの入力を固定しても値が揺れる読み（時刻・domainの呼び出し・ランタイムの観測〔`task.Ledger()`・`task.Fixed()`・`net.Waiting()`・`http.server.Ledger()`〕）、`obs` = 読み戻せない観測の出力（print.Log）。呼んだ関数のエフェクトは呼び手のエフェクト。匿名の関数型の仮引数の呼び出しは透過で、渡した実引数（ラムダ・関数）のエフェクトを呼び手が持つ。名前付き関数型の値の呼び出しは、その型の契約か、契約が無ければその型の値になりうる全部の関数・ラムダのエフェクトの合併。匿名の関数型のフィールド・局所の値の呼び出しは、プログラムの全部の関数値のエフェクトの合併。
 例: [`examples/effects_annot.sober`](../../examples/effects_annot.sober)
 拒否: [`examples/effects_neg_transparent.sober`](../../examples/effects_neg_transparent.sober)・[`examples/effects_neg_union.sober`](../../examples/effects_neg_union.sober)・[`examples/effects_neg_any.sober`](../../examples/effects_neg_any.sober)
 決定: [language.md 12節「関数のエフェクトの宣言」](../language.md)

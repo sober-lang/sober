@@ -386,12 +386,12 @@ type LedgerView struct {
     parkSwap int
     pools []PoolView
     domains DomainView
-    streamChunks int
-    streamChunksPeak int
     ceilWaiting int
     ceilWait int
     ceilWaitDied int
     logs LogView
+    rcvHeld int
+    sndHeld int
 }
 ```
 
@@ -412,12 +412,12 @@ type LedgerView struct {
 - `parkDeepWin` — シャロースリープできる点だったがエリアのウィンドウに中身があってディープスリープした回数の累計（parkDeepの内数 — 受けのregionに途中のリクエストを持って待つ等）
 - `parkSwap` — シャロースリープする前に所有エリアとワーカーのエリアを入れ替えた回数の累計（parkShallowの内数 — ディープスリープの後の受け）
 - `domains` — domain の合計の行
-- `streamChunks` — HTTP/2のストリームの応答を置くバッファ（全体で1つ・512 B〜16 KiBの6組のチャンク）の使っている量を、16 KiBのチャンクの数に換算した値
-- `streamChunksPeak` — その最大
 - `ceilWaiting` — プールの節か根の天井の空きを今待っているtaskの数（net.Serveの接続の本文の受け — [language.md 11 節](../language.md)「天井で待つ」）
 - `ceilWait` — 天井の空きを待った回数の累計
 - `ceilWaitDied` — 天井の空きを待つうちに期限が来た回数の累計（その後の確保が天井を越えれば、borrowOverとプールの節のcutにも数える）
 - `logs` — ログのsink（print.Logを使わないプログラムは0）
+- `rcvHeld` — 受信の上界（1本 RCV\_UB）で全体の上限に足している接続の今の本数: io\_uringの経路で、受信用のリングが尽きて読みの張りが外れた接続（次に張り直すか閉じるまで）。epollの経路の接続は、受け入れの予約にもともと受信の上界が入っているので数えない（language.md 11節「読みを張っていない接続の受信の数え」）
+- `sndHeld` — 送信の上界（1本 SND\_UB = tcp\_wmem の上限 + 64 KiB）で全体の上限に足している接続の今の本数: 送りの累計が16 KiBを越え、送信バッファが空になる前の接続（io\_uringとepollの両方の経路）（language.md 11節「送り切っていない接続の送信の数え」）
 
 ## Ledger
 

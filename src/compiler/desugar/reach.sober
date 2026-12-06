@@ -9,6 +9,7 @@ package desugar
 
 import "ast"
 import "std/iter"
+import "std/table"
 
 // 表層型を付ける関数のフラグの列（1 = 付ける）: Pの関数・stdの関数・constの初期化式から呼ばれる関数をシードに、本体の中の呼び出しを辿って閉じる
 func yReach(st mut S) ListRef {
@@ -671,8 +672,11 @@ func LamReachesAwait(st mut S, n NodeRef, marks []int) bool {
 // buildの捕獲の寿命の検査（parSpawnのspawnCapBad — checkの検査器の kSpawn の givable rs と同じ判定）で脱糖する関数の印。返すのは飛ばす印（true = 脱糖しない）。
 // 判定が偽になりうるspawnの点（spCapRisk）を、自前で持つか、呼び出し点へ展開される関数を経由して持つ、stdの外の関数だけを脱糖する（展開される関数は
 // E2-Sの上げで自前のDefになりうる・stdの関数は焼き込みの検査の側）。印は2種類: own = 自前の危うさ（脱糖が要る）・arg = 関数型の仮引数を子が使う
-// （危うさは呼び手が渡すラムダの捕獲で決まる — 呼び出し点の実引数を見て呼び手へ伝える）。印の無いプログラムは空（呼び手は脱糖を走らせない）
-func SpawnSkip(st mut S) []bool {
+// （危うさは呼び手が渡すラムダの捕獲で決まる — 呼び出し点の実引数を見て呼び手へ伝える）。印の無いプログラムは空（呼び手は脱糖を走らせない）。
+// 危うい名前は、task.Runの本体の入れ子の束縛のうち、子が捕獲しうるもの（子のラムダの中だけで束縛した名前は捕獲でない）で、外の名前の値を読むだけの
+// 束縛（spDerived）を除いたもの。all = 前ふるいを掛けず、spawnのあるプログラムのstdの外の関数を全部脱糖する（開発用の照合の経路 — 前ふるいの取りこぼしを
+// 拒否の一致で見る。selfparの節16）
+func SpawnSkip(st mut S, all bool) []bool {
     mut isSp := mut []bool{}
     mut any := false
     for i <- iter.Range(0, st.nfn) {
@@ -683,6 +687,13 @@ func SpawnSkip(st mut S) []bool {
     }
     if !any {
         return []bool{}
+    }
+    if all {
+        mut sk := mut []bool{}
+        for i <- iter.Range(0, st.nfn) {
+            sk = append(sk, IsStdPkg(mut st, fnPkg(mut st, i)))
+        }
+        return freeze(sk)
     }
     mut own := mut []bool{}
     mut arg := mut []bool{}
@@ -714,7 +725,7 @@ func SpawnSkip(st mut S) []bool {
                     if lam == -1 || kindN(mut st, lam) != ast.ELambda {
                         own[o] = true
                     } else {
-                        r := spRisk(mut st, mut nc, o, nB(nodeOf(mut st, lam)))
+                        r := spRisk(mut st, mut nc, o, lam)
                         own[o] = own[o] || r == 2
                         arg[o] = arg[o] || r == 1
                     }
@@ -741,7 +752,7 @@ func SpawnSkip(st mut S) []bool {
                 for q <- iter.Range(0, lenL(mut st, args)) {
                     an := latN(mut st, args, q)
                     if an != -1 {
-                        r := spRisk(mut st, mut nc, o, if kindN(mut st, an) == ast.ELambda { nB(nodeOf(mut st, an)) } else { an })
+                        r := spRisk(mut st, mut nc, o, an)
                         if r == 2 && !own[o] {
                             own[o] = true
                             ch = true
@@ -766,27 +777,29 @@ func SpawnSkip(st mut S) []bool {
 
 // 関数ごとの、task.Runの本体の入れ子で束縛した名前と、関数型の仮引数の名前の溜め（初めて引いたときに数える）
 type SpNames struct {
-    at []int       // 関数ごとの [始め, 入れ子の数, 仮引数の数]（-1 = まだ）
+    at []int       // 関数ごとの [始め, 危うい入れ子の数, 仮引数の数, 入れ子の全部の数]（-1 = まだ）
     names []StrRef
 }
 
 func spNameCache(st mut S) SpNames {
     mut at := mut []int{}
-    for i <- iter.Range(0, st.nfn * 3) {
+    for i <- iter.Range(0, st.nfn * 4) {
         at = append(at, 0 - 1)
     }
     return SpNames{at: freeze(at), names: []StrRef{}}
 }
 
-// 子のラムダの本体bの危うさ（持ち主o）: 2 = 入れ子の束縛でregionを持ちうる名前を使う・1 = 関数型の仮引数を使う（呼び手の実引数で決まる）・0 = 無し
-func spRisk(st mut S, nc mut SpNames, o int, b NodeRef) int {
-    if nc.at[o * 3] < 0 {
+// 子のラムダa（ラムダでなければ実引数の式）の危うさ（持ち主o）: 2 = 入れ子の束縛でregionを持ちうる名前を捕獲する・1 = 関数型の仮引数を使う
+// （呼び手の実引数で決まる）・0 = 無し。a の中だけで束縛した名前（ラムダの仮引数と本体の束縛）は捕獲でないので数えない
+func spRisk(st mut S, nc mut SpNames, o int, a NodeRef) int {
+    if nc.at[o * 4] < 0 {
         st0 := len(nc.names)
         mut ns := mut []StrRef{}
         for x <- nc.names {
             ns = append(ns, x)
         }
-        nest := spNestedNames(mut st, fnBody(mut st, o))
+        all := spNestedNames(mut st, fnBody(mut st, o), []StrRef{}, false)
+        nest := spNestedNames(mut st, fnBody(mut st, o), all, true)
         for x <- nest {
             ns = append(ns, x)
         }
@@ -800,22 +813,38 @@ func spRisk(st mut S, nc mut SpNames, o int, b NodeRef) int {
                 np += 1
             }
         }
+        for x <- all {
+            ns = append(ns, x)
+        }
         mut at := mut []int{}
         for x <- nc.at {
             at = append(at, x)
         }
-        at[o * 3] = st0
-        at[o * 3 + 1] = len(nest)
-        at[o * 3 + 2] = np
+        at[o * 4] = st0
+        at[o * 4 + 1] = len(nest)
+        at[o * 4 + 2] = np
+        at[o * 4 + 3] = len(all)
         nc.at = freeze(at)
         nc.names = freeze(ns)
     }
-    s0 := nc.at[o * 3]
-    nn := nc.at[o * 3 + 1]
-    np := nc.at[o * 3 + 2]
-    nested := nc.names[s0:s0 + nn]
+    s0 := nc.at[o * 4]
+    nn := nc.at[o * 4 + 1]
+    np := nc.at[o * 4 + 2]
+    na := nc.at[o * 4 + 3]
+    nested0 := nc.names[s0:s0 + nn]
     fnps := nc.names[s0 + nn:s0 + nn + np]
-    if spRiskName(mut st, b, nested, []StrRef{}) {
+    all := nc.names[s0 + nn + np:s0 + nn + np + na]
+    lam := kindN(mut st, a) == ast.ELambda
+    b := if lam { nB(nodeOf(mut st, a)) } else { a }
+    // aの中の束縛（ラムダの仮引数を含む）。入れ子の名前のうち、束縛が全部aの中にあるものを外す（外にも同じ名前の束縛があれば残す）
+    inner := if lam { spCollectList(mut st, a, all, true) } else { []StrRef{} }
+    mut nested := mut []StrRef{}
+    for x <- nested0 {
+        if spCount(mut st, nested0, x) > spCount(mut st, inner, x) {
+            nested = append(nested, x)
+        }
+    }
+    if spRiskName(mut st, b, freeze(nested), []StrRef{}) {
         return 2
     }
     return if spRiskName(mut st, b, []StrRef{}, fnps) { 1 } else { 0 }
@@ -828,6 +857,16 @@ func spHas(st mut S, xs []StrRef, s StrRef) bool {
         }
     }
     return false
+}
+
+func spCount(st mut S, xs []StrRef, s StrRef) int {
+    mut n := 0
+    for x <- xs {
+        if strEq(mut st, x, s) {
+            n += 1
+        }
+    }
+    return n
 }
 
 // 木nの中の名前のうち、入れ子の束縛でregionを持ちうるもの・関数型の仮引数があるか
@@ -860,20 +899,31 @@ func spRiskName(st mut S, n NodeRef, nested []StrRef, fnps []StrRef) bool {
     return false
 }
 
-// 関数の本体nの中の、task.Runの本体の入れ子で束縛した名前（本体の頭の文の束縛は数えない）
-func spNestedNames(st mut S, n NodeRef) []StrRef {
-    // 名前はヒープの末尾に積む（再帰する mut の関数へ局所の mut slice を st と一緒に渡すと check の 1 slot の規則に掛かる — coreFreeと同じ）
-    base := hlen(mut st)
-    spWalkRun(mut st, n)
+// 関数の本体nの中の、task.Runの本体の入れ子で束縛した名前（本体の頭の文の束縛は数えない）。filt = 外の値を読むだけの束縛
+// （spDerived）を外す（all = 入れ子の名前の全部 — 根の判定に使う）
+func spNestedNames(st mut S, n NodeRef, all []StrRef, filt bool) []StrRef {
+    // 名前はst.spBufの末尾に積む（再帰する mut の関数へ局所の mut slice を st と一緒に渡すと check の 1 slot の規則に掛かる）
+    base := table.Len(mut st.spBuf)
+    spWalkRun(mut st, n, all, filt)
     mut out := mut []StrRef{}
-    for q <- iter.Range(base, hlen(mut st)) {
-        out = append(out, StrRef(hget(mut st, q)))
+    for q <- iter.Range(base, table.Len(mut st.spBuf)) {
+        out = append(out, StrRef(table.Get(mut st.spBuf, q)))
+    }
+    return freeze(out)
+}
+
+func spCollectList(st mut S, n NodeRef, all []StrRef, filt bool) []StrRef {
+    base := table.Len(mut st.spBuf)
+    spCollect(mut st, n, all, filt)
+    mut out := mut []StrRef{}
+    for q <- iter.Range(base, table.Len(mut st.spBuf)) {
+        out = append(out, StrRef(table.Get(mut st.spBuf, q)))
     }
     return freeze(out)
 }
 
 // 木nを歩き、task.Runの呼び出しの本体を見つけたら、頭の文の束縛を外して入れ子の束縛を集める
-func spWalkRun(st mut S, n NodeRef) {
+func spWalkRun(st mut S, n NodeRef, all []StrRef, filt bool) {
     if n == -1 {
         return
     }
@@ -881,7 +931,11 @@ func spWalkRun(st mut S, n NodeRef) {
     if x.kind == ast.ECall {
         cal0 := nA(x)
         cal := if kindN(mut st, cal0) == ast.EIndex { nA(nodeOf(mut st, cal0)) } else { cal0 }
+        // 呼び先は節のファイルのpackageで引く（findFnはst.curPkgを読む。呼び手〔lowerのbuild〕の時点のcurPkgは別のpackageでありうる）
+        pk := st.curPkg
+        st.curPkg = FilePkg(mut st, fileOf(mut st, n))
         fk := findFn(mut st, cal, -1)
+        st.curPkg = pk
         args := lB(x)
         if fk >= 0 && ParKey(mut st, fk) == PAR_SCOPE && lenL(mut st, args) >= 1 && kindN(mut st, latN(mut st, args, 0)) == ast.ELambda {
             body := nB(nodeOf(mut st, latN(mut st, args, 0)))
@@ -893,17 +947,17 @@ func spWalkRun(st mut S, n NodeRef) {
                     if sn != -1 && kindN(mut st, sn) == ast.SBind {
                         vs := lC(nodeOf(mut st, sn))
                         for q <- iter.Range(0, lenL(mut st, vs)) {
-                            spCollect(mut st, latN(mut st, vs, q))
+                            spCollect(mut st, latN(mut st, vs, q), all, filt)
                         }
                     } else {
-                        spCollect(mut st, sn)
+                        spCollect(mut st, sn, all, filt)
                     }
                 }
             } else {
-                spCollect(mut st, body)
+                spCollect(mut st, body, all, filt)
             }
             for i <- iter.Range(1, lenL(mut st, args)) {
-                spWalkRun(mut st, latN(mut st, args, i))
+                spWalkRun(mut st, latN(mut st, args, i), all, filt)
             }
             return
         }
@@ -913,41 +967,69 @@ func spWalkRun(st mut S, n NodeRef) {
         d := c / pow8(j) % 8
         v := pcField(x, j)
         if d == 1 && v != -1 {
-            spWalkRun(mut st, NodeRef(v))
+            spWalkRun(mut st, NodeRef(v), all, filt)
         } else if d == 3 && v != -1 {
             l := ListRef(v)
             for i <- iter.Range(0, lenL(mut st, l)) {
-                spWalkRun(mut st, latN(mut st, l, i))
+                spWalkRun(mut st, latN(mut st, l, i), all, filt)
             }
         }
     }
 }
 
-// 木nの中の束縛の名前（:= の名前・for の生成の名前・ラムダの仮引数）を全部集める
-func spCollect(st mut S, n NodeRef) {
+// 木nの中の束縛の名前（:= の名前・for の生成の名前・ラムダの仮引数）を全部集める（filt = spDerivedの束縛を外す）
+func spCollect(st mut S, n NodeRef, all []StrRef, filt bool) {
     if n == -1 {
         return
     }
     x := nodeOf(mut st, n)
     if x.kind == ast.SBind || x.kind == ast.KGen {
-        l := lA(x)
-        for i <- iter.Range(0, lenL(mut st, l)) {
-            hpush(mut st, int(latS(mut st, l, i)))
+        if !(filt && x.kind == ast.SBind && spDerived(mut st, x, all)) {
+            l := lA(x)
+            for i <- iter.Range(0, lenL(mut st, l)) {
+                table.Push(mut st.spBuf, int(latS(mut st, l, i)))
+            }
         }
     } else if x.kind == ast.KLParam {
-        hpush(mut st, int(sA(x)))
+        table.Push(mut st.spBuf, int(sA(x)))
     }
     c := pcDesc(mut st, x)
     for j <- iter.Range(0, 6) {
         d := c / pow8(j) % 8
         v := pcField(x, j)
         if d == 1 && v != -1 {
-            spCollect(mut st, NodeRef(v))
+            spCollect(mut st, NodeRef(v), all, filt)
         } else if d == 3 && v != -1 {
             l := ListRef(v)
             for i <- iter.Range(0, lenL(mut st, l)) {
-                spCollect(mut st, latN(mut st, l, i))
+                spCollect(mut st, latN(mut st, l, i), all, filt)
             }
         }
     }
+}
+
+// 不変の束縛 `x := r[i].f…`（名前1つ・値1つ）で、値が添字とフィールドの読みの列で、根の名前rが入れ子の束縛でない（仮引数・頭の文の束縛・大域）。
+// 読んだ値の型は根の束縛のregionで付く（sliceAt・atBinding）ので、根と同じく子へ渡せる
+func spDerived(st mut S, x ast.Node, all []StrRef) bool {
+    if x.b != 0 || lenL(mut st, lA(x)) != 1 {
+        return false
+    }
+    vs := lC(x)
+    if lenL(mut st, vs) != 1 {
+        return false
+    }
+    mut v := latN(mut st, vs, 0)
+    mut steps := 0
+    while v != -1 {
+        k := kindN(mut st, v)
+        if k == ast.EIndex || k == ast.ESelector {
+            v = nA(nodeOf(mut st, v))
+            steps += 1
+        } else if k == ast.EIdent {
+            return steps > 0 && !spHas(mut st, all, sA(nodeOf(mut st, v)))
+        } else {
+            return false
+        }
+    }
+    return false
 }

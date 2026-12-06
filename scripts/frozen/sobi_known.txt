@@ -1,2 +1,4 @@
 # scripts/sobi.sh の G-b（stage1 の .sobi ≡ stage2 の .sobi）の既知の食い違い（docs/oracles.md「黙って合わせない」— entry と .sobi のパス、タブ区切りで理由）
-# 今は無い（M1 では @embed の const 2 本があった — M2 で .sobi を loader の写しの前の生の木から書くようにして消えた）
+# M1 では @embed の const 2 本があった（M2 で .sobi を loader の写しの前の生の木から書くようにして消えた）
+testdata/frozen_src/testdata/minic/app	testdata/frozen_src/testdata/minic/lex.sobi	stage2は仮引数をそのまま戻り値に残す1文の関数（Start）の本体を.sobiに残す（宛先構築の実引数の印 — loader/dest.soberのThroughDecl・iface.wholeFn）。stage1は凍結でこの規則を持たない
+testdata/frozen_src/testdata/minic_rd/app	testdata/frozen_src/testdata/minic_rd/lex.sobi	同上（Start）

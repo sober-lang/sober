@@ -10,9 +10,9 @@ const LOCK_SPIN = 64
 // 開発用 --rt-mutant: 譲らずに回り続ける元の鍵（検査 oversub が落ちることを確かめる）
 const LOCK_MUT_SPIN = 105
 
-// p[off]の鍵を取る
+// p[off]の鍵を取る。rt.lock_waitの無いプログラム（taskの無いプログラム — 取り合う相手が居ない）は譲らずに回る形
 func lockTake(st mut St, p int, off int) {
-    if st.rtMut == LOCK_MUT_SPIN {
+    if st.rtMut == LOCK_MUT_SPIN || int(st.rtLockWait) < 0 {
         loop := newBlock(mut st)
         got := newBlock(mut st)
         br(mut st, loop, -1)

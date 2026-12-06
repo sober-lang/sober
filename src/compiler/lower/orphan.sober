@@ -160,20 +160,22 @@ func buildOrphRt(st mut St) {
         return
     }
     // rt.orph_walk(t) → 1 = 孤児: 生んだscopeのフラグが立っているか（1 = 開いたtaskの死・番号 + 2 = 子の死 — どちらもioの待ちを切る。main = 枠なしで止まる）。
-    // 辿るチャンクと記録は生きている（祖先は子孫を待ってから終わる）
+    // 辿るチャンクと記録は生きている（祖先は子孫を待ってから終わる）。scopeを開いたのが今のtask自身なら、そのtaskは縮退した子を走らせている
+    // （rt.task_inline — 今の枠は子の枠）: 同じtaskの外側の枠（子の枠のFR_JOINER）へ上る
     begin(mut st, st.rtOrphWalk)
     z0 := iconst(mut st, 0)
     bL := newBlock(mut st)
     tp := param(mut st, bL, TyI64)
+    fr := param(mut st, bL, TyI64)
     bT := newBlock(mut st)
     bB := newBlock(mut st)
     bNo := newBlock(mut st)
     bYes := newBlock(mut st)
-    br(mut st, bL, list1(mut st, 0))
+    bE := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, 0, z0), bNo, -1, bE, -1)
+    setCur(mut st, bE)
+    br(mut st, bL, list2(mut st, 0, load(mut st, itop(mut st, 0), TC_FRAME)))
     setCur(mut st, bL)
-    condbr(mut st, cmp(mut st, CEq, tp, z0), bNo, -1, bT, -1)
-    setCur(mut st, bT)
-    fr := load(mut st, itop(mut st, tp), TC_FRAME)
     condbr(mut st, cmp(mut st, CEq, fr, z0), bNo, -1, bB, -1)
     setCur(mut st, bB)
     rec := itop(mut st, load(mut st, itop(mut st, fr), FR_SREC))
@@ -193,7 +195,19 @@ func buildOrphRt(st mut St) {
     if ioChk(mut st) {
         chkFail(mut st, bin(mut st, BAnd, sibT, cmp(mut st, CEq, hitc, iconst(mut st, 0))), "io-check: the orphan walk passed a scope ", ptoi(mut st, rec), " whose child died after its body reached the exit\n")
     }
-    condbr(mut st, hitc, bYes, -1, bL, list1(mut st, load(mut st, rec, SR_OTCB)))
+    bUp := newBlock(mut st)
+    condbr(mut st, hitc, bYes, -1, bUp, -1)
+    setCur(mut st, bUp)
+    nx := load(mut st, rec, SR_OTCB)
+    bSelf := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, nx, tp), bSelf, -1, bT, -1)
+    setCur(mut st, bSelf)
+    br(mut st, bL, list2(mut st, tp, load(mut st, itop(mut st, fr), FR_JOINER)))
+    setCur(mut st, bT)
+    bNx := branchIf(mut st, cmp(mut st, CEq, nx, z0))
+    br(mut st, bNo, -1)
+    setCur(mut st, bNx)
+    br(mut st, bL, list2(mut st, nx, load(mut st, itop(mut st, nx), TC_FRAME)))
     setCur(mut st, bYes)
     ret(mut st, iconst(mut st, 1))
     setCur(mut st, bNo)

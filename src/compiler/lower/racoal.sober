@@ -1,0 +1,303 @@
+package lower
+
+import "std/iter"
+
+const MUT_COALUP = 235 // ミュータント: 合体の段で、費用の差が正の移動だけを採る（ragapのcopyかtwoの列が上がる）
+
+// 合体の段: 彩色の後に、辺の実引数と仮引数（実引数が行き先で生きていないもの）の部分区間の組を重みの大きい順に1回なめ、
+// 片方を相手のレジスタへ移すとコピーの頻度の和が下がるなら移す。spillの段と置き場の段の結果（regかmemか）は変えない。
+// 移す先は、すでに使っているレジスタだけ（新しいcallee-savedを使い始めると入口の退避が増える）。重なりはxPrioFitsで、組の制約はxRa2Allowedで守る。
+// 2番地の結果と第1被演算子の組は移す組にしない（合体した形〔可換の演算で結果を第2被演算子のレジスタに置く〕が、ループをまたぐ浮動小数の鎖で
+// 遅くなった。mandelbrotでcycles +1.7%）。2番地のコピーは費用の差にだけ数え、辺の移動で増えないようにする。
+// 材料（2番地の演算と辺）はxHintsが命令をなめるときに集める（Ra2P.coT・coE）。
+// 項 = コピーが出るかが部分区間の色で決まる所。5語ずつ: 種類・a・b・c・重み。
+//   0 = 辺（a = 実引数・b = 仮引数）・1 = 2番地（a = 結果・b = 第1被演算子・c = 可換なら第2被演算子、でなければ -1）・
+//   2 = 同じ値の継ぎ目（a → b）・3 = 入口のレジスタ引数（a・c = 来るレジスタの格納場所）
+// 2番地・継ぎ目・入口の項は、移す案の費用に数えるだけ
+func xRa2Coal(st mut St, e mut xF, used mut []int, p mut Ra2P) {
+    p.nCoX = 0
+    for h <- iter.Range(0, p.nCoT / 3) {
+        xCoTwo(mut st, mut e, mut p, InsRef(p.coT[3 * h]), p.coT[3 * h + 1], p.fq[p.coT[3 * h + 2]])
+    }
+    for h <- iter.Range(0, p.nCoE / 4) {
+        xCoEdge(mut st, mut e, mut p, p.coE[4 * h], BlkRef(p.coE[4 * h + 1]), p.coE[4 * h + 2], p.coE[4 * h + 3])
+    }
+    // 移す組は辺の項だけ。コピーの残る組が無ければ何もしない（多くの関数）
+    nc := p.nCoX / 5
+    mut no := 0
+    for j <- iter.Range(0, nc) {
+        if p.coX[5 * j] == 0 && xCoCost(mut e, mut p.coX, j) > 0 {
+            xR1Put(mut p.coO, no, ((1048576 - p.coX[5 * j + 4]) << 32) | j)
+            no += 1
+        }
+    }
+    if no == 0 {
+        return
+    }
+    // 継ぎ目の項は、組に出る部分区間の前後の隣だけ（重複は除く）
+    mut ns := 0
+    for j <- iter.Range(0, nc) {
+        for s <- iter.Range(0, if p.coX[5 * j] == 0 { 2 } else { 0 }) {
+            q := p.coX[5 * j + 1 + s]
+            q0 := xCoPrev(mut e, q)
+            if q0 >= 0 && xCoReg(mut e, q0) {
+                xR1Put(mut p.coS, ns, (q0 << 32) | q)
+                ns += 1
+            }
+            q1 := e.pnx[q]
+            if q1 >= 0 && xCoReg(mut e, q1) {
+                xR1Put(mut p.coS, ns, (q << 32) | q1)
+                ns += 1
+            }
+        }
+    }
+    xSortN(mut p.coS, ns)
+    if ns > 0 {
+        for h <- iter.Range(0, ns) {
+            if h == 0 || p.coS[h] != p.coS[h - 1] {
+                // 継ぎ目のコピーは、切れ目（次のブロックの頭の前）の後ろのブロックへの辺に出る。前後のブロックの重みの大きい方で数える
+                q := p.coS[h] >> 32
+                k := xFirstAfter(mut p.bpos, p.nk, e.ivE[q])
+                w0 := if k >= 1 { p.fq[k - 1] } else { 1 }
+                w1 := if k < p.nk { p.fq[k] } else { 1 }
+                xCoPush(mut p, 2, q, p.coS[h] & 4294967295, -1, if w1 > w0 { w1 } else { w0 })
+            }
+        }
+    }
+    if len(e.blk) > 0 && e.bpos[0] >= 0 {
+        k0 := xFirstAfter(mut p.bpos, p.nk, e.bpos[0]) - 1
+        w := if k0 >= 0 { p.fq[k0] } else { 1 }
+        for k <- iter.Range(0, e.nreg) {
+            q := xCoPiece(mut e, k, e.bpos[0])
+            if q >= 0 && e.fcls[k] == 0 {
+                xCoPush(mut p, 3, q, q, xLocReg(mcArgReg(k)), w)
+            }
+        }
+    }
+    // 部分区間 → 項の索引: （部分区間 << 32 | 項）の昇順の列。1つの項に同じ部分区間が2回出ても1回だけ
+    nt := p.nCoX / 5
+    mut ni := 0
+    for j <- iter.Range(0, nt) {
+        for s <- iter.Range(0, 3) {
+            q := xCoSlot(mut p.coX, j, s)
+            if q >= 0 {
+                xR1Put(mut p.coI, ni, (q << 32) | j)
+                ni += 1
+            }
+        }
+    }
+    xSortN(mut p.coI, ni)
+    xSortN(mut p.coO, no)
+    up := st.rtMut == MUT_COALUP
+    for h <- iter.Range(0, no) {
+        j := p.coO[h] & 4294967295
+        x := p.coX[5 * j + 1]
+        y := p.coX[5 * j + 2]
+        if e.loc[x] == e.loc[y] || xCoCost(mut e, mut p.coX, j) == 0 {
+            continue
+        }
+        mut bp := -1
+        mut bl := 0
+        mut best := 0
+        for o <- iter.Range(0, 2) {
+            q := if o == 0 { x } else { y }
+            l := if o == 0 { e.loc[y] } else { e.loc[x] }
+            if xCoCan(mut e, mut used, q, l) {
+                d := xCoDelta(mut e, mut p.coX, mut p.coI, ni, q, l)
+                if (!up && d < best) || (up && d > best) {
+                    best = d
+                    bp = q
+                    bl = l
+                }
+            }
+        }
+        if bp >= 0 {
+            xRa2Del(mut e, xLocVal(e.loc[bp]), bp)
+            xRa2Ins(mut e, xLocVal(bl), bp)
+        }
+    }
+}
+
+// 部分区間pの、同じ値の1つ前の部分区間（無ければ -1）
+func xCoPrev(e mut xF, p int) int {
+    mut q := e.pv[p]
+    if q == p {
+        return -1
+    }
+    while q >= 0 && e.pnx[q] != p {
+        q = e.pnx[q]
+    }
+    return q
+}
+
+// 仮引数のある行き先への辺を、合体の段の材料に足す（xHintsから）
+func xCoNote(st mut St, p mut Ra2P, k int, to BlkRef, args int, be int) {
+    if xbPHead(mut st, to) >= 0 {
+        xR1Put(mut p.coE, p.nCoE, k)
+        xR1Put(mut p.coE, p.nCoE + 1, int(to))
+        xR1Put(mut p.coE, p.nCoE + 2, args)
+        xR1Put(mut p.coE, p.nCoE + 3, be)
+        p.nCoE += 4
+    }
+}
+
+func xCoPush(p mut Ra2P, k int, a int, b int, c int, w int) {
+    xR1Put(mut p.coX, p.nCoX, k)
+    xR1Put(mut p.coX, p.nCoX + 1, a)
+    xR1Put(mut p.coX, p.nCoX + 2, b)
+    xR1Put(mut p.coX, p.nCoX + 3, c)
+    xR1Put(mut p.coX, p.nCoX + 4, w)
+    p.nCoX += 5
+}
+
+// 項jのs番目の部分区間（無い・前と同じなら -1）
+func xCoSlot(t mut []int, j int, s int) int {
+    k := t[5 * j]
+    a := t[5 * j + 1]
+    b := t[5 * j + 2]
+    if s == 0 {
+        return a
+    }
+    if s == 1 {
+        return if k == 3 || b == a { -1 } else { b }
+    }
+    c := t[5 * j + 3]
+    return if k == 1 && c >= 0 && c != a && c != b { c } else { -1 }
+}
+
+func xCoReg(e mut xF, q int) bool {
+    return q < len(e.r2m) && e.r2m[q] == 1 && xIsReg(e.loc[q])
+}
+
+// 値vの、位置pを含むregの部分区間（xLocWalkと同じ辿り方。無い・memなら -1）
+func xCoPiece(e mut xF, v int, p int) int {
+    if v < 0 || v >= e.nv || e.remat[v] != 0 || e.fold[v] != 0 {
+        return -1
+    }
+    mut k := v
+    while e.pnx[k] >= 0 && e.ivE[k] < p {
+        k = e.pnx[k]
+    }
+    return if e.ivS[k] >= 0 && e.ivS[k] <= p && p <= e.ivE[k] && xCoReg(mut e, k) { k } else { -1 }
+}
+
+// 値vが位置pで部分区間を持つか（regでもmemでも）
+func xCoLive(e mut xF, v int, p int) bool {
+    if v < 0 || v >= e.nv || e.remat[v] != 0 {
+        return false
+    }
+    mut k := v
+    while e.pnx[k] >= 0 && e.ivE[k] < p {
+        k = e.pnx[k]
+    }
+    return e.ivS[k] >= 0 && e.ivS[k] <= p && p <= e.ivE[k]
+}
+
+// 2番地の形で吐く演算か（ragapのtwoと同じ種類）
+func xCoTwoOp(op int, s int) bool {
+    return (op == OpPArith && s >= BFAdd && s <= BFDiv) || (op == OpBin && (s == BAdd || s == BSub || s == BMul || (s >= BAnd && s <= BSar) || (s >= BFAdd && s <= BFDiv)))
+}
+
+// 2番地の演算の項（ragapのtwoと同じ規則: 吐く段が3番地の形で吐くaddのlea・subの即値のlea・mulの即値のimulは数えない）。演算の種類はxHintsが選んである
+func xCoTwo(st mut St, e mut xF, p mut Ra2P, i InsRef, ip int, w int) {
+    r := xiRes(mut st, i)
+    if r >= e.nv || e.fold[r] != 0 || (r < len(e.fuse) && e.fuse[r] == 3) {
+        return
+    }
+    qr := xCoPiece(mut e, r, ip)
+    if qr < 0 {
+        return
+    }
+    a := xiB(mut st, i)
+    qa := xCoPiece(mut e, a, ip)
+    if qa < 0 {
+        return
+    }
+    b := xiC(mut st, i)
+    if (a >= 0 && a < e.nv && e.fold[a] != 0) || (b >= 0 && b < e.nv && e.fold[b] != 0) {
+        return
+    }
+    op := xiOp(mut st, i)
+    s := xiA(mut st, i)
+    if op == OpBin && (s == BAdd || s == BSub || s == BMul) {
+        imm := !xCoLive(mut e, b, ip)
+        flg := if r < len(e.flg) { e.flg[r] } else { 0 }
+        if (flg == 0 && (s == BAdd || (s == BSub && imm))) || (s == BMul && imm) {
+            return
+        }
+    }
+    comm := s == BAdd || s == BMul || s == BAnd || s == BOr || s == BXor || s == BFAdd || s == BFMul
+    qb := if comm && a != b { xCoPiece(mut e, b, ip) } else { -1 }
+    xCoPush(mut p, 1, qr, qa, qb, w)
+}
+
+// 辺の実引数 → 仮引数の項（重み = 両端のブロックの置き場の段の頻度の小さい方。kは元のブロックの順位）
+func xCoEdge(st mut St, e mut xF, p mut Ra2P, k int, to BlkRef, args int, be int) {
+    ps := e.bpos[xbId(mut st, to)]
+    kt := xFirstAfter(mut p.bpos, p.nk, ps) - 1
+    wt := if kt >= 0 { p.fq[kt] } else { 1 }
+    ew := if wt < p.fq[k] { wt } else { p.fq[k] }
+    mut n := 0
+    mut pa := xbPHead(mut st, to)
+    while pa >= 0 {
+        pv := xParamVal(mut st, pa)
+        a := xAt(mut st, args, n)
+        if a != pv {
+            qa := xCoPiece(mut e, a, be)
+            qp := xCoPiece(mut e, pv, ps)
+            if qa >= 0 && qp >= 0 {
+                xCoPush(mut p, 0, qa, qp, -1, ew)
+            }
+        }
+        n += 1
+        pa = xParamNext(mut st, pa)
+    }
+}
+
+// 項jのいまの色でのコピーの重み（コピーが要らなければ0）
+func xCoCost(e mut xF, t mut []int, j int) int {
+    k := t[5 * j]
+    la := e.loc[t[5 * j + 1]]
+    w := t[5 * j + 4]
+    if k == 3 {
+        return if la != t[5 * j + 3] { w } else { 0 }
+    }
+    if la == e.loc[t[5 * j + 2]] {
+        return 0
+    }
+    c := t[5 * j + 3]
+    if k == 1 && c >= 0 && e.loc[c] == la {
+        return 0
+    }
+    return w
+}
+
+// 部分区間pを格納場所lへ移したときの、pに触れる項の費用の差
+func xCoDelta(e mut xF, t mut []int, ix mut []int, ni int, p int, l int) int {
+    lo := xFirstAfter(mut ix, ni, (p << 32) - 1)
+    hi := xFirstAfter(mut ix, ni, (p << 32) | 4294967295)
+    old := e.loc[p]
+    mut d := 0
+    for h <- iter.Range(lo, hi) {
+        d -= xCoCost(mut e, mut t, ix[h] & 4294967295)
+    }
+    e.loc[p] = l
+    for h <- iter.Range(lo, hi) {
+        d += xCoCost(mut e, mut t, ix[h] & 4294967295)
+    }
+    e.loc[p] = old
+    return d
+}
+
+// 部分区間pを格納場所lのレジスタへ移せるか: 使っているレジスタで、組の制約を満たし、重ならない。
+// 冷たい呼び出しを跨ぐ汎用の部分区間は、callee-savedかどうかを変えない（caller-savedは冷たい呼び出しの前後で退避が要る）
+func xCoCan(e mut xF, used mut []int, p int, l int) bool {
+    r := xLocVal(l)
+    if used[r] != 1 || !xRa2Allowed(mut e, r, p) || !xPrioFits(mut e, r, p) {
+        return false
+    }
+    if e.fcls[e.pv[p]] == 0 && xCrossCold(mut e, p) && mcCalleeSaved(r) != mcCalleeSaved(xLocVal(e.loc[p])) {
+        return false
+    }
+    return true
+}

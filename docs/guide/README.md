@@ -16,7 +16,8 @@ A path for people using Sober for the first time. Read from top to bottom and yo
 10. [Logs — print.Log](logs.md) — writing records as JSON Lines with print.Log from `std/print`: the line format, where it goes (`@logs`), records that cannot be written
 11. [PostgreSQL](postgres.md) — using a database with `std/pg`: connecting with TLS and SCRAM, statements with the SQL text in a const slot, reading rows, failure labels, transactions, a connection pool
 12. [Security guide](security.md) — threat by threat: what Sober removes, how, and what it leaves to you
-13. [Environment variables](env.md) — the variables a Sober program reads at run time (the runtime and the standard library)
+13. [Memory](memory.md) — running inside a memory limit without being killed: choosing the limit, what happens when memory runs short, reading the ledger
+14. [Environment variables](env.md) — the variables a Sober program reads at run time (the runtime and the standard library)
 
 Every code example in the guide is a real file in `examples/`; the compiler's verification net (`scripts/gates.sh`) builds and runs each one every time and checks the output (only the PostgreSQL examples are built and checked without running, since the net has no database; `scripts/pgoracle.sh` runs them and checks their output).
 

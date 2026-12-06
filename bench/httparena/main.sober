@@ -223,14 +223,11 @@ func certs() tls.Config? {
 
 func serveTls(ds []Item, cfg tls.Config, tport string) int {
     _ = io.WriteStdout(bytes("tls-ready ${tport}\n"))
-    e := tls.Serve("0.0.0.0:${tport}", cfg, (c net.Conn) => serveTlsConn(ds, c))
-    return if e != nil { 1 } else { 0 }
-}
-
-// the route table is built per request: a lambda kept as a value (the tls.Handler) cannot capture the table (it holds function values),
-// and a table built per connection would stay in the connection task's region while it waits (one page per waiting connection)
-func serveTlsConn(ds []Item, c net.Conn) error? {
-    return http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(routes(ds), r), maxBody: maxBody)
+    // ServeConn is written straight in the lambda: k is expanded into the connection task's body, so a connection
+    // waiting for its next request holds no stack. The route table is built per request: a table built per connection
+    // would stay in the connection task's region while it waits (one page per waiting connection)
+    e := tls.Serve("0.0.0.0:${tport}", cfg, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(routes(ds), r), maxBody: maxBody))
+    return endRc(e)
 }
 
 const noRows = "{\"items\":[],\"count\":0}"
@@ -326,18 +323,40 @@ func run(port string, tport string, h2port string, h2tls string) int {
         }
     }
     lm := numOr(os.Getenv("LEDGER_MS") catch nil, 0)
-    pe, se := task.Run((s task.Scope) => {
+    _, se := task.Run((s task.Scope) => {
+        // every port that ends (a failed bind, or a serve that stops) is reported to d; the body waits on d and stops the server
+        d := task.NewDomain(s, Down{port: 0})
         if cfg != nil {
-            _ = task.Spawn(s, () => serveTls(ds, cfg, tport))
-            _ = task.Spawn(s, () => h2Tls(ds, cfg, h2tls))
+            _ = task.Spawn(s, () => down(d, serveTls(ds, cfg, tport), 1))
+            _ = task.Spawn(s, () => down(d, h2Tls(ds, cfg, h2tls), 2))
         }
         if lm > 0 {
             _ = task.Spawn(s, () => if ledgerLoop(lm) == nil { 0 } else { 1 })
         }
-        _ = task.Spawn(s, () => if h2c(routes(ds), gzw, h2port) == nil { 0 } else { 1 })
-        plain(routes(ds), gzw, port)
+        // the h2c port binds in its own task and reports to the body, which stops the server when the bind fails
+        tx, rx := task.NewChannel[int](cap: 1)
+        _ = task.Spawn(s, (up) => {
+            le := net.Listen("0.0.0.0:${h2port}", (l) => {
+                task.Send(up, 0)
+                _ = h2c(routes(ds), gzw, l)
+            })
+            if le != nil {
+                task.Send(up, 1)
+            }
+            0
+        }, give: tx)
+        h2up := task.Recv(rx)
+        if !(h2up != nil && h2up == 0) {
+            stop("cannot listen on the h2c port ${h2port}")
+        }
+        _ = task.Spawn(s, () => down(d, endRc(plain(routes(ds), gzw, port)), 3))
+        w := waitDown(d, if cfg != nil { 3 } else { 1 })
+        if w != 0 {
+            stop(downMsg(w, port, tport, h2tls))
+        }
+        0
     })
-    return if se != nil || pe != nil { 1 } else { 0 }
+    return if se != nil { 1 } else { 0 }
 }
 
 // LEDGER_MS (a measuring aid, off by default): every ms milliseconds, one stderr line with the run queue's longest wait (ns)
@@ -347,18 +366,69 @@ func ledgerLoop(ms int) error? {
     while true {
         os.Sleep(ms)
         l := task.Ledger()
-        io.WriteStderr(bytes("ledger maxWait=${l.maxWait} waits=${l.waits}\n"))?
+        io.WriteStderr(bytes("ledger maxWait=${l.maxWait} waits=${l.waits} shallow=${l.parkShallow} deep=${l.parkDeep} deepWin=${l.parkDeepWin} swap=${l.parkSwap}\n"))?
     }
     return nil
 }
 
 // HTTP/2 with prior knowledge (h2c) on the third port: the same routes, ServeConn with proto: H2 (the baseline-h2c and json-h2c profiles)
-func h2c(rs []http.server.Route, gzw task.Local, port string) error? {
-    for l <- net.Listen("0.0.0.0:${port}")? {
-        io.WriteStdout(bytes("h2c-ready ${net.Port(l)}\n"))?
-        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, compression: http.server.Gzip{}, work: gzw, proto: http.server.H2), conns: 1100000)?
-    }
+func h2c(rs []http.server.Route, gzw task.Local, l net.Listener) error? {
+    io.WriteStdout(bytes("h2c-ready ${net.Port(l)}\n"))?
+    net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, compression: http.server.Gzip{}, work: gzw, proto: http.server.H2), conns: 1100000)?
     return nil
+}
+
+// A port that cannot be served stops the whole server: one stderr line, then a panic (exit 101). Returning an error
+// from the scope body is not enough, because the scope keeps waiting for the other ports' tasks, which serve forever
+type ServerStopped panic {}
+
+func stop(msg string) {
+    _ = io.WriteStderr(bytes("httparena: ${msg}\n"))
+    panic(ServerStopped{})
+}
+
+// 0 when a server returned without a failure: nil, or io.Expired (the enclosing deadline ended it). 1 otherwise
+func endRc(e error?) int {
+    return switch e {
+    case nil: 0
+    case io.Expired{}: 0
+    default: 1
+    }
+}
+
+// port = the first port whose server failed: 1 = TLS, 2 = h2 over TLS, 3 = plain (0 = none). ended = the ports whose server returned
+type Down struct {
+    port int
+    ended int
+}
+
+// reports to d that the server of the port which returned rc (a failure when rc != 0), and returns rc
+func down(d task.Domain[Down], rc int, which int) int {
+    _ = task.Update(d, (st mut Down) => {
+        st.ended += 1
+        if rc != 0 && st.port == 0 {
+            st.port = which
+        }
+        0
+    })
+    return rc
+}
+
+// waits until a port's server failed (returns which one) or all n servers returned without a failure (returns 0 — the
+// enclosing deadline ended them). An Await past its wait limit just waits again
+func waitDown(d task.Domain[Down], n int) int {
+    mut w := -1
+    while w < 0 {
+        v, e := task.Await(d, (st mut Down) => st.port, when: (st Down) => st.port != 0 || st.ended == n)
+        if e == nil {
+            w = v
+        }
+    }
+    return w
+}
+
+func downMsg(w int, port string, tport string, h2tls string) string {
+    return if w == 1 { "cannot listen or serve on the TLS port ${tport}" } else if w == 2 { "cannot listen or serve on the h2 TLS port ${h2tls}" } else { "cannot listen or serve on the port ${port}" }
 }
 
 func plain(rs []http.server.Route, gzw task.Local, port string) error? {
@@ -372,15 +442,37 @@ func plain(rs []http.server.Route, gzw task.Local, port string) error? {
 // With DATABASE_URL: the plain port answers /async-db from the pool p (a handler kept in the route table or behind
 // tls.Serve cannot capture the pool, so those answer the empty body). Without it the server is run / plain above, unchanged
 func serveDb(ds []Item, gzw task.Local, cfg tls.Config?, port string, tport string, h2port string, h2tls string, p pg.Pool) int {
-    pe, se := task.Run((s task.Scope) => {
+    _, se := task.Run((s task.Scope) => {
+        // every port that ends (a failed bind, or a serve that stops) is reported to d; the body waits on d and stops the server
+        d := task.NewDomain(s, Down{port: 0})
         if cfg != nil {
-            _ = task.Spawn(s, () => serveTls(ds, cfg, tport))
-            _ = task.Spawn(s, () => h2Tls(ds, cfg, h2tls))
+            _ = task.Spawn(s, () => down(d, serveTls(ds, cfg, tport), 1))
+            _ = task.Spawn(s, () => down(d, h2Tls(ds, cfg, h2tls), 2))
         }
-        _ = task.Spawn(s, () => if h2c(routes(ds), gzw, h2port) == nil { 0 } else { 1 })
-        plainDb(routes(ds), gzw, port, p)
+        // the h2c port binds in its own task and reports to the body, which stops the server when the bind fails
+        tx, rx := task.NewChannel[int](cap: 1)
+        _ = task.Spawn(s, (up) => {
+            le := net.Listen("0.0.0.0:${h2port}", (l) => {
+                task.Send(up, 0)
+                _ = h2c(routes(ds), gzw, l)
+            })
+            if le != nil {
+                task.Send(up, 1)
+            }
+            0
+        }, give: tx)
+        h2up := task.Recv(rx)
+        if !(h2up != nil && h2up == 0) {
+            stop("cannot listen on the h2c port ${h2port}")
+        }
+        _ = task.Spawn(s, () => down(d, endRc(plainDb(routes(ds), gzw, port, p)), 3))
+        w := waitDown(d, if cfg != nil { 3 } else { 1 })
+        if w != 0 {
+            stop(downMsg(w, port, tport, h2tls))
+        }
+        0
     })
-    return if se != nil || pe != nil { 1 } else { 0 }
+    return if se != nil { 1 } else { 0 }
 }
 
 func plainDb(rs []http.server.Route, gzw task.Local, port string, p pg.Pool) error? {
@@ -393,11 +485,11 @@ func plainDb(rs []http.server.Route, gzw task.Local, port string, p pg.Pool) err
 
 // HTTP/2 over TLS with ALPN on the fourth port (8443 in the harness): the same routes plus /static
 // served by http.server.Static (the baseline-h2 and static-h2 profiles). The route table is built per
-// request for the same reason as serveTlsConn.
+// request for the same reason as serveTls.
 func h2Tls(ds []Item, cfg tls.Config, port string) int {
     _ = io.WriteStdout(bytes("h2-tls-ready ${port}\n"))
     e := tls.Serve("0.0.0.0:${port}", tls.Alpn(cfg, []string{"h2", "http/1.1"}), (c net.Conn) => serveH2TlsConn(ds, c))
-    return if e != nil { 1 } else { 0 }
+    return endRc(e)
 }
 
 func serveH2TlsConn(ds []Item, c net.Conn) error? {

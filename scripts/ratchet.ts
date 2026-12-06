@@ -1,11 +1,11 @@
-// 線（上限値の表 bench/ratchet.txt・scripts/framestat.list）の取り直し。いまの木の鍵に当たるゲートの記録の実測（gatememo.ts meas）から、
+// 線（上限値の表 bench/ratchet.txt・scripts/framestat.list・scripts/ragap.list）の取り直し。いまの木の鍵に当たるゲートの記録の実測（gatememo.ts meas）から、
 // 越えた線を標準の規則で引き直す。ゲートを走らせた後に、ゲートの外で明示に呼ぶ（ゲートの実行中は木を書き換えない）。
 //
 //   node scripts/ratchet.ts retake [--approve] [--dry-run] [ゲート…]   （ゲートの指定なし = scripts/gatedeps.txt の @lines の全部）
 //
 // 規則（線の種類ごと — 各ゲートの冒頭の注と同じ）:
 //   bench/ratchet.txt の srv/* と ring/* の ireq = 実測 + 2・srv/* の hot64 = 実測・ほかの行 = 実測 × 1.005
-//   scripts/framestat.list = 実測 × 1.01
+//   scripts/framestat.list・scripts/ragap.list = 実測 × 1.01
 //   どれも線の小数の桁に切り上げる
 // 越えが2%を超える線（実測 > 上限 × 1.02）は書き換えず「要承認」として出し、終了1。--approve のときだけ書き換える（人間の承認を得た後）。
 // 取り直した行の直前に、決まった形のコメントを1行足す。標準出力の終わりに、コミットメッセージの内訳の下書きを出す。
@@ -21,7 +21,7 @@ const APPROVE_OVER = 0.02;
 type Meas = { gate: string; commit: string; ec: number; file: string; item: string; col: string; v: number; vs: string };
 
 function rule(file: string, item: string, col: string): { name: string; f: (v: number) => number } {
-    if (file === "scripts/framestat.list") return { name: "実測 × 1.01", f: (v) => v * 1.01 };
+    if (file === "scripts/framestat.list" || file === "scripts/ragap.list") return { name: "実測 × 1.01", f: (v) => v * 1.01 };
     if (/^(srv|ring)\//.test(item) && col === "ireq") return { name: "実測 + 2", f: (v) => v + 2 };
     if (/^srv\//.test(item) && col === "hot64") return { name: "実測", f: (v) => v };
     return { name: "実測 × 1.005", f: (v) => v * 1.005 };

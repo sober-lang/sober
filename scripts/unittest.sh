@@ -37,7 +37,8 @@ SOBER_TEST_RT_MUTANT=114 "$SOBER" test --fresh --run TestH2Conns std/http/server
 SOBER_TEST_RT_MUTANT=113 "$SOBER" test --fresh --run TestH2ChildDeath std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 113 (a dead HTTP/2 stream child does not set its dead-slot bit) was not caught by TestH2ChildDeath"; fail=1; }
 SOBER_TEST_RT_MUTANT=129 "$SOBER" test --fresh --run TestDieAfterFin std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 129 (posting a stream child's last signal does not clear its death mark) was not caught by TestDieAfterFin"; fail=1; }
 # 193 = 昇格前の遅延の子がmainのTCBの上でmainの深度ごとの固定のスロットを取る（直す前の形 — 子どうしが同じ番地を取り、眠った子の値が上書きされる）
-SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=193 "$SOBER" test --fresh --run TestH2LazyAlloc std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 193 (a lazy child on the main task takes the main task's fixed slot) was not caught by TestH2LazyAlloc"; fail=1; }
+# 検出はTestLazyMainSlot（並びをspawnと合図で決める — ワーカー1本では遅延の子を作らないので2本以上）。TestH2LazyAllocはHTTP/2の経路の再現で、並びが客の送りの間隔に依るので検出には使わない
+SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=193 "$SOBER" test --fresh --run TestLazyMainSlot std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 193 (a lazy child on the main task takes the main task's fixed slot) was not caught by TestLazyMainSlot"; fail=1; }
 # 要求の塊の持ち主（照合のbuild 161〜163 — 持ち主以外が返す・持ち主の終わりより前に返る・渡した塊が子へ移らないとexit 103）: 161（照合だけ）はHTTP/2とmuxのテストが全部通る。
 # 162（参照を渡した直後に返す）・163（task_newが親の渡しを消さない）は照合が止め、164（taskの終わりで返さない）はTestBlobOwnの溜めの数えが捕まえる
 SOBER_TEST_RT_MUTANT=161 "$SOBER" test --fresh std/internal/mux std/http/server > /dev/null 2>&1 || { echo "FAIL: blob owner check build 161 broke std/internal/mux or std/http/server"; fail=1; }
@@ -50,6 +51,14 @@ done
 SOBER_WORKERS=4 "$SOBER" test --run TestDirect std/internal/mux > /dev/null 2>&1 || { echo "FAIL: TestDirect* (direct list) failed with SOBER_WORKERS=4"; fail=1; }
 SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=165 "$SOBER" test --fresh --run TestDirectPromote std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 165 (a non-final signal goes to the direct list) was not caught by TestDirectPromote"; fail=1; }
 SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=166 "$SOBER" test --fresh --run TestDirectOrder std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 166 (take reads the direct list before the locked list) was not caught by TestDirectOrder"; fail=1; }
+# 記録の持ち主が積む（入場できずに縮退した子が接続のtaskの上で走る形）: 200 = 持ち主でも枠を待つ（自分を待って止まる — TestOwnerSlotの期限で落ちる）・
+# 201 = 持ち主でも溜めの空きを待つ（TestOwnerPoolFull）
+SOBER_TEST_RT_MUTANT=200 "$SOBER" test --fresh --run TestOwnerSlot std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 200 (the record's owner waits for its own slot) was not caught by TestOwnerSlot"; fail=1; }
+SOBER_TEST_RT_MUTANT=201 "$SOBER" test --fresh --run TestOwnerPoolFull std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 201 (the record's owner waits for pool space) was not caught by TestOwnerPoolFull"; fail=1; }
+# 参照の合図の世代の確かめ（op 77）: 236 = 世代を見ない（使い回された範囲から写した中身を送る — TestH2StaticStale）
+SOBER_TEST_RT_MUTANT=236 "$SOBER" test --fresh --run TestH2StaticStale std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 236 (a reference signal ignores its generation) was not caught by TestH2StaticStale"; fail=1; }
+# Staticの置き場のmemory: を根の台帳の固定の項に足す（lease_op 15）: 211 = 足さない（TestMemoryMax）
+SOBER_TEST_RT_MUTANT=211 "$SOBER" test --fresh --run TestMemoryMax std/internal/fcache > /dev/null 2>&1 && { echo "FAIL: mutant 211 (the static cache's memory is not added to the root ledger) was not caught by TestMemoryMax"; fail=1; }
 # 遅延task化（lazy.sober — M:Nだけ）: 照合のbuild 167（昇格前の子が待てば終了コード103）でmuxとhttpのサーバーが通る。
 # 168 = rt.sleepで昇格せずに待つ（167が止める）・171 = 昇格で生きている子の数を足さない（scopeの出口が待たない）
 SOBER_WORKERS=4 "$SOBER" test --run TestLazy std/internal/mux > /dev/null 2>&1 || { echo "FAIL: TestLazy* failed with SOBER_WORKERS=4"; fail=1; }

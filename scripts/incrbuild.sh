@@ -308,7 +308,7 @@ d2chain() {
             bad=1; echo "incrbuild: FAIL testdata/incrd2 $1: a build without changes must use the declaration trees and not redo (${dl:-no decl} ${rt:-})"
         fi
         # 編集の段（$4 = 予測が宣言から外す package の数）: 予測の拡張（lower/declsrc.sober）が束の計画の移す package を先に外し、回し直さないこと。
-        # 外す数は、変わった関数を呼ぶ package だけを外すこと（変わらない関数だけを呼ぶ package は宣言のまま）の見張り
+        # 外す数は、変わった関数を呼ぶ package と状態4の package（変わった package の境の要約に根の無い関数に届く — s4）だけを外すこと（変わらない関数だけを呼ぶ package と、状態4の package の呼び手〔s4c〕は宣言のまま。c3 は閉包だけで移る）の見張り
         # $4 = redo: 予測の外（値の参照の変化と新しく届く関数 — 前のビルドで下ろしていない本体）を回し直しが拾うこと
         if [ "${4:-}" = redo ] && [ -z "$rt" ]; then
             bad=1; echo "incrbuild: FAIL testdata/incrd2 $1: an edit outside the prediction must be caught by the redo (${mv:-no predict})"
@@ -326,7 +326,7 @@ d2chain() {
     d2b a-steady2 a 1
     sed -i 's|^        acc = (acc \* 31 + i + 1) % 1000003$|        acc = (acc * 31 + i + 2) % 1000003|' "$R/testdata/incrd2/base/base.sober"
     grep -q 'i + 2) % 1000003' "$R/testdata/incrd2/base/base.sober" || { echo "incrbuild: FAIL testdata/incrd2: the edit of base did not apply"; bad=1; }
-    d2b a-edit-root a 0 3
+    d2b a-edit-root a 0 5
     d2b a-steady3 a 1
     sed -i 's|^    return testdata.incrd2.vt.V(n) + 1$|    f := testdata.incrd2.vt.W\n    return f(n) + testdata.incrd2.vt.V(n) + 1|' "$R/testdata/incrd2/base/base.sober"
     grep -q 'f := testdata.incrd2.vt.W' "$R/testdata/incrd2/base/base.sober" || { echo "incrbuild: FAIL testdata/incrd2: the edit of base.P did not apply"; bad=1; }
@@ -485,6 +485,7 @@ for s in $(seq 1 "$K"); do
 done
 echo "incrbuild progen: $pg programs into one cache"
 [ "$pg" = "$K" ] || bad=1
+finchain
 # 例題 + bench（配置先は全題材で1つ — 自己のチェーンと並べて背景で回した分の終わりを待つ）
 wait "$EXP"
 cat "$W/ex.out"
@@ -495,6 +496,25 @@ omit_judge incrbuild scripts/omit/incrbuild.list "$W/tried" "$W/omitted" || bad=
 [ -f "$W/rp.fns" ] && echo "incrbuild: examples replay fns=$(awk '{s += $1} END {print s + 0}' "$W/rp.fns")"
 echo "incrbuild: $([ "$MODE" = ex ] || echo "self chain ${#EDITS[@]} edits + ${#REJECTS[@]} rejects + compiler-swap, ")progen $pg, $n entries, fail=$bad"
 exit $bad
+}
+# 速い経路の列（D1 — SOBER_PKG_FIN=1・loader/fastload.sober）: 1つの格納場所に、print.Log(rec)（型引数の推論を待つ呼び出し — loader/infer.sober）を
+# 使う例を順に当てる。本体を1行変えた写しは、main の package だけを仕上げ直す（速い経路の作り直し）。各ビルドの出力は格納場所を使わないビルドと
+# バイトで比べる。推論を待つ呼び出しの残る package を速い経路で作り直すと、変換されない呼び出しが残る（UndefinedFunction）
+finchain() {
+    local R=$W/fin nf=0
+    mkdir -p "$R"
+    for x in logs_stdout print_log print_log_infer; do
+        cp "examples/$x.sober" "$R/$x.sober"
+        sed '1a // edit' "examples/$x.sober" > "$R/$x-edit.sober"
+    done
+    for x in logs_stdout print_log print_log-edit print_log_infer print_log_infer-edit logs_stdout; do
+        ( cd "$R" && SOBER_BUILD_CACHE=0 SOBER_WORKERS=8 "$C" build "$x.sober" --emit=elf --passes -o "$W/fin-off.elf" > /dev/null 2>&1 ) || { echo "incrbuild: FAIL fin $x: off build"; bad=1; continue; }
+        ( cd "$R" && SOBER_PKG_FIN=1 SOBER_CACHE=$W/cf SOBER_BUILD_CACHE=1 SOBER_WORKERS=8 "$C" build "$x.sober" --emit=elf --passes -o "$W/fin.elf" > /dev/null 2> "$W/fin.err" )
+        local ec=$?
+        if [ "$ec" != 0 ] || ! cmp -s "$W/fin-off.elf" "$W/fin.elf"; then echo "incrbuild: FAIL fin $x (exit $ec): $(grep -m1 . "$W/fin.err")"; bad=1; fi
+        nf=$((nf + 1))
+    done
+    echo "incrbuild fin: $nf builds into one cache (SOBER_PKG_FIN=1)"
 }
 exone() { # 題材 $1 を off（W8）/ 冷（W1）/ 温（W8）/ 検証（W1）で
     local f=$1 nm

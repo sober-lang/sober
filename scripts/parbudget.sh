@@ -11,7 +11,10 @@
 #   ⑫ wait × deadline（期限は待ちを切らない・子は期限を継ぐ — testdata/parbudget/wait_deadline.sober の節）
 # ミューテーションの自己検査: 7 = 終わりで台帳へ返さない（② で鳴る）・8 = 縮退した子の罠を張らない（子の死が親の死に化ける — 死因の照合で鳴る）
 #   ・109 = 借りた分を返さない（⑬）・108 = scopeの節でも死ぬ（⑭）
-#   ⑬〜⑮ 天井の約束（testdata/parbudget/ceiling.soberの節）
+#   ⑬〜⑮ 天井の約束（testdata/parbudget/ceiling.soberの節）・⑯ 小さい根の天井（testdata/parbudget/smallroot.soberの節・ミュータント217）
+#   ⑰ 待ち受けのループの和の検査（testdata/parbudget/loops.soberの節・ミュータント218・219・cgroupに書けない環境ではSKIP）
+#   ⑱ プールの入場は根も見る（testdata/parbudget/rootshed.soberの節・ミュータント220）
+#   全体の上限が0の実行（SOBER_BUDGET_MB=0）で別の期待を持つ例は testdata/parbudget/<名前>.budget0.out と照合する（examples/task_shed.sober — 大きいプールも全部 shed）
 #   scripts/parbudget.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -49,7 +52,14 @@ check() {   # check <name> <bin>（実引数は ARGS）
             if grep -q "RegionExceeded{cause: budget}" "$W/run" && ! grep -q "RegionExceeded{cause: budget}" "$W/base"; then
                 cut=$((cut + 1)); continue
             fi
-            if [ $dies = 1 ] && [ "$w" != 1 ]; then
+            # 全体の上限が0の実行で別の期待を持つ例（testdata/parbudget/<名前>.budget0.out — SpawnInは根であふれたら Shed を返すので、
+            # 通常の基準と値が違うのが正しい）: W 1・2・8 とも期待のファイルと同じ出力
+            exp0=testdata/parbudget/$(basename "${e%.sober}").budget0.out
+            if [ "$b" = 0 ] && [ -f "$exp0" ]; then
+                cmp -s "$exp0" "$W/run" && same=1
+                [ $same = 0 ] && { echo "FAIL: $e with SOBER_BUDGET_MB=0 (SOBER_WORKERS=$w) differs from $exp0"; diff "$exp0" "$W/run" | head -6; fail=$((fail + 1)); }
+                same=1
+            elif [ $dies = 1 ] && [ "$w" != 1 ]; then
                 deathobs "$W/run" > "$W/run.d"; cmp -s "$W/base.d" "$W/run.d" && same=1
             else
                 cmp -s "$W/base" "$W/run" && same=1
@@ -223,5 +233,78 @@ if [ -z "$lp" ] || [ "$lp" -gt 100 ]; then echo "FAIL: skynet W1 live_peak ${lp:
 chmod +x "$W/sky.m100"
 lpm=$(skylive "$W/sky.m100")
 if [ -z "$lpm" ] || [ "$lpm" -le 100 ]; then echo "FAIL: mutant 100 (breadth-first cooperative spawn) was not caught: live_peak ${lpm:-?}"; fail=$((fail + 1)); fi
-echo "parbudget: $n programs × budget {0, 2 MiB, default} × workers {1, 2, 8} + 4 mutants + ceiling promise + inline promise (inlined $inlw) + wait promise (waits $waits) + wait × deadline (waits $dwaits), inlined under budget 0 = $inl0, runs cut at the ceiling = $cut, tcb_mmaps ${tm[0]:-?} → ${tm[1]:-?}, skynet W1 live_peak $lp (mutant 100: $lpm), fail=$fail"
+# ⑯ 小さい根の天井（testdata/parbudget/smallroot.sober）: プールを作っても根が天井を越えず、子は縮退しない（ワーカー11・天井64 MiB／
+# ワーカー32・64 MiB／ワーカー64・16 MiB）。ミュータント217（返したスロットの常駐の固定の項を天井と比べない定数に戻す）では、ワーカー32・64 MiBで8本とも縮退する
+"$S2" build testdata/parbudget/smallroot.sober --emit=elf -o "$W/sr" > /dev/null 2>&1 && "$S2" build testdata/parbudget/smallroot.sober --emit=elf --rt-mutant=217 -o "$W/sr.m217" > /dev/null 2>&1 || { echo "FAIL: build smallroot"; fail=$((fail + 1)); }
+chmod +x "$W/sr" "$W/sr.m217"
+for wb in 11:64 32:64 64:16; do
+    got=$(SOBER_WORKERS=${wb%%:*} SOBER_BUDGET_MB=${wb##*:} timeout 60 "$W/sr" | tr '\n' ' ')
+    [ "$got" = "inline 0 fits true r 0 " ] || { echo "FAIL: smallroot W${wb%%:*} ${wb##*:} MiB — got [$got]"; fail=$((fail + 1)); }
+done
+got=$(SOBER_WORKERS=32 SOBER_BUDGET_MB=64 timeout 60 "$W/sr.m217" | tr '\n' ' ')
+[ "$got" = "inline 8 fits false r 0 " ] || { echo "FAIL: mutant 217 (fixed residency term) was not caught — got [$got]"; fail=$((fail + 1)); }
+# ⑰ 待ち受けのループの和の検査（testdata/parbudget/loops.sober・ワーカー32）: メモリ制限をcgroupで掛けて起動する。
+#   66 MiBではServe 1本で終了コード102と原因の1行（32 loops for 1 listener）・1行の値で起動すると200・Serve 4本は1行の値だけでは
+#   2本目で102（64 loops for 2 listeners）・1行の値 + 3 × 増分で4つのポートが200。ミュータント218（許す量を無限に — 66 MiBで102にならない）・
+#   219（必要な最小から余白を落とす — 1行の値で起動しても102）。走る環境: 自分のcgroupの親にmemoryのコントローラがあり書ける所（サーバーの列車）。
+#   書けない環境（sekiの中・GitHubの実行機）では、理由つきのSKIPの行を出して通す
+cgUp=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+cgP=${PARBUDGET_CGROUP:-$(dirname "$cgUp")}
+lpr=""
+if [ ! -w "$cgP" ] || ! grep -qw memory "$cgP/cgroup.subtree_control" 2>/dev/null; then
+    lpr="SKIP (no writable cgroup with the memory controller at $cgP)"
+    echo "parbudget: ⑰ $lpr"
+else
+    "$S2" build testdata/parbudget/loops.sober --emit=elf -o "$W/lp" > /dev/null 2>&1 && "$S2" build testdata/parbudget/loops.sober --emit=elf --rt-mutant=218 -o "$W/lp.m218" > /dev/null 2>&1 && "$S2" build testdata/parbudget/loops.sober --emit=elf --rt-mutant=219 -o "$W/lp.m219" > /dev/null 2>&1 || { echo "FAIL: build loops"; fail=$((fail + 1)); }
+    chmod +x "$W/lp" "$W/lp.m218" "$W/lp.m219"
+    # lpRun <実行ファイル> <MiB> <Serveの数>: cgroupの中で起動し、3秒待って（終わればそこまで）、終了コード（走っていれば run）を $W/lp.rc・
+    # 標準エラーを $W/lp.err・readyのポートへのcurlの応答を $W/lp.codes に置く
+    lpRun() {
+        cg=$cgP/parbudget-lp-$$
+        mkdir "$cg" && echo $(($2 * 1048576)) > "$cg/memory.max" || { echo "FAIL: cgroup $cg"; fail=$((fail + 1)); }
+        { echo 0 > "$cg/memory.swap.max"; } 2> /dev/null
+        sh -c "echo \$\$ > $cg/cgroup.procs; SOBER_WORKERS=32 exec $1 $3" > "$W/lp.out" 2> "$W/lp.err" &
+        lpid=$!
+        t=0; while [ $t -lt 30 ] && kill -0 $lpid 2> /dev/null && [ "$(grep -c '^ready' "$W/lp.out")" -lt "$3" ]; do sleep 0.1; t=$((t + 1)); done
+        sleep 0.3
+        : > "$W/lp.codes"
+        if kill -0 $lpid 2> /dev/null; then
+            echo run > "$W/lp.rc"
+            for p in $(sed -n 's/^ready //p' "$W/lp.out"); do curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$p/" >> "$W/lp.codes"; done
+            kill $lpid; wait $lpid 2> /dev/null
+        else
+            wait $lpid; echo $? > "$W/lp.rc"
+        fi
+        rmdir "$cg"
+    }
+    # 1行から「at least Z MiB」と「plus S MiB」を読む
+    lpLeast() { sed -n 's/.*at least \([0-9]*\) MiB (plus \([0-9]*\) MiB.*/\1 \2/p' "$W/lp.err"; }
+    lpRun "$W/lp" 66 1
+    set -- $(lpLeast); z=${1:-0}; st=${2:-0}
+    { [ "$(cat "$W/lp.rc")" = 102 ] && grep -q '^sober: memory limit too small: listen loops need .* (32 loops for 1 listener, ' "$W/lp.err" && [ "$z" -gt 66 ] && [ "$st" -gt 0 ]; } || { echo "FAIL: loops 66 MiB 1 Serve — rc $(cat "$W/lp.rc") [$(head -c 300 "$W/lp.err")]"; fail=$((fail + 1)); }
+    lpRun "$W/lp" "$z" 1
+    { [ "$(cat "$W/lp.rc")" = run ] && [ "$(tr '\n' ' ' < "$W/lp.codes")" = "200 " ]; } || { echo "FAIL: loops at the printed $z MiB 1 Serve — rc $(cat "$W/lp.rc") codes [$(tr '\n' ' ' < "$W/lp.codes")] [$(head -c 300 "$W/lp.err")]"; fail=$((fail + 1)); }
+    lpRun "$W/lp" "$z" 4
+    { [ "$(cat "$W/lp.rc")" = 102 ] && grep -q '(64 loops for 2 listeners, ' "$W/lp.err"; } || { echo "FAIL: loops at $z MiB 4 Serves should stop at the 2nd listener — rc $(cat "$W/lp.rc") [$(head -c 300 "$W/lp.err")]"; fail=$((fail + 1)); }
+    lpRun "$W/lp" $((z + 3 * st)) 4
+    { [ "$(cat "$W/lp.rc")" = run ] && [ "$(tr '\n' ' ' < "$W/lp.codes")" = "200 200 200 200 " ]; } || { echo "FAIL: loops at $((z + 3 * st)) MiB 4 Serves — rc $(cat "$W/lp.rc") codes [$(tr '\n' ' ' < "$W/lp.codes")] [$(head -c 300 "$W/lp.err")]"; fail=$((fail + 1)); }
+    lpRun "$W/lp.m218" 66 1
+    [ "$(cat "$W/lp.rc")" != 102 ] || { echo "FAIL: mutant 218 (no limit on the listen loops) was not caught"; fail=$((fail + 1)); }
+    lpRun "$W/lp.m219" 66 1
+    set -- $(lpLeast); z5=${1:-0}
+    lpRun "$W/lp.m219" "$z5" 1
+    [ "$(cat "$W/lp.rc")" = run ] && { echo "FAIL: mutant 219 (least memory limit without the slack) was not caught — runs at $z5 MiB"; fail=$((fail + 1)); }
+    lpr="1 Serve 66 MiB → 102 (least $z MiB, +$st MiB per listener) · 4 Serves at least + 3 × step → 200 × 4 (mutants 218, 219)"
+fi
+# ⑱ プールの入場は根も見る（testdata/parbudget/rootshed.sober）: 根の天井64 MiBで、天井の大きいプールに宣言4 MiBの子を64本。
+#   W 1 / 8 とも、shedが起き（shed true）、根の計上は天井を越えない（fits true）。ミュータント220（根であふれたら超過で入場）では全部入って天井を越える
+"$S2" build testdata/parbudget/rootshed.sober --emit=elf -o "$W/rs" > /dev/null 2>&1 && "$S2" build testdata/parbudget/rootshed.sober --emit=elf --rt-mutant=220 -o "$W/rs.m220" > /dev/null 2>&1 || { echo "FAIL: build rootshed"; fail=$((fail + 1)); }
+chmod +x "$W/rs" "$W/rs.m220"
+for w in 1 8; do
+    got=$(SOBER_WORKERS=$w SOBER_BUDGET_MB=64 timeout 60 "$W/rs" | tr '\n' ' ')
+    [ "$got" = "shed true fits true r 0 " ] || { echo "FAIL: rootshed W$w — got [$got]"; fail=$((fail + 1)); }
+done
+got=$(SOBER_WORKERS=8 SOBER_BUDGET_MB=64 timeout 60 "$W/rs.m220" | tr '\n' ' ')
+[ "$got" = "shed false fits false r 0 " ] || { echo "FAIL: mutant 220 (over-admission at the root) was not caught — got [$got]"; fail=$((fail + 1)); }
+echo "parbudget: $n programs × budget {0, 2 MiB, default} × workers {1, 2, 8} + 4 mutants + ceiling promise + small root (mutant 217) + listen loops [$lpr] + root shed (mutant 220) + inline promise (inlined $inlw) + wait promise (waits $waits) + wait × deadline (waits $dwaits), inlined under budget 0 = $inl0, runs cut at the ceiling = $cut, tcb_mmaps ${tm[0]:-?} → ${tm[1]:-?}, skynet W1 live_peak $lp (mutant 100: $lpm), fail=$fail"
 [ $fail = 0 ]

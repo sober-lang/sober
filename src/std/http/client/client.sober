@@ -1,6 +1,7 @@
 package client
 
-// HTTP/1.1のクライアント（httpとhttps — TLSは1.3が既定・証明書のチェーンは常に検証する〔検証を切るフィールドは無い〕）。状態は持たない: 方針は呼び手が持つ
+// HTTPのクライアント（httpとhttps — httpsではALPNでh2も申し出て、相手が選べばHTTP/2〔1接続で1ストリームずつ〕・ほかはHTTP/1.1・TLSは1.3が既定・
+// 証明書のチェーンは常に検証する〔検証を切るフィールドは無い〕）。状態は持たない: 方針は呼び手が持つ
 // データPolicy（ゼロ値 = 既定 — フィールドはどれも安全な側: 本文の上限つき・期限つき・redirectは10回まで追いhttps → httpへは降りない）を `policy:` で渡し、
 // cookieはレスポンスからCookieValueで取り出して次のリクエストの `cookies:` に自分で載せる。Requestはリクエスト1本ごとに接続を張って閉じる（Connection: close）。
 // 同じoriginへのkeep-aliveはOpenの範囲の中のまとめで
@@ -8,6 +9,7 @@ package client
 //     r := http.client.Request("https://api.example/v1/items")?
 //     println(r.status)
 
+import "std/arg"
 import "std/http"
 import "std/internal/hsc"
 import "std/internal/x509"
@@ -19,8 +21,8 @@ import "std/time"
 import "std/tls"
 import "std/internal/record"
 
-// 方針（省いたフィールド・nilは既定）: timeout = リクエスト1本の全体の期限30秒〔ns・0以下も既定〕・redirects = 追う回数10〔0 = 追わない — 3xxをそのまま返す〕・
-// maxBody = 本文の上限8 MiB〔上限1 GiB — 無制限は書けない〕・userAgent = "sober"・extraRoots = 焼き込みのWebPKIのルート〔Mozilla NSS — チェーンのleafに
+// 方針（省いたフィールド・nilは既定）: timeout = リクエスト1本の全体の期限30秒〔ns・1〜2^62の外は panic(arg.OutOfRange)〕・redirects = 追う回数10〔0 = 追わない — 3xxをそのまま返す・負は panic(arg.OutOfRange)〕・
+// maxBody = 本文の上限8 MiB〔0〜1 GiB・外は panic(arg.OutOfRange) — 無制限は書けない〕・userAgent = "sober"・extraRoots = 焼き込みのWebPKIのルート〔Mozilla NSS — チェーンのleafに
 // CA/Bの規則を掛ける〕に足す起点〔私的PKI — tls.ParseRootsの値。この起点で止まるチェーンにはCA/Bの規則を掛けない〕・dangerouslyAllowTls12 = TLS 1.2も
 // 申し出る（既定は 1.3 だけ — 1.2 だけのサーバのための緩和。綴りで緩めたことが grep で拾える）・proxy = 通す proxy（ParseProxy の値 — nil = 直結。
 // 環境変数は読まない）・proxyAuth = proxy へ渡す Proxy-Authorization の値そのもの（"Basic …" の組み立ては呼び手 — CR / LF / NUL があれば panic(http.BadHeader) — route.sober）
@@ -102,6 +104,10 @@ const defaultMaxBody = 8 * 1024 * 1024
 const limitMaxBody = 1024 * 1024 * 1024
 const defaultTimeout = 30 * 1000 * task.MS
 const defaultRedirects = 10
+// 期限の上限（2^62 ns ≈ 146 年）: 期限は CLOCK_MONOTONIC の今の時刻に足して絶対時刻にするので、和が int に収まる幅にする
+const limitTimeout = 4611686018427387904
+// 追う回数の上限（int の最大）: 回数は数えて比べるだけで、回数に比例する状態を持たない
+const limitRedirects = 9223372036854775807
 
 // 方針 p を読み解く（proxyAuth に CR / LF / NUL があれば panic(http.BadHeader) — 頭の分割の封）
 @effects(panic)
@@ -120,9 +126,9 @@ func resolve(p Policy) cfg {
     pt := p.timeout
     pr := p.redirects
     pu := p.userAgent
-    mb := if pm == nil { defaultMaxBody } else if pm < 0 { 0 } else if pm > limitMaxBody { limitMaxBody } else { pm }
-    to := if pt == nil || pt <= 0 { defaultTimeout } else { pt }
-    rd := if pr == nil { defaultRedirects } else if pr < 0 { 0 } else { pr }
+    mb := if pm == nil { defaultMaxBody } else if pm < 0 || pm > limitMaxBody { panic(arg.OutOfRange{name: "maxBody", value: pm, lo: 0, hi: limitMaxBody}) } else { pm }
+    to := if pt == nil { defaultTimeout } else if pt < 1 || pt > limitTimeout { panic(arg.OutOfRange{name: "timeout", value: pt, lo: 1, hi: limitTimeout}) } else { pt }
+    rd := if pr == nil { defaultRedirects } else if pr < 0 { panic(arg.OutOfRange{name: "redirects", value: pr, lo: 0, hi: limitRedirects}) } else { pr }
     ua := if pu == nil { "sober" } else { pu }
     pp := p.proxy
     px := if pp == nil { badTarget() } else { pp.t }

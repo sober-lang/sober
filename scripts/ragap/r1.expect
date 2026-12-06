@@ -1,0 +1,22 @@
+# ragapの置き場の段（SOBER_RA=2・lower/raplace.sober）の照合: `<題材> <関数名> <初期解の費用> <局所探索の後の費用>`。
+# 値は机上の道具（L2のモデルの局所探索・1巡）で、割り当ての前の材料（区間・初期解）から数えたもの。コンパイラの ra2l2 の行と一致すること。
+# 関数はragap.listの @fn の関数と rt.map_find（knucleotide）
+fannkuch main.main 832 604
+knucleotide main.frequencies 44 18
+knucleotide main.three 25 22
+knucleotide rt.map_find.1.1.6.1 98 62
+1brc main.scan 232 94
+1brc main.sorted 45 34
+1brc main.main 565 494
+nbody main.advance 256 208
+mandelbrot main.main 736 512
+revcomp main.main 244 172
+httparena std/internal/jsonw.Int 15 13
+httparena std/internal/deflate.symbols 116 78
+httparena std/internal/deflate.pick 790 730
+httparena std/internal/deflate.lazy 6953 6192
+httparena std/http/server.frameAt 1572 1215
+httparena std/http/server.Dispatch 222 82
+httparena std/http/server.hostCheck 37 37
+httparena std/http/server.request 8 5
+httparena std/utf8.Check 0 0

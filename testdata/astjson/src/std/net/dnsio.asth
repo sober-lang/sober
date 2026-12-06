@@ -1,5 +1,5 @@
-@@full	9ab4439b6834af7f	5397	181113
-@head	837681fe62c956d3	0	273
+@@full	111b1cafcf228719	5432	182354
+@head	23c9b4c8089ab576	0	315
 func answered0	e586539e2bfec58a	21	792
 func askBoth	c92816c9f7dcdc96	113	3983
 func cat2	947f0421fa072455	33	1215
@@ -10,5 +10,5 @@ func serverAddr	9ae933599dc245c4	19	766
 func tcpAsk	f3f8bd2fb56c270c	126	4154
 func tcpRetry	96a413e5a800f4b2	33	1345
 func txid	33d6acca09fabb93	63	1986
-func udpAsk	768207f1921c7700	235	7760
+func udpAsk	e28bb64b288d1ebc	241	8006
 type dnsPair	c818da9968443b66	3	175

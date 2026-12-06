@@ -1,0 +1,30 @@
+package main
+
+// プールの入場は根も見る（parbudgetの⑱）: 天井の大きいプールに宣言4 MiBの子を64本、眠らせたまま立てる。
+// 根の天井（SOBER_BUDGET_MB=64）を越える子は、プールの天井に入っても入場せずにshedされ、根の計上は天井を越えない
+import "std/os"
+import "std/task"
+
+func main() {
+    p := task.NewPool(1 << 40, nil)
+    r, _ := task.Run((s task.Scope) => {
+        mut shed := 0
+        mut fits := true
+        mut i := 0
+        while i < 64 {
+            _, e := task.SpawnIn(s, p, () => {
+                os.Sleep(300)
+                1
+            }, budget: 4 * task.MB)
+            if e != nil {
+                shed += 1
+            }
+            l := task.Ledger()
+            fits = fits && l.used <= l.cap
+            i += 1
+        }
+        println("shed ${shed > 0} fits ${fits}")
+        0
+    })
+    println("r ${r}")
+}

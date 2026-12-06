@@ -1,0 +1,28 @@
+package server
+
+// Staticのmemory: の範囲: 0〜4 GiBの外はStaticを呼んだ時点でpanic（arg.OutOfRange）。端の値（0・4 GiB）と省略は受ける
+
+import "std/task"
+
+// Static(memory: m)を子のtaskで呼び、死んだら1（死んだ子がいればtask.Runのerrが ChildDied）
+func dies(m int) int {
+    _, e := task.Run((s task.Scope) => {
+        h := task.Spawn(s, () => len(Static("/s", "/tmp", memory: m)))
+        _ = task.Try(h)
+        0
+    })
+    if e == nil {
+        return 0
+    }
+    return switch e {
+    case task.ChildDied{}: 1
+    default: 0
+    }
+}
+
+func TestStaticMemoryRange() {
+    assert(dies(-1) == 1, "negative memory: panics")
+    assert(dies(4294967297) == 1, "memory: over 4 GiB panics")
+    assert(dies(0) == 0 && dies(4294967296) == 0, "0 and 4 GiB are in range")
+    assert(len(Static("/s", "/tmp")) == 1, "omitted memory: is the default")
+}

@@ -1,0 +1,20 @@
+package main
+
+// 自前のpackageが2つあるプログラム（spawnの検査の印の歩きが、呼び手の時点のcurPkgに依らないこと — 既定のキャッシュでも拒否する）。
+// 反復の中で作った値を、scopeの出口まで生きる子が捕獲する（Parの41番）
+
+import "std/task"
+import "std/iter"
+import "lib"
+
+func main() {
+    t, _ := task.Run((s task.Scope) => {
+        mut h := task.Spawn(s, () => 0)
+        for i <- iter.Range(0, 3) {
+            r := lib.Two(i)
+            h = task.Spawn(s, () => len(r))
+        }
+        task.Join(h)
+    })
+    println(t)
+}

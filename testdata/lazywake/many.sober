@@ -1,0 +1,35 @@
+package main
+
+// ワーカーを必要な数だけ起こす形（scripts/seqpar.sh の lazywake の節）: 重い本体の子を64本まとめて作る（全部のワーカーが起きる）
+
+import "std/task"
+
+func spin(n int) int {
+    mut x := n
+    mut i := 0
+    while i < 300000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        i += 1
+    }
+    return x % 7
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        mut hs := mut []task.Handle[int]{}
+        mut i := 0
+        while i < 64 {
+            k := i
+            hs = append(hs, task.Spawn(s, () => spin(k)))
+            i += 1
+        }
+        mut t := 0
+        for v <- task.Gather(hs) {
+            t += v
+        }
+        t
+    })
+    if e == nil {
+        println(r)
+    }
+}

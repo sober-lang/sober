@@ -1,0 +1,62 @@
+package main
+
+// framestatの @answer の題材: immの列の要素の束縛（`s := xs[i]`・要素は参照で渡す大きさの構造体）は、要素を写さずに番地で使う（lower bindStmt）。
+// 共有してよいのは右辺が直接の添字式のときだけ。式ブロックの値はブロックのregionの番地のまま返りうるので、共有すると、
+// ブロックの出口でregionのページが返った後に束縛が0を読む（ミュータント198）。
+// cloneした列の要素の束縛は、元の列への後の書き（mutで捕捉したクロージャ）で変わらない
+
+import "std/iter"
+
+type Big struct {
+    a int
+    b int
+    c int
+    d int
+    e int
+    f int
+    g int
+    h int
+    i int
+}
+
+func big(a int) Big {
+    return Big{a: a, b: a + 1, c: a + 2, d: a + 3, e: a + 4, f: a + 5, g: a + 6, h: a + 7, i: a + 8}
+}
+
+func sum(x Big) int {
+    return x.a + x.b + x.c + x.d + x.e + x.f + x.g + x.h + x.i
+}
+
+func mkList(a int, n int) []Big {
+    mut out := mut []Big{}
+    for k <- iter.Range(0, n) {
+        out = append(out, big(a + k))
+    }
+    return out
+}
+
+func pick(xs []Big, w func()) int {
+    e := xs[0]
+    w()
+    return sum(e)
+}
+
+func main() int {
+    s := {
+        ys := mkList(1, 20000)
+        ys[19999]
+    }
+    t := {
+        zs := mkList(100, 20000)
+        zs[19999]
+    }
+    println(s.a, sum(s), t.a)
+    xs := mkList(10, 2)
+    u := xs[1]
+    v := xs[1]
+    println(u.a, v.i, sum(u) == sum(v))
+    mut ms := mut []Big{big(5)}
+    w := () => { ms[0] = big(50) }
+    println(pick(clone(ms), w), ms[0].a)
+    return 0
+}

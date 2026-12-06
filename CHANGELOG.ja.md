@@ -2,6 +2,51 @@
 
 このファイルは公開リリースごとの利用者向けの変更点を記録する。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣う。バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従う（0.x の間は後方互換を約束しない）。
 
+## v0.7.9（2026-12-05）
+
+メモリの規律とコード生成の版。サーバーは、悪意のある負荷の下でもメモリの上限の内に留まる。カーネルに殺される代わりに、新しい仕事を断る。新しいレジスタ割り当てで計算の重いコードが速くなり、HTTP/2の静的ファイルをメモリから送る。互換を壊す変更を含む。
+
+### 互換を壊す変更
+
+- 非互換: 標準ライブラリの関数に範囲の外の引数を渡すと、`arg.OutOfRange{name, value, lo, hi}`（新しいパッケージ `std/arg`）でpanicする。範囲の外の値は、範囲の外の添字と同じく呼び手の誤り。外から来た値は、呼ぶ前に範囲に収める。置き換えたラベル: `flate.BadLevel`（`gzip.Encode` も出していた）と `http.server.BadLevel`（level 0〜9）・`rand.NonPositiveBound`（`rand.Intn` と `crypto.RandIntn` の n。1〜2^62）・`binary.OutOfRange`（`Load64`・`MatchLen`・`AppendWord`）・`quick.BadRange`（`Int`・`Pick` と、`Bytes` / `String` / `Runes` / `Slice` の `max`。`Elem` に空の列を渡したときは `quick.BadRange` のまま）・`pool.BadScratch`。移行: 消えたラベルの代わりに `arg.OutOfRange` で分岐する
+- 非互換: 黙って丸めていた引数は、範囲の外なら `arg.OutOfRange` でpanicする: `net.Serve` / `tls.Serve` の `region:`（1 MiB〜512 MiB）・`net.Serve` の `backlog:`（1〜255）・`http.client` の `maxBody`（0〜1 GiB）・`pg` の `maxRow`（1〜1 GiB）
+- 非互換: 既定を表すのはnilだけになった。0以下を既定と読んでいた値は範囲の外になる: `http.client` と `pg` の `timeout`（1 ns〜2^62 ns）・`http.client` の `redirects`（0以上。0は追わない）・`pg` の `maxRow` の0
+- 非互換: 名前つきの関数型 `tls.Handler` を消した。`tls.Serve` の3つ目の引数は `func(c net.Conn) error?`。関数やラムダを渡すコードはそのまま動く。型の名前 `tls.Handler` を書いたコードは、関数型を書く。`http.server.ServeConn` を直に呼ぶラムダを渡すと（`tls.Serve(addr, cfg, (c) => http.server.ServeConn(c, route))`）、次の要求を待つTLSの接続は、平文の接続と同じくスタックを持たずに眠る
+- 非互換: `task.Ledger()` から `streamChunks` と `streamChunksPeak` を消した。HTTP/2のストリームのバッファの使用量は `http.server.Ledger().streams`（`StreamView{used, peak}`）で、単位は16 KiBのチャンクの数からバイトに変わった
+
+### メモリ
+
+- プロセス全体のメモリ上限が埋まっている間に来た新しい接続は、待たずにすぐ閉じる（`reject:` があれば送る）。プールの `shed` に数える。入場はプールの上限に加えてプロセスの上限も見る。前は、`conns:` を大きく書いた `net.Serve` が、外からの接続だけでカーネルに殺されることがあった（メモリ制限512 MiBで約55,000本）
+- カーネルのバッファを上限に数える。受信バッファを読んでいない接続（io_uringの受信のリングが尽きた接続や、read(2)で読む接続）は受信バッファの上界（136 KiB）を、確認されていない送りが16 KiBを越えた接続は送信バッファの上界（`tcp_wmem` の上限 + 64 KiB）を数える。上界が入らなければ、接続を閉じて `shed` に数える
+- `task.Ledger()` に `rcvHeld`・`sndHeld` を足した。受信バッファの上界・送信バッファの上界で今数えている接続の本数。epollの経路の接続は、予約に受信の上界がもともと入っているので、`rcvHeld` に数えるのはio_uringの受信のリングが尽きた接続だけ
+- 待っている接続は、実際に持っている分を数え続ける。持っている分は、埋めたregion（途中まで受けた要求の頭など）と、スロットのページテーブル。前は、頭を少しずつ送る接続を16 KiBと数えながら実際は40〜58 KBを持ち、メモリ制限512 MiBでそういう接続が10,000〜12,500本あるとプロセスが殺された。いまは25,000本でも上限の内に留まる
+- `net.Serve` の受け付けのループは、1 MiBの見積もりではなく16 KiBのbudgetを宣言する（32ワーカー・待ち受け4つで、待機中の計上が約340 MB → 208 MB）。全部のServeの受け付けのループの合計がプロセスの上限の1/8を越えるときは、原因と、足りる最小のメモリ制限を1行に出して、終了コード102で終える
+- 確保がプールかプロセスの上限に入らずに終わったtask（`RegionExceeded{cause: budget}`）は、決定性の上で入力として録る。入るかどうかは、ほかのtaskが借りて返す時刻に依る。起きたかは `task.Ledger().borrowOver` で分かる。region自身の容量での終わり（`slot_capacity`）はスケジュールに依らない
+- `SOBER_WORKERS` はワーカー数の上限になった。起動時に走るのはワーカー0だけで、子を積んだときに暇なワーカーがいなければ、ワーカーを1本起こす（`net.Serve` は配置の前に全部を起こす）。子を作らないプログラムはスレッドを作らない。`task.Ledger()` の欄は上限の値のまま
+
+### HTTP
+
+- `http.server.Static` はファイルの中身をメモリに持つ。量は、新しい名前つき引数 `memory:` でrootごとに上限を置く（既定はプロセスの上限の1/16・最大64 MiB。0は持たない。0〜4 GiB）。リクエストごとにstatxでファイルを確かめ、同じファイル（デバイス・inode・大きさ・更新時刻・ctime）のときだけメモリから送る。違えば前と同じく開いて送る。状態は `http.server.Ledger().static`（`StaticView{cap, used, miss}`）
+- `http.server.Ledger()` を足した（`static` と `streams`）
+- HTTP/2は、メモリに持ったファイルの本文を写さずに参照で送る
+- Content-Lengthのある要求の本文は、頭が届いた時点で本文全体の置き場を取る。前は、少しずつ届く本文の置き場を届くたびに伸ばしていた。20本の接続が少しずつ送ると、`maxBody` の内の4 MiBの本文で接続のregionが上限を越え、接続が死ぬことがあった。長さの分からない本文（chunked・content-lengthの無いHTTP/2）の置き場の上界は、最後の長さの2倍
+- `net.Serve` と `tls.Serve` は、接続を閉じる前に後始末をする。ハンドラーが返った後（`tls.Serve` は close_notify の後）、送りを閉じ、相手が閉じるか64 KiBか2秒まで相手の送りを読み捨ててから閉じる。前はすぐ閉じていた。その後に相手から届くバイト（相手の close_notify・パイプラインの次の要求）でカーネルが接続をリセットし、読みの遅い相手が最後の応答の末尾を失うことがあった
+
+### 性能
+
+- 新しいレジスタ割り当て（cycles・9配置の中央値・v0.7.8 → v0.7.9）: revcomp −13.4%・knucleotide −2.7%・1brc −1.8%・fannkuch −0.8%。nbodyとmandelbrotは変わらない
+- HTTP/2の静的ファイル: リクエストあたりのcyclesが41〜61%少なく、リクエスト/秒が1.7〜2.3倍、最大メモリは約半分（計測用のサーバー・1つのCCDの16ワーカー: 349,136 → 181,277 cycles/リクエスト、memory.peak 1,807 MB → 934 MB）
+- jsonを返すTLS: リクエストあたりのcyclesが−32%（56,795 → 38,556）、リクエスト/秒が+8.6%。TLSのFlushが送りをその場で提出し、要求を待つTLSの接続はスタックを持たずに眠る
+- ほかの種目（リクエストあたりのcycles・8配置の中央値）: 8gbit −7.1%・async −4.7%・json-comp −3.5%・json-h2c −3.4%。latency-1m（+2.0%）とpipelined（+1.1%）は、命令が減った（−2.4%・−3.7%）一方でcyclesが少し増えた
+- CPUに固定したワーカーは、カーネルに短いスケジューラのスライスを求める（`SOBER_SLICE_NS`・既定100 µs・Linux 6.12以降）
+
+### 直したもの
+
+- `sober check` が、外のmutの束縛から組んだ値をループの中でmutの呼び出しに渡す形（`mut e := F{c: c}` の後の `step(mut e, i)`）を誤って拒否していた。`sober build` は正しく動いていた。`check` がまだ拒否する形（外と内のmutの値を1つのstructに入れて、展開しない関数へ渡す形）には、理由と書き換え方の1行を出す（examples/mutcell_neg_mixed.sober）
+- `rand.Intn` と `crypto.RandIntn` が、2^62を越えるnで返らなかった。そのnは `arg.OutOfRange` になる
+- HTTP/2: 送りの期限（`sendWait:`）で受けのループを抜けた接続が、ストリームを片付ける間に止まったままになることがあった（TLSのh2・1,024接続・接続あたり100ストリーム）
+- 天井に入らずに親のtaskの上で走る子が、どこかのtaskが一度死んだ後にioを待つと、ワーカーがCPUを使い切ったまま止まることがあった。そのワーカーの接続は閉じず、天井に数えた量（`sndHeld` など）も戻らなかった。読まない客の一斉の接続の下で、epollの経路のHTTP/2で見つけた。io_uringの経路でも同じ形で止まりえた
+
 ## v0.7.8（2026-11-30）
 
 性能の版。言語とAPIの変更は無い。HTTP/2の不具合を3つ直した。

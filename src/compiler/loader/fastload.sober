@@ -344,6 +344,14 @@ func flRebuild(m Manifest, fsm bool, sm map[string]string, pc PCache, k int, ps 
     if err != nil {
         return false
     }
+    // 型引数の推論を待つ呼び出し（print.Log(rec) など — infer.sober）が残る package は全体の経路で読む。保留はpackageの値に載らないので、
+    // ここで値を作ると、推論のやり直し（infload）が起きずに変換されない呼び出しが残り、その値が格納場所に置かれる
+    if InfPending(q) > 0 {
+        if finEnv("SOBER_PKG_FIN_STAT") == 1 {
+            _ = io.WriteStderr(bytes("#pkgcache fallback inference ${ps[k].path}\n"))
+        }
+        return false
+    }
     kq := pathIndex(q.pkg_path, ps[k].path)
     if kq < 0 {
         return false
@@ -543,8 +551,11 @@ func pkgCapture(dts []ast.Tree, fpkg []string, fpath []string, r Program, fx Fin
     mut vals := mut []PvHead{}
     mut fls := mut [][]string{}
     mut dqs := mut [][]string{}
-    // package ごとの値と符号は互いに独立 — 子 task で作る（子の死は直のパスで作り直す）
+    // package ごとの値と符号は互いに独立 — 子 task で作る（子の死は直のパスで作り直す・標準エラーに1行）
     cs, cerr := task.Map(finFiles(np), (k) => capOne(dts, fpkg, fpath, r, fx, k))
+    if cerr != nil {
+        ParFellBack("package captures", np, "sequentially", "")
+    }
     for k <- iter.Range(0, np) {
         c := if cerr == nil { cs[k] } else { capOne(dts, fpkg, fpath, r, fx, k) }
         vals = append(vals, c.hd)

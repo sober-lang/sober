@@ -1,0 +1,21 @@
+package main
+
+// 小さい根の天井でも、プールを作っただけで根が天井を越えないこと（parbudgetの⑯）: プールを1つ作り、子をtask.Spawnで8本立てる。
+// 返したスロットに残す常駐の固定の項は天井から導くので、天井64 MiB・ワーカー11でも根に空きが残り、子は縮退しない
+import "std/task"
+
+func main() {
+    p := task.NewPool(1 * task.MB, nil)
+    r, _ := task.Run((s task.Scope) => {
+        mut i := 0
+        while i < 8 {
+            _, _ = task.SpawnIn(s, p, () => 1, budget: 4 * task.KB)
+            _ = task.Spawn(s, () => 2)
+            i += 1
+        }
+        l := task.Ledger()
+        println("inline ${l.inline} fits ${l.used <= l.cap}")
+        0
+    })
+    println("r ${r}")
+}

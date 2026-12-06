@@ -1,8 +1,9 @@
 package lower
 
 // M:Nのrt（language.md 11 節「P4の意味の決定」）: ワーカー = OSのスレッド（clone — syscall直）。
-// - ワーカー数 = sched_getaffinityのコア数（SOBER_WORKERSは試験と計測のオプション — 1なら今の協調形のまま〔子を先に・SOBER_SCHEDの全列挙〕で何も起動しない）。
-//   ワーカー1〜N-1は最初のM:Nのspawnで起動する（rt.mn_start — std/taskを使ってspawnしないプログラムはスレッドを持たない）
+// - ワーカー数の上限 = sched_getaffinityのコア数（SOBER_WORKERSは試験と計測のオプション — 1なら今の協調形のまま〔子を先に・SOBER_SCHEDの全列挙〕で何も起動しない）。
+//   ワーカー1〜N-1は必要になった時に1本ずつ起こす（rt.mn_grow — 暇なワーカーが要るのにスリープしているワーカーが無いとき。std/taskを使ってspawnしない
+//   プログラムはスレッドを持たない・子を1本作るだけのプログラムは1本だけ起こす。net.Serveは配置の前に全部を起こす）
 // - 走り始めた task はワーカーに固定（TC_WORKER）。spawn = 子を自分の列の底へ（ワーカーごとの両端の列 — THE 規約・持ち主は鍵なし。あふれは
 //   共有のスタック〔スピンロック + LIFO〕へ）— 親は先へ進む（help-first）。暇なワーカーは他の列の頭から未着手の子だけを盗む（Skynet回収 (a)）
 // - 待ち = 自分の実行待ちの列（FIFO。MN_BACKLOG_EVERY周に1回は自分の列の底を先に）→ 受け箱（他のワーカーからのウェイクアップ。TreiberのCAS）→ 自分の列の底 → 共有のスタック → 盗み → 回る → スリープする
@@ -29,7 +30,13 @@ const MN_CAPSRC = 5   // その出どころ（1 = cgroupのmemory.max・2 = MemT
 const MN_RSS0 = 6     // 入口の RSS（バイト）
 const MN_CPUQ = 7     // cgroup の cpu.max から出るワーカーの上限（0 = 制限なし）
 const MN_AFFC = 8     // sched_getaffinity のコア数（MN_N を決める前の値 — 計測の表示）
+// 起きているワーカーの数（rt.mn_growが鍵MN_GLOCKの下で進める — 0〜MN_UP−1の表が立っている）と実効のワーカー数（起こす操作が失敗したら今の数へ下げる。
+// デッドロックの判定とspawnのneedが読む。MN_N〔Ledgerのworkers・ワーカーごとの大きさの割り算〕は変えない）。どちらも書くのはまれ（読むだけの群に置く）
+const MN_NRUN = 15
+const MN_UP = 19
 const MN_PIN = 13     // ワーカーの CPU の固定（rt.mn_pin・mnInit が決める）: 0 = なし・1 = 自分の CPU の L3 の群 ∩ 許可・2 = 自分の CPU 1 つ
+const MN_SLICE = 24   // 固定したワーカーが sched_setattr で要求する EEVDF のスライス（ns・0 = 要求しない。mnInit が決める）
+const SLICE_NS = 100000  // その既定（100 µs。カーネルが受け付ける最小。6.12 より前のカーネルは見ない）
 const MN_TCAP = 9     // 生きている task の数の天井（VA の上界 — admit.sober: VA_BUDGET ÷ スロットの大きさ ÷ 2）
 const MN_RCV64 = 16   // 65536（4バイトの整数 — 受けた接続に置く SO_RCVBUF の setsockopt の値の番地。netring.sober の rcvClamp）
 const MN_PHEAD = 17
@@ -124,7 +131,14 @@ const MN_CGEN = MN_SPAR + 7
 const MN_CWN = MN_SPAR + 8
 const MN_CWCNT = MN_SPAR + 9
 const MN_CWDIE = MN_SPAR + 10
-const MN_WORDS = MN_SPAR + 11
+// 起こす操作（rt.mn_grow）の鍵・試みた数・失敗の数（SOBER_PAR_STATSの #par up の行）
+const MN_GLOCK = MN_SPAR + 11
+const MN_GTRY = MN_SPAR + 12
+const MN_GFAIL = MN_SPAR + 13
+// 受信の上界 RCV_UB で数えている接続（io_uringの経路で張りが外れた）・送信の上界 SND_UB で数えている接続（送りが溜まった — 両方の経路）の今の本数（Ledgerの rcvHeld・sndHeld）
+const MN_RCVH = MN_SPAR + 14
+const MN_SNDH = MN_SPAR + 15
+const MN_WORDS = MN_SPAR + 16
 // rt.mn_llc の作業域（経路 LLC_PATH・読んだ中身 LLC_DATA から LLC_CAP バイト）
 const LLC_PATH = 0
 const LLC_DATA = 128
@@ -200,7 +214,9 @@ const WK_MXN = WK_MXC + MUX_NCLS
 // 待ちの台帳の縮めのうち、まだ台帳へ反映していない量（admit.sober parkShrink / parkFlush — このワーカーだけが書く）: 属する節（0 = 根だけ）と量（バイト・0以上で PARK_Q 未満）
 const WK_PNODE = WK_MXN + MUX_NCLS
 const WK_PDEBT = WK_PNODE + 1
-const WK_WORDS = WK_PDEBT + 1
+// ioctl の結果を受ける1ワード（netring.sober sndCheckBody — 持ち主だけが使う）
+const WK_SCR = WK_PDEBT + 1
+const WK_WORDS = WK_SCR + 1
 // @rt.sdp = [数の和, 列 r の数 × 32, 列 r の基底 × SRES_CAP × 32]
 const SDP_S = 2 + DP_MASK
 // 計装のカウンタ（開発用 --rt-mutant=4 だけ。表をWK_KNワードだけ延ばす・通常のbuildのIRは不変）: ワーカーごと・鍵なしの16ワード
@@ -459,6 +475,8 @@ func needMnRt(st mut St) {
     st.rtMnNext = addFunc(mut st, int(strLit(mut st, "rt.mn_next")), desugar.ListRef(list0(mut st)), TyPtr)
     st.rtMnWake = addFunc(mut st, int(strLit(mut st, "rt.mn_wake")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtMnKick = addFunc(mut st, int(strLit(mut st, "rt.mn_kick")), desugar.ListRef(list0(mut st)), -1)
+    st.rtMnGrow = addFunc(mut st, int(strLit(mut st, "rt.mn_grow")), desugar.ListRef(list0(mut st)), -1)
+    st.rtMnGrowAll = addFunc(mut st, int(strLit(mut st, "rt.mn_grow_all")), desugar.ListRef(list0(mut st)), -1)
     st.rtMnDelay = addFunc(mut st, int(strLit(mut st, "rt.mn_delay")), desugar.ListRef(list0(mut st)), -1)
     st.rtLockWait = addFunc(mut st, int(strLit(mut st, "rt.lock_wait")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtSresTake = addFunc(mut st, int(strLit(mut st, "rt.sres_take")), desugar.ListRef(list0(mut st)), TyI64)
@@ -471,7 +489,7 @@ func needMnRt(st mut St) {
     st.rtTcbFree = addFunc(mut st, int(strLit(mut st, "rt.tcb_free")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.tcbcG = addGlobalInit(mut st, int(strLit(mut st, "rt.tcbc")), 1 + TCBC_CAP, -1)
     st.rtTcbTrim = addFunc(mut st, int(strLit(mut st, "rt.tcb_trim")), desugar.ListRef(list1(mut st, TyI64)), -1)
-    st.rtMnPin = addFunc(mut st, int(strLit(mut st, "rt.mn_pin")), desugar.ListRef(list1(mut st, TyI64)), -1)
+    st.rtMnPin = addFunc(mut st, int(strLit(mut st, "rt.mn_pin")), desugar.ListRef(list2(mut st, TyI64, TyI64)), -1)
     st.rtMnLlc = addFunc(mut st, int(strLit(mut st, "rt.mn_llc")), desugar.ListRef(list2(mut st, TyI64, TyI64)), TyI64)
     // 遅延task化（lazy.sober）: std/internal/muxを含むプログラムだけ
     if st.lazyOn {
@@ -538,10 +556,12 @@ func mnInit(st mut St, sp int) {
     // 台帳の器: 計測のマークと、プロセスの天井（cgroupのcpu.max / memory.max・MemTotal・入口のRSS — rt.pcap_init）
     store(mut st, mn, MN_STATS, envMb(mut st, sp, "SOBER_PAR_STATS=", 0, true))
     store(mut st, mn, MN_RCV64, iconst(mut st, 65536))
+    store(mut st, mn, MN_SNDUB, iconst(mut st, SND_UB0))
     call(mut st, st.rtPcapInit, list1(mut st, envMb(mut st, sp, "SOBER_BUDGET_MB=", -1, true)))
     // io_uringのprobeのインターフェース（uring.sober）
     store(mut st, mn, MN_IOMODE, envMb(mut st, sp, "SOBER_IO=", 0, true))
     store(mut st, mn, MN_IOTR, envMb(mut st, sp, "SOBER_IO_TRACE=", 0, true))
+    store(mut st, mn, MN_CDUMP, envMb(mut st, sp, "SOBER_CONN_DUMP=", 0, true))
     bAff := newBlock(mut st)
     bSet := newBlock(mut st)
     nv := param(mut st, bSet, TyI64)
@@ -601,6 +621,10 @@ func mnInit(st mut St, sp int) {
     // 既定と SOBER_PIN=2 は CPU 1 つ・SOBER_PIN=1 は L3 の群
     pin := bin(mut st, BAdd, cmp(mut st, CEq, pv, iconst(mut st, 1)), bin(mut st, BMul, bin(mut st, BOr, cmp(mut st, CEq, pv, iconst(mut st, 2)), pdef), iconst(mut st, 2)))
     store(mut st, mn, MN_PIN, pin)
+    // 固定したワーカーには短いスライスも要求する: 同じ CPU の他の仕事が走っているときに起きたワーカーが、その時間片の終わりを待たずに走れる
+    // （固定したワーカーは別の CPU へ逃げられないため）。固定しないときは要求しない。SOBER_SLICE_NS で値を変える（0 = 要求しない）
+    sl := envNum(mut st, sp, "SOBER_SLICE_NS=", SLICE_NS, true, 100000000)
+    store(mut st, mn, MN_SLICE, bin(mut st, BMul, sl, cmp(mut st, CNe, pin, iconst(mut st, 0))))
     // SOBER_WORKERS があると上で affinity を読んでいない — 固定するなら読む
     bPa := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CNe, pin, iconst(mut st, 0)), cmp(mut st, CNe, n0, iconst(mut st, 0))))
     syscall(mut st, list4(mut st, iconst(mut st, 204), iconst(mut st, 0), iconst(mut st, 128), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_AFF)))))
@@ -619,9 +643,10 @@ func mnInit(st mut St, sp int) {
     frInit(mut st, sp, n)
 }
 
-// rt.mn_start()（最初のM:Nのspawn — ワーカー0から）: ワーカー1〜N-1の表を確保して記録を組み、チャンクのスタックでrt.worker_mainを
-// cloneで起動する。表の中身: metaとschedはワーカー0のコピー（深度のbump・行バッファの長さ・深度・宛先 / anchorは0 — 先端の照合が他のtaskの
-// region に当たらないように）・それ以外は 0（mmap）。program の最後に組む（表の数と大きさがそこで決まる — buildWorkerInit から）
+// rt.mn_start()（最初のM:Nのspawn — ワーカー0から）: ワーカー0のringとエリアを整え、ワーカー1〜N-1は起こさない（rt.mn_growが必要になった時に1本ずつ）。
+// 起きていないワーカーは暇の数（MN_IDLE）にスリープしているワーカーとして入れる: spawn・あふれ・ウェイクアップの連鎖の「暇がいれば起こす」の判断は式を
+// 変えずに同じになり、rt.mn_kickはスリープしているワーカーが見つからなければ1本起こす。起きていないワーカーは列も受け箱も持たないので、
+// デッドロックの判定（暇の数 = 実効のワーカー数 MN_NRUN）もそのまま正しい。Ledgerの値は起きた数に依らない（pin / pinGroupsは予定の配置から数える）
 func buildMnStart(st mut St) {
     begin(mut st, st.rtMnStart)
     mn := globaladdr(mut st, st.mnG)
@@ -632,9 +657,71 @@ func buildMnStart(st mut St) {
     mnPinPoint(mut st)
     call(mut st, st.rtUringInit, list0(mut st))
     if st.areaOn {
-        // ワーカー0のエリア（他のワーカーのエリアは下の記録の組み立てで）
+        // ワーカー0のエリア（他のワーカーのエリアはrt.mn_growで）
         store(mut st, globaladdr(mut st, st.wkG), WK_AREA, areaMap(mut st))
     }
+    n := load(mut st, mn, MN_N)
+    one := iconst(mut st, 1)
+    store(mut st, mn, MN_UP, one)
+    store(mut st, mn, MN_NRUN, n)
+    // ミュータント207（検査の自己検査）: 起きていないワーカーを暇に数えない（起こさない — ワーカー0だけで走る）
+    if st.rtMut != 207 {
+        atomicXadd(mut st, mn, MN_IDLE, bin(mut st, BSub, n, one))
+    }
+    // 固定の結果（Ledgerのpin / pinGroups）はN本の予定の配置から数える（固定はしない — 各ワーカーの入口で）
+    bPc := branchIf(mut st, cmp(mut st, CNe, load(mut st, mn, MN_PIN), iconst(mut st, 0)))
+    pl := newBlock(mut st)
+    pk := param(mut st, pl, TyI64)
+    pb := newBlock(mut st)
+    br(mut st, pl, list1(mut st, iconst(mut st, 0)))
+    setCur(mut st, pl)
+    condbr(mut st, cmp(mut st, CLt, pk, n), pb, -1, bPc, -1)
+    setCur(mut st, pb)
+    call(mut st, st.rtMnPin, list2(mut st, pk, one))
+    br(mut st, pl, list1(mut st, bin(mut st, BAdd, pk, one)))
+    setCur(mut st, bPc)
+    // ミュータント208（検査の自己検査）: 最初のspawnで全部を起こす（前の形）
+    if st.rtMut == 208 {
+        call(mut st, st.rtMnGrowAll, list0(mut st))
+    }
+    ret(mut st, -1)
+    buildMnGrow(mut st)
+    buildMnGrowAll(mut st)
+}
+
+// rt.mn_grow(): 起きていないワーカーを1本起こす（番号の昇順 — CPUの固定の予定はrt.mn_pinの昇順の割り当てのまま）。rt.mn_kickがスリープしている
+// ワーカーを見つけられなかったときと、Serveの配置（rt.mn_grow_all）から。鍵MN_GLOCKはtry — 取れなければ他の者が起こしている最中なので返る（起きた
+// ワーカーが仕事を見ればウェイクアップの連鎖で次を起こす）。起こす前に暇の数を1減らす（起きていない分は暇に入っている — スリープしているワーカーを取ったときと
+// 同じ会計）。表の中身: metaとschedはワーカー0のコピー（深度のbump・行バッファの長さ・深度・宛先 / anchorは0 — 先端の照合が他のtaskの
+// region に当たらないように）・それ以外は 0（mmap）。program の最後に組む（表の数と大きさがそこで決まる — buildWorkerInit から）。
+// 失敗（表のmmap・clone）: プログラムは落とさず、実効のワーカー数MN_NRUNを今の数に下げて、以後は起こさない。暇の数から、起こすはずだった1本と残りの
+// 起きていない分を引いてから（先）MN_NRUNを下げる（後）— 逆の順は、スリープの手前のワーカーが古い暇の数と新しいMN_NRUNを読んでデッドロックを誤って出しうる。
+// 起こす側は走っていて暇に入らないので、最後にスリープするワーカーが正しい値で判定する。エリアとチャンクの確保の失敗は、ほかのspawnと同じく止まる（VAの尽き）。
+// cloneが失敗したときのエリアはアリーナのVAのまま残す（触っていない）
+func buildMnGrow(st mut St) {
+    begin(mut st, st.rtMnGrow)
+    mn := globaladdr(mut st, st.mnG)
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    bGo := newBlock(mut st)
+    bOut := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, atomicCas(mut st, mn, MN_GLOCK, zero, one), zero), bGo, -1, bOut, -1)
+    setCur(mut st, bOut)
+    ret(mut st, -1)
+    setCur(mut st, bGo)
+    k := load(mut st, mn, MN_UP)
+    nr := load(mut st, mn, MN_NRUN)
+    bFull := newBlock(mut st)
+    bDo := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CLt, k, nr), bDo, -1, bFull, -1)
+    setCur(mut st, bFull)
+    lockGive(mut st, mn, MN_GLOCK)
+    ret(mut st, -1)
+    setCur(mut st, bDo)
+    atomicXadd(mut st, mn, MN_IDLE, iconst(mut st, -1))
+    atomicXadd(mut st, mn, MN_GTRY, one)
+    // 失敗の合流点（暇の数の残りを引いてから実効の数を下げる）
+    bFail := newBlock(mut st)
     mut total := 0
     mut g := st.ghead
     while g >= 0 {
@@ -644,15 +731,20 @@ func buildMnStart(st mut St) {
         g = desugar.HeapGet(mut st.d, g + G_NEXT)
     }
     recw := if st.nwslot > 0 { st.nwslot } else { 1 }
-    loop := newBlock(mut st)
-    k := param(mut st, loop, TyI64)
-    body := newBlock(mut st)
-    done := newBlock(mut st)
-    br(mut st, loop, list1(mut st, iconst(mut st, 1)))
-    setCur(mut st, loop)
-    condbr(mut st, cmp(mut st, CLt, k, load(mut st, mn, MN_N)), body, -1, done, -1)
-    setCur(mut st, body)
-    base := sysMmap(mut st, iconst(mut st, total + recw * 8))
+    tsz := iconst(mut st, total + recw * 8)
+    margs := listN(mut st, 7)
+    desugar.HeapSet(mut st.d, margs + 1, iconst(mut st, 9))
+    desugar.HeapSet(mut st.d, margs + 2, zero)
+    desugar.HeapSet(mut st.d, margs + 3, tsz)
+    desugar.HeapSet(mut st.d, margs + 4, iconst(mut st, 3))
+    desugar.HeapSet(mut st.d, margs + 5, iconst(mut st, 16418))
+    desugar.HeapSet(mut st.d, margs + 6, iconst(mut st, -1))
+    desugar.HeapSet(mut st.d, margs + 7, zero)
+    base := syscall(mut st, margs)
+    bMok := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CUge, base, iconst(mut st, -4095)), bFail, -1, bMok, -1)
+    setCur(mut st, bMok)
+    ar := if st.areaOn { areaMap(mut st) } else { 0 }
     rec := itop(mut st, bin(mut st, BAdd, base, iconst(mut st, total)))
     mut off := 0
     g = st.ghead
@@ -666,7 +758,6 @@ func buildMnStart(st mut St) {
                 call(mut st, st.rtCopy, list3(mut st, a, globaladdrRaw(mut st, g), iconst(mut st, words)))
             }
             if g == st.meta {
-                zero := iconst(mut st, 0)
                 for d <- iter.Range(0, MAX_DEPTH + 1) {
                     store(mut st, a, W_BUMP + d, zero)
                 }
@@ -682,8 +773,10 @@ func buildMnStart(st mut St) {
             if g == st.wkG {
                 store(mut st, a, WK_ID, k)
                 if st.areaOn {
-                    store(mut st, a, WK_AREA, areaMap(mut st))
+                    store(mut st, a, WK_AREA, ar)
                 }
+                // 打ち切りの後に起きたワーカーも見落とさない（1回余分に見直すだけ — cancel.sober cutRaiseは表が0のワーカーを飛ばす）
+                store(mut st, a, WK_CUT, iconst(mut st, 1))
                 // 乱択の状態 = ワーカー0のシードをワーカーの番号で散らす（0のままなら注入しない）
                 s0 := load(mut st, globaladdrRaw(mut st, g), WK_RND)
                 mix := bin(mut st, BXor, s0, bin(mut st, BMul, k, iconst(mut st, 40503)))
@@ -702,8 +795,7 @@ func buildMnStart(st mut St) {
     }
     // 起動のチャンク（ワーカーkの最初の文脈 — 戻ってこないtask）
     tcb := call(mut st, st.rtTaskNew, list2(mut st, iconst(mut st, 0), iconst(mut st, 0)))
-    zero := iconst(mut st, 0)
-    store(mut st, tcb, TC_STARTED, iconst(mut st, 1))
+    store(mut st, tcb, TC_STARTED, one)
     store(mut st, tcb, TC_WORKER, k)
     store(mut st, tcb, TC_DEPTH, zero)
     store(mut st, tcb, TC_BASE, zero)
@@ -712,14 +804,54 @@ func buildMnStart(st mut St) {
     store(mut st, tcb, TC_ANCHOR, zero)
     store(mut st, tcb, TC_TRAP, zero)
     store(mut st, tcb, TC_SEG, zero)
+    bCf := newBlock(mut st)
+    // ミュータント209（失敗の注入 — 緑のままであるべき）・210（209 + 失敗の後に実効の数を下げない — 検査の自己検査）: 番号2のワーカーはcloneせずに失敗の扱いに
+    if st.rtMut == 209 || st.rtMut == 210 {
+        bCl := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, k, iconst(mut st, 2)), bCf, -1, bCl, -1)
+        setCur(mut st, bCl)
+    }
     tid := threadClone(mut st, itop(mut st, load(mut st, tcb, TC_TOP)), funcaddr(mut st, st.rtWorkerMain), ptoi(mut st, tcb), ptoi(mut st, rec))
-    bad := newBlock(mut st)
     ok := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CLt, tid, iconst(mut st, 0)), bad, -1, ok, -1)
-    setCur(mut st, bad)
-    memPanic(mut st, PM_SLOT)
+    condbr(mut st, cmp(mut st, CLt, tid, zero), bCf, -1, ok, -1)
     setCur(mut st, ok)
-    br(mut st, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
+    store(mut st, mn, MN_UP, bin(mut st, BAdd, k, one))
+    lockGive(mut st, mn, MN_GLOCK)
+    ret(mut st, -1)
+    // cloneの失敗: 表を外して返す（チャンクは手元へ・表はmunmap）
+    setCur(mut st, bCf)
+    store(mut st, gepWord(mut st, mn, bin(mut st, BAdd, k, iconst(mut st, MN_WK))), 0, zero)
+    call(mut st, st.rtTcbFree, list1(mut st, tcb))
+    syscall(mut st, list3(mut st, iconst(mut st, 11), base, tsz))
+    br(mut st, bFail, -1)
+    setCur(mut st, bFail)
+    atomicXadd(mut st, mn, MN_GFAIL, one)
+    if st.rtMut == 210 {
+        // 下げない: 起こすはずだった1本だけを暇に戻す（次のkickがまた起こしに来る）
+        atomicXadd(mut st, mn, MN_IDLE, one)
+    } else {
+        atomicXadd(mut st, mn, MN_IDLE, bin(mut st, BSub, k, bin(mut st, BSub, nr, one)))
+        store(mut st, mn, MN_NRUN, k)
+    }
+    lockGive(mut st, mn, MN_GLOCK)
+    ret(mut st, -1)
+}
+
+// rt.mn_grow_all(): 実効の数まで全部を起こす（net.Serveの配置 — acceptのループをワーカーごとの受け箱へ置く前に。ミュータント208の最初のspawn）。
+// 鍵が他の者に取られていれば取れるまで回り直す（起こす最中の者は必ず返す）。失敗でMN_NRUNが下がればそこで止まる
+func buildMnGrowAll(st mut St) {
+    begin(mut st, st.rtMnGrowAll)
+    mn := globaladdr(mut st, st.mnG)
+    lp := newBlock(mut st)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, lp, -1)
+    setCur(mut st, lp)
+    condbr(mut st, cmp(mut st, CLt, load(mut st, mn, MN_UP), load(mut st, mn, MN_NRUN)), body, -1, done, -1)
+    setCur(mut st, body)
+    call(mut st, st.rtMnGrow, list0(mut st))
+    atomicPause(mut st)
+    br(mut st, lp, -1)
     setCur(mut st, done)
     ret(mut st, -1)
 }
@@ -745,15 +877,30 @@ func buildWorkerMain(st mut St) {
     br(mut st, loop, -1)
 }
 
-// MN_PIN なら自分（WK_ID）を固定する（ワーカーの入口 — 1〜N-1 は rt.worker_main の頭・0 は rt.mn_start の頭）
+// MN_PIN なら自分（WK_ID）を固定し、MN_SLICE が 0 でなければスライスを要求する（ワーカーの入口 — 1〜N-1 は rt.worker_main の頭・0 は rt.mn_start の頭）
 func mnPinPoint(st mut St) {
     bP := branchIf(mut st, cmp(mut st, CNe, load(mut st, globaladdr(mut st, st.mnG), MN_PIN), iconst(mut st, 0)))
-    call(mut st, st.rtMnPin, list1(mut st, load(mut st, globaladdr(mut st, st.wkG), WK_ID)))
+    call(mut st, st.rtMnPin, list2(mut st, load(mut st, globaladdr(mut st, st.wkG), WK_ID), iconst(mut st, 0)))
+    // sched_setattr(0, attr, 0)。attr = SCHED_OTHER のまま sched_runtime（3語目）だけを置いた 56 バイト。失敗（6.12 より前のカーネルは黙って無視・seccomp の拒否）は見ずに続ける
+    mn := globaladdr(mut st, st.mnG)
+    sl := load(mut st, mn, MN_SLICE)
+    bS := branchIf(mut st, cmp(mut st, CNe, sl, iconst(mut st, 0)))
+    a := newSlotAddr(mut st, 7)
+    for k <- iter.Range(0, 7) {
+        store(mut st, a, k, iconst(mut st, 0))
+    }
+    store(mut st, a, 0, iconst(mut st, 56))
+    store(mut st, a, 3, sl)
+    syscall(mut st, list4(mut st, iconst(mut st, 314), iconst(mut st, 0), ptoi(mut st, a), iconst(mut st, 0)))
+    br(mut st, bS, -1)
+    setCur(mut st, bS)
     br(mut st, bP, -1)
     setCur(mut st, bP)
 }
 
-// rt.mn_pin(i): 許可の CPU（MN_AFF のビット — 番号の昇順）の i 番目を c として、MN_PIN 1 なら c の L3 の群 ∩ 許可・2 なら c 1 つへ sched_setaffinity。
+// rt.mn_pin(i, cnt): 許可の CPU（MN_AFF のビット — 番号の昇順）の i 番目を c として、MN_PIN 1 なら c の L3 の群 ∩ 許可・2 なら c 1 つへ sched_setaffinity。
+// cnt = 1 は固定せずに、ワーカーiの予定の配置を Ledger の pin / pinGroups の語（MN_PFALL・MN_PGRP）に数えるだけ（rt.mn_start が N 本ぶん — 起きた数に依らせない）。
+// cnt = 0 は固定するだけ（ワーカーの入口）。
 // 群が読めないマシン（sysfsが無い・level ≠ 3）はc 1つ。i ≥ 許可の数（SOBER_WORKERSで許可の数を越えたワーカー）は固定しない（許可の全体）。
 // 群への割り付けも同じ昇順（W = 許可の数なら各群に群の CPU の数だけワーカーが乗る）。
 // 昇順の割り当ては、兄弟の番号がNとN + 物理コア数のマシン（本家3995WX・多くのサーバ）ではワーカー数 ≤ 物理コア数のとき別々のコアに乗る。兄弟が隣り合う
@@ -809,7 +956,7 @@ func buildMnPin(st mut St) {
     for k <- iter.Range(0, 16) {
         store(mut st, m, k, zero)
     }
-    atomicXadd(mut st, mn, MN_PFALL, one)
+    atomicXadd(mut st, mn, MN_PFALL, 1)
     br(mut st, bOne, -1)
     setCur(mut st, bOne)
     store(mut st, gepWord(mut st, m, cw), 0, cb)
@@ -821,14 +968,20 @@ func buildMnPin(st mut St) {
         below = bin(mut st, BOr, below, bin(mut st, BMul, load(mut st, m, k), cmp(mut st, CLt, iconst(mut st, k), cw)))
     }
     bLow := branchIf(mut st, cmp(mut st, CEq, below, zero))
-    atomicXadd(mut st, mn, MN_PGRP, one)
+    atomicXadd(mut st, mn, MN_PGRP, 1)
     br(mut st, bLow, -1)
     setCur(mut st, bLow)
+    bSet := branchIf(mut st, cmp(mut st, CEq, 1, zero))
     syscall(mut st, list4(mut st, iconst(mut st, 203), zero, iconst(mut st, 128), ptoi(mut st, m)))
+    br(mut st, bSet, -1)
+    setCur(mut st, bSet)
     br(mut st, bEnd, -1)
     // 固定しないワーカー: clone はワーカー 0（固定済み）の affinity を継ぐので許可の全体へ戻す
     setCur(mut st, bAll)
+    bSetA := branchIf(mut st, cmp(mut st, CEq, 1, zero))
     syscall(mut st, list4(mut st, iconst(mut st, 203), zero, iconst(mut st, 128), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_AFF)))))
+    br(mut st, bSetA, -1)
+    setCur(mut st, bSetA)
     br(mut st, bEnd, -1)
     setCur(mut st, bEnd)
     ret(mut st, -1)
@@ -1052,8 +1205,20 @@ func buildTaskGoMn(st mut St) {
     store(mut st, 1, TC_WORKER, pk)
     // 自分の実行待ちの列へ積むときは今（WK_NOW）を読み直す: 積む時刻はWK_NOWで、それはrt.mn_nextの周の頭でしか進まない。Serveを呼んだtaskが
     // 起動から一度も譲っていないと0のまま（取られた待ちがTSCの絶対値になり、LedgerのmaxWaitの換算〔× 65536〕が桁あふれする）
-    bNw := branchIf(mut st, cmp(mut st, CLt, pto, iconst(mut st, 0)))
+    // 行き先k ≥ 0（Serveのacceptのループ）は、受け箱へ積む前に全部のワーカーを起こす（起きていないワーカーには表が無い — 受けの連鎖は
+    // ワーカーごとのlistenerなので、Serveのプログラムは全部が起きる）。接続のtask（−1）のパスの命令は変わらない（同じ分岐のもう一方）
+    bNow := newBlock(mut st)
+    bGa := newBlock(mut st)
+    bNw := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CLt, pto, iconst(mut st, 0)), bNow, -1, bGa, -1)
+    setCur(mut st, bNow)
     store(mut st, pw, WK_NOW, tscOp(mut st))
+    br(mut st, bNw, -1)
+    setCur(mut st, bGa)
+    bGa2 := branchIf(mut st, cmp(mut st, CLt, load(mut st, mn, MN_UP), load(mut st, mn, MN_NRUN)))
+    call(mut st, st.rtMnGrowAll, list0(mut st))
+    br(mut st, bGa2, -1)
+    setCur(mut st, bGa2)
     br(mut st, bNw, -1)
     setCur(mut st, bNw)
     call(mut st, st.rtMnWake, list1(mut st, 1))
@@ -1134,7 +1299,7 @@ func buildTaskGoMn(st mut St) {
     // さらに、列に既に溜まっている（積む前に自分の列が空でない）か起きているのが自分だけのときだけ（消費が追いついている間はウェイクアップしない —
     // 1 scopeに100万の子で、余ったワーカーがスリープとウェイクアップを子ごとに往復していた）
     idle := load(mut st, mn, MN_IDLE)
-    need := bin(mut st, BOr, cmp(mut st, CNe, t, iconst(mut st, 0)), cmp(mut st, CGe, idle, bin(mut st, BSub, load(mut st, mn, MN_N), iconst(mut st, 1))))
+    need := bin(mut st, BOr, cmp(mut st, CNe, t, iconst(mut st, 0)), cmp(mut st, CGe, idle, bin(mut st, BSub, load(mut st, mn, MN_NRUN), iconst(mut st, 1))))
     kick := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CGt, idle, iconst(mut st, 0)), cmp(mut st, CEq, load(mut st, mn, MN_SPINN), iconst(mut st, 0))), need)
     condbr(mut st, kick, bK, -1, bR, -1)
     setCur(mut st, bK)
@@ -1692,7 +1857,7 @@ func buildMnNext(st mut St) {
     setCur(mut st, bChk)
     bAll := newBlock(mut st)
     bWait := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CEq, n, load(mut st, mn, MN_N)), bAll, -1, bWait, -1)
+    condbr(mut st, cmp(mut st, CEq, n, load(mut st, mn, MN_NRUN)), bAll, -1, bWait, -1)
     // 全ワーカーがスリープの手前: 全受け箱とpull列が空で、暇の数を読み直してもNならデッドロック
     setCur(mut st, bAll)
     sl := newBlock(mut st)
@@ -1704,13 +1869,17 @@ func buildMnNext(st mut St) {
     setCur(mut st, sl)
     condbr(mut st, cmp(mut st, CLt, sk, load(mut st, mn, MN_N)), sb, -1, sd, -1)
     setCur(mut st, sb)
-    wkp := itop(mut st, load(mut st, gepWord(mut st, mn, bin(mut st, BAdd, sk, iconst(mut st, MN_WK))), 0))
-    condbr(mut st, cmp(mut st, CNe, load(mut st, wkp, WK_INBOX), zero), unsleep, -1, sn, -1)
+    // 表がまだ無い（起きていない）ワーカーは飛ばす
+    wka := load(mut st, gepWord(mut st, mn, bin(mut st, BAdd, sk, iconst(mut st, MN_WK))), 0)
+    sbw := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, wka, zero), sn, -1, sbw, -1)
+    setCur(mut st, sbw)
+    condbr(mut st, cmp(mut st, CNe, load(mut st, itop(mut st, wka), WK_INBOX), zero), unsleep, -1, sn, -1)
     setCur(mut st, sn)
     br(mut st, sl, list1(mut st, bin(mut st, BAdd, sk, iconst(mut st, 1))))
     setCur(mut st, sd)
     bDl := newBlock(mut st)
-    still0 := cmp(mut st, CEq, load(mut st, mn, MN_IDLE), load(mut st, mn, MN_N))
+    still0 := cmp(mut st, CEq, load(mut st, mn, MN_IDLE), load(mut st, mn, MN_NRUN))
     still := bin(mut st, BAnd, still0, cmp(mut st, CEq, call(mut st, st.rtMnAnyDqAll, list0(mut st)), zero))
     condbr(mut st, still, bDl, -1, unsleep, -1)
     setCur(mut st, bDl)
@@ -1784,7 +1953,8 @@ func mnClaim(st mut St, wp int, done BlkRef, miss BlkRef) {
     br(mut st, done, -1)
 }
 
-// rt.mn_kick(): スリープしているワーカーを1つウェイクアップする（pull列に積んだ後）
+// rt.mn_kick(): スリープしているワーカーを1つウェイクアップする（pull列に積んだ後）。起きているワーカー（0〜MN_UP−1）に見つからなければ、起きていない
+// ワーカーを1本起こす（rt.mn_grow — 起きていない分は暇の数に入っているので、呼び手の「暇がいれば」の判断はそれを含む）
 func buildMnKick(st mut St) {
     begin(mut st, st.rtMnKick)
     mn := globaladdr(mut st, st.mnG)
@@ -1793,9 +1963,16 @@ func buildMnKick(st mut St) {
     body := newBlock(mut st)
     next := newBlock(mut st)
     done := newBlock(mut st)
+    none := newBlock(mut st)
     br(mut st, loop, list1(mut st, iconst(mut st, 0)))
     setCur(mut st, loop)
-    condbr(mut st, cmp(mut st, CLt, k, load(mut st, mn, MN_N)), body, -1, done, -1)
+    condbr(mut st, cmp(mut st, CLt, k, load(mut st, mn, MN_UP)), body, -1, none, -1)
+    setCur(mut st, none)
+    bG := branchIf(mut st, cmp(mut st, CLt, load(mut st, mn, MN_UP), load(mut st, mn, MN_NRUN)))
+    call(mut st, st.rtMnGrow, list0(mut st))
+    br(mut st, bG, -1)
+    setCur(mut st, bG)
+    br(mut st, done, -1)
     setCur(mut st, body)
     wp := itop(mut st, load(mut st, gepWord(mut st, mn, bin(mut st, BAdd, k, iconst(mut st, MN_WK))), 0))
     mnClaim(mut st, wp, done, next)

@@ -4,7 +4,7 @@
 
 `import "std/tls"`
 
-TLS 1.3 のサーバ（RFC 9846 — X25519・AES-128-GCM / ChaCha20-Poly1305・RSA-PSS の証明書・resumption / 0-RTT なし）。tls.Serve(addr, cfg, k) が net.Serve を包み、handshake が済んだ接続だけを k に渡す（handshake 中の接続を利用者に触らせない）。kへ渡す接続はTLSの状態を持つnet.Conn（net.Recv / net.Send / net.Put / net.Flushが暗号化して読み書きする — 平文の接続と同じ関数・同じ規則。breakで抜けた後も、次のnet.Recvが続きを読む）。受けの誤りはnetのラベル（相手のfatal alert・閉じた後 = io.Closed・壊れたrecord = io.Other{errno: 71}）。handshakeの誤り（HandshakeFailed〔alertの種はフィールド〕・Closed）はServeの中で吸収する（alertを送って閉じ、kは呼ばない）。信頼の起点の値 Roots（ParseRoots が作る — 私的 PKI の CA を足すとき std/http/client の Policy の extraRoots: に渡す）もここに住む
+TLS 1.3 のサーバ（RFC 9846 — X25519・AES-128-GCM / ChaCha20-Poly1305・葉の鍵は RSA〔署名は RSA-PSS〕か P-256 の ECDSA・resumption / 0-RTT なし・DangerouslyAllowTls12 で TLS 1.2 のクライアントも受ける〔既定は 1.3 だけ〕）。tls.Serve(addr, cfg, k) は net.Serve と同じ受け付けのループ（std/internal/conn）で、handshake が済んだ接続だけを k に渡す（handshake 中の接続を利用者に触らせない）。kへ渡す接続はTLSの状態を持つnet.Conn（net.Recv / net.Send / net.Put / net.Flushが暗号化して読み書きする — 平文の接続と同じ関数・同じ規則。breakで抜けた後も、次のnet.Recvが続きを読む）。受けの誤りはnetのラベル（相手のfatal alert・閉じた後 = io.Closed・壊れたrecord = io.Other{errno: 71}）。handshakeの誤り（HandshakeFailed〔alertの種はフィールド〕・Closed）はServeの中で吸収する（alertを送って閉じ、kは呼ばない）。信頼の起点の値 Roots（ParseRoots が作る — 私的 PKI の CA を足すとき std/http/client の Policy の extraRoots: に渡す）もここに住む
 
 ## HandshakeFailed
 
@@ -60,14 +60,6 @@ type BadRoots error
 ```
 
 ParseRootsのPEMが読めない（CERTIFICATEのチャンクが無い・チャンクのDERが証明書の形でない）
-
-## Handler
-
-```sober
-type Handler func(c net.Conn) error?
-```
-
-handshake の済んだ接続 1 本の処理（名前つきの関数型 — 値として接続の task へ渡る。[language.md 14 節](../language.md): 公開境界の関数型は名前つき）。接続はTLSの状態を持つnet.Conn（net.Recv / net.Send / net.Put / net.Flushが暗号化して読み書きする）
 
 ## Parse
 
@@ -127,11 +119,11 @@ Parse のファイル版（certPath / keyPath を読む）
 
 ```sober
 @errors(net.Bad, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
-@effects(block, io, panic, nondet, Handler)
-func Serve(addr string, cfg Config, k Handler, budget int?, conns int?, reject string?, region int?, headWait int?) error?
+@effects(block, io, panic, nondet)
+func Serve(addr string, cfg Config, k func(c net.Conn) error?, budget int?, conns int?, reject string?, region int?, headWait int?) error?
 ```
 
-addr で待ち受け、接続ごとに handshake を済ませてから k を走らせる（接続 1 本 = task 1 本 — net.Serve と同じ admission・k の失敗と死は吸収）。handshake の失敗は alert を送って閉じ、k は呼ばない。k が返ったら（error を返しても）close\_notify を送って閉じる。k が死んだときは close\_notify を送らずに閉じるconns・reject・regionはnet.Serveへそのまま（意味も既定もnet.Serveと同じ）。budgetは接続1本の宣言（既定 64 KiB）にwaitStackを足してnet.Serveへ渡す。headWait = 接続を受けてからhandshakeが済むまでの上限（task.MS・既定30秒・0以下は開いた時点で期限切れ）。期限が来たら何も送らずに閉じ、kは呼ばない。kの中のhttp.server.ServeConnは、入った時刻から自分のheadWait: を数える（handshakeの分は数えない）
+addr で待ち受け、接続ごとに handshake を済ませてから k を走らせる（接続 1 本 = task 1 本 — net.Serve と同じ admission・k の失敗と死は吸収）。handshake の失敗は alert を送って閉じ、k は呼ばない。k が返ったら（error を返しても）close\_notify を送って閉じる。k が死んだときは close\_notify を送らずに閉じるconns・reject・regionはnet.Serveへそのまま（意味も既定もnet.Serveと同じ）。budgetは接続1本の宣言（既定 64 KiB）にwaitStackを足してnet.Serveへ渡す。headWait = 接続を受けてからhandshakeが済むまでの上限（task.MS・既定30秒・0以下は開いた時点で期限切れ）。期限が来たら何も送らずに閉じ、kは呼ばない。kの中のhttp.server.ServeConnは、入った時刻から自分のheadWait: を数える（handshakeの分は数えない）kは接続のtaskの本体に展開される。kのラムダの中にhttp.server.ServeConnを直に書くと、要求を待つ接続はスタックを持たずに眠る（net.Serveと同じ）。名前つきの関数を呼ぶだけのkでは、待ちがその関数の中になり、待っている接続ごとにスタックのページが残る
 
 失敗のラベル: `net.Bad`・`io.Closed`・`io.Timeout`・`io.Expired`・`io.Denied`・`io.Other`
 

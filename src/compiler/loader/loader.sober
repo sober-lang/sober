@@ -713,7 +713,9 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
     r0, err := finish(dts, freeze(fpkg), freeze(fpath), freeze(fstd), freeze(cov), m.cover, m.mutate, m.mod, m.inf, mut fx)
     // 速い経路が使えなかったビルド: 全体の仕上げの結果から全 package の値を作って置き、dest の下流の旗を名前で足す（fastload.sober）
     mut r := r0
-    if capAll && err == nil {
+    // 型引数の推論を待つ呼び出しが残る読み込み（infer.sober の1回目）の値は置かない。この結果は推論のやり直し（infload）で捨てられ、
+    // 変換した値はやり直しの読み込みが置く（同じ鍵に変換していない値を置くと、次のビルドがそれに当たる）
+    if capAll && err == nil && InfPending(r0) == 0 {
         r.trees = pkgCapture(dts, freeze(fpkg), freeze(fpath), r0, fx, pc, mut sink)
     }
     if fastOk && err == nil {

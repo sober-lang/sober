@@ -13,7 +13,7 @@ gzip（RFC 1952）の符号化と復号（中身は std/compress/flate）
 func Encode(data []byte, level int) []byte
 ```
 
-data を gzip（RFC 1952 — 1 個のメンバ）に符号化する: 10 バイトの頭（ID 1f 8b・CM 8 = deflate・FLG 0・MTIME 0・XFL・OS 255 = 不明）+ compress.flate.Encode(data, level) + CRC-32 + 長さ（mod 2^32）の 8 バイト（どちらも little endian）。level は flate と同じ 0〜9（範囲外は panic(compress.flate.BadLevel)）:
+data を gzip（RFC 1952 — 1 個のメンバ）に符号化する: 10 バイトの頭（ID 1f 8b・CM 8 = deflate・FLG 0・MTIME 0・XFL・OS 255 = 不明）+ compress.flate.Encode(data, level) + CRC-32 + 長さ（mod 2^32）の 8 バイト（どちらも little endian）。level は flate と同じ 0〜9（範囲外は panic(arg.OutOfRange)）:
 
 ```sober
 z := compress.gzip.Encode(bytes(body), 6)   // HTTP の Content-Encoding: gzip の本文

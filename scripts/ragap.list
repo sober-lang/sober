@@ -1,0 +1,55 @@
+# ragap の上限（scripts/ragap.sh。`<題材> @fn <関数名>` = 数える関数・`<題材> <spill | copy | two | save> <上限>` = 題材の関数の和の上限）
+# しきい値 = 実測 × 1.01（framestatと同じ。scripts/ratchet.ts retake が引き直す）
+fannkuch @fn main.main
+knucleotide @fn main.frequencies
+knucleotide @fn main.three
+1brc @fn main.scan
+1brc @fn main.sorted
+1brc @fn main.main
+nbody @fn main.advance
+mandelbrot @fn main.main
+revcomp @fn main.main
+httparena @fn std/internal/jsonw.Int
+httparena @fn std/internal/deflate.symbols
+httparena @fn std/internal/deflate.pick
+httparena @fn std/internal/deflate.lazy
+httparena @fn std/http/server.frameAt
+httparena @fn std/http/server.Dispatch
+httparena @fn std/http/server.hostCheck
+httparena @fn std/http/server.request
+httparena @fn std/utf8.Check
+# 2026-12-01 最初の線（ra-gap・main 4085186f8 の上。実測 × 1.01）
+# 2026-12-03 締め直し（R3〔置き場の段と彩色の段を既定に・旧い経路の削除〕をtrain108 f2ad51848に載せた木・実測 × 1.01・2%以上下がった列）: fannkuch spill 817 → 611・fannkuch copy 566 → 297・knucleotide spill 54 → 41・knucleotide copy 21 → 4・1brc spill 907 → 629・1brc copy 119 → 106・1brc two 9 → 0・nbody spill 238 → 211・nbody two 388 → 194・mandelbrot spill 744 → 518・mandelbrot two 2796 → 2659・revcomp spill 223 → 174・httparena spill 9780 → 8436・httparena copy 2631 → 2302・httparena two 1456 → 1130
+# 2026-12-04 締め直し（合体の段〔racoal.sober〕・main e1e2f3a38 の上・実測 × 1.01・2%以上下がった列）: fannkuch copy 297 → 227・knucleotide copy 4 → 2・1brc copy 106 → 69・nbody copy 9 → 0・revcomp copy 43 → 33・httparena copy 2302 → 1268
+fannkuch spill 611
+fannkuch copy 227
+fannkuch two 2
+fannkuch save 11
+knucleotide spill 41
+knucleotide copy 2
+knucleotide two 0
+knucleotide save 21
+1brc spill 629
+1brc copy 69
+1brc two 0
+1brc save 31
+nbody spill 211
+# 2026-12-03 取り直し（scripts/ratchet.ts retake・実測 × 1.01・承認済み）: nbody copy 0 → 9（実測 8・+Infinity%）
+nbody copy 0
+nbody two 194
+nbody save 23
+mandelbrot spill 518
+# 2026-12-03 取り直し（scripts/ratchet.ts retake・実測 × 1.01・承認済み）: mandelbrot copy 146 → 263（実測 260・+78.08%）
+mandelbrot copy 263
+mandelbrot two 2659
+mandelbrot save 29
+revcomp spill 174
+# 2026-12-03 取り直し（scripts/ratchet.ts retake・実測 × 1.01・承認済み）: revcomp copy 25 → 43（実測 42・+68.00%）
+revcomp copy 33
+revcomp two 0
+revcomp save 11
+httparena spill 8436
+# 2026-12-01 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: httparena copy 2596 → 2631（実測 2604・+0.31%）
+httparena copy 1268
+httparena two 1130
+httparena save 87

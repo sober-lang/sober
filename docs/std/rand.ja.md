@@ -53,16 +53,6 @@ func Int62(r mut Rand) int
 
 [0, 2^62) の値（Next 2 回 — 上位 30 bit + 下位 32 bit）
 
-## NonPositiveBound
-
-```sober
-type NonPositiveBound panic {
-    n int
-}
-```
-
-Intn の上限 n が 1 未満（呼び手の契約違反 — panic ラベル。[language.md 27 節](../language.md)）
-
 ## Intn
 
 ```sober
@@ -70,7 +60,7 @@ Intn の上限 n が 1 未満（呼び手の契約違反 — panic ラベル。[
 func Intn(r mut Rand, n int) int
 ```
 
-[0, n) の値（n は 1 以上 — 0 以下は panic(NonPositiveBound{n})）。偏りなし（棄却法: n の倍数に収まる範囲の値だけ使う）
+[0, n) の値（n は 1〜2^62 — 外は panic(arg.OutOfRange)。乱数の素は 62 bit なので、2^62 を越える n は偏りなく引けない）。偏りなし（棄却法: n の倍数に収まる範囲の値だけ使う）
 
 ## Float
 

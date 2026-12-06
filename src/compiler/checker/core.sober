@@ -608,7 +608,7 @@ func kindsOut(st mut S) []int {
 
 // c の Kinds を ks（Def の順に [n, k…]）にしたもの
 func withKinds(c desugar.Core, ks []int) desugar.Core {
-    return desugar.Core{c.H, c.Labels, c.Types, c.Exprs, c.Defs, c.Lifted, c.Root, c.Orig, c.Use, c.DefFn, c.Aud, ks, c.Caps}
+    return desugar.Core{c.H, c.Labels, c.Types, c.Exprs, c.Defs, c.Lifted, c.Root, c.Orig, c.Use, c.DefFn, c.Aud, ks, c.Caps, c.Mix}
 }
 
 // c の型パラメータを持つ Def の kind を推論した結果（kindsOut の形。Def の本体は検査しない）

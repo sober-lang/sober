@@ -2,7 +2,8 @@ package checker
 
 // E2-Sの逃げ（docs/formal.md「checkのcallMの段階」の条件6）: 脱糖器がcallMへ上げた関数のうち、本体がDefとして型付かなかったものを
 // 検査器の判定で集め、展開へ戻して脱糖し直す（周回）。展開へ戻すのは型付けを緩めるだけなので単調に収束する。最後の周回の判定をそのまま使う
-// （落ちた上げた関数が無い周回 = 判定が確定した周回）。周回 1 回は 1 つの関数（Def）に割る — 脱糖器のヒープの region を周回ごとに捨てるため
+// （落ちた上げた関数が無い周回 = 判定が確定した周回）。関数単位キャッシュの経路では、前の周回の値を鍵K-Dで引く（鍵は逃げのフラグを含む —
+// 鍵が同じDefは今の周回でも同じ判定）。周回 1 回は 1 つの関数（Def）に割る — 脱糖器のヒープの region を周回ごとに捨てるため
 
 import "desugar"
 import "diag"
@@ -273,7 +274,7 @@ func runE2C(p loader.Program, idx bool, only int, trust bool, excl0 []int, stop 
     mut stale := mut []int{}
     while going {
         n += 1
-        r := if dpar && !idx && stop != 3 { checkRoundPar(p, freeze(excl), only, trust, stop, cc)? } else { checkRound(p, freeze(excl), idx, only, trust, stop, desugar.WholeRng())? }
+        r := if dpar && !idx && stop != 3 { checkRoundPar(p, freeze(excl), only, trust, stop, ckWithMemo(cc, freeze(puts)))? } else { checkRound(p, freeze(excl), idx, only, trust, stop, desugar.WholeRng())? }
         if len(r.kb) == 0 {
             for x <- r.puts {
                 puts = append(puts, x)
@@ -393,7 +394,7 @@ func kindFailOf(c desugar.Core) []int {
 }
 
 // 検査器の拒否の落ち方（拒否のときだけ。KindFail と同じやり直し）: [落ちた Def の関数表の添字（-1 = 根の式・-2 = 持ち上げたラムダ）,
-// failWhy（0 = 節の規則・1 = 署名・2 = 本体の型が戻り値の型と違う）, 落ちた節の種類, 本体の末尾の式の位置（PackPos）]。落ちていなければ空
+// failWhy（0 = 節の規則・1 = 署名・2 = 本体の型が戻り値の型と違う）, 落ちた節の種類, 本体の末尾の式の位置（PackPos）, 混ぜる束縛を渡す呼び出しの位置（Core.Mix）…]。落ちていなければ空
 @errors(diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.TypeMismatch, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.NonExhaustive, diag.ImmWrite, diag.FieldType, diag.FnCap, diag.Cell, diag.FnArg, diag.Par)
 func FailWhy(p loader.Program, r E2Out) ([]int, error?) {
     return kindsGenR(p, r.excl, r.only, r.trust, desugar.DiagRng(), KG_WHY)
@@ -408,7 +409,25 @@ func failWhyOf(c desugar.Core) []int {
     // failE は最初に落ちた Def の節（collect の def は最後に落ちた Def なので、落ちた Def の列の先頭を見る）
     j := if len(o.fails) > 0 { o.fails[0] } else { -1 }
     fn := if j >= 0 && j < len(c.DefFn) { c.DefFn[j] } else if j >= 0 { -2 } else { -1 }
-    return []int{fn, o.why[0], o.why[1], o.why[2]}
+    mut out := mut []int{fn, o.why[0], o.why[1], o.why[2]}
+    for m <- c.Mix {
+        out = append(out, m)
+    }
+    return freeze(out)
+}
+
+// FailWhy の結果 wy が、外の mut の値と内側の値を混ぜる struct を展開しない mut 関数へ渡す呼び出し（位置 at）の拒否か
+func MixedCall(wy []int, at diag.Pos) bool {
+    if len(wy) < 4 || wy[1] != 0 || wy[2] != W_CALL {
+        return false
+    }
+    for i <- iter.Range(4, len(wy)) {
+        q := desugar.UnpackPos(wy[i])
+        if q.file == at.file && q.tok == at.tok {
+            return true
+        }
+    }
+    return false
 }
 
 func At(r E2Out) int {

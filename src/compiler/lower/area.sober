@@ -167,8 +167,22 @@ func areaPark(st mut St, from int) int {
     store(mut st, from, TC_AREA, load(mut st, wk, WK_AREA))
     store(mut st, wk, WK_AREA, a)
     store(mut st, wk, WK_PSWAP, bin(mut st, BAdd, load(mut st, wk, WK_PSWAP), iconst(mut st, 1)))
+    // taskが受け取ったエリア（ワーカーの前のエリア — 誰の枠も無く、前の利用の跡のページを持つ）のスタックの範囲を返す。シャロースリープの間は触らない。
+    // 返すのはtaskの一生に1回（AREA_DROP — spawnで消える）: ハンドラの中で深く待つ接続は要求ごとにここを通るので、毎回返すと要求ごとのmadviseになる。
+    // ミュータント202 = 返さない（待っている接続が跡のページを持つ）・203 = 印を見ない（交換のたびに返す）
+    if st.rtMut != 202 {
+        bDr := if st.rtMut == 203 { branchIf(mut st, iconst(mut st, 1)) } else { branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, w, iconst(mut st, AREA_DROP)), iconst(mut st, 0))) }
+        wa := load(mut st, from, TC_AREA)
+        syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BSub, wa, iconst(mut st, TASK_STACK)), iconst(mut st, TASK_STACK), iconst(mut st, 4)))
+        bPs := branchIf(mut st, pstatOn(mut st))
+        atomicXadd(mut st, globaladdr(mut st, st.pstatG), PS_ADROP, iconst(mut st, 1))
+        br(mut st, bPs, -1)
+        setCur(mut st, bPs)
+        br(mut st, bDr, -1)
+        setCur(mut st, bDr)
+    }
     // AREA_RAWはareaGuardRawが消した（立っていなければ元から0）
-    br(mut st, bY, list1(mut st, bin(mut st, BAnd, w, iconst(mut st, -1 - AREA_RAW))))
+    br(mut st, bY, list1(mut st, bin(mut st, BOr, bin(mut st, BAnd, w, iconst(mut st, -1 - AREA_RAW)), iconst(mut st, AREA_DROP))))
     setCur(mut st, bY)
     // ミュータント70 = bit 1を立てない（ディープスリープの後の受けから浅くスリープして起きた本体が、ワーカーのエリアの上なのに次のディープスリープで交換しない — areacheckのdeep-againの相）
     on := if st.rtMut == 70 { iconst(mut st, AREA_SPARK) } else { iconst(mut st, AREA_SPARK + 2) }

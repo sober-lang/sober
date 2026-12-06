@@ -4,7 +4,15 @@
 
 `import "std/crypto/rsa"`
 
-RSASSA-PKCS1-v1\_5 の署名（RFC 8017 8.2 — TLS 1.2 の ServerKeyExchange の rsa\_pkcs1\_sha1 / sha256 / sha384）と、TLS 1.2 の RSA 鍵交換の premaster の復号（RFC 5246 7.4.7.1 — Bleichenbacher / ROBOT の対策: 形の検査を分岐なしで畳み、外れたら呼び手が渡した乱数に定数時間で差し替える。失敗を呼び手にも相手にも区別させない）。どちらも std/tls の dangerouslyAllowTls12 の道だけ
+RSA の秘密鍵の読み（PKCS#8 の DER）と RSASSA-PSS（RFC 8017 8.1 — SHA-256・MGF1-SHA256）の署名と検証。TLS 1.3 の CertificateVerify（rsa\_pss\_rsae\_sha256）の本体。
+
+```sober
+k := crypto.rsa.ParsePKCS8(der)?
+sig := crypto.rsa.SignPSS(k, msg, crypto.Rand(32))?   // saltは呼び手が渡す（決定的な検査のため）
+ok := crypto.rsa.VerifyPSS(crypto.rsa.Public(k), msg, sig, 32)
+```
+
+署名は CRT（m^dp mod p・m^dq mod q を合わせる）で、出した署名を公開鍵で検証してから返す（CRT の故障攻撃〔Bellcore〕の古典の防御 — 合わなければ crypto.rsa.Fault）。多倍長は 64 bit の limb（bn.sober — 積の上位は組み込み mulhi・montMul は x86 の専用命令の実装）・定数時間の規律は std/crypto の頭の 4 項
 
 ## ParsePKCS8
 

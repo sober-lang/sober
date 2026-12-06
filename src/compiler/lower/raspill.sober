@@ -1,0 +1,469 @@
+package lower
+
+import "std/iter"
+
+// spillの段: 値 × 区間のreg / memを決める。結果は e.r2m（部分区間 → 1 = mem）。置き場の段の初期解になる。
+// 仕様: 区間のどの点でも、クラスごとのregの部分区間の数がそのクラスのレジスタの数以下。クラスは3つ: 汎用（e.ng本）・
+// 呼び出しを跨ぐ汎用（callee-savedのxNCallee本。汎用の数にも入る）・float（e.nx本）。部分区間は [ivS, ivE) の点を占める
+// （ivS = ivEの区間はivSの1点）。xPrioFitsの重なりと同じ定義なので、区間のグラフの最大クリークは点ごとの数になる。
+// r11を使える関数（e.ng = xNAlloc + 1）では、r11を作業に使う命令の位置に触れる汎用の部分区間（xTouchR11）を e.ng − 1 本までにする
+// （彩色の段でr11を付けられない部分区間の数。置き場の段の窓の中の制約と同じ）。
+// 初期解は区間を割らない優先度の貪欲（彩色と同じ順 xPrioBefore）。その後に局所探索を1巡掛ける（xRa2Search）
+func xRa2Spill(e mut xF) {
+    n := e.npc
+    xFill(mut e.r2m, n, 0)
+    xFill(mut e.r2k, n, 0)
+    e.r2f = 0
+    e.r2g = 0
+    mut a := mut []int{}
+    mut maxp := 0
+    for v <- iter.Range(0, n) {
+        if e.ivS[v] >= 0 {
+            a = append(a, v)
+            u := xRa2End(e.ivS[v], e.ivE[v])
+            if u > maxp {
+                maxp = u
+            }
+            e.r2k[v] = if e.fcls[e.pv[v]] != 0 { 2 } else if xCrossCall(mut e, v) { 1 } else { 0 }
+        }
+    }
+    na := len(a)
+    xPrioSort(mut e, mut a, na)
+    xFill(mut e.r2q, 3 * (maxp + 1), 0)
+    xFill(mut e.r2w, n, -1)
+    xFill(mut e.r2r, len(e.rp), 0)
+    for k <- iter.Range(0, na) {
+        v := a[k]
+        if xRa2Fits(mut e, v) {
+            xRa2Add(mut e, v, 1)
+        } else {
+            e.r2m[v] = 1
+        }
+    }
+    for q <- iter.Range(0, n) {
+        e.r2i = append(e.r2i, e.r2m[q])
+    }
+    xRa2Search(mut e, freeze(a))
+}
+
+// 部分区間の占める点の終わり（含まない）
+func xRa2End(s int, t int) int {
+    return if t > s { t } else { s + 1 }
+}
+
+// vをregに置いても、vの区間のどの点でもクラスの数がレジスタの数を越えないか。入らないときは、越える点とクラスを e.r2w[v] に覚えておき、
+// 次の問いではまずその点の数（e.r2q）だけを見る（数が下がっていなければ、木を辿らずに入らないと答える）
+func xRa2Fits(e mut xF, v int) bool {
+    c := e.r2k[v]
+    wt := e.r2w[v]
+    if wt >= 0 && e.r2q[wt] >= xRa2Cap(mut e, wt % 3) {
+        return false
+    }
+    s := e.ivS[v]
+    u := xRa2End(s, e.ivE[v])
+    for cl <- iter.Range(0, 3) {
+        if cl == 2 && c == 2 || cl == 0 && c != 2 || cl == 1 && c == 1 {
+            k := xRa2Cap(mut e, cl)
+            for p <- iter.Range(s, u) {
+                if e.r2q[3 * p + cl] >= k {
+                    e.r2w[v] = 3 * p + cl
+                    return false
+                }
+            }
+        }
+    }
+    if c != 2 && xRa2R11On(mut e) {
+        t := e.ivE[v]
+        mut j := xRa2R11From(mut e, s)
+        while j < len(e.rp) && e.rp[j] <= t {
+            if e.r2r[j] >= e.ng - 1 {
+                return false
+            }
+            j += 1
+        }
+    }
+    return true
+}
+
+const MUT_RA2R11 = 226 // ミュータント: 置き場の段でr11の点を数えない（段の出口の検査が鳴る）
+
+// r11の点を数えるか（r11を割り当てに使う関数だけ）
+func xRa2R11On(e mut xF) bool {
+    return e.ng > xNAlloc && len(e.rp) > 0 && e.rtMut != MUT_RA2R11
+}
+
+// e.rp の中で s 以上の最初の番号（xTouchR11と同じ二分探索）
+func xRa2R11From(e mut xF, s int) int {
+    mut lo := 0
+    mut hi := len(e.rp)
+    while lo < hi {
+        m := (lo + hi) / 2
+        if e.rp[m] < s {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    return lo
+}
+
+// クラスのレジスタの数（0 = 汎用・1 = callee-saved・2 = float）
+func xRa2Cap(e mut xF, cl int) int {
+    return if cl == 0 { e.ng } else if cl == 1 { xNCallee } else { e.nx }
+}
+
+const MUT_RA2DROP = 215 // ミュータント: 呼び出しを跨ぐ汎用をcallee-savedのクラスに数えない（圧の数え落とし。段の出口の検査が鳴る）
+
+// vの区間の点の数にdを足す（呼び出しを跨ぐ汎用は汎用の数にも足す）
+func xRa2Add(e mut xF, v int, d int) {
+    c := xRa2Cls(mut e, v)
+    s := e.ivS[v]
+    u := xRa2End(s, e.ivE[v])
+    for cl <- iter.Range(0, 3) {
+        if cl == 2 && c == 2 || cl == 0 && c != 2 || cl == 1 && c == 1 {
+            for p <- iter.Range(s, u) {
+                e.r2q[3 * p + cl] = e.r2q[3 * p + cl] + d
+            }
+        }
+    }
+    if c != 2 && xRa2R11On(mut e) {
+        t := e.ivE[v]
+        mut j := xRa2R11From(mut e, s)
+        while j < len(e.rp) && e.rp[j] <= t {
+            e.r2r[j] = e.r2r[j] + d
+            j += 1
+        }
+    }
+}
+
+// vを数えるクラス（ミュータント215は呼び出しを跨ぐ汎用を汎用だけに数える）
+func xRa2Cls(e mut xF, v int) int {
+    return if e.r2k[v] == 1 && e.rtMut == MUT_RA2DROP { 0 } else { e.r2k[v] }
+}
+
+// wを [ws, wu) から外した後でも、mの覚えた点（e.r2w[m]）の数がレジスタの数に届くか（届くならmは入らない）。wk = wを数えるクラス
+func xRa2Dead(e mut xF, m int, ws int, wu int, wk int) bool {
+    wt := e.r2w[m]
+    if wt < 0 {
+        return false
+    }
+    p := wt / 3
+    cl := wt % 3
+    mut n := e.r2q[wt]
+    if p >= ws && p < wu && (cl == 2 && wk == 2 || cl == 0 && wk != 2 || cl == 1 && wk == 1) {
+        n -= 1
+    }
+    return n >= xRa2Cap(mut e, cl)
+}
+
+const RA2_BK = 64
+
+// 局所探索（1巡）: regの部分区間wを軽い順に見る。wをmemに落とし、wと重なるmemの部分区間を重い順に入るだけregに入れる。
+// 入れた重みの和がwの重みを越えるなら採り、越えなければ戻す。費用の差は入れ替えた部分区間の重み（pwt）の差だけで直す。
+// 1つの手は、wの区間の点の数だけを変えるので、ほかの点の仕様は崩れない
+func xRa2Search(e mut xF, a []int) {
+    mut ms := mut []int{}
+    for k <- iter.Range(0, len(a)) {
+        if e.r2m[a[k]] == 1 {
+            ms = append(ms, a[k])
+        }
+    }
+    nm := len(ms)
+    if nm == 0 {
+        return
+    }
+    // memの部分区間の索引: 点を RA2_BK 個ずつの桶に分け、桶ごとに重なるmsの番号を昇順に並べる（CSR）
+    nb := len(e.r2q) / 3 / RA2_BK + 1
+    mut bo := mut []int{}
+    xFill(mut bo, nb + 1, 0)
+    for j <- iter.Range(0, nm) {
+        m := ms[j]
+        for q <- iter.Range(e.ivS[m] / RA2_BK, (xRa2End(e.ivS[m], e.ivE[m]) - 1) / RA2_BK + 1) {
+            bo[q + 1] = bo[q + 1] + 1
+        }
+    }
+    for q <- iter.Range(0, nb) {
+        bo[q + 1] = bo[q + 1] + bo[q]
+    }
+    mut bi := mut []int{}
+    xFill(mut bi, bo[nb], 0)
+    mut bf := mut []int{}
+    xFill(mut bf, nb, 0)
+    for j <- iter.Range(0, nm) {
+        m := ms[j]
+        for q <- iter.Range(e.ivS[m] / RA2_BK, (xRa2End(e.ivS[m], e.ivE[m]) - 1) / RA2_BK + 1) {
+            bi[bo[q] + bf[q]] = j
+            bf[q] = bf[q] + 1
+        }
+    }
+    mut seen := mut []int{}
+    xFill(mut seen, nm, -1)
+    mut cand := mut []int{}
+    mut took := mut []int{}
+    mut k := len(a) - 1
+    while k >= 0 {
+        w := a[k]
+        k -= 1
+        if e.r2m[w] == 1 {
+            continue
+        }
+        ws := e.ivS[w]
+        wu := xRa2End(ws, e.ivE[w])
+        wf := e.r2k[w] == 2
+        wk := xRa2Cls(mut e, w)
+        // 候補を集める。1つの手の中では数は増えるだけなので、手の初めに入らない候補は最後まで入らない。覚えた点で入らないと分かる候補を
+        // 先に除き、残りの重みの和がwの重みを越えなければ、手を試さない（結果は試した場合と同じ）
+        mut nc := 0
+        mut sum := 0
+        for q <- iter.Range(ws / RA2_BK, (wu - 1) / RA2_BK + 1) {
+            for ti <- iter.Range(bo[q], bo[q + 1]) {
+                j := bi[ti]
+                m := ms[j]
+                if seen[j] != w {
+                    seen[j] = w
+                    if e.r2m[m] == 1 && (e.r2k[m] == 2) == wf && e.ivS[m] < wu && ws < xRa2End(e.ivS[m], e.ivE[m]) && !xRa2Dead(mut e, m, ws, wu, wk) {
+                        if nc < len(cand) {
+                            cand[nc] = j
+                        } else {
+                            cand = append(cand, j)
+                        }
+                        nc += 1
+                        sum += e.pwt[m]
+                    }
+                }
+            }
+        }
+        if sum <= e.pwt[w] {
+            continue
+        }
+        if nc > 1 {
+            xRa2SortInts(mut cand, nc)
+        }
+        xRa2Add(mut e, w, -1)
+        mut nt := 0
+        mut gain := 0
+        for i <- iter.Range(0, nc) {
+            m := ms[cand[i]]
+            if e.r2m[m] == 1 && (e.r2k[m] == 2) == wf && e.ivS[m] < wu && ws < xRa2End(e.ivS[m], e.ivE[m]) && xRa2Fits(mut e, m) {
+                xRa2Add(mut e, m, 1)
+                if nt < len(took) {
+                    took[nt] = m
+                } else {
+                    took = append(took, m)
+                }
+                nt += 1
+                gain += e.pwt[m]
+            }
+        }
+        if gain > e.pwt[w] {
+            e.r2g += gain - e.pwt[w]
+            e.r2m[w] = 1
+            for j <- iter.Range(0, nt) {
+                e.r2m[took[j]] = 0
+            }
+        } else {
+            for j <- iter.Range(0, nt) {
+                xRa2Add(mut e, took[j], -1)
+            }
+            xRa2Add(mut e, w, 1)
+        }
+    }
+}
+
+// a[0, n) を昇順に並べる（併合の整列）
+func xRa2SortInts(a mut []int, n int) {
+    mut tmp := mut []int{}
+    xFill(mut tmp, n, 0)
+    mut w := 1
+    while w < n {
+        mut lo := 0
+        while lo < n {
+            mid := if lo + w < n { lo + w } else { n }
+            hi := if lo + 2 * w < n { lo + 2 * w } else { n }
+            mut i := lo
+            mut j := mid
+            mut k := lo
+            while k < hi {
+                if j >= hi || i < mid && a[i] <= a[j] {
+                    tmp[k] = a[i]
+                    i += 1
+                } else {
+                    tmp[k] = a[j]
+                    j += 1
+                }
+                k += 1
+            }
+            lo = hi
+        }
+        for k <- iter.Range(0, n) {
+            a[k] = tmp[k]
+        }
+        w *= 2
+    }
+}
+
+// 彩色が付けきれなかったregの部分区間の数と、局所探索が下げたspillの費用（重みの和）の行（どちらも0の関数は出さない）
+func xRa2Line(st mut St, f FnRef, n int, g int) {
+    mut out := mut []byte{}
+    xPutName(mut st, mut out, f)
+    println("ra2", "${string(freeze(out)) catch "?"} uncolored=${n} search=${g}")
+}
+
+// 段の出口の検査（開発用 SOBER_RACHECK）: 点ごとのクラスの数と、r11の点に触れる汎用の数を、regの部分区間から数え直す（e.r2q・e.r2rとは別に）。
+// 仕様を破る最初の点を [点, クラス, 数, レジスタの数] で返す。破らなければ空
+func xRa2Check(e mut xF) []int {
+    mut maxp := 0
+    for v <- iter.Range(0, e.npc) {
+        if e.ivS[v] >= 0 && e.r2m[v] == 0 {
+            u := xRa2End(e.ivS[v], e.ivE[v])
+            if u > maxp {
+                maxp = u
+            }
+        }
+    }
+    mut q := mut []int{}
+    xFill(mut q, 3 * (maxp + 1), 0)
+    for v <- iter.Range(0, e.npc) {
+        if e.ivS[v] >= 0 && e.r2m[v] == 0 {
+            c := e.r2k[v]
+            for p <- iter.Range(e.ivS[v], xRa2End(e.ivS[v], e.ivE[v])) {
+                if c == 2 {
+                    q[3 * p + 2] = q[3 * p + 2] + 1
+                } else {
+                    q[3 * p] = q[3 * p] + 1
+                    if c == 1 {
+                        q[3 * p + 1] = q[3 * p + 1] + 1
+                    }
+                }
+            }
+        }
+    }
+    for p <- iter.Range(0, maxp) {
+        if q[3 * p] > e.ng {
+            return []int{p, 0, q[3 * p], e.ng}
+        }
+        if q[3 * p + 1] > xNCallee {
+            return []int{p, 1, q[3 * p + 1], xNCallee}
+        }
+        if q[3 * p + 2] > e.nx {
+            return []int{p, 2, q[3 * p + 2], e.nx}
+        }
+    }
+    // r11を作業に使う命令の位置に触れる汎用のregの部分区間（クラス3）
+    if e.ng > xNAlloc {
+        for j <- iter.Range(0, len(e.rp)) {
+            mut n := 0
+            for v <- iter.Range(0, e.npc) {
+                if e.ivS[v] >= 0 && e.r2m[v] == 0 && e.r2k[v] != 2 && e.ivS[v] <= e.rp[j] && e.rp[j] <= e.ivE[v] {
+                    n += 1
+                }
+            }
+            if n > e.ng - 1 {
+                return []int{e.rp[j], 3, n, e.ng - 1}
+            }
+        }
+    }
+    return []int{}
+}
+
+// 検査の誤りを racheck の行で出す（v = クラス・loc = 数・has = レジスタの数）
+func xRa2Bad(st mut St, f FnRef, b []int) {
+    mut out := mut []byte{}
+    xPutName(mut st, mut out, f)
+    println("racheck", "${string(freeze(out)) catch "?"} ra2pressure b=-1 p=${b[0]} v=${b[1]} loc=${b[2]} has=${b[3]}")
+}
+
+// 段2の見通しの数え上げ（開発用 SOBER_RACHECK）: regの部分区間を始まりの順に色付けする（区間のグラフでは始まりの順のfirst-fitが最適）。
+// 汎用のレジスタ [0, xNCallee) をcallee-savedとし、呼び出しを跨ぐ部分区間はそこだけ・跨がない部分区間は残りを先に選ぶ。
+// 跨ぐ部分区間にcallee-savedが空いていないとき、跨がない部分区間が持つcallee-savedを空いたcaller-savedへ移す（段2の制約の点の並行コピー）。
+// 返り値 = 付けられなかった数 * 2^32 + 移した数
+func xRa2Color(e mut xF) int {
+    n := e.npc
+    mut ks := mut []int{}
+    for v <- iter.Range(0, n) {
+        if e.ivS[v] >= 0 && e.r2m[v] == 0 {
+            ks = append(ks, e.ivS[v] * n + v)
+        }
+    }
+    nk := len(ks)
+    if nk > 1 {
+        xRa2SortInts(mut ks, nk)
+    }
+    mut gEnd := mut []int{}
+    xFill(mut gEnd, e.ng, -1)
+    mut gOwn := mut []int{}
+    xFill(mut gOwn, e.ng, -1)
+    mut fEnd := mut []int{}
+    xFill(mut fEnd, e.nx + 1, -1)
+    mut fail := 0
+    mut moved := 0
+    for k <- iter.Range(0, nk) {
+        v := ks[k] % n
+        s := e.ivS[v]
+        u := xRa2End(s, e.ivE[v])
+        c := e.r2k[v]
+        if c == 2 {
+            mut r := -1
+            for x <- iter.Range(0, e.nx) {
+                if r < 0 && fEnd[x] <= s {
+                    r = x
+                }
+            }
+            if r < 0 {
+                fail += 1
+            } else {
+                fEnd[r] = u
+            }
+            continue
+        }
+        mut r := -1
+        if c == 0 {
+            for x <- iter.Range(xNCallee, e.ng) {
+                if r < 0 && gEnd[x] <= s {
+                    r = x
+                }
+            }
+        }
+        for x <- iter.Range(0, xNCallee) {
+            if r < 0 && gEnd[x] <= s {
+                r = x
+            }
+        }
+        if r < 0 && c == 1 {
+            mut cr := -1
+            for x <- iter.Range(xNCallee, e.ng) {
+                if cr < 0 && gEnd[x] <= s {
+                    cr = x
+                }
+            }
+            mut y := -1
+            for x <- iter.Range(0, xNCallee) {
+                if y < 0 && e.r2k[gOwn[x]] == 0 {
+                    y = x
+                }
+            }
+            if cr >= 0 && y >= 0 {
+                gEnd[cr] = gEnd[y]
+                gOwn[cr] = gOwn[y]
+                moved += 1
+                r = y
+            }
+        }
+        if r < 0 {
+            fail += 1
+        } else {
+            gEnd[r] = u
+            gOwn[r] = v
+        }
+    }
+    return fail * 4294967296 + moved
+}
+
+// 数え上げの行（どちらも0の関数は出さない）
+func xRa2ColorLine(st mut St, f FnRef, x int) {
+    if x != 0 {
+        mut out := mut []byte{}
+        xPutName(mut st, mut out, f)
+        println("ra2c", "${string(freeze(out)) catch "?"} ivfail=${x / 4294967296} ivmove=${x % 4294967296}")
+    }
+}

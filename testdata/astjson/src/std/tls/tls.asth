@@ -1,5 +1,5 @@
-@@full	9766354970556d32	20305	633147
-@head	606bf1ba2ea403c9	33	2580
+@@full	7d087da1c165b6d2	20838	635583
+@head	4a96f20a79f1afcb	33	2622
 const bBad	43755103cb7c895c	1	46
 const bDead	1c04a0ede4507002	1	45
 const bEof	aa913a1f4b36a878	1	46
@@ -29,7 +29,7 @@ func Load	39aa525f4256d575	30	1126
 func Parse	34882a20ba6915b5	111	4177
 func ParseRoots	39b75440f89ff097	32	1396
 func Protocol	06eba80ba229d08a	38	1324
-func Serve	db809ac0c9e486ab	154	5036
+func Serve	1d5d9ad1c19c4258	117	4100
 func alertOf	853ba96db1899cb0	15	693
 func bview	77f5f56ac0ea9de1	18	759
 func carry	e628131bfc409fa9	27	1112
@@ -48,9 +48,13 @@ func frameLen	68047a478ad8c69e	100	3315
 func handshake	8894ea9ee4b18820	227	7858
 func hbufOf	036fc11640ca1ab5	47	1655
 func headCopy	b8da242cc753a760	29	1097
+func hsInit	543cceea00fc243d	14	650
+func hsRecv	de28c18c3f1ab578	13	550
+func hsStep	125ec5c230efd111	43	1635
 func imin	d0874cd7d69e38dc	13	508
 func newBlk	2500595c8ad2de51	139	4551
 func open	a258e64e57c674d4	57	1839
+func openConn	a009434e4d8b246b	52	1725
 func pendAt	7f78e2cf0bee58b6	49	1628
 func pendCopy	682fe99674ada839	48	1650
 func pendShift	c0ccfde7ed0a6e7d	50	1714
@@ -58,7 +62,7 @@ func putAt	450b61ec8a208304	50	1697
 func putDir	c75d1af8a0524341	42	1505
 func putHbuf	8914e3c7d0ecf9d6	42	1482
 func putNet	86eca6f57d8b4969	87	2757
-func recvNet	a1574dfd4dea2c21	663	21467
+func recvNet	6efa4493a93169ca	634	20447
 func rest	4b1f877d6df9ef17	31	1144
 func sealPut	20a8ed6f561bd9d4	102	3482
 func seatUp	b775e9943d95c984	54	1855
@@ -66,6 +70,7 @@ func sendNow	b46439d51590ebc0	197	6336
 func setFlags	ad940e8ebe9349b6	11	509
 func setSeq	34772fac851defd2	13	566
 func shift	755395471ac7d75d	24	947
+func shutConn	73f5b662cab5911b	18	736
 func stateOf	ecfb13a0e2b42273	57	2133
 func view	4febfd65726e8b8c	16	698
 func waitUnits	57f778733d803836	28	936
@@ -75,8 +80,8 @@ func writeDir	7f9973afcd2abb42	111	3703
 type BadRoots	263eb067b088ae0a	1	69
 type Closed	08fa488287b6b357	1	67
 type Config	309c4c9656e7510e	10	481
-type Handler	15db192dd53a6147	4	176
 type HandshakeFailed	61c626304d82daaf	2	125
 type Overflow	abee46faaf4ef44e	1	69
 type Roots	abcdf05548af3039	4	222
 type rootsSeal	b45fef7419d28e6b	1	71
+type serveCtx	d4fde6c6cce024e3	6	298

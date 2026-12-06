@@ -33,7 +33,8 @@
 - 正はbench/data/official.tsv。README{,.ja}.md・bench/README.mdの数字の行・表・グラフは `scripts/benchsync.sh` の生成物（gatesのbenchsyncが照合）
 - 計測 = `.github/workflows/bench-official.yml`（workflow_dispatch・linux-x64-16vcpu）: 版を固定（Go 1.26.1・Rust 1.89.0・zig 0.15.2）→ bootstrap → `BENCH_PREP=1 scripts/bench.sh -n 1`（入力と比較用の実装）→ loadavgが1.5を割るまで待つ → `bench/seqperf.sh -n 5 --rust` → `bench/extsort.sh` → rawとbench-env.txt（CPUの型番・カーネル・各版）をartifactに
 - 指標 = task-clock（カーネルの時間を含むCPU時間）。このVMはハードウェアのカウンタを出さない（cycles / 命令はNA — report-921）。比は同じ周の対（Soberの周i / 相手の周i）の比の全周の中央（周ごとに全実装に乗るマシンの揺れを打ち消す — 同じマシンで3 runの幅は最大3.7%・report-922）。絶対値はrunごとに2〜9%動くので比だけで読む
-- 取り込み = 手元で `scripts/benchfetch.sh <run-id>`: 型番の照合（ベースラインの `# env:` のcpuと違えば拒否 — 同じラベルでも9V45 / 9V74が来る）→ rawをbench/data/raw/<日付>-<run>/ へコピーし → `benchsync --import` → 文書の生成 → gatesのdocs範囲 → コミット（pushはユーザーの立ち会い）。下見は `--dry`（out/bench/gha-<run>/ に作るだけ）・run同士の再現性は `scripts/benchrepro.ts <official.tsv>...`（基準 = 比の幅 ±3%以内・±5%の勝敗の分類が一致）
+- 公式の表と図は同じrunの中の比だけ（2026-12-05・ユーザー決定）: 絶対値はrawとofficial.tsvに残し、表には出さない。同じラベルでも型番（9V45 / 9V74 / 7763）が来て、比も題材により1〜2割動くが、型番の照合と基線の替えは行わない（型番は記録として残す）。棄てた案: 基線と同じ型番のrunだけを取り込む（型番が出るまでrunを繰り返す・基線を替える判断がrunごとに要る）
+- 取り込み = 手元で `scripts/benchfetch.sh <run-id>`: rawをbench/data/raw/<日付>-<run>/ へコピーし → `benchsync --import` → 文書の生成 → gatesのdocs範囲 → コミット（pushはユーザーの立ち会い）。下見は `--dry`（out/bench/gha-<run>/ に作るだけ）・run同士の再現性は `scripts/benchrepro.ts <official.tsv>...`（基準 = 比の幅 ±3%以内・±5%の勝敗の分類が一致）
 - 手元（WSL2）のcyclesの計測は開発中の素振り・切り分けの道具として残る（本ファイルの以下の基準値とbench.shの規律）。並列（bench/par/）と自己buildの表は手元の数字のまま — bench/README.mdの各節に計測環境の記載がある
 
 ## 基準値（初回 — 2026-10-03・f49f7dbの木 + benchの追加）

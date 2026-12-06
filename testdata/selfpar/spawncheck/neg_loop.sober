@@ -1,0 +1,27 @@
+package main
+
+// 反復の中で作ったregionつきの値（slice）を、scopeの出口まで生きる子が捕獲する（拒否 — Parの41番）。
+// handleを外の変数へ入れる形は、lowerの下ろしが受理するので、buildではspawnの検査（lower.soberのbuild）が拒否する
+
+import "std/task"
+import "std/iter"
+
+func mk(i int) []byte {
+    mut b := mut []byte{}
+    while len(b) < 8 {
+        b = append(b, byte(65 + i))
+    }
+    return freeze(b)
+}
+
+func main() {
+    t, _ := task.Run((s task.Scope) => {
+        mut h := task.Spawn(s, () => 0)
+        for i <- iter.Range(0, 3) {
+            r := mk(i)
+            h = task.Spawn(s, () => len(r))
+        }
+        task.Join(h)
+    })
+    println(t)
+}

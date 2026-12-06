@@ -1,7 +1,8 @@
 package tls
 
-// TLS 1.3 のサーバ（RFC 9846 — X25519・AES-128-GCM / ChaCha20-Poly1305・RSA-PSS の証明書・resumption / 0-RTT なし）。
-// tls.Serve(addr, cfg, k) が net.Serve を包み、handshake が済んだ接続だけを k に渡す（handshake 中の接続を利用者に触らせない）。
+// TLS 1.3 のサーバ（RFC 9846 — X25519・AES-128-GCM / ChaCha20-Poly1305・葉の鍵は RSA〔署名は RSA-PSS〕か P-256 の ECDSA・resumption / 0-RTT なし・
+// DangerouslyAllowTls12 で TLS 1.2 のクライアントも受ける〔既定は 1.3 だけ〕）。
+// tls.Serve(addr, cfg, k) は net.Serve と同じ受け付けのループ（std/internal/conn）で、handshake が済んだ接続だけを k に渡す（handshake 中の接続を利用者に触らせない）。
 // kへ渡す接続はTLSの状態を持つnet.Conn（net.Recv / net.Send / net.Put / net.Flushが暗号化して読み書きする — 平文の接続と同じ関数・同じ規則。
 // breakで抜けた後も、次のnet.Recvが続きを読む）。受けの誤りはnetのラベル（相手のfatal alert・閉じた後 = io.Closed・壊れたrecord = io.Other{errno: 71}）。
 // handshakeの誤り（HandshakeFailed〔alertの種はフィールド〕・Closed）はServeの中で吸収する（alertを送って閉じ、kは呼ばない）。
@@ -20,6 +21,7 @@ import "std/internal/hs"
 import "std/internal/p256"
 import "std/internal/x509"
 import "std/internal/record"
+import "std/internal/conn"
 import "std/internal/mux"
 import "std/internal/sec"
 
@@ -51,10 +53,6 @@ type rootsSeal struct {
 
 // ParseRootsのPEMが読めない（CERTIFICATEのチャンクが無い・チャンクのDERが証明書の形でない）
 type BadRoots error
-
-// handshake の済んだ接続 1 本の処理（名前つきの関数型 — 値として接続の task へ渡る。language.md 14 節: 公開境界の関数型は名前つき）。
-// 接続はTLSの状態を持つnet.Conn（net.Recv / net.Send / net.Put / net.Flushが暗号化して読み書きする）
-type Handler func(c net.Conn) error?
 
 // ストレージの列の形: [旗, 持ち越しのバイト数L, 送りの方向 × dirW, 受けの方向 × dirW, 組み立て中のhandshakeのバイト列, 持ち越しの席の番地, 席を置く深度,
 // handshakeの残りのバイト（8バイト / ワード）]。
@@ -178,32 +176,47 @@ func emptyConfig() Config {
 // conns・reject・regionはnet.Serveへそのまま（意味も既定もnet.Serveと同じ）。budgetは接続1本の宣言（既定 64 KiB）にwaitStackを足してnet.Serveへ渡す。
 // headWait = 接続を受けてからhandshakeが済むまでの上限（task.MS・既定30秒・0以下は開いた時点で期限切れ）。期限が来たら何も送らずに閉じ、kは呼ばない。
 // kの中のhttp.server.ServeConnは、入った時刻から自分のheadWait: を数える（handshakeの分は数えない）
+// kは接続のtaskの本体に展開される。kのラムダの中にhttp.server.ServeConnを直に書くと、要求を待つ接続はスタックを持たずに眠る（net.Serveと同じ）。
+// 名前つきの関数を呼ぶだけのkでは、待ちがその関数の中になり、待っている接続ごとにスタックのページが残る
 @errors(net.Bad, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
-@effects(block, io, panic, nondet, Handler)
-func Serve(addr string, cfg Config, k Handler, budget int?, conns int?, reject string?, region int?, headWait int?) error? {
-    wk := workNew()
+@effects(block, io, panic, nondet)
+func Serve(addr string, cfg Config, k func(c net.Conn) error?, budget int?, conns int?, reject string?, region int?, headWait int?) error? {
     hu := waitUnits(if headWait != nil { headWait } else { 30000 * 1000000 }) * 65536 // 期限のワードの並び（単位数 << 16 | 送りの間隔）
     // 閉じの送りの期限の送りの間隔のビット（headWaitと同じ単位の数。上限は16ビット）。分岐は accept（定数時間の検査の対象 — ctcheck）の外で
     hiv := (if hu < 65535 * 65536 { hu / 65536 } else { 65535 })
+    // 握手と後始末の引数を1つの切片にまとめる: open・shutのラムダの捕獲は接続の本体の枠へコピーされるので、捕獲を2ワードに保つ
+    cx := []serveCtx{serveCtx{cfg: cfg, hu: hu, hiv: hiv, wk: workNew()}}
     for l <- net.Listen(addr)? {
-        // 接続ごとのhandshakeとk。本体（ページ0の余白）に展開して、接続の状態をkの間ずっとエリアの上の枠に置かない。
-        // TLSの接続はkの中で深く待つので、エリアの上の枠の分だけ待っている接続のスタックが深くなる。ラムダの中のreturnは囲むServeから返る（非局所return）ので、
-        // 結果はブロックの値で返す。handshakeの作業域はhandshakeのregionに置き、kを呼ぶ前に返す（格納場所の列だけが外へコピーされる）
-        net.Serve(l, (nc) => {
-            blk, oe := open(nc, cfg, hu)
-            if oe != nil {
-                oe
-            } else {
-                s := stateOf(blk, wk)
-                // 持ち越しの席を置く深度 = 格納場所の深度（この本体の深度 — kの間ずっと生きている）
-                _ = leaseOp(5, s.st.blk, fSeat + 1, leaseOp(11, []int{}, 0, 0))
-                ke := net.Secure(nc, s, (c) => k(c))
-                closeOut(s.st, nc.fd, hu, hiv)
-                ke
-            }
-        }, budget: (if budget != nil { budget } else { 64 * 1024 }) + waitStack, conns: conns, reject: reject, region: if region != nil { region } else { 128 * 1048576 })?
+        // kは接続の本体（ページ0の余白）に展開される。握手（openConn）と後始末（shutConn）は値で呼ぶ関数で、深い作業はワーカーのエリアの上で走る。
+        // kの中の受けの待ちが本体から直なら、待っている接続はエリアを持たない（シャロースリープ）
+        internal.conn.ServeSec(l.fd, k, (nc) => openConn(nc, cx), (fd, s) => shutConn(fd, s, cx), budget: (if budget != nil { budget } else { 64 * 1024 }) + waitStack, conns: conns, reject: reject, region: if region != nil { region } else { 128 * 1048576 })?
     }
     return nil
+}
+
+// Serveの握手と後始末の引数
+type serveCtx struct {
+    cfg Config
+    hu int
+    hiv int
+    wk []int
+}
+
+// 握手 → 接続の状態（失敗はnil — alertを送り済み・kは呼ばない）
+func openConn(nc net.Conn, cx []serveCtx) internal.sec.State? {
+    blk, oe := open(nc, cx[0].cfg, cx[0].hu)
+    if oe != nil {
+        return nil
+    }
+    s := stateOf(blk, cx[0].wk)
+    // 持ち越しの席を置く深度 = 格納場所の深度（接続の本体の深度 — kの間ずっと生きている）
+    _ = leaseOp(5, s.st.blk, fSeat + 1, leaseOp(11, []int{}, 0, 0))
+    return s
+}
+
+// kの後: 積み残しとclose_notify
+func shutConn(fd int, s internal.sec.State, cx []serveCtx) {
+    closeOut(s.st, fd, cx[0].hu, cx[0].hiv)
 }
 
 // TLSの接続のtaskが、taskの固定費（task.Fixed() = TCBのページとスタックの1ページ）の外で常駐させるスタックの量。平文の接続は受けの待ちが本体の中にあり、
@@ -397,7 +410,7 @@ func recvNet(s internal.sec.Store, fd int, b []byte, fin bool, out mut []byte) i
     // （hs.Step — Connected の受けの表）に渡す（hv = 0 か 1 要素。作るのは要るときだけ）
     mut rd := internal.record.UnpackView(view(s, fRd, dirW), bview(s, fRd, dirW), 0)
     hb0 := hbufOf(s)
-    mut hv := if len(hb0) > 0 { []internal.hs.Hs{internal.hs.ResumeWith(rd, hb0)} } else { []internal.hs.Hs{} }
+    mut hv := if len(hb0) > 0 { hsInit(rd, hb0) } else { []internal.hs.Hs{} }
     // 本文の長さの上限（受けの鍵の種類 — 1.2 は 2^14 + 2048・1.3 は 2^14 + 256）
     lim := internal.record.BodyMax(leaseOp(4, s.blk, fRd, 0))
     // 持ち越しの置き場（席があれば席・無ければhandshakeの残りの列 — 入らなくなったら席を確保して写す）はhelperが毎回引く（carryTo・pendAt・pendCopy・pendShift）
@@ -485,11 +498,8 @@ func recvNet(s internal.sec.Store, fd int, b []byte, fin bool, out mut []byte) i
         }
         if fl2 >= 0 && !fast {
             // handshake の表の状態は初めて要るときに作る（CCS の record も、開かずにここへ来る）
-            if len(hv) == 0 {
-                hv = []internal.hs.Hs{internal.hs.ResumeWith(rd, hb0)}
-            }
-            h2, o, e := internal.hs.Step(hv[0], internal.record.At(fb, fo, fl2))
-            hv = []internal.hs.Hs{h2}
+            hv2, o, e := hsStep(hv, rd, hb0, internal.record.At(fb, fo, fl2))
+            hv = hv2
             if e != nil {
                 return dieNet(s, fd, alertOf(e))
             }
@@ -510,7 +520,7 @@ func recvNet(s internal.sec.Store, fd int, b []byte, fin bool, out mut []byte) i
     }
     mut hb := hb0
     if len(hv) > 0 {
-        rd2, hb2 := internal.hs.RecvState(hv[0])
+        rd2, hb2 := hsRecv(hv)
         rd = rd2
         hb = hb2
     }
@@ -528,6 +538,22 @@ func recvNet(s internal.sec.Store, fd int, b []byte, fin bool, out mut []byte) i
     }
     _ = leaseOp(5, s.blk, fLeft, pn)
     return w
+}
+
+// handshake の表の状態（Hs）は大きいので、recvNet の枠に置かずにここで作る。recvNet の枠はアプリのデータの受けのたびに
+// 接続のスタックを深く触るので、Hs を扱う処理（hsInit・hsStep・hsRecv）は遅い経路の関数に分けておく
+func hsInit(rd internal.record.Dir, hb0 []byte) []internal.hs.Hs {
+    return []internal.hs.Hs{internal.hs.ResumeWith(rd, hb0)}
+}
+
+func hsStep(hv []internal.hs.Hs, rd internal.record.Dir, hb0 []byte, f internal.record.Frame) ([]internal.hs.Hs, internal.hs.Out, error?) {
+    h0 := if len(hv) == 0 { internal.hs.ResumeWith(rd, hb0) } else { hv[0] }
+    h2, o, e := internal.hs.Step(h0, f)
+    return []internal.hs.Hs{h2}, o, e
+}
+
+func hsRecv(hv []internal.hs.Hs) (internal.record.Dir, []byte) {
+    return internal.hs.RecvState(hv[0])
 }
 
 // out[w:] へ p を書いて（足りなければ末尾を伸ばして）、書き終えた位置を返す

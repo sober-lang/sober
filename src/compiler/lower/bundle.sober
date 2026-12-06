@@ -81,6 +81,8 @@ type Bx struct {
     dfk []int             // package ごとの控えの鍵（0, 0 = 無し — dfPrep）
     dtr []ast.Tree        // desugar の木と、ファイルごとの package の中の最初の宣言の番号（dfPrep — 予測の宣言の番号を lower の後に求める）
     dfb []int
+    ge [][]int            // package ごとに、package の中の呼び出しの辺 [呼び手の名前のハッシュ, 呼び先の名前のハッシュ]…（df のときだけ — declsrc.sober の控え）
+    g4 [][]int            // package ごとに、K0 の r1 が見た別の package の届く関数の [package のパスのハッシュ, 名前（パス.名前）のハッシュ, 境の要約に根が無いか（1 = ソースの要約 γ で代えた）]…（df のときだけ — declsrc.sober の控え）
     // 宣言の木の経路（dfDecide / dfAnswers）: 使うか・宣言の package・その控えの語・本体を空にした宣言の節・控えの FnRefs・回し直しの旗・使わない周か
     dmode bool
     dcl []bool
@@ -1490,6 +1492,15 @@ func bxFlags(st mut St) []int {
         h1 = ckM1(h1, w)
         h2 = ckM2(h2, w)
     }
+    // SOBER_RADUMP: 立っていないビルドの旗は変えない
+    if len(st.raDump) > 0 {
+        h1 = ckM1(ckM1(h1, RD_S), len(st.raDump))
+        h2 = ckM2(ckM2(h2, RD_S), len(st.raDump))
+        for w <- st.raDump {
+            h1 = ckM1(h1, w)
+            h2 = ckM2(h2, w)
+        }
+    }
     ne := desugar.NErr(mut st.d)
     h1 = ckM1(h1, ne)
     h2 = ckM2(h2, ne)
@@ -1901,6 +1912,17 @@ func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []in
         si += 1
     }
     mut clo := mut [][]int{}
+    mut g4 := mut [][]int{}
+    for _ <- iter.Range(0, np) {
+        g4 = append(g4, []int{})
+    }
+    dfRec4 := st.bx.df && !ear
+    mut g4ph := mut map[int]int{}   // package → パスのハッシュ
+    mut g4fh := mut map[int]int{}   // 関数 → 名前（パス.名前・変種の印 $ の前）のハッシュ
+    mut miss4 := mut []bool{}       // 束が外れた package（控えを書く）
+    for _ <- iter.Range(0, np) {
+        miss4 = append(miss4, false)
+    }
     mut ph := mut []int{}
     for q <- iter.Range(0, np) {
         clo = append(clo, []int{})
@@ -1962,6 +1984,7 @@ func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []in
                     // （展開で消えた関数・置く関数の無いpackage）はソースの要約（γ）で代える
                     mut r1 := 0
                     mut r2 := 0
+                    mut gl := mut []int{}
                     mut rd := mut []bool{}
                     for y0 <- iter.Range(0, np) {
                         rd = append(rd, false)
@@ -1995,6 +2018,9 @@ func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []in
                                 r1 += ckM1(ckM1(ckM1(CK_S1, n1), ftab[4 * e + 1]), ftab[4 * e + 2])
                                 r2 += ckM2(ckM2(ckM2(CK_S2, n2), ftab[4 * e + 1]), ftab[4 * e + 2])
                                 walk = walk || ftab[4 * e + 3] == 1
+                                if dfRec4 && d >= 0 && d < np {
+                                    gl = append(gl, 2 * g)
+                                }
                             } else {
                                 kyd := desugar.TyPkgKeys(mut st.d, d)
                                 s1 := if len(kyd) == 6 { kyd[2] } else { 0 }
@@ -2002,6 +2028,9 @@ func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []in
                                 r1 += ckM1(ckM1(ckM1(ckM1(CK_S1, 7), n1), s1), s2)
                                 r2 += ckM2(ckM2(ckM2(ckM2(CK_S2, 7), n2), s1), s2)
                                 walk = true
+                                if dfRec4 && d >= 0 && d < np {
+                                    gl = append(gl, 2 * g + 1)
+                                }
                             }
                             if d != q && d >= 0 && d < np && !rd[d] {
                                 rd[d] = true
@@ -2111,6 +2140,31 @@ func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []in
                         pk[4 * b + 1] = w1
                         pk[4 * b + 2] = w2
                         pk[4 * b + 3] = e
+                        // 宣言の木の経路の控えの印は、束を書き直す（外れの）package の分だけ作る（dfsWrite が書くのはその package だけ）
+                        if dfRec4 && e < 0 {
+                            miss4[q] = true
+                            mut hs := mut []int{}
+                            for gw <- gl {
+                                g := gw / 2
+                                gq := desugar.FnPkgOf(mut st.d, g)
+                                if g4ph[gq] == nil {
+                                    mut gb := mut []byte{}
+                                    roStr(mut st, mut gb, pkgPath(mut st, gq))
+                                    mut gh := mut []int{}
+                                    ckBytesTo(mut gh, freeze(gb))
+                                    g4ph[gq] = gh[0]
+                                }
+                                if g4fh[g] == nil {
+                                    g4fh[g] = dfsFnHash(mut st, g)
+                                }
+                                ph0 := g4ph[gq]
+                                fh0 := g4fh[g]
+                                hs = append(hs, if ph0 != nil { ph0 } else { 0 })
+                                hs = append(hs, if fh0 != nil { fh0 } else { 0 })
+                                hs = append(hs, gw % 2)
+                            }
+                            g4[q] = freeze(hs)
+                        }
                         if klv == 2 && e < 0 {
                             _ = io.WriteStderr(bytes("cache: pkg miss "))
                             _ = io.WriteStderr(names[b])
@@ -2182,6 +2236,61 @@ func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []in
             // importの循環（loaderが拒否する — 来ない）
             left = 0
         }
+    }
+    if dfRec4 {
+        // 辺を平らな列に集め、package ごとの数で位置を決めて並べる（package ごとの列へ1つずつ足すと写しが二乗で増える）
+        mut ea := mut []int{}
+        mut eq := mut []int{}
+        for i <- iter.Range(0, desugar.Nfn(mut st.d)) {
+            qi := desugar.FnPkgOf(mut st.d, i)
+            if qi >= 0 && qi < np && miss4[qi] {
+                f0 := frm[i]
+                rs := if f0 != nil { f0 } else { dfFnRefs(mut st, i) }
+                for h <- rs {
+                    if h != i && desugar.FnPkgOf(mut st.d, h) == qi {
+                        if g4fh[i] == nil {
+                            g4fh[i] = dfsFnHash(mut st, i)
+                        }
+                        if g4fh[h] == nil {
+                            g4fh[h] = dfsFnHash(mut st, h)
+                        }
+                        a0 := g4fh[i]
+                        b0 := g4fh[h]
+                        ea = append(ea, if a0 != nil { a0 } else { 0 })
+                        ea = append(ea, if b0 != nil { b0 } else { 0 })
+                        eq = append(eq, qi)
+                    }
+                }
+            }
+        }
+        mut cnt := mut []int{}
+        xFill(mut cnt, np, 0)
+        for qe <- eq {
+            cnt[qe] = cnt[qe] + 1
+        }
+        mut off := mut []int{}
+        mut pos := mut []int{}
+        mut acc := 0
+        for qe <- iter.Range(0, np) {
+            off = append(off, acc)
+            pos = append(pos, acc)
+            acc += cnt[qe]
+        }
+        mut flat := mut []int{}
+        xFill(mut flat, 2 * len(eq), 0)
+        for k <- iter.Range(0, len(eq)) {
+            qe := eq[k]
+            flat[2 * pos[qe]] = ea[2 * k]
+            flat[2 * pos[qe] + 1] = ea[2 * k + 1]
+            pos[qe] = pos[qe] + 1
+        }
+        fz := freeze(flat)
+        mut ge := mut [][]int{}
+        for qe <- iter.Range(0, np) {
+            ge = append(ge, fz[2 * off[qe]:2 * (off[qe] + cnt[qe])])
+        }
+        st.bx.ge = freeze(ge)
+        st.bx.g4 = freeze(g4)
     }
     return freeze(sums), freeze(sk)
 }

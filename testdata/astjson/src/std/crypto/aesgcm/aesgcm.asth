@@ -1,4 +1,4 @@
-@@full	2822d1dfff5212cb	8074	215218
+@@full	da29e8f0c320f12f	8030	215921
 @head	f7e2a46e28186357	29	2139
 const KeySize	9b101d928db4f31e	1	48
 const NonceSize	c818f8d4966074d1	1	50
@@ -16,10 +16,8 @@ func Prepare	29ee51843b7244d5	46	1784
 func Seal	f4ad80491e5ebd9d	28	1114
 func SealInto	e83c3c5229111a03	264	8682
 func SealTo	82e1d60c3fcead02	296	9702
-func newState	d60359595a61ba51	118	3934
-func putBe64	0d0c548b1bde6f1c	29	1086
+func newState	f4a66f1b10813504	171	5696
 func putEdge	40429b3430ec7e8c	65	2269
-func putLe64	71c37a99eca7cdd6	27	1027
 func zeros	fa54ac2b7606b305	25	928
 type Auth	b6aa9187acc6f12a	1	65
 type BadSize	707547808861de14	1	68

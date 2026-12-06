@@ -146,9 +146,23 @@ func main() {
     defer removeAll(d)
     e := run(d)
     if e != nil {
-        println("error")
+        println("error ${errText(e)}")
     }
 }
+
+// 誤りの中身の1語（ゲートが負荷の下で出した食い違いの原因を特定するため — 成功の経路の出力は変わらない）
+func errText(e error) string {
+    return switch e {
+    case io.Other{errno}: "other ${errno}"
+    case io.NotFound{}: "not-found"
+    case io.Denied{}: "denied"
+    case io.Timeout{}: "timeout"
+    case io.Expired{}: "expired"
+    case io.Closed{}: "closed"
+    default: "other-kind"
+    }
+}
+
 
 // 実行ごとの置き場 out/<name>.<単調時計の値>（同じ作業ディレクトリで同時に走る実行どうしが上書きし合わない）。
 // mkdirは既にあれば失敗するので、作れた名前がこの実行のもの。作れない状態で回り続けないよう、試す回数に上限を置く（作れなければ ""）

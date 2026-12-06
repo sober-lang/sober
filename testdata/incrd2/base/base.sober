@@ -1,6 +1,6 @@
 package base
 
-// 予測の拡張の題材の根: 列の編集は F の本体を変え、次に P の vt.V の呼び出しを値の参照に変える。c1 は F を、side は G を呼ぶ
+// 予測の拡張の題材の根: 列の編集は F の本体を変え、次に P の vt.V の呼び出しを値の参照に変える。c1 は F を、side は G を、s4 の届かない関数は T を呼ぶ
 
 import "std/iter"
 import "testdata/incrd2/vt"
@@ -19,6 +19,11 @@ func G(n int) int {
         acc = (acc * 17 + i + 3) % 1000033
     }
     return acc
+}
+
+// プログラムから届かず下ろされない関数（境の要約に根が無い — s4 の K0 はこの package のソースの要約で代わる）
+func T(n int) int {
+    return n * 2 + 1
 }
 
 func P(n int) int {

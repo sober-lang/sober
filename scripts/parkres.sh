@@ -2,7 +2,8 @@
 # parkres: 待っている Serve の接続の入場の予約が、待っている間だけ PARK_RES（固定費 + 待ちの深さの上界 = 16 KiB）に縮み、閉じた後に台帳が元へ戻ること
 # （admit.sober parkShrink / parkRestore — Ledger の used は「走っている接続の予約 + 待っている接続の PARK_RES」）。
 #   ① testdata/parkres/main.sober（budget 省略 = 64 KiB + 固定費 8 KiB の予約）に 2,000本を張って1回ずつ GET し、待たせたときの Ledger の used の増えが
-#      1本あたり 24 KiB 以下（縮めなければ 72 KiB）。② 全部を閉じた後、used が張る前の値に戻る（縮めと戻しの勘定が合う）。ワーカー4 × 経路 {自動〔ring〕, SOBER_IO=1〔epoll〕}
+#      1本あたり 24 KiB 以下（縮めなければ 72 KiB）。epollの経路（SOBER_IO=1）の接続は読みを張らないので、受信の上界（RCV_UB = 136 KiB）も数え、136〜160 KiB。
+#      ② 全部を閉じた後、used が張る前の値に戻る（縮めと戻しの勘定が合う）。ワーカー4 × 経路 {自動〔ring〕, SOBER_IO=1〔epoll〕}
 #   ③ 自己点検: ミュータント122（縮めない）では ① の増えが 1本あたり 60 KiB を越える
 #   ④ 要求ごとに子を1本走らせる（接続の task が生む子の返しはワーカーごとに溜めて反映する — admit.sober admitReturn / parkFlush）: 閉じた後に Serve の節の
 #      task の数も張る前の値に戻る。自己点検: ミュータント131（反映でプールの節から子の task の数も引く）では戻らない
@@ -10,6 +11,11 @@
 #      （PARKRES_CONNS=8 で天井が埋まり受け付けのループが入場の待ちに入る構成でも）。自己点検: 135（= 130 待ち手がいても溜める）は天井が埋まる構成で、
 #      136（= 132 暇の点で反映しない）は子の返しを溜めたまま眠る点で、137（= 133 打ち消しの前にあふれを見ない — 照合のbuildは打ち消しの点の根の語を
 #      あふれて見せる）は打ち消しの点で、exit 103
+#   ⑥ 頭を途中まで（7,000バイト）送って待つ接続 2,000本: 待つ接続はregionに頭のバイトとスロットのページテーブルを持ち続けるので、縮めはそれを残す。
+#      used の増えが ① の空の待ちより 1本あたり 12 KiB 以上多く、閉じた後に張る前の値に戻る。
+#      自己点検（決定的な段 — scripts/parkres.ts）: 同じ形の接続を1本ずつ張って閉じ、縮めが台帳へ反映された回の増えを見る。直した版は PARK_RES（16 KiB）より
+#      12 KiB 以上多く、ミュータント221（持ち続ける分を見ない）では PARK_RES 以下。反映された回の増えは配置に依らず決まる（2,000本の統計の増えは、
+#      ワーカーごとの溜めに残る量の分だけ振れる）
 #   scripts/parkres.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -25,10 +31,10 @@ fail=0
 N=2000
 "$S2" build testdata/parkres/main.sober --emit=elf --passes -o "$W/ok" > "$W/b.log" 2>&1 || { echo "parkres: FAIL build ($(head -c 200 "$W/b.log"))"; exit 1; }
 "$S2" build testdata/parkres/main.sober --emit=elf --passes --rt-mutant=122 -o "$W/m122" > "$W/b.log" 2>&1 || { echo "parkres: FAIL build mutant 122"; exit 1; }
-for m in 131 134 135 136 137; do
+for m in 131 134 135 136 137 221; do
     "$S2" build testdata/parkres/main.sober --emit=elf --passes --rt-mutant=$m -o "$W/m$m" > "$W/b.log" 2>&1 || { echo "parkres: FAIL build mutant $m"; exit 1; }
 done
-# run <bin> [env…] → "<1本あたりの増え B> <閉じた後の差 B> <閉じた後の Serve の節の task の数の差> …"
+# run <bin> [env…] → "<1本あたりの増え B> <閉じた後の差 B> <閉じた後の Serve の節の task の数の差> …"（張り方は MODE = hold〔既定〕か headhold）
 run() {
     local bin=$1
     shift
@@ -37,7 +43,7 @@ run() {
     for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.1; done
     sleep 0.5; u0=$(grep '^ledger' "$W/srv.out" | tail -1 | awk '{print $2}'); t0=$(grep '^ledger' "$W/srv.out" | tail -1 | awk '{print $4}')
     rm -f "$W/in"; mkfifo "$W/in"
-    node --experimental-strip-types --no-warnings scripts/mapcap.ts "$port" hold $N < "$W/in" > "$W/hold.out" 2>&1 &
+    node --experimental-strip-types --no-warnings scripts/mapcap.ts "$port" "${MODE:-hold}" $N < "$W/in" > "$W/hold.out" 2>&1 &
     local h=$!
     exec 7> "$W/in"
     for _ in $(seq 600); do grep -q held "$W/hold.out" && break; sleep 0.1; done
@@ -50,11 +56,25 @@ run() {
 }
 for io in "" 1; do
     read -r per back tb held <<< "$(run "$W/ok" SOBER_WORKERS=4 ${io:+SOBER_IO=$io})"
-    if [ -z "${tb:-}" ] || [ "$per" -gt 24576 ] || [ "$back" != 0 ] || [ "$tb" != 0 ]; then
-        echo "parkres: FAIL SOBER_IO=${io:-auto}: per-connection $per B (want ≤ 24576), after close $back B (want 0), Serve tasks after close $tb (want 0) ($held)"; fail=1
+    lo=0; hi=24576; [ -n "$io" ] && { lo=139264; hi=163840; }
+    if [ -z "${tb:-}" ] || [ "$per" -gt $hi ] || [ "$per" -lt $lo ] || [ "$back" != 0 ] || [ "$tb" != 0 ]; then
+        echo "parkres: FAIL SOBER_IO=${io:-auto}: per-connection $per B (want $lo..$hi), after close $back B (want 0), Serve tasks after close $tb (want 0) ($held)"; fail=1
     fi
     echo "  SOBER_IO=${io:-auto}: $per B/conn waiting · after close $back · tasks $tb" >> "$W/sum"
 done
+read -r per0 _ <<< "$(run "$W/ok" SOBER_WORKERS=4)"
+read -r perh backh tbh held <<< "$(MODE=headhold run "$W/ok" SOBER_WORKERS=4)"
+if [ -z "${tbh:-}" ] || [ $(( perh - per0 )) -lt 12288 ] || [ "$backh" != 0 ]; then
+    echo "parkres: FAIL head: per-connection $perh B vs empty wait $per0 B (want ≥ +12288), after close $backh B (want 0) ($held)"; fail=1
+fi
+# one <bin> → 反映された回の増え（カンマ区切り）。ワーカー2本なら1回で反映される見込みは約半分なので、3回集まるまで最大24本
+one() { node --experimental-strip-types --no-warnings scripts/parkres.ts "$1" 3 24 SOBER_WORKERS=2 PARKRES_FLUSH=1 | sed -n 's/^flushed \([^ ]*\) .*/\1/p'; }
+# 反映された回が3回あり、全部が条件を満たす（$2 = ge なら PARK_RES + 12 KiB 以上・le なら PARK_RES 以下）
+allok() { local v xs; IFS=, read -ra xs <<< "$1"; [ ${#xs[@]} = 3 ] || return 1; for v in "${xs[@]}"; do case $2 in ge) [ "$v" -ge 28672 ] || return 1 ;; le) [ "$v" -le 16384 ] || return 1 ;; esac; done; }
+f0=$(one "$W/ok"); f221=$(one "$W/m221")
+allok "$f0" ge || { echo "parkres: FAIL head (one connection): flushed $f0 B (want 3 samples ≥ 28672)"; fail=1; }
+allok "$f221" le || { echo "parkres: FAIL mutant 221 not caught: flushed $f221 B (want 3 samples ≤ 16384)"; fail=1; }
+echo "  head: $perh B/conn waiting (empty $per0) · after close $backh · one connection: $f0 · mutant 221: $f221" >> "$W/sum"
 read -r per back tb held <<< "$(run "$W/m122" SOBER_WORKERS=4)"
 [ "${per:-0}" -gt 61440 ] || { echo "parkres: FAIL mutant 122 not caught: $per B/conn"; fail=1; }
 read -r per2 back2 tb2 held <<< "$(run "$W/m131" SOBER_WORKERS=4)"

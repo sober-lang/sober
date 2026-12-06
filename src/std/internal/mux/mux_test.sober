@@ -201,8 +201,6 @@ func TestPoolWait() {
     assert(PoolCap() == 4)
     assert(PoolPeak() <= 4 && PoolPeak() >= 1)
     assert(PoolUse() == 0)
-    assert(task.Ledger().streamChunks == 0)
-    assert(task.Ledger().streamChunksPeak == PoolPeak())
 }
 
 // 溜めの空きを待つ子は必ず起きる（返す側は待ち手が居るときだけ鍵を取る — 待つ側は列に積んでから空きを見直すので取りこぼさない）。
@@ -381,6 +379,9 @@ func TestBlobOwn() {
 
 // 協調形（SOBER_WORKERS=1 — ゲートの既定）では、子を先に走らせて親を止める配置が無く、直の列は使われない。
 // 直の受けのテストはM:Nでだけ検査する（scripts/unittest.shがSOBER_WORKERS=4で別に走らせる）
+// 記録の直の列の頭の位置（頭8 + 枠 Slots × 2 + 死んだ枠のビット2 — rtのMX_DHEAD）
+const dHead = 8 + 2 * Slots + 2
+
 func coop() bool {
     w, _ := os.Getenv("SOBER_WORKERS")
     return w != nil && w == "1"
@@ -424,7 +425,7 @@ func directOrderOnce() bool {
         0
     })
     assert(e != nil)
-    used := rec[Words - 3] != 0
+    used := rec[dHead] != 0
     if !used {
         _ = TakeDead(m, 0)
         mut g := Take(m)
@@ -453,7 +454,7 @@ func directOrderOnce() bool {
         sg = Take(m)
     }
     assert(len(ks) == 3 && ks[0] == Head && ks[1] == RespEnd && ks[2] == Whole)
-    assert(rec[Words - 3] == 0)
+    assert(rec[dHead] == 0)
     assert(PoolUse() == 0)
     return true
 }
@@ -486,7 +487,7 @@ func directPromoteOnce() bool {
             0
         })
         // 子が先に走って待った（昇格した）なら、Headは積まれている（列か、ミュータント165なら直の列）
-        first := rec[1] != 0 || rec[Words - 3] != 0
+        first := rec[1] != 0 || rec[dHead] != 0
         _ = sysNetOp(5, 0 - 2, 0, 0)
         DieNext(m, 3, 0)
         _ = task.Spawn(s, () => {
@@ -496,7 +497,7 @@ func directPromoteOnce() bool {
         if first { 1 } else { 0 }
     })
     assert(e == nil)
-    used := r == 1 && rec[Words - 3] != 0
+    used := r == 1 && rec[dHead] != 0
     mut ks := mut []int{}
     mut sg := Take(m)
     while !None(sg) {
@@ -720,4 +721,106 @@ func TestPoolCacheSpill() {
     }
     assert(bad == 0)
     assert(PoolUse() == 0)
+}
+
+// 記録の持ち主（接続のtask）が自分で同じ枠へ応答を続けて積む（入場できずに縮退した子が接続のtaskの上で走る形）: 前の応答を消費するのは
+// 持ち主だけなので、待たずに積めて、列に2つ並ぶ。Freeで枠の数えは0へ戻る
+func TestOwnerSlot() {
+    rec := fresh()
+    m := Of(rec)
+    r, e := task.Run((s task.Scope) => {
+        DieNext(m, 4, 0)
+        a := Post(m, Resp, 9, pat(9, 300), 4)
+        b := Post(m, RespEnd, 9, pat(10, 200), 4)
+        mut k := 0
+        mut sg := Take(m)
+        while !None(sg) {
+            k = k * 10 + Kind(sg)
+            Free(m, sg)
+            sg = Take(m)
+        }
+        (if a == Ok && b == Ok { 1 } else { 0 }) * 100 + k
+    }, deadline: 2000 * task.MS)
+    assert(e == nil)
+    assert(r == 100 + Resp * 10 + RespEnd)
+    assert(rec[8 + 4 * 2] == 0)
+    assert(PoolUse() == 0)
+}
+
+// 持ち主は溜めの空きを待たない: 溜めが尽きていればFullを返し、枠の死んだビットを立て（接続のtaskがストリームを閉じる）、shedに数える
+func TestOwnerPoolFull() {
+    SetPoolCap(1)
+    rec := fresh()
+    m := Of(rec)
+    sh0 := task.Ledger().shed
+    r, e := task.Run((s task.Scope) => {
+        DieNext(m, 5, 0)
+        a := Post(m, Head, 3, pat(3, 16000), 5)
+        b := Post(m, Resp, 3, pat(4, 16000), 5)
+        c := Post(m, End, 3, []byte{}, 5)
+        d := TakeDead(m, 0)
+        sg := Take(m)
+        Free(m, sg)
+        (if a == Ok && b == Full && c == Full { 1 } else { 0 }) * 1000 + d
+    }, deadline: 2000 * task.MS)
+    assert(e == nil)
+    assert(r == 1000 + 32)
+    assert(rec[8 + 5 * 2] == 0)
+    assert(task.Ledger().shed == sh0 + 2)
+    assert(PoolUse() == 0)
+}
+
+// 参照の合図（PostRef）: 写さずに範囲を持ち、取り出しの写し（Bytes・AppendAt）は範囲から読む。溜めの数えは長さの組の量（Maxなら
+// 16 KiBのチャンク1つ分 — 最小のチャンク1つではない）で、Freeで戻る。世代の語の下位16ビットが変わるとStale
+func TestPostRef() {
+    rec := fresh()
+    m := Of(rec)
+    src := pat(4, Max)
+    mut gw := mut []int{7}
+    gen := addrn(gw) | (7 << 48)
+    mut s0 := 0
+    while s0 < 4 {
+        RefGen(m, s0, gen)
+        s0 += 1
+    }
+    ns := []int{0, 1, 479, 480, 481, 4096, Max}
+    for n <- ns {
+        assert(PostRef(m, 3, sysAddr(src), n, 0) == Ok)
+        sg := Take(m)
+        assert(Kind(sg) == Resp && Sid(sg) == 3 && Len(sg) == n && IsRef(sg) && !Stale(sg))
+        assert(same(Bytes(sg), pat(4, n)))
+        if n > 2 {
+            mut e := mut []byte{byte(9)}
+            AppendAt(mut e, sg, 1, n - 2)
+            assert(same(freeze(e)[1:n - 1], pat(4, n)[1:n - 1]))
+        }
+        Free(m, sg)
+    }
+    assert(PoolUse() == 0)
+    // 4本のMaxの参照（枠0〜3）は、写す合図と同じく16 KiBのチャンク4つ分に数える
+    mut k := 0
+    while k < 4 {
+        assert(PostRef(m, 5, sysAddr(src), Max, k) == Ok)
+        k += 1
+    }
+    assert(PoolUse() == 4)
+    mut sgs := mut []int{}
+    k = 0
+    while k < 4 {
+        sgs = append(sgs, Take(m).at)
+        k += 1
+    }
+    gw[0] = 8
+    for a <- sgs {
+        sg := Sig{at: a}
+        assert(Stale(sg) && same(Bytes(sg), src))
+        Free(m, sg)
+    }
+    assert(PoolUse() == 0)
+    // 参照でない合図は、IsRefもStaleも偽
+    assert(Post(m, Resp, 3, pat(3, 10), -1) == Ok)
+    sg := Take(m)
+    assert(!IsRef(sg) && !Stale(sg))
+    Free(m, sg)
+    assert(PostRef(m, 3, sysAddr(src), Max + 1, 0) == TooLong && PostRef(m, 3, sysAddr(src), 1, -1) == TooLong)
 }

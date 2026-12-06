@@ -1,0 +1,34 @@
+package server
+
+// http.serverの機能の状態のread-onlyのビュー（task.Ledgerの根の合計の内訳を、機能の側で見せる）
+
+import "std/internal/fcache"
+
+@intrinsic("par_ledger")
+func ledgerWord(k int) int
+
+// Staticのファイルの置き場（rootごとの領域の合計）
+type StaticView struct {
+    cap int  // 登録したrootのmemory: の和（バイト — 根の台帳に固定の項として足した量）
+    used int // 置き場が持っているバイト（全部のrootの記録の和）
+    miss int // 置き場から返せずにファイルを開いた回数の累計（無い〔404〕は数えない）
+}
+
+// HTTP/2のストリームの応答を置くバッファ（プロセスで1つ）
+type StreamView struct {
+    used int // 使っているバイト
+    peak int // その最大
+}
+
+// Ledger()の結果（機能ごとの組）
+type LedgerView struct {
+    static StaticView
+    streams StreamView
+}
+
+// 読んだ値はスケジュールと時刻に依る
+@effects(nondet)
+func Ledger() LedgerView {
+    s := internal.fcache.Stats([]int{0})
+    return LedgerView{static: StaticView{cap: s[0], used: s[1], miss: s[2]}, streams: StreamView{used: ledgerWord(-5), peak: ledgerWord(-6)}}
+}

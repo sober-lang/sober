@@ -1,12 +1,11 @@
 package main
 
-// Web サーバのガイド 9 節: https で公開する。tls.Serve が handshake を済ませた接続だけを app に渡し、app はその接続（TLS の状態を持つ
+// Web サーバのガイド 9 節: https で公開する。tls.Serve が handshake を済ませた接続だけを k に渡し、k はその接続（TLS の状態を持つ
 // net.Conn）を平文の接続と同じに http.server.ServeConn へ渡す。証明書と鍵は @embed で焼き込む（起動時にファイルから読むなら tls.Load）。
 // 既定の走りは設定の確認だけ。`web_server_tls live <port>` で127.0.0.1:<port> にhttpsで待ち受ける
 // （試すなら curl --cacert testdata/crypto/httparena-server.crt https://localhost:<port>/ — 自己署名の証明書なので起点を足す）
 
 import "std/http/server"
-import "std/net"
 import "std/os"
 import "std/tls"
 
@@ -22,11 +21,6 @@ func route(r http.server.Request) http.server.Response {
     return if r.path == "/" { http.server.Text("hello over TLS\n") } else { http.server.Status(404) }
 }
 
-// 接続1本のhandler（handshakeは済んでいる — cは復号した後の読み書きのインターフェース）
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route)
-}
-
 func main() int {
     cfg, e := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key"))
     if e != nil {
@@ -36,7 +30,8 @@ func main() int {
     println("certificate and key: ok")
     args, _ := os.Args()
     if len(args) >= 3 && args[1] == "live" {
-        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), app)
+        // kのラムダの中にServeConnを直に書く（handshakeは済んでいる — cは復号した後の読み書きのインターフェース）
+        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), (c) => http.server.ServeConn(c, route))
         return if e2 == nil { 0 } else { 1 }
     }
     return 0

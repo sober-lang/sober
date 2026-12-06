@@ -101,7 +101,7 @@ func ledgerText() http.server.Response {
     return http.server.Text("maxWait=${l.maxWait} backlog=${l.backlog} shed=${l.shed} parkShallow=${l.parkShallow} parkDeep=${l.parkDeep} parkSwap=${l.parkSwap} parkDeepWin=${l.parkDeepWin}")
 }
 
-// 本体の枠の太り（farの題材の前提 — 本体の枠がチャンクのページ0の余白〔TCB_TOP_ROOM〕に入らないこと）: ServeConnの呼び出しをまたいで生きる72ワードの値。
+// 本体の枠の太り（farの題材の前提 — 本体の枠がチャンクのページ0の余白〔TCB_TOP_ROOM〕に入らないこと）: ServeConnの呼び出しをまたいで生きる72ワードの値2つ。
 // 大きさは、通常の形と参照の形（--rt-mutant=66）で、深く眠る接続が触れるスタックのページの型が揃う値に選ぶ。一時的に深く潜る接続が
 // 1枚下のページに触れるかどうかは、境の近くでは深さの十数バイトの差で変わる（64ワードでは参照の形だけが触れなかった）。
 // ServeConnの側の枠だけに頼ると、コンパイラの改善で枠が縮んだとき題材が近いパスへ移る（far bodyの行が近いパスの値で赤になる）
@@ -145,37 +145,73 @@ func padSum(p Pad) int {
 }
 
 // 境の題材（argv[3] = edge-in / edge-out — rt.task_new_inの帯の判定 task.sober bandFits）: 本体の枠 + 入口の枠 + 88がTCB_TOP_ROOMにちょうど入る形と、
-// 枠が1段（16 B）大きくて入らない形。ServeConnの呼び出しをまたいで生きる32 / 34ワードで枠を合わせる（scripts/areacheck.shがframe-statで境にあることを確かめる）
+// 枠が1段（16 B）大きくて入らない形。ServeConnの呼び出しをまたいで生きる126 / 128ワードで枠を合わせる（scripts/areacheck.shがframe-statで境にあることを確かめる。
+// ServeConnの側の枠が変われば合わせ直す）
 type Ein struct {
     a P8
     b P8
     c P8
     d P8
+    e P8
+    f P8
+    g P8
+    h P8
+    i P8
+    j P8
+    k P8
+    l P8
+    s P8
+    t P8
+    ab P8
+    u int
+    v int
+    w int
+    x int
+    y int
+    z int
+    m int
+    n int
 }
 
 type Eout struct {
-    a P8
-    b P8
-    c P8
-    d P8
+    a Ein
     f int
     g int
 }
 
 func ein(x int) Ein {
-    return Ein{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24)}
+    return Ein{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24), e: p8(x + 32), f: p8(x + 40), g: p8(x + 48), h: p8(x + 56), i: p8(x + 64), j: p8(x + 72), k: p8(x + 80), l: p8(x + 88), s: p8(x + 104), t: p8(x + 112), ab: p8(x + 128), u: x + 120, v: x + 121, w: x + 122, x: x + 123, y: x + 124, z: x + 125, m: x + 96, n: x + 97}
 }
 
 func eout(x int) Eout {
-    return Eout{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24), f: x + 40, g: x + 41}
+    return Eout{a: ein(x), f: x + 102, g: x + 103}
 }
 
 func einSum(q Ein) int {
-    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d)
+    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d) + p8Sum(q.e) + p8Sum(q.f) + p8Sum(q.g) + p8Sum(q.h) + p8Sum(q.i) + p8Sum(q.j) + p8Sum(q.k) + p8Sum(q.l) + p8Sum(q.s) + p8Sum(q.t) + p8Sum(q.ab) + q.u + q.v + q.w + q.x + q.y + q.z + q.m + q.n
 }
 
 func eoutSum(q Eout) int {
-    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d) + q.f + q.g
+    return einSum(q.a) + q.f + q.g
+}
+
+// 既定の本体の詰め物: ミュータント60（全関数の枠 +512 B）で本体がページ0の余白に入らなくなる大きさに合わせる（scripts/areacheck.shのm60の遠いパス）。
+// 詰め物が無いと、ServeConnの側の枠が縮んだときに +512 Bでもprologueの判定に入ってしまう
+type Dpad struct {
+    a P8
+    b P8
+    c int
+    d int
+    e int
+    f int
+}
+
+func dpad(x int) Dpad {
+    return Dpad{a: p8(x), b: p8(x + 8), c: x + 16, d: x + 17, e: x + 18, f: x + 19}
+}
+
+func dpadSum(q Dpad) int {
+    return p8Sum(q.a) + p8Sum(q.b) + q.c + q.d + q.e + q.f
 }
 
 func serve(serveMs int, mode string) error? {
@@ -203,14 +239,22 @@ func serve(serveMs int, mode string) error? {
         } else if mode == "far" {
             _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
                 p := pad(serveMs)
+                p2 := pad(serveMs + 72)
                 e := http.server.ServeConn(c, (r http.server.Request) => if r.path == "/ledger" { ledgerText() } else { route(r) }, maxBody: 65536, compression: http.server.Gzip{}, work: gzw)
-                if padSum(p) == 0 - 1 {
+                if padSum(p) + padSum(p2) == 0 - 1 {
                     println("pad")
                 }
                 e
             }, conns: 40000), deadline: serveMs * task.MS)
         } else {
-            _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => route(r))), deadline: serveMs * task.MS)
+            _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
+                q := dpad(serveMs)
+                e := http.server.ServeConn(c, (r http.server.Request) => route(r))
+                if dpadSum(q) == 0 - 1 {
+                    println("pad")
+                }
+                e
+            }), deadline: serveMs * task.MS)
         }
     }
     return nil

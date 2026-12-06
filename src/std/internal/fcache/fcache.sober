@@ -1,0 +1,785 @@
+package fcache
+
+// ファイルの中身を持つプロセスで1つのメモリの置き場（stdの内側 — std/http/serverのStatic）。
+// 置き場はmmapした1つの領域で、頭の語の番地はrtの大域（lease_op 13）が持つ。領域の中は [頭の語, 枠の表, 読み手の席, rootの表, 半分の表, rootの名前, rootごとの幅 × nroot]。
+// 記録の領域と世代の入れ替えはrootごと: rootを初めて引いたときに表へ登録し、そのrootの幅の頭と中央に記録の半分を1つずつ置く。
+// 半分の容量はmemory: の1/2で、memory: は根の台帳に固定の項として足す（返さない）。同じrootの値は最大の値（大きい値が来たら容量を広げ、差を足す）。
+// 枠の表と読み手の席はプロセスで共有する（鍵はroot + 相対パス）。
+// 記録は書き終えてから枠へ置き、置いた後は書き換えない。変わったファイルは新しい記録を作って枠を置き換える。
+// 記録はrootの今の半分へ積み、今の半分が尽きたらもう一方の半分を回収して今にする（世代の入れ替え）: 回収する半分の世代の番号を奇数にし（回収中）、
+// その半分を指す枠を空け、読み手の席にその半分を読む読み手が居なくなったら、頂上を0に戻して番号を偶数にする。回収中の半分には積まない（呼び手はいまの形で開く）。
+// 読み手は、記録を引く間（Get — 枠の探りはどのrootの記録も読みうる）と、ストリームが本文を送る間（Hold〜Release — 記録の半分だけ）、席を1つ持つ。
+// 席は今のtaskのleaseのチェーンにマークを積むので、持ったままtaskが死ぬとrtがマークを0に戻し、回収の走査はその席を空きへ戻す（std/internal/lotと同じ仕組み）。
+// 記録の番地には、引いたときのその半分の世代の番号を上位16ビットに付けて渡す（手札）。席を持たずに読んだ値は、読んだ後に番号が同じなら正しい（Valid）。
+// 確かめはパスで引くstatx（fdを取らない）。パスの解決は根の外へ出うるが、使ってよいのは記録と同じ実体（dev・ino）で、
+// 大きさ・更新時刻・ctimeも同じときだけ。記録を作るのは、根の外へ出ないことをカーネルが保証する開き（openat2のRESOLVE_BENEATH）だけ。
+
+import "std/iter"
+
+@intrinsic("syscall")
+func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
+
+@intrinsic("addr")
+func sysAddr(b []byte) int
+
+@intrinsic("addrn")
+func addrn(b []int) int
+
+@intrinsic("lease_op")
+func leaseOp(op int, blk []int, off int, v int) int
+
+@intrinsic("lease_bytes")
+func leaseBytes(blk []int, off int, n int) mut []byte
+
+// 頭の語（領域の頭からのバイト）: 置き場から返せなかった回数・memory: の既定値 + 1（0 = まだ求めていない）
+const hMiss = 0
+const hDef = 8
+// 枠の数（2の冪）と枠の表の始まり
+const nslot = 8192
+const slotAt = 64
+// 読み手の席（席ごとに [マーク, 鎖, 状態, 読む半分〔−1 = 全部〕] — マークと鎖はlease_op 2 / 3の区画）
+const nseat = 65536
+const seatAt = slotAt + 8 * nslot
+const seatW = 32
+// 席の状態: 空き・取り中（持ち主だけが触る過渡）・使用中・回収中
+const sFree = 0
+const sClaim = 1
+const sBusy = 2
+const sReap = 3
+// rootの数の上限（2の冪 — 越えたrootは持たない）とrootの表（rootごとに [状態, 入れ替えの鍵, 入れ替えの回数〔今の半分 = 回数 & 1〕, 半分の容量, memory, 名前の長さ, 広げる鍵, 名前のハッシュ,
+// 計上に足せずに断ったmemory]。1つのrootは2行のキャッシュライン）。
+// 状態: 0 = 空き・1 = 登録中・それ以外 = 名前のハッシュの印（下位2ビット = 2）
+const nroot = 256
+const rootAt = seatAt + seatW * nseat
+const rootW = 128
+const eState = 0
+const eLock = 8
+const eFlips = 16
+const eHcap = 24
+const eMem = 32
+const eKlen = 40
+const eGrow = 48
+const eHash = 56
+const eDeny = 64
+// 半分の表（半分の番号 = 2 × rootの番号 + 0 / 1。半分ごとに [頂上, 世代の番号, 無いの記録の量]）
+const halfAt = rootAt + rootW * nroot
+const halfW = 32
+const xTop = 0
+const xEpoch = 8
+const xAbsent = 16
+// rootの名前（rootごとにkeyWバイト — それ以上の長さのrootは持たない）
+const keyAt = halfAt + halfW * 2 * nroot
+const keyW = 4096
+// rootごとの幅（記録の半分 × 2 — 半分の始まりは幅の頭と中央）。memory: はこれで頭打ち
+const width = 4294967296
+const recAt = (keyAt + keyW * nroot + 4095) / 4096 * 4096
+// 領域の大きさ（MAP_NORESERVE — 触ったページだけが常駐する）
+const size = recAt + nroot * width
+// memory: の既定値の上限（既定値 = 根の天井の1/16）
+const defMax = 67108864
+// 手札の番地の部分
+const addrMask = 281474976710655
+
+// 記録の語（記録の頭からのバイト）: dev・ino・大きさ（−1 = 無い）・更新時刻・ctime・鍵のハッシュ・鍵の長さ・鍵。
+// 鍵（root・NUL・rel）の後ろに、確かめのstatxに渡すパス（root・/・rel・NUL）を置き、その後ろが中身。どちらも8バイトに揃える
+const rDev = 0
+const rIno = 8
+const rSize = 16
+const rMtime = 24
+const rCtime = 32
+const rHash = 40
+const rKlen = 48
+const rKey = 56
+
+// Getの結果の種類
+const Hit = 0
+const Absent = 1
+const Miss = 2
+// 置き場の外の理由で持たない（開けない・通常のファイルでない — 呼び手にはMissで返し、返せなかった回数に数えない）
+const pass = 3
+
+// 生の番地の読み書きの足場（anc = 任意の[]int・p = ancのデータの番地）
+type Raw struct {
+    anc []int
+    p int
+}
+
+func rawOf(anc []int) Raw {
+    return Raw{anc: anc, p: addrn(anc)}
+}
+
+func ld(r Raw, a int) int {
+    return leaseOp(4, r.anc, (a - r.p) / 8, 0)
+}
+
+func st(r Raw, a int, v int) {
+    _ = leaseOp(5, r.anc, (a - r.p) / 8, v)
+}
+
+// 置き場の頭の番地（無ければ0）
+func peek(r Raw) int {
+    return ld(r, leaseOp(13, r.anc, 0, 0))
+}
+
+// 置き場の頭の番地（無ければ作る。作れなければ0）
+func arena(r Raw) int {
+    g := leaseOp(13, r.anc, 0, 0)
+    h := ld(r, g)
+    if h != 0 {
+        return h
+    }
+    // PROT_READ | PROT_WRITE・MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
+    m := sysCall(9, 0, size, 3, 16418, -1, 0)
+    if m < 0 {
+        return 0
+    }
+    old := leaseOp(8, r.anc, (g - r.p) / 8, m << 8)
+    if old != 0 {
+        _ = sysCall(11, m, size, 0, 0, 0, 0)
+        return old
+    }
+    return m
+}
+
+// 番地a（8の倍数）からnバイトの切片（呼び手のancの深度・写さない）
+func view(r Raw, a int, n int) []byte {
+    v := leaseBytes(r.anc, (a - r.p) / 8, n)
+    return freeze(v)
+}
+
+func pad8(n int) int {
+    return (n + 7) / 8 * 8
+}
+
+// rootのFNV-1a（64ビット）にNULの区切りを畳んだ値（rootの表の鍵・hashKeyの前半）
+func hashRoot(root string) int {
+    rb := bytes(root)
+    mut h := -3750763034362895579
+    for i <- iter.Range(0, len(rb)) {
+        h = (h ^ int(rb[i])) * 1099511628211
+    }
+    return h * 1099511628211
+}
+
+// 鍵（root・NUL・rel）のFNV-1a（rh = hashRoot(root) から続ける — 鍵を組み立てずに求める）
+func hashKey(rh int, rel string) int {
+    lb := bytes(rel)
+    mut h := rh
+    for i <- iter.Range(0, len(lb)) {
+        h = (h ^ int(lb[i])) * 1099511628211
+    }
+    return h
+}
+
+func cstr(s string) []byte {
+    sb := bytes(s)
+    mut b := mut []byte{}
+    for i <- iter.Range(0, len(sb)) {
+        if sb[i] == 0 {
+            return []byte{}
+        }
+        b = append(b, sb[i])
+    }
+    b = append(b, 0)
+    return freeze(b)
+}
+
+// statxの結果（struct statxの32語）の語: [dev, ino, 大きさ, 更新時刻, ctime, 通常のファイルなら1]。
+// 語3の上位 = stx_mode・語4 = ino・語5 = 大きさ・語12 / 13 = ctime・語14 / 15 = 更新時刻・語17 = devの番号の組
+func statxOf(w []int) []int {
+    lo := 4294967295
+    dev := (w[17] & lo) * 4294967296 + ((w[17] >> 32) & lo)
+    mt := w[14] * 1000000000 + (w[15] & lo)
+    ct := w[12] * 1000000000 + (w[13] & lo)
+    reg := if ((w[3] >> 32) & 61440) == 32768 { 1 } else { 0 }
+    return []int{dev, w[4], w[5], mt, ct, reg}
+}
+
+// dirfdと番地pathのNUL終端のパス（AT_EMPTY_PATHならfdそのもの）のstatx（失敗は負のerrnoを1語で）
+func statx(dirfd int, path int, flags int) []int {
+    mut w := mut []int{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+    // mask = STATX_BASIC_STATS
+    e := sysCall(332, dirfd, path, flags, 2047, addrn(w), 0)
+    if e < 0 {
+        return []int{e}
+    }
+    return statxOf(freeze(w))
+}
+
+// 記録recがstatxの結果sと同じ実体・同じ版か
+func same(r Raw, rec int, s []int) bool {
+    return len(s) == 6 && s[5] == 1 && ld(r, rec + rDev) == s[0] && ld(r, rec + rIno) == s[1] && ld(r, rec + rSize) == s[2] && ld(r, rec + rMtime) == s[3] && ld(r, rec + rCtime) == s[4]
+}
+
+// 鍵（root・NUL・rel）の枠の番号と記録の番地（無ければ記録は0・枠は最初の空き〔空きも無ければ−1〕）
+func find(r Raw, h int, root string, rel string, hv int) (int, int) {
+    kl := len(bytes(root)) + 1 + len(bytes(rel))
+    mut i := hv & (nslot - 1)
+    for _ <- iter.Range(0, 64) {
+        w := ld(r, h + slotAt + 8 * i)
+        if w == 0 {
+            return i, 0
+        }
+        rec := h + w
+        if ld(r, rec + rHash) == hv && ld(r, rec + rKlen) == kl && keyIs(r, rec, root, rel) {
+            return i, rec
+        }
+        i = (i + 1) & (nslot - 1)
+    }
+    return -1, 0
+}
+
+func keyIs(r Raw, rec int, root string, rel string) bool {
+    rb := bytes(root)
+    lb := bytes(rel)
+    kv := view(r, rec + rKey, len(rb) + 1 + len(lb))
+    for i <- iter.Range(0, len(rb)) {
+        if kv[i] != rb[i] {
+            return false
+        }
+    }
+    if kv[len(rb)] != 0 {
+        return false
+    }
+    at := len(rb) + 1
+    for i <- iter.Range(0, len(lb)) {
+        if kv[at + i] != lb[i] {
+            return false
+        }
+    }
+    return true
+}
+
+func xadd(r Raw, a int, v int) int {
+    return leaseOp(14, r.anc, (a - r.p) / 8, v)
+}
+
+func cas8(r Raw, a int, from int, to int) bool {
+    return leaseOp(8, r.anc, (a - r.p) / 8, from | (to << 8)) == from
+}
+
+// rootの表のi番の頭の番地
+func ent(h int, i int) int {
+    return h + rootAt + rootW * i
+}
+
+// 半分xの表の頭の番地
+func hx(h int, x int) int {
+    return h + halfAt + halfW * x
+}
+
+// 記録の番地recの半分の番号（2 × rootの番号 + 0 / 1）
+func halfOf(h int, rec int) int {
+    return (rec - h - recAt) / (width / 2)
+}
+
+// 半分xの記録の始まり
+func baseOf(h int, x int) int {
+    return h + recAt + x * (width / 2)
+}
+
+// 置き場から返せなかった回数に1を足す
+func missed(r Raw, h int) {
+    _ = xadd(r, h + hMiss, 1)
+}
+
+// memory: の既定値（根の天井の1/16・最大defMax。taskの無いプログラムはdefMax）
+func defMem(r Raw, h int) int {
+    d := ld(r, h + hDef)
+    if d != 0 {
+        return d - 1
+    }
+    c := leaseOp(15, r.anc, 0, 0)
+    v := if c < 0 || c / 16 > defMax { defMax } else { c / 16 }
+    st(r, h + hDef, v + 1)
+    return v
+}
+
+// memory: の値から容量（幅で頭打ち・16の倍数へ切り下げ）
+func capOf(mem int) int {
+    c := if mem > width { width } else { mem }
+    return c / 16 * 16
+}
+
+// rootの表のi番の容量をmemの容量まで広げ、差を計上に足す（呼び手は登録中か広げる鍵を持つ）。差を足すとプロセス全体のメモリ上限を越えるなら広げずに、
+// その容量を断った値として残す（それ以下の値では試し直さない — リクエストごとに計上の語を取り合わない）
+func grow(r Raw, h int, i int, mem int) {
+    e := ent(h, i)
+    m := capOf(mem)
+    old := ld(r, e + eMem)
+    if m <= old || m <= ld(r, e + eDeny) {
+        return
+    }
+    if leaseOp(15, r.anc, 0, m - old) == 0 {
+        st(r, e + eDeny, m)
+        return
+    }
+    st(r, e + eHcap, m / 2)
+    st(r, e + eMem, m)
+}
+
+// rootの名前がrootの表のi番の名前と同じか
+func rootIs(r Raw, h int, i int, rb []byte) bool {
+    if ld(r, ent(h, i) + eKlen) != len(rb) {
+        return false
+    }
+    kv := view(r, h + keyAt + keyW * i, len(rb))
+    for j <- iter.Range(0, len(rb)) {
+        if kv[j] != rb[j] {
+            return false
+        }
+    }
+    return true
+}
+
+// rootの表の番号（無ければmemが正のときだけ登録する。持てなければ−1）。同じrootのmemory: は最大の値
+func rootOf(r Raw, h int, root string, rh int, mem int) int {
+    rb := bytes(root)
+    if len(rb) >= keyW {
+        return -1
+    }
+    tag := (rh & -4) | 2
+    mut i := (rh >> 16) & (nroot - 1)
+    for _ <- iter.Range(0, nroot) {
+        e := ent(h, i)
+        mut s := ld(r, e + eState)
+        if s == 0 {
+            if mem <= 0 {
+                return -1
+            }
+            if cas8(r, e + eState, 0, 1) {
+                mut kv := leaseBytes(r.anc, (h + keyAt + keyW * i - r.p) / 8, len(rb))
+                for j <- iter.Range(0, len(rb)) {
+                    kv[j] = rb[j]
+                }
+                st(r, e + eKlen, len(rb))
+                st(r, e + eHash, rh)
+                grow(r, h, i, mem)
+                st(r, e + eState, tag)
+                return i
+            }
+            s = ld(r, e + eState)
+        }
+        if s == 1 {
+            return -1
+        }
+        if s == tag && rootIs(r, h, i, rb) {
+            m := capOf(mem)
+            if m > ld(r, e + eMem) && m > ld(r, e + eDeny) && cas8(r, e + eGrow, 0, 1) {
+                grow(r, h, i, mem)
+                st(r, e + eGrow, 0)
+            }
+            return i
+        }
+        i = (i + 1) & (nroot - 1)
+    }
+    return -1
+}
+
+// nバイトの記録をrootのri番の今の半分に確保する（今の半分が尽きたか回収中なら0 — 呼び手は席を返してから入れ替えを進める）
+func alloc(r Raw, h int, ri int, n int) int {
+    x := 2 * ri + (ld(r, ent(h, ri) + eFlips) & 1)
+    if (ld(r, hx(h, x) + xEpoch) & 1) == 0 {
+        off := xadd(r, hx(h, x) + xTop, n)
+        if off + n <= ld(r, ent(h, ri) + eHcap) {
+            return baseOf(h, x) + off
+        }
+    }
+    return 0
+}
+
+// 入れ替えを進める要があるか（今の半分が尽きた〔失敗した確保も頂上を進める〕か回収中）
+func stuck(r Raw, h int, ri int) bool {
+    x := 2 * ri + (ld(r, ent(h, ri) + eFlips) & 1)
+    return (ld(r, hx(h, x) + xEpoch) & 1) != 0 || ld(r, hx(h, x) + xTop) > ld(r, ent(h, ri) + eHcap)
+}
+
+// rootのri番の入れ替えを1歩進める（鍵が取れなければ何もしない）: 今の半分が使える（尽きた）なら、もう一方を回収中にして今にし、それを指す枠を空ける。
+// 今の半分が回収中なら、読み手が居なければ空にして使える番号へ
+func flip(r Raw, h int, ri int) {
+    e := ent(h, ri)
+    if !cas8(r, e + eLock, 0, 1) {
+        return
+    }
+    mut x := 2 * ri + (ld(r, e + eFlips) & 1)
+    if (ld(r, hx(h, x) + xEpoch) & 1) == 0 && ld(r, hx(h, x) + xTop) <= ld(r, e + eHcap) {
+        st(r, e + eLock, 0)
+        return
+    }
+    if (ld(r, hx(h, x) + xEpoch) & 1) == 0 {
+        t := x ^ 1
+        // 番号を先に奇数にする（lock xadd — この後の枠の読みより前に見える）: 席を取ってから番号を読む読み手は、ここより後なら回収中を見て使わない
+        _ = xadd(r, hx(h, t) + xEpoch, 1)
+        _ = xadd(r, e + eFlips, 1)
+        for i <- iter.Range(0, nslot) {
+            w := ld(r, h + slotAt + 8 * i)
+            if w != 0 && halfOf(h, h + w) == t {
+                st(r, h + slotAt + 8 * i, 0)
+            }
+        }
+        x = t
+    }
+    if !busy(r, h, x) {
+        st(r, hx(h, x) + xTop, 0)
+        st(r, hx(h, x) + xAbsent, 0)
+        _ = xadd(r, hx(h, x) + xEpoch, 1)
+    }
+    st(r, e + eLock, 0)
+}
+
+// 半分xを読む読み手が居るか（取り中の席は居るとみなす）。死んだ読み手の席（使用中・マーク0）は空きへ戻す
+func busy(r Raw, h int, x int) bool {
+    mut found := false
+    for i <- iter.Range(0, nseat) {
+        b := h + seatAt + seatW * i
+        s := ld(r, b + 16)
+        if s == sClaim {
+            found = true
+        } else if s == sBusy {
+            if ld(r, b) == 0 {
+                if cas8(r, b + 16, sBusy, sReap) {
+                    st(r, b + 16, sFree)
+                }
+            } else {
+                rg := ld(r, b + 24)
+                if rg == -1 || rg == x {
+                    found = true
+                }
+            }
+        }
+    }
+    return found
+}
+
+// 半分x（−1 = 全部）の読み手の席を取る（hintから64個を探る。無ければ−1）。使用中への比較交換の後で読む値は、回収の走査がこの席を見た後の値
+func seatTake(r Raw, h int, x int, hint int) int {
+    // 探りの始まりを読み手ごとにずらす（ancは呼び手のregionにあり、生きている読み手どうしで番地が違う）。鍵だけで決めると、同じファイルを
+    // 同時に読む読み手が同じ64席の窓を取り合い、窓より多い読み手は席が取れない
+    mut i := (hint + (r.p >> 29) * 977 + (r.p >> 6)) & (nseat - 1)
+    for _ <- iter.Range(0, 64) {
+        b := h + seatAt + seatW * i
+        if ld(r, b + 16) == sFree && cas8(r, b + 16, sFree, sClaim) {
+            st(r, b + 24, x)
+            _ = leaseOp(2, r.anc, (b - r.p) / 8, 0)
+            _ = cas8(r, b + 16, sClaim, sBusy)
+            return i
+        }
+        i = (i + 1) & (nseat - 1)
+    }
+    return -1
+}
+
+// 席iを返す（取り中を挟む: 生きた読み手の「使用中・マーク0」が回収の走査に見えないように）
+func seatGive(r Raw, h int, i int) {
+    b := h + seatAt + seatW * i
+    st(r, b + 16, sClaim)
+    _ = leaseOp(3, r.anc, (b - r.p) / 8, 0)
+    st(r, b + 16, sFree)
+}
+
+// 鍵・パス・属性を書いた記録（中身は呼び手が書く）。無いの記録は、その量の和が半分の容量の1/8（memory: の1/16）を越えるなら作らない
+func newRec(r Raw, h int, ri int, key []byte, hv int, s []int) int {
+    n := if s[2] < 0 { 0 } else { s[2] }
+    sz := rKey + pad8(len(key)) + pad8(len(key) + 1) + pad8(n)
+    // 無いの記録の上限は、置き場を確保する前に見る（断った分で頂上を進めない — 無いパスを大量に引くだけで半分が尽き、在るファイルの記録が追い出される）
+    x := 2 * ri + (ld(r, ent(h, ri) + eFlips) & 1)
+    if s[2] < 0 && xadd(r, hx(h, x) + xAbsent, sz) + sz > ld(r, ent(h, ri) + eHcap) / 8 {
+        return 0
+    }
+    rec := alloc(r, h, ri, sz)
+    if rec == 0 {
+        return 0
+    }
+    // 数えた半分と確保した半分が違う（間に入れ替えが進んだ）無いの記録は置かない（その半分の上限に数えていない）
+    if s[2] < 0 && halfOf(h, rec) != x {
+        return 0
+    }
+    st(r, rec + rDev, s[0])
+    st(r, rec + rIno, s[1])
+    st(r, rec + rSize, s[2])
+    st(r, rec + rMtime, s[3])
+    st(r, rec + rCtime, s[4])
+    st(r, rec + rHash, hv)
+    st(r, rec + rKlen, len(key))
+    mut kv := leaseBytes(r.anc, (rec + rKey - r.p) / 8, len(key))
+    for i <- iter.Range(0, len(key)) {
+        kv[i] = key[i]
+    }
+    // パス = 鍵のNUL（rootとrelの区切り）を / に替え、末尾にNUL
+    mut pv := leaseBytes(r.anc, (pathAt(r, rec) - r.p) / 8, len(key) + 1)
+    for i <- iter.Range(0, len(key)) {
+        pv[i] = if key[i] == 0 { byte(47) } else { key[i] }
+    }
+    pv[len(key)] = 0
+    return rec
+}
+
+// 記録recの確かめのパス（NUL終端）の番地
+func pathAt(r Raw, rec int) int {
+    return rec + rKey + pad8(ld(r, rec + rKlen))
+}
+
+// 記録recの中身の始まりの番地
+func dataAt(r Raw, rec int) int {
+    kl := ld(r, rec + rKlen)
+    return rec + rKey + pad8(kl) + pad8(kl + 1)
+}
+
+// rootの下のrelを根の外へ出ない開きで読み、rootのri番に記録を作る（結果 = (記録, 種類)。作れなければ (0, Miss か pass)）
+func fill(r Raw, h int, ri int, root string, rel string, key []byte, hv int) (int, int) {
+    // O_PATH | O_DIRECTORY | O_CLOEXEC
+    rp := cstr(root)
+    pp := cstr(rel)
+    if len(rp) == 0 || len(pp) == 0 {
+        return 0, pass
+    }
+    d := sysCall(257, -100, sysAddr(rp), 2686976, 0, 0, 0)
+    if d < 0 {
+        return 0, pass
+    }
+    // struct open_how: O_RDONLY | O_NONBLOCK | O_CLOEXEC・RESOLVE_NO_MAGICLINKS | RESOLVE_BENEATH
+    how := []byte{0, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0}
+    f := sysCall(437, d, sysAddr(pp), sysAddr(how), 24, 0, 0)
+    _ = sysCall(3, d, 0, 0, 0, 0, 0)
+    if f == -2 {
+        rec := newRec(r, h, ri, key, hv, []int{0, 0, -1, 0, 0, 0})
+        return rec, if rec == 0 { Miss } else { Absent }
+    }
+    if f < 0 {
+        return 0, pass
+    }
+    rec, k := fillFd(r, h, ri, f, key, hv)
+    _ = sysCall(3, f, 0, 0, 0, 0, 0)
+    return rec, k
+}
+
+func fillFd(r Raw, h int, ri int, f int, key []byte, hv int) (int, int) {
+    empty := []byte{0}
+    s1 := statx(f, sysAddr(empty), 4096)
+    if len(s1) != 6 || s1[5] != 1 {
+        return 0, pass
+    }
+    // 1つのファイルの上限 = 半分の容量の1/4（memory: の1/8 — 大きいファイルが混ざっても、半分の3/4は他の記録に残る）
+    if s1[2] > ld(r, ent(h, ri) + eHcap) / 4 {
+        return 0, Miss
+    }
+    rec := newRec(r, h, ri, key, hv, s1)
+    if rec == 0 {
+        return 0, Miss
+    }
+    at := dataAt(r, rec)
+    n := s1[2]
+    mut done := 0
+    while done < n {
+        k := sysCall(17, f, at + done, n - done, done, 0, 0)
+        if k == -4 {
+            continue
+        }
+        if k <= 0 {
+            return 0, pass
+        }
+        done += k
+    }
+    // 読んでいる間に書き換わったら持たない
+    s2 := statx(f, sysAddr(empty), 4096)
+    if len(s2) != 6 || s2[0] != s1[0] || s2[1] != s1[1] || s2[2] != s1[2] || s2[3] != s1[3] || s2[4] != s1[4] {
+        return 0, Miss
+    }
+    return rec, Hit
+}
+
+// rootの表の番号（Getに渡す。−1 = 持たない — 置き場が作れない・rootの数の上限・memが0で登録が無い・memory: を計上に足せない）。memはそのStaticのmemory:
+// （負 = 既定値・0 = 持たない — 同じrootに正の値があればその記録は使う）。持てない正のmemは返せなかった回数に数える
+func Root(anc []int, root string, mem int) int {
+    r := rawOf(anc)
+    h := arena(r)
+    if h == 0 {
+        return -1
+    }
+    m := if mem < 0 { defMem(r, h) } else { mem }
+    mut ri := rootOf(r, h, root, hashRoot(root), m)
+    // 登録したが計上に足せなかったroot（容量0）は持たない
+    if ri >= 0 && ld(r, ent(h, ri) + eMem) == 0 {
+        ri = -1
+    }
+    if ri < 0 && m > 0 {
+        missed(r, h)
+    }
+    return ri
+}
+
+// root（Rootが返した番号ri）の下のrelの記録を引く（毎回statxで確かめる）。結果 = (記録, 種類):
+// Hit = 記録の中身が今のファイル・Absent = 無い（ENOENT）・Miss = 持てない（呼び手はいまの形で開く）
+// 結果の記録は手札（番地 + 世代の番号）で、Size・ModTimeの値はValidが真のときだけ正しい。本文を読むのはHoldが席を取れた間だけ
+func Get(anc []int, ri int, root string, rel string) (int, int) {
+    if ri < 0 {
+        return 0, Miss
+    }
+    r := rawOf(anc)
+    h := peek(r)
+    hv := hashKey(ld(r, ent(h, ri) + eHash), rel)
+    seat := seatTake(r, h, -1, hv)
+    if seat < 0 {
+        missed(r, h)
+        return 0, Miss
+    }
+    rec, k := lookup(r, h, ri, root, rel, hv)
+    seatGive(r, h, seat)
+    if k == pass {
+        return 0, Miss
+    }
+    if k == Miss {
+        missed(r, h)
+        // 入れ替えは席を返した後で進める（自分の席が回収の走査に読み手として見えないように）
+        if stuck(r, h, ri) {
+            flip(r, h, ri)
+        }
+    }
+    return rec, k
+}
+
+// 記録recの手札（回収中の半分の記録は0）
+func handle(r Raw, h int, rec int) int {
+    e := ld(r, hx(h, halfOf(h, rec)) + xEpoch)
+    return if (e & 1) != 0 { 0 } else { rec | ((e & 65535) << 48) }
+}
+
+func lookup(r Raw, h int, ri int, root string, rel string, hv int) (int, int) {
+    slot, rec := find(r, h, root, rel, hv)
+    hd := if rec != 0 { handle(r, h, rec) } else { 0 }
+    if hd != 0 {
+        absent := ld(r, rec + rSize) < 0
+        s := statx(-100, pathAt(r, rec), 0)
+        if absent && len(s) == 1 && s[0] == -2 {
+            return hd, Absent
+        }
+        if !absent && same(r, rec, s) {
+            return hd, Hit
+        }
+    }
+    // 枠の探りの窓（64個）に空きも同じ鍵も無ければ持たない（記録を作っても置けず、置き場を食うだけ）
+    if slot < 0 {
+        return 0, Miss
+    }
+    nrec, k := fill(r, h, ri, root, rel, keyOf(root, rel), hv)
+    if nrec == 0 {
+        return 0, k
+    }
+    w := h + slotAt + 8 * slot
+    st(r, w, nrec - h)
+    // 枠へ置いた後で番号を読み直す（lock xaddで置きの後に読む）: 置く間にその半分の回収が始まっていたら、回収の枠の掃除より後に置いたかもしれないので自分で空ける
+    _ = xadd(r, ent(h, ri) + eFlips, 0)
+    nh := handle(r, h, nrec)
+    if nh == 0 {
+        if ld(r, w) == nrec - h {
+            st(r, w, 0)
+        }
+        return 0, Miss
+    }
+    return nh, k
+}
+
+// 手札hdの値（Size・ModTime）を読んだ後で、その半分が回収されていないか（偽なら返せなかった回数に数える — 呼び手はいまの形で開く）
+func Valid(anc []int, hd int) bool {
+    r := rawOf(anc)
+    h := arena(r)
+    rec := hd & addrMask
+    ok := h != 0 && (ld(r, hx(h, halfOf(h, rec)) + xEpoch) & 65535) == ((hd >> 48) & 65535)
+    if !ok && h != 0 {
+        missed(r, h)
+    }
+    return ok
+}
+
+// 手札hdの記録の本文を読む間の席（取れないか、もう回収されていれば−1 — 呼び手はファイルを開いて送る。返せなかった回数に数える）
+func Hold(anc []int, hd int) int {
+    r := rawOf(anc)
+    h := arena(r)
+    rec := hd & addrMask
+    x := halfOf(h, rec)
+    seat := seatTake(r, h, x, rec >> 4)
+    if seat < 0 {
+        missed(r, h)
+        return -1
+    }
+    if (ld(r, hx(h, x) + xEpoch) & 65535) != ((hd >> 48) & 65535) {
+        seatGive(r, h, seat)
+        missed(r, h)
+        return -1
+    }
+    return seat
+}
+
+// Holdで取った席を返す
+func Release(anc []int, seat int) {
+    r := rawOf(anc)
+    seatGive(r, arena(r), seat)
+}
+
+// 手札hdの記録の大きさ・更新時刻（ns）
+func Size(anc []int, hd int) int {
+    return ld(rawOf(anc), (hd & addrMask) + rSize)
+}
+
+func ModTime(anc []int, hd int) int {
+    return ld(rawOf(anc), (hd & addrMask) + rMtime)
+}
+
+// 手札hdの記録の中身の[from, to)（ancの深度の切片 — Holdの席を持つ間だけ読んでよい）
+func Data(anc []int, hd int, from int, to int) []byte {
+    r := rawOf(anc)
+    a := dataAt(r, hd & addrMask) + from
+    // 8の倍数でない始まりは、手前の語から取って切る
+    lo := a & 7
+    v := view(r, a - lo, to - from + lo)
+    return v[lo:len(v)]
+}
+
+// 手札hdの記録の中身の始まりの番地（Holdの席を持つ間だけ、写さずに読む側へ渡してよい）
+func DataAt(anc []int, hd int) int {
+    return dataAt(rawOf(anc), hd & addrMask)
+}
+
+// 手札hdの記録の半分の世代の番号の語の番地（下位16ビットが手札の上位16ビットと違えば、その半分は回収された — Valid）
+func EpochAt(anc []int, hd int) int {
+    r := rawOf(anc)
+    h := arena(r)
+    return hx(h, halfOf(h, hd & addrMask)) + xEpoch
+}
+
+// 鍵 = root・NUL・rel
+func keyOf(root string, rel string) []byte {
+    mut b := mut []byte{}
+    for x <- bytes(root) {
+        b = append(b, x)
+    }
+    b = append(b, 0)
+    for x <- bytes(rel) {
+        b = append(b, x)
+    }
+    return freeze(b)
+}
+
+// 置き場の状態 [登録したrootのmemory: の和, 全部のrootの半分の使用量の和, 返せなかった回数]（バイト・置き場が無ければ0 — 作らない）
+func Stats(anc []int) []int {
+    r := rawOf(anc)
+    h := peek(r)
+    if h == 0 {
+        return []int{0, 0, 0}
+    }
+    mut total := 0
+    mut used := 0
+    for i <- iter.Range(0, nroot) {
+        e := ent(h, i)
+        s := ld(r, e + eState)
+        if s != 0 && s != 1 {
+            hc := ld(r, e + eHcap)
+            total += ld(r, e + eMem)
+            for g <- iter.Range(0, 2) {
+                t := ld(r, hx(h, 2 * i + g) + xTop)
+                used += if t > hc { hc } else { t }
+            }
+        }
+    }
+    return []int{total, used, ld(r, h + hMiss)}
+}

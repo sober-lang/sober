@@ -1,0 +1,92 @@
+package main
+
+// メモリ制限の中で接続を張られ続けるときの Serve の題材: conns: を全体の上限より大きく書く（1,000,000本）。平文の HTTP を 127.0.0.1 の空きのポートで受け、
+// ポートを "ready <port>" で出して止められるまで走る（scripts/mapcap.sh の⑤が、cgroupのメモリ制限の中で接続を足し続け、サーバーが殺されずに断ることを確かめる）。
+// GET /sleep は応答の前に600秒眠る（相手が送り続けても読まないハンドラの形）・GET /nap は5秒眠る（ハンドラが終わった後に受け入れが戻るかを見る）。
+// GET /ledger は Serve の節の shed を返す。GET /held は根の rcvHeld/sndHeld を返す。GET /big/<名前> は MAPCAP_DIR の下のファイルを返す（Static — 読まない相手へ大きい応答を送る形）。
+// GET /stream は 4 KiB の emit を16,384回（64 MiB）送る（長さ不定の stream — 16 KiB 以下の送りを読まない相手へ流し続ける形）。
+// MAPCAP_TLS=<port> があれば、同じ route を TLS（testdata の証明書）でも 127.0.0.1:<port> に立てる。MAPCAP_PROTO=both なら平文の接続も
+// HTTP/2 の前置きを見分ける（proto: Both — h2c）
+
+import "std/http/server"
+import "std/io"
+import "std/net"
+import "std/os"
+import "std/strings"
+import "std/task"
+import "std/tls"
+
+func route(r http.server.Request) http.server.Response {
+    if r.path == "/sleep" {
+        os.Sleep(600000)
+    }
+    if r.path == "/nap" {
+        os.Sleep(5000)
+    }
+    if r.path == "/held" {
+        // 受信の上界・送信の上界で数えている接続の今の本数（Ledgerの根の rcvHeld・sndHeld）
+        l := task.Ledger()
+        return http.server.Text("${l.rcvHeld}/${l.sndHeld}")
+    }
+    if r.path == "/ledger" {
+        // Serveの節（pools[0]はServeの全部の親の行 — parent が -1）
+        mut p := task.Ledger().pools[0]
+        for q <- task.Ledger().pools {
+            if q.parent >= 0 {
+                p = q
+            }
+        }
+        return http.server.Text("shed=${p.shed}")
+    }
+    if strings.HasPrefix(r.path, "/big/") {
+        return http.server.Dispatch(http.server.Static("/big", dir()), r)
+    }
+    if r.path == "/stream" {
+        return http.server.Response{status: 200, contentType: "text/plain", stream: (out, emit) => stream(mut out, emit)}
+    }
+    return http.server.Text("t")
+}
+
+func stream(out mut http.server.Out, emit func(out mut http.server.Out, b []byte) error?) error? {
+    mut c := mut []byte{}
+    while len(c) < 4096 {
+        c = append(c, byte(97))
+    }
+    b := freeze(c)
+    mut i := 0
+    while i < 16384 {
+        emit(mut out, b)?
+        i += 1
+    }
+    return nil
+}
+
+func serveTls(port string) error? {
+    cfg := tls.Load("testdata/crypto/httparena-server.crt", "testdata/crypto/httparena-server.key")?
+    return tls.Serve("127.0.0.1:${port}", cfg, (c net.Conn) => http.server.ServeConn(c, route), conns: 1000000)
+}
+
+func dir() string {
+    v := os.Getenv("MAPCAP_DIR") catch nil
+    return if v == nil { "/nonexistent" } else { v }
+}
+
+func main() {
+    tp := os.Getenv("MAPCAP_TLS") catch nil
+    pv := os.Getenv("MAPCAP_PROTO") catch nil
+    p := if pv != nil && pv == "both" { http.server.Both } else { http.server.H1 }
+    e := net.Listen("127.0.0.1:0", (l) => {
+        _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
+        if tp == nil || tp == "" {
+            _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route, proto: p), conns: 1000000)
+        } else {
+            _, _ = task.Run((s task.Scope) => {
+                _ = task.Spawn(s, () => serveTls(tp))
+                net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route, proto: p), conns: 1000000)
+            })
+        }
+    })
+    if e != nil {
+        println("listen failed")
+    }
+}
