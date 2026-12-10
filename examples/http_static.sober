@@ -6,7 +6,8 @@ package main
 // 条件付きGET: 弱いETag（送る変種の更新時刻と大きさ + 変種のマーク）・Last-Modified・Cache-Control（cache: — 省略はno-cache）。If-None-Matchの一致・
 // If-Modified-Since のちょうどの一致は 304（ETag・Cache-Control・Vary だけ — Content-Length も本文も無い）・If-Match / If-Unmodified-Since が偽なら 412。
 // 更新時刻は touch -d で固定する（ETag と Last-Modified が決まる）。
-// loopbackで1本のtaskがDial → パイプラインのリクエストを送る → AcceptしてServeConn → レスポンスを受ける（http_streamの形）。
+// loopbackで客の子のtaskがDial → パイプラインのリクエストを送る → 受け続け、親のtaskがAcceptしてServeConnに渡す（http_streamの形）。
+// 客はサーバーと並行に読む: 読まずにサーバーの終わりを待つ形は、応答の全部がカーネルのソケットのバッファに収まることを前提にしてしまう。
 // リポジトリのルートを cwd にして実行する（作業域は実行ごとの out/http_static.<n> — symlink は ln で張る）
 
 import "std/http/server"
@@ -100,34 +101,64 @@ func conds() string {
 func run(w string) error? {
     setup(w)?
     for l <- net.Listen("127.0.0.1:0")? {
-        for c <- net.Dial("127.0.0.1:${net.Port(l)}")? {
-            all := req("GET", "/s/app.js", "Accept-Encoding: gzip, br\r\n") +
-                req("GET", "/s/app.js", "Accept-Encoding: gzip\r\n") +
-                req("GET", "/s/app.js", "Accept-Encoding: br;q=0, gzip;q=0\r\n") +
-                req("HEAD", "/s/index.html", "") +
-                req("GET", "/s/sub/data.bin", "") +
-                req("GET", "/s/.hidden", "") +
-                req("GET", "/s/../outside.txt", "") +
-                req("GET", "/s/sub/../../outside.txt", "") +
-                req("GET", "/s/esc", "") +
-                req("GET", "/s/sub", "") +
-                req("GET", "/s/", "") +
-                req("POST", "/s/index.html", "Content-Length: 0\r\n") +
-                conds() +
-                req("GET", "/s/nope.css", "Connection: close\r\n")
-            net.Send(c, bytes(all))?
-            _, e := task.Run((s task.Scope) => serveOne(l, w) catch -1, deadline: 5000 * task.MS)
-            if e != nil {
-                println("serve failed")
-            }
-            mut got := mut []byte{}
-            for chunk <- net.Recv(c)? {
-                for x <- chunk { got = append(got, x) }
-            }
-            io.WriteStdout(freeze(got))?
+        port := net.Port(l)
+        all := req("GET", "/s/app.js", "Accept-Encoding: gzip, br\r\n") +
+            req("GET", "/s/app.js", "Accept-Encoding: gzip\r\n") +
+            req("GET", "/s/app.js", "Accept-Encoding: br;q=0, gzip;q=0\r\n") +
+            req("HEAD", "/s/index.html", "") +
+            req("GET", "/s/sub/data.bin", "") +
+            req("GET", "/s/.hidden", "") +
+            req("GET", "/s/../outside.txt", "") +
+            req("GET", "/s/sub/../../outside.txt", "") +
+            req("GET", "/s/esc", "") +
+            req("GET", "/s/sub", "") +
+            req("GET", "/s/", "") +
+            req("POST", "/s/index.html", "Content-Length: 0\r\n") +
+            conds() +
+            req("GET", "/s/nope.css", "Connection: close\r\n")
+        got, e := task.Run((s task.Scope) => {
+            x := task.Spawn(s, () => fetch(port, all))
+            sv := served(l, w)
+            noted(sv, task.Join(x))
+        }, deadline: 5000 * task.MS)
+        if e != nil {
+            println("serve failed: ${errText(e)}")
         }
+        io.WriteStdout(got)?
     }
     return nil
+}
+
+// 客の側（子のtask）: port へ繋いで rq を送り、閉じられるまでに受けた全部。誤りは中身の1語を出力に出す（飲み込まない）
+func fetch(port int, rq string) []byte {
+    got, e := fetchAll(port, rq)
+    return if e == nil { got } else { bytes("fetch failed: ${errText(e)}\n") }
+}
+
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired, io.Closed, net.Bad, net.NoHost, net.NonASCIIHost)
+func fetchAll(port int, rq string) ([]byte, error?) {
+    mut got := mut []byte{}
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        net.Send(c, bytes(rq))?
+        for chunk <- net.Recv(c)? {
+            for x <- chunk { got = append(got, x) }
+        }
+    }
+    return freeze(got), nil
+}
+
+// serveOne の誤りの1行（無ければ ""）
+func served(l net.Listener, w string) string {
+    _, e := serveOne(l, w)
+    return if e == nil { "" } else { "serve failed: ${errText(e)}\n" }
+}
+
+// note（空でなければ1行）を b の前に置いた列
+func noted(note string, b []byte) []byte {
+    mut o := mut []byte{}
+    for x <- bytes(note) { o = append(o, x) }
+    for x <- b { o = append(o, x) }
+    return freeze(o)
 }
 
 // 1 本だけ受けて ServeConn に渡す（Connection: close で返る）

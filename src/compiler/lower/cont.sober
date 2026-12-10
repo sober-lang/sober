@@ -291,7 +291,9 @@ func slicelit(st mut St, e desugar.NodeRef) (Val, error?) {
     }
     cellw := tWords(mut st, elem)
     // 宛先構築（loader/dest.soberのフラグ）: returnに流れ着くリテラルで要素が参照を持たないものは入口の深度（呼び手のregion）に作る
-    d := if destHere(mut st, e) && !containsSlice(mut st, elem) { st.destDepth } else { regionDepth(mut st) }
+    d0 := if destHere(mut st, e) && !containsSlice(mut st, elem) { st.destDepth } else { regionDepth(mut st) }
+    // mutの列のリテラルは伸ばす値: Yが「結果にだけ着く」と判定したときだけ宛先、ほかは今のregion（ydGrowDepth）
+    d := if nodeOf(mut st, e).c != 0 && !st.ydGrowOn { ydGrowDepth(mut st, d0, !containsSlice(mut st, elem)) } else { ydPick(mut st, d0, !containsSlice(mut st, elem), false) }
     t := mkSlice(mut st, elem, nodeOf(mut st, e).c != 0)
     if isBytes(mut st, t) {
         needByteRt(mut st)
@@ -374,11 +376,9 @@ func maplit(st mut St, e desugar.NodeRef) (Val, error?) {
     // 下のリテラルの要素も宛先に作るときはコピーする。索引はセル列と同じ深度〔rt.soberのmapの索引〕なので宛先に作られる）。
     // knucleotideのfrequenciesのmap[string]intが戻りで呼び手のregionへコピーされ、コピーしたmapの索引を呼び手の読みで作り直していた
     dest := destHere(mut st, e) && mapDestOk(mut st, kt) && mapDestOk(mut st, vt)
-    if dest {
-        emptyAtDepth(mut st, h, true, st.destDepth)
-    } else {
-        emptyAt(mut st, h, true)
-    }
+    md0 := if dest { st.destDepth } else { regionDepth(mut st) }
+    // mutのmapのリテラルは伸ばす値: 置き場は列のリテラルと同じ（ydGrowDepth）
+    emptyAtDepth(mut st, h, true, if nodeOf(mut st, e).d != 0 && !st.ydGrowOn { ydGrowDepth(mut st, md0, mapDestOk(mut st, kt) && mapDestOk(mut st, vt)) } else { ydPick(mut st, md0, mapDestOk(mut st, kt) && mapDestOk(mut st, vt), false) })
     ens := lC(nodeOf(mut st, e))
     for i <- iter.Range(0, lenL(mut st, ens)) {
         en := latN(mut st, ens, i)
@@ -487,7 +487,7 @@ func mapGrow(st mut St, h int, cellw int) (int, int) {
     tip_b := newBlock(mut st)
     condbr(mut st, cmp(mut st, CEq, ptoi(mut st, regionBump(mut st, d)), end), tip_b, -1, copy_b, -1)
     setCur(mut st, tip_b)
-    if st.rtMut == 13 {
+    if mutIs(st.rtMut, "13") {
         msAdd(mut st, MS_TIPB, iconst(mut st, cellw * 8))
     }
     tipJoin(mut st, regionAlloc(mut st, d, iconst(mut st, cellw)), end, bs, join, copy_b)
@@ -646,7 +646,7 @@ func stringBinary(st mut St, e desugar.NodeRef, lt int, lv int) (Val, error?) {
         l2 := load(mut st, r.v, 1)
         n := bin(mut st, BAdd, l1, l2)
         // 宛先構築（return に流れ着く連結 — string のバイトは参照を持たないので常に可）
-        d := if destHere(mut st, e) { st.destDepth } else { regionDepth(mut st) }
+        d := ydPick(mut st, if destHere(mut st, e) { st.destDepth } else { regionDepth(mut st) }, true, false)
         p := concatHead(mut st, lv, d, l2)
         q := gepByte(mut st, p, l1)
         call(mut st, st.rtCopy8, list3(mut st, q, hdrPtr(mut st, r.v), l2))
@@ -664,7 +664,7 @@ func stringBinary(st mut St, e desugar.NodeRef, lt int, lv int) (Val, error?) {
 // 1回読んでリテラルのワード（rodataと同じ詰め方の定数）と下位Kバイトだけ比べる — 8バイトのloadはページの末尾7バイトに掛からなければフォルトしない
 // （掛かるときだけrt.str_eq）。開発用 --rt-mutant=12 は常にrt.str_eqを呼ぶ（短い等値の高速パスの差分オラクル — scripts/streq.sh）
 func strEqual(st mut St, e desugar.NodeRef, lv int, rv int) int {
-    if st.rtMut == 12 {
+    if mutIs(st.rtMut, "12") {
         return call(mut st, st.rtStreq, list2(mut st, lv, rv))
     }
     x := nodeOf(mut st, e)
@@ -868,7 +868,7 @@ func builtin(st mut St, name desugar.StrRef, args desugar.ListRef, at desugar.No
 // 組み込みでなければ -2
 func ioBuiltin(st mut St, sk int, args desugar.ListRef, at desugar.NodeRef) (int, error?) {
     // 鍵の番号 → 実装の種類 k（下の switch — rt の呼び出し）。引数の数は鍵の署名から
-    k := if sk == loader.IReadFile { 1 } else if sk == loader.IWriteFile { 2 } else if sk == loader.IErrno { 3 } else if sk == loader.IArgs { 4 } else if sk == loader.IReadDir { 5 } else if sk == loader.IWriteFd { 6 } else if sk == loader.IRun { 7 } else if sk == loader.IWriteMode { 8 } else if sk == loader.IMkdir { 9 } else if sk == loader.IRename { 10 } else if sk == loader.IEnviron { 11 } else if sk == loader.IStat { 12 } else if sk == loader.ISleep { 13 } else if sk == loader.IReadFd { 14 } else if sk == loader.IParPool { 15 } else if sk == loader.IParLedger { 16 } else if sk == loader.IOpen { 17 } else if sk == loader.IClose { 18 } else if sk == loader.IChunkOpen { 19 } else if sk == loader.IChunkNext { 20 } else if sk == loader.IChunkClose { 21 } else if sk == loader.IDeadline { 22 } else if sk == loader.ISyscall { 23 } else if sk == loader.IAddr { 24 } else if sk == loader.IWaitFd { 25 } else if sk == loader.IFdOwn { 26 } else if sk == loader.IParFail { 27 } else if sk == loader.INetOp { 28 } else if sk == loader.ILeaseOp { 29 } else if sk == loader.ILeaseView { 30 } else if sk == loader.ILoad64 { 31 } else if sk == loader.ICpuClmul { 32 } else if sk == loader.ICrcFold { 33 } else if sk == loader.IAesCpu { 34 } else if sk == loader.IAesKey { 35 } else if sk == loader.IAesCtr { 36 } else if sk == loader.IAesGhash { 37 } else if sk == loader.IMulHi { 38 } else if sk == loader.IAddrN { 39 } else if sk == loader.IMmCpu { 40 } else if sk == loader.IMmMul { 41 } else if sk == loader.ICycles { 42 } else if sk == loader.IAesTag { 43 } else if sk == loader.ILeaseBytes { 44 } else if sk == loader.IMatchLen { 45 } else if sk == loader.IJClean { 46 } else if sk == loader.IRunFd { 47 } else if sk == loader.IRunFdEnv { 48 } else if sk == loader.ICover { 49 } else if sk == loader.ICoverFd { 50 } else if sk == loader.ICoverGet { 51 } else if sk == loader.ICoverN { 52 } else if sk == loader.ICoverMid { 53 } else if sk == loader.ICoverSetMid { 54 } else if sk == loader.ICellReset { 55 } else if sk == loader.IMmSel { 56 } else if sk == loader.IMmSqr { 57 } else if sk == loader.IFeMul { 58 } else if sk == loader.IShaCpu { 59 } else if sk == loader.IShaBlk { 60 } else if sk == loader.IAesSeal { 61 } else if sk == loader.IAesOpen { 62 } else if sk == loader.ILoad16 { 63 } else if sk == loader.IStore16 { 64 } else if sk == loader.ILoad32 { 65 } else if sk == loader.IStore32 { 66 } else if sk == loader.IAppendWord { 67 } else if sk == loader.IBLoad32 { 68 } else if sk == loader.ICtz64 { 69 } else if sk == loader.IBStore64 { 70 } else if sk == loader.IClock { 71 } else if sk == loader.IGrowNoZero { 72 } else if sk == loader.IAppendDate { 73 } else if sk == loader.INetPeek { 28 } else if sk == loader.ILeaseAt { 74 } else if sk == loader.ILogBegin { 78 } else if sk == loader.ILogWord { 79 } else if sk == loader.ILogBytes { 80 } else if sk == loader.ILogEnd { 81 } else if sk == loader.IAesCbcKey { 75 } else if sk == loader.IAesCbcEnc { 76 } else if sk == loader.IAesCbcDec { 77 } else if sk == loader.IBlobView { 82 } else if sk == loader.IFeStep { 83 } else if sk == loader.IFeSqrN { 84 } else { 0 }
+    k := if sk == loader.IReadFile { 1 } else if sk == loader.IWriteFile { 2 } else if sk == loader.IErrno { 3 } else if sk == loader.IArgs { 4 } else if sk == loader.IReadDir { 5 } else if sk == loader.IWriteFd { 6 } else if sk == loader.IRun { 7 } else if sk == loader.IWriteMode { 8 } else if sk == loader.IMkdir { 9 } else if sk == loader.IRename { 10 } else if sk == loader.IEnviron { 11 } else if sk == loader.IStat { 12 } else if sk == loader.ISleep { 13 } else if sk == loader.IReadFd { 14 } else if sk == loader.IParPool { 15 } else if sk == loader.IParLedger { 16 } else if sk == loader.IOpen { 17 } else if sk == loader.IClose { 18 } else if sk == loader.IChunkOpen { 19 } else if sk == loader.IChunkNext { 20 } else if sk == loader.IChunkClose { 21 } else if sk == loader.IDeadline { 22 } else if sk == loader.ISyscall { 23 } else if sk == loader.IAddr { 24 } else if sk == loader.IWaitFd { 25 } else if sk == loader.IFdOwn { 26 } else if sk == loader.IParFail { 27 } else if sk == loader.INetOp { 28 } else if sk == loader.ILeaseOp { 29 } else if sk == loader.ILeaseView { 30 } else if sk == loader.ILoad64 { 31 } else if sk == loader.ICpuClmul { 32 } else if sk == loader.ICrcFold { 33 } else if sk == loader.IAesCpu { 34 } else if sk == loader.IAesKey { 35 } else if sk == loader.IAesCtr { 36 } else if sk == loader.IAesGhash { 37 } else if sk == loader.IMulHi { 38 } else if sk == loader.IAddrN { 39 } else if sk == loader.IMmCpu { 40 } else if sk == loader.IMmMul { 41 } else if sk == loader.ICycles { 42 } else if sk == loader.IAesTag { 43 } else if sk == loader.ILeaseBytes { 44 } else if sk == loader.IMatchLen { 45 } else if sk == loader.IJClean { 46 } else if sk == loader.IRunFd { 47 } else if sk == loader.IRunFdEnv { 48 } else if sk == loader.ICover { 49 } else if sk == loader.ICoverFd { 50 } else if sk == loader.ICoverGet { 51 } else if sk == loader.ICoverN { 52 } else if sk == loader.ICoverMid { 53 } else if sk == loader.ICoverSetMid { 54 } else if sk == loader.ICellReset { 55 } else if sk == loader.IMmSel { 56 } else if sk == loader.IMmSqr { 57 } else if sk == loader.IFeMul { 58 } else if sk == loader.IShaCpu { 59 } else if sk == loader.IShaBlk { 60 } else if sk == loader.IAesSeal { 61 } else if sk == loader.IAesOpen { 62 } else if sk == loader.ILoad16 { 63 } else if sk == loader.IStore16 { 64 } else if sk == loader.ILoad32 { 65 } else if sk == loader.IStore32 { 66 } else if sk == loader.IAppendWord { 67 } else if sk == loader.IBLoad32 { 68 } else if sk == loader.ICtz64 { 69 } else if sk == loader.IBStore64 { 70 } else if sk == loader.IClock { 71 } else if sk == loader.IGrowNoZero { 72 } else if sk == loader.IAppendDate { 73 } else if sk == loader.INetPeek { 28 } else if sk == loader.ILeaseAt { 74 } else if sk == loader.ILogBegin { 78 } else if sk == loader.ILogWord { 79 } else if sk == loader.ILogBytes { 80 } else if sk == loader.ILogEnd { 81 } else if sk == loader.IAesCbcKey { 75 } else if sk == loader.IAesCbcEnc { 76 } else if sk == loader.IAesCbcDec { 77 } else if sk == loader.IBlobView { 82 } else if sk == loader.IFeStep { 83 } else if sk == loader.IFeSqrN { 84 } else if sk == loader.IStdMutant { 85 } else { 0 }
     arity := if k == 0 { 0 } else { desugar.SysArity(sk) }
     if k == 0 {
         return -2, nil
@@ -881,6 +881,9 @@ func ioBuiltin(st mut St, sk int, args desugar.ListRef, at desugar.NodeRef) (int
     }
     if k == 29 || k == 30 || k == 44 || k == 74 {
         return leaseBuiltin(mut st, k, args, at)
+    }
+    if k == 85 {
+        return one1(mut st, tInt(mut st), iconst(mut st, stdMutantBits(st.rtMut))), nil
     }
     if k == 82 {
         // 要求の塊の参照（mux.sober）
@@ -1188,7 +1191,7 @@ func ioBuiltin(st mut St, sk int, args desugar.ListRef, at desugar.NodeRef) (int
         br(mut st, join, list2(mut st, itop(mut st, load(mut st, b.v, 0)), ln))
         setCur(mut st, go_b)
         p8, d8 := growN8(mut st, b.v, d, nx.v)
-        if st.rtMut == 94 {
+        if mutIs(st.rtMut, "94") {
             fillBytes(mut st, d8, iconst(mut st, 165), nx.v)
         }
         br(mut st, join, list2(mut st, p8, bin(mut st, BAdd, ln, nx.v)))
@@ -1501,8 +1504,8 @@ func ioBuiltin(st mut St, sk int, args desugar.ListRef, at desugar.NodeRef) (int
         // 宛先構築（フラグがあれば）: 結果がreturnに流れ着くなら宛先の深度のregionの先端へ直に読む（io.ReadFileの戻り値の
         // 境界コピー — 1BRCの140 MBのコピー — が消える）。宛先のregionの先端は呼び手が止まっている間は空いている。深度は実引数で渡す —
         // 今の深度を宛先へ切り替えて呼ぶ旧形は、読みの待ちの park が (宛先, 今の深度] の生きた region を手放した
-        d := if destHere(mut st, at) { st.destDepth } else { regionDepth(mut st) }
-        if st.rtMut == 21 && destHere(mut st, at) {
+        d := ydPick(mut st, if destHere(mut st, at) { st.destDepth } else { regionDepth(mut st) }, true, false)
+        if mutIs(st.rtMut, "21") && destHere(mut st, at) {
             // ミュータント21（scripts/nextgen.shの自己検査）: 旧形 — 読む間だけ今の深度を宛先へ切り替える
             saved := regionDepth(mut st)
             regionSetDepth(mut st, d)
@@ -1621,7 +1624,7 @@ func appendCall(st mut St, xt int, xv0 int, src desugar.NodeRef, at desugar.Node
     }
     v := copyVal(mut st, vx.t, vx.v)
     // immのappendの結果は、外の束縛への代入の右辺の最上段（forceDest）なら行き先の深度で作る（returnの宛先構築のフラグは使わない — 最適化の有無で102の死亡ダンプが割れる）
-    d := if m { load(mut st, xv, 2) } else if int(at) >= 0 && int(at) == st.forceDest && !containsSlice(mut st, elem) { st.destDepth } else { regionDepth(mut st) }
+    d := if m { load(mut st, xv, 2) } else { ydPick(mut st, if int(at) >= 0 && int(at) == st.forceDest && !containsSlice(mut st, elem) { st.destDepth } else { regionDepth(mut st) }, !containsSlice(mut st, elem), false) }
     if isBytes(mut st, xt) {
         bp, bd := grow8(mut st, xv, d, m)
         store8(mut st, bd, 0, v)
@@ -1761,7 +1764,7 @@ func relocateArm(st mut St, c int) BlkRef {
 // （LeanのrelocT）。structは静的オフセット、opt / unionはタグで生きている分岐だけ。slice / mapは2相（中身を先に、外側のセル列を後に）
 func relocateTo(st mut St, p int, off int, t int, floor int) {
     slotPin(mut st, p)
-    if isErr(mut st, t) && containsSlice(mut st, t) && !st.relocFresh {
+    if isErr(mut st, t) && containsSlice(mut st, t) && !st.relocFresh && !st.relocMark {
         // 組み込み error は補助 1 本の呼び出し（ラベルの列のセルは閉世界の全ラベルの union — その場に並べると点ごとの費用が
         // 「stringを持つラベルのフィールドの数」に比例して、ラベルを1つ足すだけで全部のerrorの境界コピーが膨らむ）
         call(mut st, needErrReloc(mut st), list2(mut st, fieldPtr(mut st, p, off), floor))
@@ -1782,6 +1785,10 @@ func relocateTo(st mut St, p int, off int, t int, floor int) {
     }
     k := desugar.HeapGet(mut st.d, t)
     if (k == TStruct || k == TUnion) && rcIsRec(mut st, t) {
+        if st.relocMark {
+            dvmMarkRec(mut st)
+            return
+        }
         // 再帰型は組ごとの補助（recreloc.sober — 明示の作業スタック + コピーした先の表）
         rcCall(mut st, fieldPtr(mut st, p, off), t, floor)
         return
@@ -1792,6 +1799,10 @@ func relocateTo(st mut St, p int, off int, t int, floor int) {
     } else if k == TMap {
         inner := containsSlice(mut st, desugar.HeapGet(mut st.d, t + 1)) || containsSlice(mut st, desugar.HeapGet(mut st.d, t + 2))
         h := fieldPtr(mut st, p, off)
+        if st.relocMark {
+            dvmMarkCells(mut st, h, mapRepr(mut st, t).cellw, t, if inner { 2 } else { 0 })
+            return
+        }
         old := load(mut st, h, 0)
         relocateCells(mut st, h, mapRepr(mut st, t).cellw, floor, t, if inner { 2 } else { 0 })
         // セル列が動いたら索引を外す（索引は元の深度の region — 動いた先より先に捨てられる。持ち主の照合だけに頼らない）
@@ -1879,6 +1890,10 @@ func buildErrReloc(st mut St) {
 
 // ヘッダhのセル列をfloorのregionへコピーする。inner（0 = 無し、1 = sliceの要素、2 = mapのセル）があれば先に各セルの中身をコピーする
 func relocateCells(st mut St, h int, cellw int, floor int, t int, inner int) {
+    if st.relocMark {
+        dvmMarkCells(mut st, h, cellw, t, inner)
+        return
+    }
     if inner == 0 {
         // []byte（フェーズB）はバイト数でコピーする（rt.region_relocate8）
         if isBytes(mut st, t) {

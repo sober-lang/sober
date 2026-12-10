@@ -117,6 +117,9 @@ func buildSliceGrow(st mut St, b8 bool) {
     // 全コピー: 表に載った列（前にも全コピーされた — 2 本が先端を奪い合っている）なら余剰容量つき（容量 = 2 × (ln + 1)・最小 4）、
     // 初めてなら長さちょうど（先端に置かれるので、続けて伸ばす 1 本は以後インラインの先端の伸長に戻る — 余剰を持つと先端からずれて毎回 rt を呼ぶ）
     setCur(mut st, miss)
+    if st.dvMeter {
+        dvmGrowAdd(mut st, d, bin(mut st, BMul, ln, cellb))
+    }
     n1 := bin(mut st, BAdd, ln, iconst(mut st, 1))
     capB := newBlock(mut st)
     cap := param(mut st, capB, TyI64)
@@ -180,9 +183,9 @@ func buildMapGrow(st mut St) {
     bigM := newBlock(mut st)
     condbr(mut st, cmp(mut st, CLt, n1, iconst(mut st, MAP_IDX_MIN)), smallM, -1, bigM, -1)
     setCur(mut st, smallM)
-    sb0 := if st.rtMut == 13 { ptoi(mut st, regionBump(mut st, d)) } else { 0 }
+    sb0 := if mutIs(st.rtMut, "13") { ptoi(mut st, regionBump(mut st, d)) } else { 0 }
     ps := call(mut st, st.rtGrow, list5(mut st, bs, ln, cellw, d, iconst(mut st, 1)))
-    if st.rtMut == 13 {
+    if mutIs(st.rtMut, "13") {
         msAdd(mut st, MS_CELLB, bin(mut st, BSub, ptoi(mut st, regionBump(mut st, d)), sb0))
     }
     br(mut st, join, list2(mut st, ps, gepWord(mut st, ps, bin(mut st, BMul, ln, cellw))))
@@ -243,7 +246,7 @@ func buildMapGrow(st mut St) {
     br(mut st, rw, list1(mut st, rmax))
     setCur(mut st, rw)
     ip := regionAlloc(mut st, d, bin(mut st, BAdd, rv, iconst(mut st, 3)))
-    if st.rtMut == 13 {
+    if mutIs(st.rtMut, "13") {
         msAdd(mut st, MS_IDXB, bin(mut st, BMul, words, iconst(mut st, 8)))
         msAdd(mut st, MS_GIDXB, bin(mut st, BMul, words, iconst(mut st, 8)))
     }
@@ -264,9 +267,9 @@ func buildMapGrow(st mut St) {
     setCur(mut st, cells)
     n := bin(mut st, BMul, ln, cellw)
     // 初回（表に載っていない）は長さちょうどで先端へコピーして表に載せる・載っていればその場か余剰容量つき
-    cb0 := if st.rtMut == 13 { ptoi(mut st, regionBump(mut st, d)) } else { 0 }
+    cb0 := if mutIs(st.rtMut, "13") { ptoi(mut st, regionBump(mut st, d)) } else { 0 }
     p := call(mut st, st.rtGrow, list5(mut st, bs, ln, cellw, d, geo))
-    if st.rtMut == 13 {
+    if mutIs(st.rtMut, "13") {
         msAdd(mut st, MS_CELLB, bin(mut st, BSub, ptoi(mut st, regionBump(mut st, d)), cb0))
     }
     // 索引を先に作ったなら持ち主は新しいセル列（作っていなければヘッダの索引は古い持ち主のまま — map_find が作り直す）

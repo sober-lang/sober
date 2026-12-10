@@ -373,7 +373,12 @@ self/build rss 530
 # 2026-12-03 取り直し（R3〔置き場の段と彩色の段を既定に・旧い経路の削除〕をtrain108 f2ad51848に載せた木・実測 × 1.005・承認済み〔report-jc3-65への裁定〕。stage3は新しい割り当てで建てたコンパイラ）: self/build3 rss 783 → 939（実測 934・+19.28%）
 # 2026-12-03 締め直し（B1〔置き場の段の区間の表を詰める〕の後・619f0109eのstagesの実測 × 1.005）: self/build3 rss 939 → 900（実測 895）
 # 2026-12-04 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 900 → 906（実測 901・+0.11%）
-self/build3 rss 906
+# 2026-12-08 取り直し（mutname — rtのミュータントを名前で。stagesの同じ測り方で基点 000bad0d8 = 897 MB・枝 90a5371dc = 908 MB〔2回とも〕・+11 MB = ミュータントの名前の表と名前の照合〔命令 173.37 → 175.46 G・ELF +61 KB〕。実測 × 1.005・事後承認）: self/build3 rss 906 → 913（実測 908）
+# 2026-12-08 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 913 → 922（実測 917・+0.44%）
+# 2026-12-08 締め直し（bld-rss1・report-bld-216）: parser の stringLit が全部の文字列リテラルに区切りの列を作っていた形を直し、実測 917 → 913。
+# 上限 = 実測 × 1.005（切り上げ）。命令 176.427（scripts/ratchet.ts retake は、命令がこれより増えていなければ peak RSS の線を上げない）
+# 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 918 → 927（実測 922・+0.44%・命令 177.243）
+self/build3 rss 927
 # 2026-10-10 新設（展開の予算の配り直し便 — ナビ裁定 report-465 (6)）: stage3 の ELF の大きさ（MB = 10^6 バイト・scripts/stages.sh が照合）。
 # 今 7.87 MB（27b4aa60）— 上限 9.0 は +9% 級の膨張（呼び出しグラフの後順を全関数に掛けた棄却形の印）の網
 # 2026-10-18 引き上げ（TLS 便 796 の x86 の塊 + 席 A の A-1 で 9.01 MB — 膨張の網としての幅は保つ・ユーザー追認済み 2026-10-18）
@@ -644,14 +649,27 @@ self/build-par rss 1188
 # 2026-11-05 事後追認（同上 — R17 の cookie jar と焼き込みの PSL〔std/internal/psl の規則の塊 ≈ 160 KB〕がクライアントの閉包に入った — jar は値で入るので DCE で落ちない）: irtext 5.350 → 5.941 MB
 # 2026-11-05 事後追認（同上 — R17b の proxy と経路の層: 6.058 MB）
 # 2026-12-06 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.089 → 6.138（実測 6.107・+0.30%）
-golden/irtext maxfile 6.138
+# 2026-12-08 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.138 → 6.240（実測 6.208・+1.14%）
+# 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.240 → 6.364（実測 6.332・+1.47%）
+golden/irtext maxfile 6.364
+# 2026-12-07 プラットフォームの差の物差し（scripts/platmeasure.ts・ナビ判断 — report-bld-201）: 後ろの段（x86の命令の選択・割り当て・MIR・エンコーダ・ELF）の外の
+# コードの行でx86の語・x86だけのopを含むもの（plat/leak）と、syscallの番号の直書き（plat/sysnum — rtの直書き・包み・列の形とstdの sysCall / rawCall）。初期値 = 実測（増えたら赤・減ったら下げる）
+plat/leak lines 66
+# 2026-12-08 syscallの整理（std/internal/sys・案vi-b）: rtはstd/internal/sysのconstから名前で引き、stdはsysの操作を呼ぶ → 直書き 243 → 0。
+# plat/oldsys = aarch64に無い古いsyscall（open・stat・fstat・poll・epoll_wait・dup2・fork・rename・mkdir・unlink・chmod）を使う所。rtの11か所は
+# aarch64の着手時に *at・statx・ppoll・epoll_pwait・dup3・clone へ置き換える（ナビ判断 2026-12-08 — report-bld-202）。増やさない
+plat/sysnum sites 0
+plat/oldsys sites 11
 # 2026-11-02 事後追認（標準運用 × 1.005 — F1〔登録済みの ring fd + 固定のファイル表〕で rt の受け・送り・閉じの道が伸びた・examples_tls_serve.ll 7.654 MB）
 # 2026-11-05 事後追認（同上 — examples_http_client_session.ll 15.860 MB）
 # 2026-11-05 事後追認（同上 — 15.860 → 16.981 MB）
 # 2026-11-05 事後追認（同上 — R17b: 17.378 MB）
 # 2026-12-02 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 17.465 → 17.597（実測 17.509・+0.25%）
 # 2026-12-04 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 17.597 → 17.716（実測 17.627・+0.17%）
-golden/lltext maxfile 17.716
+# 2026-12-08 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 17.716 → 17.814（実測 17.725・+0.05%）
+# 2026-12-08 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 17.814 → 18.036（実測 17.946・+0.74%）
+# 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 18.036 → 18.362（実測 18.270・+1.30%）
+golden/lltext maxfile 18.362
 # 2026-11-04 事後追認（標準運用 × 1.005 — std/json の値の木〔Value・Tree・PutValue〕で http の例の閉包のコア JSON が伸びた・examples_http_servewith_conn.json 12.207 MB）
 # 2026-11-04 事後追認（標準運用 × 1.005 — http の Stream の送りの状態 Out を mut の席で渡す形〔旧 (α-L1) の撤去〕: Out〔圧縮器を含む struct〕の欄ごとのセルの木が
 # stream の 4 つの送りの形と sendUnder の emit ごとに乗る・examples_http_servewith_conn.json 12.207 → 13.981 MB）
@@ -817,7 +835,18 @@ srv/asyncdb hot64 1789
 # 2026-11-25・締め直しと再設定（hot64は事後承認。ナビの裁定 2026-11-25。tlsr1: TLSの受けの平文を呼び手のregionの出口の列へ直に開く〔record.OpenInto・aesgcm.OpenAtInto〕。付け替えの写し〔region_relocate8 → copy8 21.7K〕が消えた。
 # hot64の+9行の内訳〔関数ごとの熱い64 Bの行・基点7f71839c6との差〕: main.serveTlsConn +9・lambda#43 +6〔受けの周の出口の列のブロック〕・record.Open 16 → OpenInto 19 + room 8〔+11〕・aesgcm.OpenAt 92 → OpenAtInto 77〔−15〕・tls.recvNet +2・openBody −2・region_relocate8 −1・strip −1。
 # 実測 ireq 150,673.1〜150,677.0（3回）・hot64 1,228（2回））: ireq 173366.6→150679.0・hot64 1219→1228
-srv/tlsecho ireq 150679.0
 # 2026-11-28 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/tlsecho hot64 1228 → 1236（実測 1236・+0.65%）
-srv/tlsecho hot64 1236
 # 2026-11-25 train62: tlsrとscapの両方がsrv/tlsechoに触れた（hot64 1228対1225）。合流後のreqinstで実測が上限の内と確認（retake 0行・値はtlsr側のまま）
+# 2026-12-08 置き換え（ナビ判断 — report-bld-207・208）: srv/tlsecho（上限 ireq 150679.0・hot64 1236）を srv/tlsrecv に置き換えた。/echo の 10 KB の応答は、送りの部分書き込みの
+# 回数が並走の負荷（mapcapと並べて再現）で変わり、ireq が 149.6K と 151.2〜153.7K の間を行き来した。srv/tlsrecv = POST /parse に同じ本文（10,240 B・記録をまたぐ受けの持ち越し）を送り、
+# 応答は "ok"。mapcapと並べた8回が 94,597.2〜94,597.5・hot64 1304。上限は ireq = 実測の最大 + 2・hot64 = 実測。封じる計算は下の seal/aesgcm10k が見る
+# 2026-12-08 締め直し（bld-seal1・std/tlsの送りの二重の封じの直し）: epollの経路では net_op 12 が積めないので、sealPut が封じた分を捨てて sendNow が同じ平文を
+# 封じ直していた。積めない接続に旗を立てて次から封じる前に返す形にし、ireq 94,597.2 → 92,820.3・hot64 1304 → 1216。上限は ireq = 実測 + 2・hot64 = 実測
+# 2026-12-08 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認 — ナビ承認 22:33）: srv/tlsrecv ireq 92822.3 → 92828.1（実測 92826.1・+0.004%・bld-json1 の 251ae9b5b の記録。jsonw.Int の書き換えで関数の並びが動いた分の見込み）
+# 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/tlsrecv ireq 92828.1 → 92838.4（実測 92836.4・+0.01%）
+srv/tlsrecv ireq 92838.4
+# 2026-12-09 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/tlsrecv hot64 1216 → 1217（実測 1217・+0.08%）
+srv/tlsrecv hot64 1217
+# 2026-12-08 新設（同上）: seal/aesgcm10k = aesgcm.SealInto で 10,240 B を TLS 1.3 の記録の形に封じる1回の命令数（reqinst.sh の段 seal・ネットワークを通さない）。
+# 実測 24,640.7。上限 = 実測 × 1.005
+seal/aesgcm10k ireq 24764.0

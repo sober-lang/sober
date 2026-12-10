@@ -72,7 +72,20 @@ type Dec struct {
     Ck int
     // Nextが表に足した項目の番号（ents の添字。足していなければ -1）。Markが印を付ける先
     le int
+    // 表の世代: 項目を足す・表の大きさを更新するたびに1つ進む。同じ世代の間、表の中身（Markの印を除く）は変わらない
+    Gen int
 }
+
+// Huffmanの字句の記憶（hmE項・項ごとにhmWバイト = 符号化したバイト列hmEnc + 解いた字hmDec）。欄を足さず、ringの尾（ringSizeから — 表と解く途中の
+// 字はringMaskで回るので触れない）にバイトを、entsの尾（entMax * 3から）に項ごとの 符号の長さ | 字数 << 8（0 = 空）と次に置き換える項を置く
+// （Decは接続のtaskの本体の枠に載る）。Huffmanの復号は入力のバイト列だけで決まるので、表の状態に依らず無効化は要らない
+const hmE = 8
+const hmEnc = 24
+const hmDec = 40
+const hmW = 64
+// 記憶のバイトの始まり（ringの中）と、長さの語の始まり（entsの中）
+const hmB = ringSize
+const hmL = entMax * 3
 
 func Init(d mut Dec) {
     for i <- iter.Range(0, ringSize) {
@@ -86,6 +99,12 @@ func Init(d mut Dec) {
     d.wpos = 0
     d.size = 0
     d.max = TableMax
+    for i <- iter.Range(0, hmE * hmW) {
+        d.ring = append(d.ring, byte(0))
+    }
+    for i <- iter.Range(0, hmE + 1) {
+        d.ents = append(d.ents, 0)
+    }
 }
 
 // ヘッダのブロックblkを解く。解いたヘッダは、名前と値のバイトをoutに積み、fsに (名前の位置, 名前の長さ, 値の位置, 値の長さ) の4つを書く（位置はoutの中）。
@@ -127,6 +146,15 @@ func Fields(d Dec, fs []int) []int {
     return fs[0:d.fw]
 }
 
+// 動的表の大きさの和（RFC 7541 4.1）と項目の数（std/http/serverの応答の符号器の照合が、符号器の表と一致することを確かめる）
+func TableSize(d Dec) int {
+    return d.size
+}
+
+func TableLen(d Dec) int {
+    return d.n
+}
+
 // ブロックを解き始める（lim = 解いた量の上限。Decodeと同じ数え方）
 func Begin(d mut Dec, lim int) {
     d.used = 0
@@ -163,6 +191,7 @@ func Next(d mut Dec, blk []byte, p int, out mut []byte, w int, sep []byte) (int,
             return q, Bad, w
         }
         d.max = v
+        d.Gen += 1
         evict(mut d, 0)
         return q, Skip, w
     }
@@ -313,7 +342,7 @@ func appendAll(out mut []byte, s []byte) {
     }
 }
 
-// 輪の区間 r[a:b] をo[w:]へ書く（wCatと同じ形。輪はmutの持ち主から借りる）
+// 輪の区間 r[a:b] をo[w:]へ書く（wCatと同じ形。輪はmutの持ち主から借りる）。FIXME(readonly-borrow): 読むだけの引数へ渡したmutの列は、その後ずっと凍結される（呼び出しの間だけ読ませる形が無い）。その形が入ったら、wCatで輪を[]byteで受けてこの関数を消す
 func rCat(o mut []byte, w int, r mut []byte, a int, b int) int {
     n := b - a
     room := len(o) - w
@@ -493,16 +522,21 @@ func readStr(d mut Dec, blk []byte, p int, out mut []byte) int {
         return q + n
     }
     // 解いた字数はn × 8 ÷ 5以下（最短の符号は5ビット）。輪の空き（新しい項目の上限の内）に収まるなら、輪へ解いてから一括で書く
+    // 同じ符号化のバイト列を前に解いていれば、記憶した字を輪へ写す（hmGet）
     if d.ringW + n * 8 / 5 <= TableMax - 32 {
-        d.fast = true
         d.hw = d.wpos + d.ringW
-        d.hk = 0
-        ok := huffDecode(mut d, blk, q, q + n, mut out)
-        d.fast = false
-        if !ok {
-            return 0 - 1
+        mut k := hmGet(mut d, blk, q, n)
+        if k < 0 {
+            d.fast = true
+            d.hk = 0
+            ok := huffDecode(mut d, blk, q, q + n, mut out)
+            d.fast = false
+            if !ok {
+                return 0 - 1
+            }
+            k = d.hk
+            hmPut(mut d, blk, q, n, k)
         }
-        k := d.hk
         if d.toRing {
             d.ringW += k
         }
@@ -511,6 +545,57 @@ func readStr(d mut Dec, blk []byte, p int, out mut []byte) int {
         return q + n
     }
     return if huffDecode(mut d, blk, q, q + n, mut out) { q + n } else { 0 - 1 }
+}
+
+// blk[q:q+n]（Huffmanの符号）を記憶から引き、当たれば解いた字を輪のd.hwから書いて字数を返す（外れ = -1）。
+// 比べるのは末尾から（:pathの字句は頭が共通で末尾が違うことが多い）
+func hmGet(d mut Dec, blk []byte, q int, n int) int {
+    if len(d.ents) < hmL + hmE + 1 {
+        return 0 - 1
+    }
+    mut e := 0
+    while e < hmE {
+        l := d.ents[hmL + e]
+        if l & 255 == n && n > 0 {
+            b := hmB + e * hmW
+            mut i := n
+            while i > 0 && d.ring[b + i - 1] == blk[q + i - 1] {
+                i -= 1
+            }
+            if i == 0 {
+                k := l >> 8
+                mut j := 0
+                while j < k {
+                    d.ring[(d.hw + j) & ringMask] = d.ring[b + hmEnc + j]
+                    j += 1
+                }
+                return k
+            }
+        }
+        e += 1
+    }
+    return 0 - 1
+}
+
+// 解いたblk[q:q+n]（字は輪のd.hwからk字）を記憶へ置く（大きいものと記憶の無いDecは置かない）
+func hmPut(d mut Dec, blk []byte, q int, n int, k int) {
+    if n == 0 || n > hmEnc || k > hmDec || len(d.ents) < hmL + hmE + 1 {
+        return
+    }
+    e := d.ents[hmL + hmE]
+    b := hmB + e * hmW
+    mut i := 0
+    while i < n {
+        d.ring[b + i] = blk[q + i]
+        i += 1
+    }
+    mut j := 0
+    while j < k {
+        d.ring[b + hmEnc + j] = d.ring[(d.hw + j) & ringMask]
+        j += 1
+    }
+    d.ents[hmL + e] = n | k << 8
+    d.ents[hmL + hmE] = (e + 1) & (hmE - 1)
 }
 
 // 正準Huffmanの符号の長さごとの数（長さ0〜30。2桁の16進）と、長さの順・同じ長さは記号の順に並べた記号（2桁の16進。最後の "--" = EOS）
@@ -618,6 +703,7 @@ func hput(d mut Dec, c byte, out mut []byte) {
 // 輪のwposに書いた名前nlと値vlの項目を表に足す（RFC 7541 4.4: 入らない大きさなら表を空にする）。
 // si = 名前の静的表の添字（無ければ0）。項目の始まりの上位のビットに置き、添字で引いたときにSiへ出す
 func add(d mut Dec, nl int, vl int, si int) {
+    d.Gen += 1
     s := nl + vl + 32
     if d.ringOver || s > d.max {
         evict(mut d, d.max + 1)

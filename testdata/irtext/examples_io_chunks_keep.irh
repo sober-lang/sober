@@ -1,5 +1,5 @@
-@@full	09756a2e413d0d2a	6914	130615
-@globals	2f66fd92bfe64e50	71	516
+@@full	e0b87dfce74813ef	6932	130988
+@globals	67342f2897c72d60	72	517
 main.check	a8073af2e1b9fa4e	77	1302
 main.main	24529daa30013451	447	9739
 main.pat	802ff25171477657	17	249
@@ -52,6 +52,7 @@ sober_entry	b4a2d4462970f03c	976	19097
 std/convert.FormatInt	151aa2fbcfb409ff	68	1306
 std/convert.decWord	976a0481e914d2ba	119	2161
 std/convert.formatUint	03b275590cce180d	375	7383
+std/internal/sys.ClockGetTime	e7cba17ca7036ec6	19	388
 std/io.Close	f2a4210f29b60944	12	196
 std/io.Open	bfd29aca39a45036	181	3343
 std/io.Raw	a22ee5772acbcf5e	19	362
@@ -59,7 +60,7 @@ std/io.WriteFile	c0219e26d63d7630	148	2770
 std/io.chunkEnd	bb6d2e1440203a4c	8	132
 std/io.errOf	e0abc0f7d3aac949	134	2354
 std/os.Mkdir	1e7189cedf04ee79	91	1697
-std/os.Monotonic	155e9e431a3427f4	104	2064
+std/os.Monotonic	251a28339b83db03	102	2048
 std/os.Run	4b8be3ada02955c6	300	5792
 std/os.argz	535d23757f2dbe10	179	3374
 std/os.errOf	0920c5afd0324c92	106	1859

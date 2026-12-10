@@ -1,5 +1,5 @@
-@@full	9864337910ae8b7f	10586	313136
-@head	d138a093629549b8	27	2117
+@@full	46976da9f2954fe6	10523	313060
+@head	e0bb8fddbb94f850	19	1639
 const evIn	fcb94c623e3303a2	1	44
 const evOut	f2e9227ea46ee614	1	45
 func Accept	55eb8bca0a9e543d	68	2288
@@ -12,8 +12,8 @@ func Recv	84d5fbbe34c6f811	183	5847
 func Send	29cc5ea7fe9057bc	98	3223
 func Serve	222c57ecd9da61b8	35	1397
 func Waiting	169f4bf07dc3ad56	14	615
-func connWait	104ee90e962301e8	70	2326
-func connectFd	6201356b6f4a6639	162	5204
+func connWait	ab4c2f75119353b3	70	2429
+func connectFd	729590413db9a2d3	164	5674
 func dialAll	63a76f36aa6dd874	66	2199
 func dialSa	7fbfce61b9b9472f	25	871
 func giveConn	96e0518cbaaae60f	18	750
@@ -27,7 +27,7 @@ func secFlush	78c5b1b10bfb7f7a	26	920
 func secOpen	3ccb608001aa5408	23	910
 func secSend	1a39a8201aa52c85	44	1556
 func sockaddr	01fbac42c0ffc833	55	1927
-func zoneIndex	018e58103034264b	219	6377
+func zoneIndex	2141fe8a1cd47d6b	219	6667
 type Bad	c46bc68f4fa91a27	1	64
 type Conn	4d593b80b88b328b	2	101
 type Listener	fdf1946beded3413	3	169

@@ -53,16 +53,18 @@ srv=testdata/segvcheck/srv.sober
 "$S2" build "$srv" -o "$W/srv" > "$W/bs.log" 2>&1 || { echo "segvcheck: FAIL build $srv: $(tail -c 300 "$W/bs.log")"; exit 1; }
 "$S2" build "$srv" --rt-mutant=183 -o "$W/srv183" > "$W/bs.log" 2>&1 || { echo "segvcheck: FAIL build $srv mutant 183: $(tail -c 300 "$W/bs.log")"; exit 1; }
 # conn <bin> → "slept <答えた/sleepの数> ok <答え> alive|dead <終了状態>"
+# 順は時間でなく合図で作る: 眠る8本が全部眠りに入った（/tasks = 8 + 問い合わせ）後に /deep を送り、/ok を見た後に合図のファイル（SEGV_GATE）を置いて眠りを解く
 conn() {
-    SOBER_WORKERS=2 "$1" > "$W/so" 2> "$W/se" &
+    rm -f "$W/gate"
+    SOBER_WORKERS=2 SEGV_GATE="$W/gate" "$1" > "$W/so" 2> "$W/se" &
     local p=$! port="" k cps=()
-    for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/so"); [ -n "$port" ] && break; sleep 0.1; done
-    for k in 1 2 3 4 5 6 7 8; do curl -s -m 5 "http://127.0.0.1:$port/sleep" > "$W/c$k" & cps+=($!); done
-    sleep 0.1
-    for k in 1 2 3 4; do curl -s -m 5 "http://127.0.0.1:$port/deep" > /dev/null; done
-    sleep 0.4
+    for _ in $(seq 600); do port=$(sed -n 's/^ready //p' "$W/so"); [ -n "$port" ] && break; sleep 0.1; done
+    for k in 1 2 3 4 5 6 7 8; do curl -s -m 60 "http://127.0.0.1:$port/sleep" > "$W/c$k" & cps+=($!); done
+    for _ in $(seq 600); do [ "$(curl -s -m 30 "http://127.0.0.1:$port/tasks")" -ge 9 ] 2> /dev/null && break; kill -0 $p 2> /dev/null || break; sleep 0.05; done
+    for k in 1 2 3 4; do curl -s -m 30 "http://127.0.0.1:$port/deep" > /dev/null; done
     local ok
-    ok=$(curl -s -m 5 "http://127.0.0.1:$port/ok")
+    ok=$(curl -s -m 30 "http://127.0.0.1:$port/ok")
+    : > "$W/gate"
     wait "${cps[@]}"
     local alive=dead
     kill -0 $p 2> /dev/null && alive=alive

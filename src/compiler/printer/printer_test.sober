@@ -10,8 +10,7 @@ import "std/iter"
 func roundTrip(src string) bool {
     b := bytes(src)
     t, ok := parser.Parse(b, lexer.Lex(b))
-    out := Print(t)
-    return ok && sameBytes(out, b)
+    return ok && sameBytes(Print(t), b)
 }
 
 func sameBytes(x []byte, y []byte) bool {
@@ -38,4 +37,48 @@ func TestKindPrint() {
     b := bytes(src)
     t, ok := parser.ParseIface(b, lexer.Lex(b))
     assert(ok && sameBytes(Print(t), b))
+}
+
+// \xHH の綴りは書かれたまま印字する（16進の大文字と小文字・正しいUTF-8を表す並びも書き換えない）。補間の文字列は定数部ごと。
+// 印字をもう一度読んで印字しても同じ（冪等）。テストの綴りは `\\` で書く（compiler/ のソースでは \x を使わない）
+func TestHexEscapePrint() {
+    assert(roundTrip("package main\n\nconst s = \"A\\x41\\x7F\\x00\\xE6\\x97\\xa5\\n\"\n"))
+    assert(roundTrip("package main\n\nfunc f(n int) string {\n    return \"\\x7f-\${n}-\\xC3\\xa9\${n}\\x01\"\n}\n"))
+    // \x を含まないリテラルは今までどおり（値から書く）
+    assert(roundTrip("package main\n\nconst s = \"a\\tb\\\\c\"\n"))
+}
+
+// 綴りを持たない文字列（合成・生のバイトで書かれたリテラル）の印字: 制御文字と 0x7f は \xHH。正しいUTF-8の並びはそのまま
+// （UTF-8として正しくないリテラルは読みで拒否されるので、印字の \xHH の規則は合成の文字列の保険）
+func TestQuotedBytes() {
+    mut src := mut []byte{}
+    for c <- bytes("package main\n\nconst s = \"a") {
+        src = append(src, c)
+    }
+    // 生の 0x01・0x7f と、正しい UTF-8 の「é」（0xc3 0xa9）
+    odd := []byte{1, 127, 195, 169}
+    for c <- odd {
+        src = append(src, c)
+    }
+    for c <- bytes("\"\n") {
+        src = append(src, c)
+    }
+    b := freeze(src)
+    t, ok := parser.Parse(b, lexer.Lex(b))
+    assert(ok)
+    out := Print(t)
+    want := bytes("package main\n\nconst s = \"a\\x01\\x7f")
+    mut w := mut []byte{}
+    for c <- want {
+        w = append(w, c)
+    }
+    w = append(w, 195)
+    w = append(w, 169)
+    for c <- bytes("\"\n") {
+        w = append(w, c)
+    }
+    assert(sameBytes(out, freeze(w)))
+    // 印字の結果を読み直して印字しても同じ
+    t2, ok2 := parser.Parse(out, lexer.Lex(out))
+    assert(ok2 && sameBytes(Print(t2), out))
 }

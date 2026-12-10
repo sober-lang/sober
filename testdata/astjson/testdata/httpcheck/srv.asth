@@ -1,8 +1,9 @@
-@@full	036c811b6ce68198	11497	360369
+@@full	8f7264fa80b317ab	11950	372633
 @head	e4f59f3dad8aa813	0	638
 func chunked	f3e4b83ae137ce2b	134	4713
 func dpath	f73e2675fd904859	16	590
 func dup	8abc889e98cd157d	27	1428
+func gateWait	4706514eb7fe0a4a	55	1868
 func genBytes	529f84a170f26b1c	69	2328
 func genChunks	8088b91e43bf1b13	94	3237
 func headerLines	1be1a7b877183808	35	1357
@@ -20,10 +21,10 @@ func sendFile	37b571074ad560c5	41	1456
 func serveTls	a18eec03c03f3c7a	27	1180
 func serveTlsConn	105ca6bcdfa19e6c	42	1750
 func sharedRoutes	79c71e5bcde73826	57	2621
-func slow	61c5166d0b858849	11	661
-func slowBody	d371dc499e1a8477	33	1122
-func sse	1c921ce6c3179d2f	42	1741
-func sseBody	c22b2d963e117aee	76	2820
+func slow	c8ba218832b8f7f0	21	990
+func slowBody	bf2d18bb7d5cd996	33	1151
+func sse	46cc21e4f78d2eed	52	2070
+func sseBody	8a3f7429919f94ff	76	2849
 func sseFlat	aef7f12d91189131	47	1900
 func stream	68f754573c39dca9	51	2212
 func upload	33160b4f391c04ce	101	3491

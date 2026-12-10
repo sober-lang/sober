@@ -44,6 +44,10 @@ const W_DEST = W_MAXD + 1
 // mut 実引数の行き先の深度（宛先構築レーン M5 — 呼び手が mut 実引数の束縛の深度の最小を書き、呼ばれた側が入口で読む。0 = 無し）
 // W_DESTに足す旗: 返る列へ追記する呼び出し（loader/dest.soberのマーク3）から来た — 呼ばれた側は戻りのコピーの床も宛先にする
 const DEST_RET = 4294967296
+// W_DESTの値の予約（.pair/design-dest-3.md 7節）: ビット40の立つ値は渡しのregionの識別子（下位32ビット。読む側は今は範囲外として入口の深度に倒す）
+const DEST_HANDLE = 1099511627776
+// 一様な規約の検査の口（SOBER_DEST_CHECK）の番兵: 入口が読んだ後に書く。次の入口がこれを読んだら、書かずに呼んだ呼び出しがある
+const DEST_SENTINEL = -1
 const W_ANCHOR = W_DEST + 1
 // 深度の計測口の旗（宛先構築レーン M5c — 入口が環境変数 SOBER_DEPTH_REPORT を読んで置く。真なら main の正常終了で rt.depth_report が
 // 到達した最深の深度を stderr へ）
@@ -64,7 +68,7 @@ const READ_CHUNK = 1048576 // read_file が 1 回の read(2) で region の先�
 // ランタイムのグローバルと関数を足して本体を組む（ir_rt.install と同じ順）
 func installRt(st mut St) {
     // ミュータント13（--map-stat）はmetaの後ろにmapの成長の計数を置く（panic.soberのmsAdd）
-    st.meta = addWorkerGlobal(mut st, int(strLit(mut st, "rt.meta")), META_WORDS + (if st.rtMut == 13 { 2 + MS_N } else if st.rtMut == 39 { 2 + MH_N } else if dlFn(st.rtD3) != 0 { 2 } else if st.taskUse { 1 } else { 0 }))
+    st.meta = addWorkerGlobal(mut st, int(strLit(mut st, "rt.meta")), META_WORDS + (if mutIs(st.rtMut, "13") { 2 + MS_N } else if mutIs(st.rtMut, "39") { 2 + MH_N } else if dlFn(st.rtD3) != 0 { 2 } else if st.taskUse { 1 } else { 0 }))
     if st.trapUse {
         st.trapG = addWorkerGlobal(mut st, int(strLit(mut st, "rt.trap")), TRAP_WORDS)
     }
@@ -88,7 +92,10 @@ func installRt(st mut St) {
     st.rtPanicMem = addFunc(mut st, int(strLit(mut st, "rt.panic_mem")), desugar.ListRef(list1(mut st, TyI64)), -1)
     // 深度の計測口（M5c — 本体は rt.panic_mem と同じく program の最後に組む）
     st.rtDrep = addFunc(mut st, int(strLit(mut st, "rt.depth_report")), desugar.ListRef(list0(mut st)), -1)
-    if st.rtMut == 39 {
+    if st.regionPoison {
+        st.rtRPoison = addFunc(mut st, int(strLit(mut st, "rt.region_poison")), desugar.ListRef(list1(mut st, TyI64)), -1)
+    }
+    if mutIs(st.rtMut, "39") {
         st.rtMemHw = addFunc(mut st, int(strLit(mut st, "rt.mem_sample")), desugar.ListRef(list0(mut st)), -1)
         st.rtStackPaint = addFunc(mut st, int(strLit(mut st, "rt.stack_paint")), desugar.ListRef(list0(mut st)), -1)
     }
@@ -127,7 +134,7 @@ func buildEntry(st mut St, main_fn FnRef, main_int bool) {
     actG := addGlobalInit(mut st, int(strLit(mut st, "rt.sigact")), 4, -1)
     begin(mut st, f)
     sp := 0
-    // ワーカー0の記録を %fsへ（段階6 P4-3 — 以降のrtの表はfsaddrで引く）
+    // ワーカー0の記録を %fsへ（段階6 P4-3 — 以降のrtの表はwkaddrで引く）
     if st.taskUse {
         call(mut st, st.rtWorkerInit, list0(mut st))
     }
@@ -143,7 +150,7 @@ func buildEntry(st mut St, main_fn FnRef, main_int bool) {
     br(mut st, reserve, list1(mut st, mb))
     setCur(mut st, reserve)
     slot := bin(mut st, BShl, c, iconst(mut st, 20))
-    a0 := iconst(mut st, 9)
+    a0 := iconst(mut st, sysNr(mut st, "SYS_MMAP"))
     a1 := iconst(mut st, 0)
     a2 := bin(mut st, BMul, slot, iconst(mut st, MAX_DEPTH))
     a3 := iconst(mut st, 3)
@@ -168,11 +175,11 @@ func buildEntry(st mut St, main_fn FnRef, main_int bool) {
     setCur(mut st, ok)
     // アリーナをスロットの大きさに揃える（1スロット分多く取り、揃えた先頭の前と後ろを返す）
     bs := bin(mut st, BAnd, bin(mut st, BAdd, bs0, bin(mut st, BSub, slot, iconst(mut st, 1))), bin(mut st, BSub, iconst(mut st, 0), slot))
-    syscall(mut st, list3(mut st, iconst(mut st, 11), bs0, bin(mut st, BSub, bs, bs0)))
-    syscall(mut st, list3(mut st, iconst(mut st, 11), bin(mut st, BAdd, bs, a2), bin(mut st, BSub, slot, bin(mut st, BSub, bs, bs0))))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), bs0, bin(mut st, BSub, bs, bs0)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), bin(mut st, BAdd, bs, a2), bin(mut st, BSub, slot, bin(mut st, BSub, bs, bs0))))
     // madvise(アリーナ, スロット × MAX_DEPTH, MADV_NOHUGEPAGE): 透過的 huge page だと深度のスロットに 1 バイト触るだけで 2 MB が
     // RSS に乗る（小さいプログラムでも 4〜6 MB・触った深度ごとに 2 MB）。題材の cycles は揺れの範囲だった。失敗は無視
-    syscall(mut st, list4(mut st, iconst(mut st, 28), bs, a2, iconst(mut st, 15)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bs, a2, iconst(mut st, 15)))
     // 実行可能メモリの放棄: prctl(PR_SET_MDWE = 65, PR_MDWE_REFUSE_EXEC_GAIN | PR_MDWE_NO_INHERIT = 3, 0, 0, 0) — 以後プロセスは書けて実行できる
     // ページを作れず、実行できないページに実行を足せない（コード注入への昇格路を閉じる — Soberは実行時にコードを作らない）。NO_INHERIT（Linux 6.6+）は
     // forkの子に引き継がないフラグ（os.Runで起動するJITの処理系を壊さない）。それを知らないカーネル（6.3〜6.5はEINVAL）・MDWEの無いカーネル
@@ -187,7 +194,7 @@ func buildEntry(st mut St, main_fn FnRef, main_int bool) {
     // 既定の動作の終了を exit_group(128 + sig) で再現する（143 / 130 — defer も行バッファも走らない既定の死と同じ）。PID 1 でなければ何も張らない
     // （振る舞いは今と同じ — 既定の動作のまま）。sigaction = [handler, flags = SA_RESTORER, restorer, mask 0]（ハンドラは戻らない）
     // ログを使うプログラム（logsink.sober）は、PID 1でなくても張る: ハンドラがログのバッファを書き出してから、既定の動作で死に直す
-    pid := syscall(mut st, list1(mut st, iconst(mut st, 39)))
+    pid := syscall(mut st, list1(mut st, iconst(mut st, sysNr(mut st, "SYS_GETPID"))))
     notInit := branchIf(mut st, if st.logUse { iconst(mut st, 1) } else { cmp(mut st, CEq, pid, iconst(mut st, 1)) })
     sa := globaladdr(mut st, actG)
     hTerm := funcaddr(mut st, fTerm)
@@ -195,11 +202,11 @@ func buildEntry(st mut St, main_fn FnRef, main_int bool) {
     store(mut st, sa, 1, iconst(mut st, 67108864))
     store(mut st, sa, 2, hTerm)
     store(mut st, sa, 3, iconst(mut st, 0))
-    syscall(mut st, list5(mut st, iconst(mut st, 13), iconst(mut st, 15), ptoi(mut st, sa), iconst(mut st, 0), iconst(mut st, 8)))
+    syscall(mut st, list5(mut st, iconst(mut st, sysNr(mut st, "SYS_RT_SIGACTION")), iconst(mut st, 15), ptoi(mut st, sa), iconst(mut st, 0), iconst(mut st, 8)))
     hInt := funcaddr(mut st, fInt)
     store(mut st, sa, 0, hInt)
     store(mut st, sa, 2, hInt)
-    syscall(mut st, list5(mut st, iconst(mut st, 13), iconst(mut st, 2), ptoi(mut st, sa), iconst(mut st, 0), iconst(mut st, 8)))
+    syscall(mut st, list5(mut st, iconst(mut st, sysNr(mut st, "SYS_RT_SIGACTION")), iconst(mut st, 2), ptoi(mut st, sa), iconst(mut st, 0), iconst(mut st, 8)))
     br(mut st, notInit, -1)
     setCur(mut st, notInit)
     store(mut st, meta, W_SLOTS, bs)
@@ -219,7 +226,7 @@ func buildEntry(st mut St, main_fn FnRef, main_int bool) {
     if st.taskUse {
         taskInitMain(mut st, sp)
     }
-    if st.rtMut == 39 {
+    if mutIs(st.rtMut, "39") {
         // main を呼ぶ直前の Σ（比べるのは 最大 − これ ≤ main.main の H）
         call(mut st, st.rtMemHw, list0(mut st))
         store(mut st, meta, META_WORDS + 2 + MH_ENTRY, load(mut st, meta, META_WORDS + 2 + MH_MAX))
@@ -245,24 +252,24 @@ func buildEntry(st mut St, main_fn FnRef, main_int bool) {
         setCur(mut st, bad)
         exit(mut st, PANIC)
         setCur(mut st, good)
-        syscall(mut st, list2(mut st, iconst(mut st, 231), code))
+        syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_EXIT_GROUP")), code))
     }
     exit(mut st, 0)
     // 停止のハンドラ: exit_group(128 + sig)（戻らない・flush しない — async-signal-safe）
     begin(mut st, fTerm)
     logSigExit(mut st, 15)
-    syscall(mut st, list2(mut st, iconst(mut st, 231), iconst(mut st, 143)))
+    syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_EXIT_GROUP")), iconst(mut st, 143)))
     exit(mut st, 143)
     begin(mut st, fInt)
     logSigExit(mut st, 2)
-    syscall(mut st, list2(mut st, iconst(mut st, 231), iconst(mut st, 130)))
+    syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_EXIT_GROUP")), iconst(mut st, 130)))
     exit(mut st, 130)
 }
 
 // prctl(op, a, 0, 0, 0)（MDWEのオプションは3〜5番目の引数が0でないとEINVAL — 明示の0を渡す）
 func prctl5(st mut St, op int, a int) int {
     args := listN(mut st, 6)
-    desugar.HeapSet(mut st.d, args + 1, iconst(mut st, 157))
+    desugar.HeapSet(mut st.d, args + 1, iconst(mut st, sysNr(mut st, "SYS_PRCTL")))
     desugar.HeapSet(mut st.d, args + 2, iconst(mut st, op))
     desugar.HeapSet(mut st.d, args + 3, iconst(mut st, a))
     desugar.HeapSet(mut st.d, args + 4, iconst(mut st, 0))
@@ -368,7 +375,7 @@ func buildFlush(st mut St) {
     off := bin(mut st, BAdd, iconst(mut st, W_LINE * 8), done_w)
     buf := ptoi(mut st, gepByte(mut st, meta, off))
     fd := load(mut st, meta, W_FD)
-    r := syscall(mut st, list4(mut st, iconst(mut st, 1), fd, buf, rest))
+    r := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_WRITE")), fd, buf, rest))
     retry := newBlock(mut st)
     not_intr := newBlock(mut st)
     condbr(mut st, cmp(mut st, CEq, r, iconst(mut st, -4)), retry, -1, not_intr, -1)
@@ -504,19 +511,19 @@ func madvRange(st mut St, meta int, lo int, hi int, bs int, size int) {
     setCur(mut st, body)
     raw := if st.taskUse { slotBase(mut st, meta, k) } else { iconst(mut st, 0) }
     // ミュータント43は予約ページのずらした基底のまま数える（下の守りを外した形が予約ページの下を返す）
-    start := if st.taskUse { if st.rtMut == 43 { raw } else { alignUp(mut st, raw, size) } } else { bin(mut st, BAdd, bs, bin(mut st, BMul, k, size)) }
+    start := if st.taskUse { if mutIs(st.rtMut, "43") { raw } else { alignUp(mut st, raw, size) } } else { bin(mut st, BAdd, bs, bin(mut st, BMul, k, size)) }
     used := bin(mut st, BSub, load(mut st, gepWord(mut st, meta, k), W_BUMP), start)
     condbr(mut st, cmp(mut st, CGt, used, keep), rel, -1, nxt, -1)
     setCur(mut st, rel)
     // 予約ページ（移す前 — チャンクのページ）は返さない（偽の基底から数えると予約ページの下の128 MiBを返してしまう）。予約ページから移したスロットは普通のスロット
     // ミュータント43（wincheckの検査）: 予約ページの守りを外す — 偽の基底から数えて予約ページの下のチャンクを返す
-    if winArm(mut st) && st.rtMut != 43 {
+    if winArm(mut st) && !mutIs(st.rtMut, "43") {
         relW := newBlock(mut st)
         condbr(mut st, call(mut st, st.rtWinIs, list1(mut st, raw)), nxt, -1, relW, -1)
         setCur(mut st, relW)
     }
     // madvise(start + keep, used - keep, MADV_DONTNEED = 4)。失敗は無視（返せなくても意味は変わらない）
-    syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BAdd, start, keep), bin(mut st, BSub, used, keep), iconst(mut st, 4)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAdd, start, keep), bin(mut st, BSub, used, keep), iconst(mut st, 4)))
     br(mut st, nxt, -1)
     setCur(mut st, nxt)
     br(mut st, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
@@ -638,7 +645,7 @@ func buildStrEq(st mut St) {
     // （little-endian — 差のワードを64 − 8nビット左へずらして余分を捨てる）。8バイトのloadは同じページの中ならフォルトしない — ページの末尾7バイトに
     // 掛かる番地（(p & 4095) > 4088）のときだけバイトの環へ。開発用 --rt-mutant=12 は常にバイトの環（短い等値の高速パスの差分オラクル — scripts/streq.sh）
     setCur(mut st, short)
-    if st.rtMut == 12 {
+    if mutIs(st.rtMut, "12") {
         br(mut st, bl, list1(mut st, i))
     } else {
         // 両方のページ内の位置から 4089 を引いた値の AND が負 ⇔ 両方とも 4088 以下（符号ビットの積 — 比較の真偽を値にしない）
@@ -765,13 +772,22 @@ func buildMapFind(st mut St, f FnRef, r MapRepr) {
     // 先端はmetaのワードを直に読む（regionBumpの命令を置くとmap_findが「regionを使わない関数」〔opt.soberのP0 — rfLocal〕から外れ、
     // map を引くだけの葉の関数の入口の enter が消えなくなる — jsonapi の KeyOf で命令 +1.7%）
     bw := gepWord(mut st, globaladdr(mut st, st.meta), d)
-    condbr(mut st, cmp(mut st, CEq, load(mut st, bw, W_BUMP), ixEnd), rw, -1, fresh, -1)
+    if st.dvMeter {
+        // 計量: 予約の中でも先端でもない古い索引は、作り直しで残る
+        lost := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, load(mut st, bw, W_BUMP), ixEnd), rw, -1, lost, -1)
+        setCur(mut st, lost)
+        dvmGrowAdd(mut st, d, bin(mut st, BSub, ixEnd, idx0))
+        br(mut st, fresh, -1)
+    } else {
+        condbr(mut st, cmp(mut st, CEq, load(mut st, bw, W_BUMP), ixEnd), rw, -1, fresh, -1)
+    }
     setCur(mut st, rw)
     store(mut st, bw, W_BUMP, idx0)
     br(mut st, fresh, -1)
     setCur(mut st, fresh)
     na := call(mut st, st.rtRalloc, list2(mut st, d, words))
-    if st.rtMut == 13 {
+    if mutIs(st.rtMut, "13") {
         msAdd(mut st, MS_IDXB, bin(mut st, BMul, words, iconst(mut st, 8)))
     }
     br(mut st, zj, list1(mut st, na))
@@ -1031,7 +1047,7 @@ func buildWriteMode(st mut St) {
     setErrno(mut st, e)
     ret(mut st, e)
     setCur(mut st, named)
-    r := syscall(mut st, list3(mut st, iconst(mut st, 90), ptoi(mut st, buf), mode))
+    r := syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_CHMOD")), ptoi(mut st, buf), mode))
     good := branchIf(mut st, cmp(mut st, CLt, r, iconst(mut st, 0)))
     re := bin(mut st, BSub, iconst(mut st, 0), r)
     setErrno(mut st, re)
@@ -1120,7 +1136,7 @@ func buildReadFd(st mut St) {
     br(mut st, done, -1)
     setCur(mut st, nonzero)
     // std/task を使うプログラムは region の先端へ直に読む（read_file と同じ — 読みの間に task が切り替わるので、ワーカーごとの iobuf は使えない）
-    r := if st.taskUse { rfdDirect(mut st, depth, out, fd, c, direct, plain) } else { syscall(mut st, list4(mut st, iconst(mut st, 0), fd, ptoi(mut st, buf), c)) }
+    r := if st.taskUse { rfdDirect(mut st, depth, out, fd, c, direct, plain) } else { syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_READ")), fd, ptoi(mut st, buf), c)) }
     if st.taskUse {
         // 読みの中でtaskが待つ（ringの読み・netの受け）間に、同じワーカーの他のtaskがerrnoのワードを書く — 待ちの後で置き直す（失敗は下で上書き）
         setErrno(mut st, iconst(mut st, 0))
@@ -1154,7 +1170,7 @@ func rfdDirect(st mut St, depth int, out int, fd int, c int, direct int, plain i
     end := colGrow(mut st, depth, out, c)
     mut r := 0
     if direct < 0 {
-        r = ioRw(mut st, 0, fd, end, c)
+        r = ioRead(mut st, fd, end, c)
     } else {
         bS := newBlock(mut st)
         bR := newBlock(mut st)
@@ -1169,14 +1185,14 @@ func rfdDirect(st mut St, depth int, out int, fd int, c int, direct int, plain i
             bN := newBlock(mut st)
             condbr(mut st, plain, bP, -1, bN, -1)
             setCur(mut st, bP)
-            br(mut st, bJ, list1(mut st, syscall(mut st, list4(mut st, iconst(mut st, 0), fd, end, c))))
+            br(mut st, bJ, list1(mut st, syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_READ")), fd, end, c))))
             setCur(mut st, bN)
             br(mut st, bJ, list1(mut st, call(mut st, nrv, list3(mut st, fd, end, c))))
         } else {
-            br(mut st, bJ, list1(mut st, syscall(mut st, list4(mut st, iconst(mut st, 0), fd, end, c))))
+            br(mut st, bJ, list1(mut st, syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_READ")), fd, end, c))))
         }
         setCur(mut st, bR)
-        br(mut st, bJ, list1(mut st, ioRw(mut st, 0, fd, end, c)))
+        br(mut st, bJ, list1(mut st, ioRead(mut st, fd, end, c)))
         setCur(mut st, bJ)
         frRecP(mut st, FK_RECV, fd, c, r)
     }
@@ -1222,7 +1238,7 @@ func buildStat(st mut St) {
     setErrno(mut st, e)
     ret(mut st, bin(mut st, BSub, iconst(mut st, 0), e))
     setCur(mut st, named)
-    r := syscall(mut st, list3(mut st, iconst(mut st, 4), ptoi(mut st, buf), ptoi(mut st, sb)))
+    r := syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_STAT")), ptoi(mut st, buf), ptoi(mut st, sb)))
     good := branchIf(mut st, cmp(mut st, CLt, r, iconst(mut st, 0)))
     setErrno(mut st, bin(mut st, BSub, iconst(mut st, 0), r))
     ret(mut st, r)
@@ -1264,7 +1280,7 @@ func buildSleep(st mut St) {
         bTfd2 := newBlock(mut st)
         sleepRing(mut st, zero, ms, bTfd2)
         setCur(mut st, bTfd2)
-        tfd := syscall(mut st, list3(mut st, iconst(mut st, 283), iconst(mut st, 1), iconst(mut st, 526336)))
+        tfd := syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_TIMERFD_CREATE")), iconst(mut st, 1), iconst(mut st, 526336)))
         bOk := branchIf(mut st, cmp(mut st, CLt, tfd, zero))
         ret(mut st, bin(mut st, BSub, zero, tfd))
         setCur(mut st, bOk)
@@ -1273,9 +1289,9 @@ func buildSleep(st mut St) {
         store(mut st, its, 1, zero)
         store(mut st, its, 2, bin(mut st, BDiv, ms, iconst(mut st, 1000)))
         store(mut st, its, 3, bin(mut st, BMul, bin(mut st, BRem, ms, iconst(mut st, 1000)), iconst(mut st, 1000000)))
-        syscall(mut st, list5(mut st, iconst(mut st, 286), tfd, zero, ptoi(mut st, its), zero))
+        syscall(mut st, list5(mut st, iconst(mut st, sysNr(mut st, "SYS_TIMERFD_SETTIME")), tfd, zero, ptoi(mut st, its), zero))
         r := call(mut st, chF(mut st, NETF_WAIT), list2(mut st, tfd, iconst(mut st, 1)))
-        syscall(mut st, list2(mut st, iconst(mut st, 3), tfd))
+        syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), tfd))
         ret(mut st, bin(mut st, BSub, zero, r))
         buildTmr(mut st)
         return
@@ -1283,7 +1299,7 @@ func buildSleep(st mut St) {
     ts := newSlotAddr(mut st, 2)
     store(mut st, ts, 0, bin(mut st, BDiv, ms, iconst(mut st, 1000)))
     store(mut st, ts, 1, bin(mut st, BMul, bin(mut st, BRem, ms, iconst(mut st, 1000)), iconst(mut st, 1000000)))
-    retErrno(mut st, syscall(mut st, list3(mut st, iconst(mut st, 35), ptoi(mut st, ts), iconst(mut st, 0))))
+    retErrno(mut st, syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_NANOSLEEP")), ptoi(mut st, ts), iconst(mut st, 0))))
 }
 
 // 開いた fd の登録簿（language.md 28 節「後始末」・Q4 = task ごと）: std/task のプログラムでは rt.open が開いた fd を今の task の
@@ -1299,7 +1315,7 @@ const FD_MASK = FD_CAP - 1
 
 // io_uring の user_data（と epoll の data）から fd の欄を取り出すマスク。ミュータント119は16ビットに戻す（scripts/fdcap.sh の自己点検）
 func fdMaskC(st mut St) int {
-    return iconst(mut st, if st.rtMut == 119 { 65535 } else { FD_MASK })
+    return iconst(mut st, if mutIs(st.rtMut, "119") { 65535 } else { FD_MASK })
 }
 
 // rt.open / rt.close（と std/task のプログラムなら登録簿の表と rt.fd_drain）を（初出なら）宣言する — 使うプログラムでだけ足す
@@ -1328,7 +1344,7 @@ func buildOpen(st mut St) {
     setErrno(mut st, e)
     ret(mut st, bin(mut st, BSub, iconst(mut st, 0), e))
     setCur(mut st, named)
-    o0 := iconst(mut st, 257)
+    o0 := iconst(mut st, sysNr(mut st, "SYS_OPENAT"))
     o1 := iconst(mut st, -100)
     o2 := ptoi(mut st, buf)
     o3 := iconst(mut st, 524288)
@@ -1346,7 +1362,7 @@ func buildOpen(st mut St) {
     setCur(mut st, opened)
     if st.taskUse {
         fits := branchIf(mut st, cmp(mut st, CGe, fd, iconst(mut st, FD_CAP)))
-        syscall(mut st, list2(mut st, iconst(mut st, 3), fd))
+        syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), fd))
         setErrno(mut st, iconst(mut st, 24))
         ret(mut st, iconst(mut st, -24))
         setCur(mut st, fits)
@@ -1386,7 +1402,7 @@ func buildClose(st mut St) {
         br(mut st, loop, list1(mut st, ptoi(mut st, gepWord(mut st, reg, bin(mut st, BSub, v, iconst(mut st, 1))))))
         setCur(mut st, done)
     }
-    retErrno(mut st, syscall(mut st, list2(mut st, iconst(mut st, 3), fd)))
+    retErrno(mut st, syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), fd)))
 }
 
 // fd_drain(tcb, stop, exit): taskのチェーンの頭がstopになるまでfdを閉じて外す（exit = 1はtaskの出口 — netのringのcloseをringへ積める）（子の入口の出口 — 死・切られた子はstop = 0で全部。
@@ -1414,7 +1430,7 @@ func buildFdDrain(st mut St) {
     if nop != -1 {
         call(mut st, nop, list4(mut st, iconst(mut st, 2), fd, 2, iconst(mut st, 0)))
     } else {
-        syscall(mut st, list2(mut st, iconst(mut st, 3), fd))
+        syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), fd))
     }
     br(mut st, loop, list1(mut st, nx))
     setCur(mut st, done)
@@ -1446,7 +1462,7 @@ func buildMkdir(st mut St) {
     setErrno(mut st, e)
     ret(mut st, e)
     setCur(mut st, named)
-    retErrno(mut st, syscall(mut st, list3(mut st, iconst(mut st, 83), ptoi(mut st, buf), iconst(mut st, 493))))
+    retErrno(mut st, syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MKDIR")), ptoi(mut st, buf), iconst(mut st, 493))))
 }
 
 // rename(from, to) → errno（std/os の sysRename）: 2 つの path を C 文字列にして rename（82 — 同じファイルシステムの中で原子的）
@@ -1467,7 +1483,7 @@ func buildRename(st mut St) {
     setErrno(mut st, e2)
     ret(mut st, e2)
     setCur(mut st, ok2)
-    retErrno(mut st, syscall(mut st, list3(mut st, iconst(mut st, 82), ptoi(mut st, b1), ptoi(mut st, b2))))
+    retErrno(mut st, syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_RENAME")), ptoi(mut st, b1), ptoi(mut st, b2))))
 }
 
 // environ(out): 環境変数を「NAME=値のバイト + 0」の連結で out に置く（入口の初期 rsp の envp — read_args と同じ形）
@@ -1502,12 +1518,12 @@ func buildEnviron(st mut St) {
     ret(mut st, -1)
 }
 
-// read(2)（nr 0）/ write(2)（nr 1）の 1 回: std/task を使うプログラムは rt.uio（ワーカーの ring があれば SQE を積んで待つ）・他は syscall
-func ioRw(st mut St, nr int, fd int, p int, n int) int {
+// read(2) の 1 回: std/task を使うプログラムは rt.uio（ワーカーの ring があれば SQE を積んで待つ — op 22 = IORING_OP_READ）・他は syscall
+func ioRead(st mut St, fd int, p int, n int) int {
     if st.taskUse {
-        return call(mut st, st.rtUio, list4(mut st, iconst(mut st, 22 + nr), fd, p, n))
+        return call(mut st, st.rtUio, list4(mut st, iconst(mut st, 22), fd, p, n))
     }
-    return syscall(mut st, list4(mut st, iconst(mut st, nr), fd, p, n))
+    return syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_READ")), fd, p, n))
 }
 
 // 行バッファが空でなければrt.flush（空の行の呼び出しを呼び手で省く）
@@ -1572,7 +1588,7 @@ func buildReadFile(st mut St, cstr FnRef) {
     setErrno(mut st, e)
     ret(mut st, -1)
     setCur(mut st, named)
-    o0 := iconst(mut st, 257)
+    o0 := iconst(mut st, sysNr(mut st, "SYS_OPENAT"))
     o1 := iconst(mut st, -100)
     o2 := ptoi(mut st, buf)
     o3 := iconst(mut st, 524288)
@@ -1609,7 +1625,7 @@ func buildReadFile(st mut St, cstr FnRef) {
     br(mut st, chunk, list1(mut st, iconst(mut st, READ_CHUNK)))
     setCur(mut st, chunk)
     end2 := colGrow(mut st, depth, out, ch)
-    n := ioRw(mut st, 0, fd, end2, ch)
+    n := ioRead(mut st, fd, end2, ch)
     // 読めた分（失敗・EOF は 0）に先端を詰め直す
     got0 := newBlock(mut st)
     gn := param(mut st, got0, TyI64)
@@ -1634,7 +1650,7 @@ func buildReadFile(st mut St, cstr FnRef) {
     store(mut st, out, 1, bin(mut st, BAdd, load(mut st, out, 1), n))
     br(mut st, loop, -1)
     setCur(mut st, close)
-    syscall(mut st, list2(mut st, iconst(mut st, 3), fd))
+    syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), fd))
     setErrno(mut st, err)
     ret(mut st, -1)
 }
@@ -1655,7 +1671,7 @@ func buildWriteAll(st mut St, f FnRef) {
     has := branchIf(mut st, cmp(mut st, CEq, left, iconst(mut st, 0)))
     ret(mut st, iconst(mut st, 0))
     setCur(mut st, has)
-    r := syscall(mut st, list4(mut st, iconst(mut st, 1), fd, ptoi(mut st, gepByte(mut st, src, pos)), left))
+    r := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_WRITE")), fd, ptoi(mut st, gepByte(mut st, src, pos)), left))
     not_intr := branchIf(mut st, cmp(mut st, CEq, r, iconst(mut st, -4)))
     br(mut st, xl, list1(mut st, pos))
     setCur(mut st, not_intr)
@@ -1676,7 +1692,7 @@ func buildWriteFile(st mut St, cstr FnRef, wall FnRef) {
     setErrno(mut st, e)
     ret(mut st, e)
     setCur(mut st, named)
-    o0 := iconst(mut st, 257)
+    o0 := iconst(mut st, sysNr(mut st, "SYS_OPENAT"))
     o1 := iconst(mut st, -100)
     o2 := ptoi(mut st, buf)
     o3 := iconst(mut st, 524865)
@@ -1695,7 +1711,7 @@ func buildWriteFile(st mut St, cstr FnRef, wall FnRef) {
     setCur(mut st, opened)
     err := call(mut st, wall, list2(mut st, fd, data))
     // close(fd)
-    cr := syscall(mut st, list2(mut st, iconst(mut st, 3), fd))
+    cr := syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), fd))
     final := newBlock(mut st)
     fe := param(mut st, final, TyI64)
     cl_bad := newBlock(mut st)
@@ -1796,7 +1812,7 @@ func buildReadDir(st mut St, cstr FnRef) {
     setErrno(mut st, e)
     ret(mut st, -1)
     setCur(mut st, named)
-    o0 := iconst(mut st, 257)
+    o0 := iconst(mut st, sysNr(mut st, "SYS_OPENAT"))
     o1 := iconst(mut st, -100)
     o2 := ptoi(mut st, buf)
     o3 := iconst(mut st, 589824)
@@ -1817,7 +1833,7 @@ func buildReadDir(st mut St, cstr FnRef) {
     err := param(mut st, close, TyI64)
     br(mut st, loop, -1)
     setCur(mut st, loop)
-    n := syscall(mut st, list4(mut st, iconst(mut st, 217), fd, ptoi(mut st, buf), iconst(mut st, IO_BUF)))
+    n := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_GETDENTS64")), fd, ptoi(mut st, buf), iconst(mut st, IO_BUF)))
     not_intr := branchIf(mut st, cmp(mut st, CEq, n, iconst(mut st, -4)))
     br(mut st, loop, -1)
     setCur(mut st, not_intr)
@@ -1847,7 +1863,7 @@ func buildReadDir(st mut St, cstr FnRef) {
     store(mut st, out, 1, bin(mut st, BAdd, load(mut st, out, 1), bin(mut st, BAdd, ln, iconst(mut st, 2))))
     br(mut st, rl, list1(mut st, bin(mut st, BAdd, pos, reclen)))
     setCur(mut st, close)
-    syscall(mut st, list2(mut st, iconst(mut st, 3), fd))
+    syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), fd))
     setErrno(mut st, err)
     ret(mut st, -1)
 }
@@ -1902,7 +1918,7 @@ func buildRunBody(st mut St, fn FnRef, fd0 int) {
     sp := itop(mut st, load(mut st, globaladdr(mut st, st.meta), W_ARGV))
     envp0 := gepWord(mut st, sp, bin(mut st, BAdd, load(mut st, sp, 0), iconst(mut st, 2)))
     envp := if fd0 == 2 { envList(mut st, buf, kd) } else { envp0 }
-    pid := syscall(mut st, list1(mut st, iconst(mut st, 57)))
+    pid := syscall(mut st, list1(mut st, iconst(mut st, sysNr(mut st, "SYS_FORK"))))
     forked := branchIf(mut st, cmp(mut st, CLt, pid, iconst(mut st, 0)))
     ret(mut st, pid)
     setCur(mut st, forked)
@@ -1912,18 +1928,18 @@ func buildRunBody(st mut St, fn FnRef, fd0 int) {
         dupFd(mut st, fd0 + 1, 2)
     }
     eargs := listN(mut st, 4)
-    desugar.HeapSet(mut st.d, eargs + 1, iconst(mut st, 59))
+    desugar.HeapSet(mut st.d, eargs + 1, iconst(mut st, sysNr(mut st, "SYS_EXECVE")))
     desugar.HeapSet(mut st.d, eargs + 2, load(mut st, buf, 0))
     desugar.HeapSet(mut st.d, eargs + 3, ptoi(mut st, buf))
     desugar.HeapSet(mut st.d, eargs + 4, ptoi(mut st, envp))
     syscall(mut st, eargs)
-    syscall(mut st, list2(mut st, iconst(mut st, 231), iconst(mut st, 127)))
+    syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_EXIT_GROUP")), iconst(mut st, 127)))
     ret(mut st, iconst(mut st, 127))
     setCur(mut st, parent)
     // 子の状態は buf[0] へ（argv の列は親ではもう要らない）
     store(mut st, buf, 0, iconst(mut st, 0))
     wargs := listN(mut st, 5)
-    desugar.HeapSet(mut st.d, wargs + 1, iconst(mut st, 61))
+    desugar.HeapSet(mut st.d, wargs + 1, iconst(mut st, sysNr(mut st, "SYS_WAIT4")))
     desugar.HeapSet(mut st.d, wargs + 2, pid)
     desugar.HeapSet(mut st.d, wargs + 3, ptoi(mut st, buf))
     desugar.HeapSet(mut st.d, wargs + 4, iconst(mut st, 0))
@@ -1996,7 +2012,7 @@ func dupFd(st mut St, arg int, to int) {
     dup := newBlock(mut st)
     condbr(mut st, cmp(mut st, CLt, fd, iconst(mut st, 0)), skip, -1, dup, -1)
     setCur(mut st, dup)
-    syscall(mut st, list3(mut st, iconst(mut st, 33), fd, iconst(mut st, to)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_DUP2")), fd, iconst(mut st, to)))
     br(mut st, skip, -1)
     setCur(mut st, skip)
 }

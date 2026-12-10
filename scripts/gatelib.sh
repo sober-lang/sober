@@ -441,14 +441,14 @@ beyond_stage1() { # $1 = IRテキスト。stage1（凍結したZig）のIRの語
     # obs・optdiff・Sober生成のゴールデン（irtext / lltext）・Goの比較用の実装が見る（「Zig ≡ Soberの差分は凍結コーパスだけで見る」の規約どおり）
     # 段階6 P3a-2aで2度目の拡張: taskの罠（`= trap ` と `unwind` — compiler/lower/trap.sober）
     # 段階6 P3b-1で3度目: taskの切替（`tswitch` / `tstart` — compiler/lower/task.sober）
-    # 段階6 P4-3 / P4-4で4度目: %fsの番地・不可分の命令・スレッドの生成（`fsaddr` / `atomic.*` / `fence` / `pause` / `clone`）— 段階6 P6-1で
+    # 段階6 P4-3 / P4-4で4度目: %fsの番地・不可分の命令・スレッドの生成（`wkaddr` / `atomic.*` / `fence` / `pause` / `clone`）— 段階6 P6-1で
     # 5度目（ハッシュタスク2026-10-09）: 積の上位 `mulhi`（mapのハッシュmum — string鍵のmapを使うentryは全部この語彙の外になる）
     # compiler/ 自身が std/task を使い始めて、コンパイラ自身の IR がこの語彙を越えた（stages の cross・errtrace の自己適用が踏んだ）
     # 6度目（TLSタスク796）: AES-GCMのチャンク（`aes.cpu` / `aes.key` / `aes.ctr` / `aes.ghash` — compiler/lower/aes.sober）
     # 7度目（RSAの続き — report-864）: 多倍長のチャンク（`mm.cpu` / `mm.mul` — compiler/lower/mulx.sober）
     # 8度目（deflate v2）: 狭いワードの読み書き（`load16` / `store16` / `load32` / `store32` — pool.ScratchのLoadRaw16等）
     # 9度目（ログのフェーズ①）: vDSOの呼び出し `vcall`（print.Logの時刻 — std/taskを使わないプログラムにも現れる）
-    grep -qE '= (fadd|fsub|fmul|fdiv|fsqrt|fofint|ftoint|feq|fne|flt|fle|fgt|fge|trap|fsaddr|atomic\.[a-z]+|clone|mulhi|aes\.[a-z]+|mm\.[a-z]+|load16|load32) |= vcall\(|^ *(unwind|tswitch |tstart |fence|pause|fsaddr |atomic\.|clone |store16 |store32 )' "$1"
+    grep -qE '= (fadd|fsub|fmul|fdiv|fsqrt|fofint|ftoint|feq|fne|flt|fle|fgt|fge|trap|wkaddr|atomic\.[a-z]+|clone|mulhi|aes\.[a-z]+|mm\.[a-z]+|load16|load32) |= vcall\(|^ *(unwind|tswitch |tstart |fence|pause|fsaddr |atomic\.|clone |store16 |store32 )' "$1"
 }
 
 neg_beyond_stage1() { # $1 = 負例のentry（testdata/loader_neg/<名前>/app）。その負例の格納場所にマークbeyond_stage1（中身 = 理由）があれば0 —

@@ -1,5 +1,5 @@
-@@full	d751728422a39fb6	9556	192825
-@globals	bfd3696701687206	55	995
+@@full	e7cbafb54b51f7fb	9518	191856
+@globals	20976a208ab7ce77	55	1031
 main.main	804649cd8d09a8dc	2428	55371
 main.orNone	ac567d3a4bcb0a56	48	910
 rt.cat8	d7763d59e08dbc55	20	361
@@ -44,7 +44,7 @@ std/internal/bigint.SetInt	ef6ce6e5682dfadb	160	3210
 std/internal/bigint.Shl	806e11aa2ca1cc6c	455	8859
 std/internal/bigint.Sub	93df35cf205b0400	134	2282
 std/internal/bigint.Top	9e9f82c5bffc07d0	58	1015
-std/internal/floatfmt.Format	d863f6a1f3560867	1190	24698
+std/internal/floatfmt.Format	52ee59f5d3a876df	1171	24190
 std/internal/floatfmt.bitLen	9606e020815ec21a	39	654
-std/internal/floatfmt.exactShort	59df735dc5363b8b	386	7276
+std/internal/floatfmt.exactShort	37eebc3d86e0e87d	365	6755
 std/internal/floatfmt.shortest	d9eec61d1a123779	889	18851

@@ -8,11 +8,11 @@ package lower
 // 譲るまでに読んで回る回数
 const LOCK_SPIN = 64
 // 開発用 --rt-mutant: 譲らずに回り続ける元の鍵（検査 oversub が落ちることを確かめる）
-const LOCK_MUT_SPIN = 105
+const LOCK_MUT_SPIN = "105"
 
 // p[off]の鍵を取る。rt.lock_waitの無いプログラム（taskの無いプログラム — 取り合う相手が居ない）は譲らずに回る形
 func lockTake(st mut St, p int, off int) {
-    if st.rtMut == LOCK_MUT_SPIN || int(st.rtLockWait) < 0 {
+    if mutIs(st.rtMut, LOCK_MUT_SPIN) || int(st.rtLockWait) < 0 {
         loop := newBlock(mut st)
         got := newBlock(mut st)
         br(mut st, loop, -1)
@@ -51,8 +51,8 @@ func buildLockWait(st mut St) {
     p := 0 // 引数0（鍵のワードの番地）
     zero := iconst(mut st, 0)
     // ミュータント4の数え（mn.sober MK0の20〜25）: 入った数と、どの鍵か（MN_OLOCK / MN_RLOCK）
-    isO := if st.rtMut == 4 { cmp(mut st, CEq, ptoi(mut st, p), ptoi(mut st, gepWord(mut st, globaladdr(mut st, st.mnG), iconst(mut st, MN_OLOCK)))) } else { 0 }
-    isR := if st.rtMut == 4 { cmp(mut st, CEq, ptoi(mut st, p), ptoi(mut st, gepWord(mut st, globaladdr(mut st, st.mnG), iconst(mut st, MN_RLOCK)))) } else { 0 }
+    isO := if mutIs(st.rtMut, "4") { cmp(mut st, CEq, ptoi(mut st, p), ptoi(mut st, gepWord(mut st, globaladdr(mut st, st.mnG), iconst(mut st, MN_OLOCK)))) } else { 0 }
+    isR := if mutIs(st.rtMut, "4") { cmp(mut st, CEq, ptoi(mut st, p), ptoi(mut st, gepWord(mut st, globaladdr(mut st, st.mnG), iconst(mut st, MN_RLOCK)))) } else { 0 }
     mInc(mut st, 20)
     mAdd(mut st, 22, isO)
     mAdd(mut st, 23, isR)
@@ -75,7 +75,7 @@ func buildLockWait(st mut St) {
     mInc(mut st, 21)
     mAdd(mut st, 24, isO)
     mAdd(mut st, 25, isR)
-    _ = syscall(mut st, list1(mut st, iconst(mut st, 24)))
+    _ = syscall(mut st, list1(mut st, iconst(mut st, sysNr(mut st, "SYS_SCHED_YIELD"))))
     br(mut st, spin, list1(mut st, zero))
     setCur(mut st, got)
     ret(mut st, -1)

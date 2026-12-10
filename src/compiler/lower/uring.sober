@@ -84,7 +84,7 @@ func urAdd(st mut St, x int, k int) int {
 // 番地x + k（バイト）の32ビット（符号なし）。4バイトだけ読む（フィールドが確保した領域の最後の4バイトにあっても、領域の外を読まない。
 // 例: 固定ファイルの表の最後の枠の世代）。ミュータント102（scripts/iouring.sh）は8バイトを読んで下位32ビットを取る前の形
 func urLd32(st mut St, x int, k int) int {
-    if st.rtMut == 102 {
+    if mutIs(st.rtMut, "102") {
         return bin(mut st, BAnd, load(mut st, itop(mut st, urAdd(mut st, x, k)), 0), iconst(mut st, 4294967295))
     }
     return loadN(mut st, 4, itop(mut st, urAdd(mut st, x, k)), 0)
@@ -109,7 +109,7 @@ func urSys(st mut St, nr int, xs []int) int {
 
 // ring の fd の off から size バイトを共有で写す（MAP_SHARED | MAP_POPULATE）。失敗（負の errno）なら bFb へ -12 で
 func urMmap(st mut St, size int, fd int, off int, bFb BlkRef) int {
-    a := urSys(mut st, 9, []int{iconst(mut st, 0), size, iconst(mut st, 3), iconst(mut st, 32769), fd, iconst(mut st, off)})
+    a := urSys(mut st, sysNr(mut st, "SYS_MMAP"), []int{iconst(mut st, 0), size, iconst(mut st, 3), iconst(mut st, 32769), fd, iconst(mut st, off)})
     urBail(mut st, cmp(mut st, CUge, a, iconst(mut st, -4095)), bFb, iconst(mut st, -12), fd)
     return a
 }
@@ -121,7 +121,7 @@ func urBail(st mut St, c int, bFb BlkRef, e int, fd int) {
     condbr(mut st, c, bad, -1, ok, -1)
     setCur(mut st, bad)
     if fd >= 0 {
-        urSys(mut st, 3, []int{fd})
+        urSys(mut st, sysNr(mut st, "SYS_CLOSE"), []int{fd})
     }
     br(mut st, bFb, list1(mut st, e))
     setCur(mut st, ok)
@@ -191,7 +191,7 @@ func buildUringInit(st mut St) {
         setCur(mut st, bTry)
         urSt32(mut st, urAdd(mut st, pa, 4), iconst(mut st, UR_NCQ))
         urSt32(mut st, urAdd(mut st, pa, 8), iconst(mut st, UR_NETF))
-        f1 := urSys(mut st, 425, []int{iconst(mut st, UR_NSQ), pa})
+        f1 := urSys(mut st, sysNr(mut st, "SYS_IO_URING_SETUP"), []int{iconst(mut st, UR_NSQ), pa})
         bNet := newBlock(mut st)
         bClr := newBlock(mut st)
         condbr(mut st, cmp(mut st, CGe, f1, zero), bNet, -1, bClr, -1)
@@ -201,9 +201,9 @@ func buildUringInit(st mut St) {
         // 残すとウェイクアップする側（mnClaim）がepollの側のeventfdへ書き、ringでスリープするワーカーをウェイクアップし損ねる
         ep0 := load(mut st, wk, WK_EP)
         bNe0 := branchIf(mut st, cmp(mut st, CNe, ep0, zero))
-        urSys(mut st, 3, []int{load(mut st, itop(mut st, ep0), EP_FD)})
-        urSys(mut st, 3, []int{load(mut st, itop(mut st, ep0), UR_EFD)})
-        urSys(mut st, 11, []int{ep0, iconst(mut st, 4096)})
+        urSys(mut st, sysNr(mut st, "SYS_CLOSE"), []int{load(mut st, itop(mut st, ep0), EP_FD)})
+        urSys(mut st, sysNr(mut st, "SYS_CLOSE"), []int{load(mut st, itop(mut st, ep0), UR_EFD)})
+        urSys(mut st, sysNr(mut st, "SYS_MUNMAP"), []int{ep0, iconst(mut st, 4096)})
         store(mut st, wk, WK_EP, zero)
         br(mut st, bNe0, -1)
         setCur(mut st, bNe0)
@@ -215,7 +215,7 @@ func buildUringInit(st mut St) {
         br(mut st, bOld, -1)
         setCur(mut st, bOld)
     }
-    br(mut st, bGot, list1(mut st, urSys(mut st, 425, []int{iconst(mut st, UR_ENTRIES), pa})))
+    br(mut st, bGot, list1(mut st, urSys(mut st, sysNr(mut st, "SYS_IO_URING_SETUP"), []int{iconst(mut st, UR_ENTRIES), pa})))
     setCur(mut st, bGot)
     urBail(mut st, cmp(mut st, CLt, fd, zero), bFb, fd, -1)
     // FEAT_SINGLE_MMAP（SQ と CQ の環が 1 つの写し — 5.4）と FEAT_RW_CUR_POS（off = -1 で今の位置 — 5.6・READ / WRITE の op もここから）が
@@ -229,7 +229,7 @@ func buildUringInit(st mut St) {
     ring := urMmap(mut st, imax(mut st, sqsz, cqsz), fd, 0, bFb)
     sqes := urMmap(mut st, bin(mut st, BShl, nsq, iconst(mut st, 6)), fd, 268435456, bFb)
     // ウェイクアップのeventfd（EFD_CLOEXEC — 読みはringに出すので塞ぐ形のまま。O_NONBLOCKだとringの読みが -EAGAIN で返る）
-    efd := urSys(mut st, 290, []int{zero, iconst(mut st, 524288)})
+    efd := urSys(mut st, sysNr(mut st, "SYS_EVENTFD2"), []int{zero, iconst(mut st, 524288)})
     urBail(mut st, cmp(mut st, CLt, efd, zero), bFb, efd, fd)
     rp := itop(mut st, rec)
     store(mut st, rp, 0, fd)
@@ -239,7 +239,7 @@ func buildUringInit(st mut St) {
     store(mut st, rp, UR_ONE, one)
     store(mut st, rp, UR_RFR, iconst(mut st, 4294967295))
     store(mut st, rp, UR_RFR + 1, fd)
-    rfd := cmp(mut st, CEq, urSys(mut st, 427, []int{fd, iconst(mut st, 20), urAdd(mut st, rec, UR_RFR * 8), one}), one)
+    rfd := cmp(mut st, CEq, urSys(mut st, sysNr(mut st, "SYS_IO_URING_REGISTER"), []int{fd, iconst(mut st, 20), urAdd(mut st, rec, UR_RFR * 8), one}), one)
     store(mut st, rp, UR_EFDX, bin(mut st, BAdd, fd, bin(mut st, BMul, rfd, bin(mut st, BSub, urLd32(mut st, urAdd(mut st, rec, UR_RFR * 8), 0), fd))))
     store(mut st, rp, UR_EFL, bin(mut st, BShl, rfd, iconst(mut st, 4)))
     store(mut st, wk, WK_RING, rec)
@@ -277,7 +277,7 @@ func buildUringInit(st mut St) {
     }
     urSt32(mut st, bin(mut st, BAdd, bin(mut st, BAdd, ring, urLd32(mut st, sqo, 24)), bin(mut st, BShl, idx, iconst(mut st, 2))), idx)
     urSt32(mut st, tailA, urAdd(mut st, t, 1))
-    en := urSys(mut st, 426, []int{load(mut st, rp, UR_EFDX), one, one, bin(mut st, BOr, one, load(mut st, rp, UR_EFL)), zero, zero})
+    en := urSys(mut st, sysNr(mut st, "SYS_IO_URING_ENTER"), []int{load(mut st, rp, UR_EFDX), one, one, bin(mut st, BOr, one, load(mut st, rp, UR_EFL)), zero, zero})
     headA := bin(mut st, BAdd, ring, urLd32(mut st, cqo, 0))
     h := urLd32(mut st, headA, 0)
     cmask := urLd32(mut st, bin(mut st, BAdd, ring, urLd32(mut st, cqo, 8)), 0)
@@ -340,7 +340,7 @@ func urSqeW5(st mut St, rec int, w0 int, addr int, n int, ud int, off int, w5 in
     urSt32(mut st, tailA, urAdd(mut st, t, 1))
     wk := globaladdr(mut st, st.wkG)
     store(mut st, wk, WK_IOSUB, urAdd(mut st, load(mut st, wk, WK_IOSUB), 1))
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         // カウンタ: 積んだSQE・バッファの最初のSQEの時刻（WK_KHOLD — 0 = バッファ無し）
         kInc(mut st, 10)
         bH := branchIf(mut st, cmp(mut st, CEq, load(mut st, wk, WK_KHOLD), iconst(mut st, 0)))
@@ -356,7 +356,7 @@ func urRoom(st mut St, rec int) {
     wk := globaladdr(mut st, st.wkG)
     n := load(mut st, wk, WK_IOSUB)
     bFull := branchIf(mut st, cmp(mut st, CGe, n, urLd32(mut st, urAdd(mut st, rec, UR_PARAMS), 0)))
-    r := urSys(mut st, 426, []int{load(mut st, itop(mut st, rec), UR_EFDX), n, iconst(mut st, 0), load(mut st, itop(mut st, rec), UR_EFL), iconst(mut st, 0), iconst(mut st, 0)})
+    r := urSys(mut st, sysNr(mut st, "SYS_IO_URING_ENTER"), []int{load(mut st, itop(mut st, rec), UR_EFDX), n, iconst(mut st, 0), load(mut st, itop(mut st, rec), UR_EFL), iconst(mut st, 0), iconst(mut st, 0)})
     kInc(mut st, 11)
     store(mut st, wk, WK_IOSUB, bin(mut st, BSub, n, imax(mut st, r, iconst(mut st, 0))))
     br(mut st, bFull, -1)
@@ -386,7 +386,7 @@ func buildUio(st mut St) {
     ok := bin(mut st, BAnd, cmp(mut st, CNe, rec, iconst(mut st, 0)), cmp(mut st, CLt, load(mut st, wk, WK_IOFLY), iconst(mut st, UR_FLYMAX)))
     condbr(mut st, ok, bRing, -1, bSync, -1)
     setCur(mut st, bSync)
-    ret(mut st, syscall(mut st, list4(mut st, bin(mut st, BSub, op, iconst(mut st, 22)), fd, addr, n)))
+    ret(mut st, syscall(mut st, list4(mut st, uioNr(mut st, op), fd, addr, n)))
     setCur(mut st, bRing)
     me := waitSelf(mut st)
     mp := itop(mut st, me)
@@ -417,7 +417,7 @@ func urNetGate(st mut St, rec int, wait int, frc int) int {
     // 満了で積んだSENDは、taskが8本ぶん積んだ後の取り込みか、走れるtaskが尽きたスリープのenterで提出される（IOFLYに数えてあるので
     // ワーカーはfutexでスリープしない）
     // ミュータント89（検査一式 — scripts/delaylat.sh）: 満了で積んだSENDも数える（連鎖の形）
-    pk := if chF(mut st, NETF_RECV) != -1 { bin(mut st, BAdd, bin(mut st, BSub, load(mut st, globaladdr(mut st, st.wkG), WK_IOSUB), if st.rtMut == 89 { zero } else { load(mut st, rp, UR_TFP) }), load(mut st, rp, UR_TPK)) } else { load(mut st, globaladdr(mut st, st.wkG), WK_IOSUB) }
+    pk := if chF(mut st, NETF_RECV) != -1 { bin(mut st, BAdd, bin(mut st, BSub, load(mut st, globaladdr(mut st, st.wkG), WK_IOSUB), if mutIs(st.rtMut, "89") { zero } else { load(mut st, rp, UR_TFP) }), load(mut st, rp, UR_TPK)) } else { load(mut st, globaladdr(mut st, st.wkG), WK_IOSUB) }
     bRet := branchIf(mut st, bin(mut st, BAnd, bin(mut st, BAnd, unet, cmp(mut st, CEq, wait, zero)), bin(mut st, BAnd, cmp(mut st, CLt, pk, iconst(mut st, UR_POKE)), cmp(mut st, CEq, frc, zero))))
     ret(mut st, -1)
     setCur(mut st, bRet)
@@ -454,7 +454,7 @@ func urNetGate(st mut St, rec int, wait int, frc int) int {
     setCur(mut st, bArm)
     bUpd := newBlock(mut st)
     // 変異233: 縮んだ期限で時計を替えない（積んである遅い期限の満了まで、手前の期限が切られない）
-    condbr(mut st, cmp(mut st, CLt, lo, if st.rtMut == 233 { lo } else { armed }), bUpd, -1, bD, list1(mut st, zero))
+    condbr(mut st, cmp(mut st, CLt, lo, if mutIs(st.rtMut, "233") { lo } else { armed }), bUpd, -1, bD, list1(mut st, zero))
     setCur(mut st, bUpd)
     dltSet(mut st, rec, lo)
     // IORING_OP_TIMEOUT_REMOVE（12）: addr = 替える時計のuser_data・off = 新しいtimespec・timeout_flags = UPDATE | ABS（3）。完了は捨てる
@@ -649,7 +649,7 @@ func buildUpoll(st mut St) {
     // 期限の走査が待ち手をウェイクアップしたらスリープしない（覗くだけ — ウェイクアップしたtaskを走らせる）
     mc0 := if net { bin(mut st, BMul, wait, cmp(mut st, CEq, load(mut st, tk, TK_READY), zero)) } else { wait }
     mc := if fuse { bin(mut st, BMul, mc0, urAdd(mut st, fq, 1)) } else { mc0 }
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         // カウンタ: バッファがあった提出の回数と、バッファの最初のSQEからの時間
         h1 := load(mut st, wk, WK_KHOLD)
         bH1 := branchIf(mut st, cmp(mut st, CNe, h1, iconst(mut st, 0)))
@@ -672,7 +672,7 @@ func buildUpoll(st mut St) {
         br(mut st, bLg, -1)
         setCur(mut st, bLg)
     }
-    r := urSys(mut st, 426, []int{load(mut st, rp, UR_EFDX), n, mc, bin(mut st, BOr, fl, load(mut st, rp, UR_EFL)), ga, gs})
+    r := urSys(mut st, sysNr(mut st, "SYS_IO_URING_ENTER"), []int{load(mut st, rp, UR_EFDX), n, mc, bin(mut st, BOr, fl, load(mut st, rp, UR_EFL)), ga, gs})
     if fuse {
         store(mut st, wk, WK_FUSEQ, zero)
     }
@@ -686,7 +686,7 @@ func buildUpoll(st mut St) {
     br(mut st, bNw, -1)
     setCur(mut st, bNw)
     kInc(mut st, 11)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kxAdd(mut st, 2, bin(mut st, BAnd, cmp(mut st, CEq, r, iconst(mut st, -62)), cmp(mut st, CNe, mc, zero)))
     }
     condbr(mut st, cmp(mut st, CGe, r, zero), bSub, -1, bReap, -1)
@@ -811,7 +811,7 @@ func buildUpoll(st mut St) {
     setCur(mut st, hn)
     br(mut st, hl, list1(mut st, bin(mut st, BAnd, urAdd(mut st, h, 1), iconst(mut st, 4294967295))))
     setCur(mut st, hd)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         // カウンタ: CQEを1つ以上取り込んだ回の、前の取り込みからの間隔（取り込んだ完了の待ちの上界）
         kn := clockNs(mut st)
         h0 := urLd32(mut st, headA, 0)

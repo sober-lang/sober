@@ -251,7 +251,7 @@ func tcOwnNode(st mut S, n NodeRef) {
 }
 
 // 節 → 型の表の記録（鍵は節か別キー — 0 - 1 - 節 = 型引数の組・PREDIR = 振り分け先の関数・IMPLKEY = 暗黙の freeze の期待型・
-// FORSRCKEY = forの生成元のフラグ〔値はフラグの数〕）。頭に札（0 = 節・1〜4 = 別キー）— 値を読み戻すときに節の参照の札〔TC_NODE〕と取り違えない
+// FORSRCKEY = forの生成元のフラグ〔値はフラグの数〕・LAMKEY = ラムダの期待する関数型）。頭に札（0 = 節・1〜5 = 別キー）— 値を読み戻すときに節の参照の札〔TC_NODE〕と取り違えない
 func tcEnt(st mut S, e YEnt) {
     if e.key >= 0 {
         tcW(mut st, 0)
@@ -260,7 +260,11 @@ func tcEnt(st mut S, e YEnt) {
         return
     }
     k := 0 - e.key
-    if k >= FORSRCKEY {
+    if k >= LAMKEY {
+        tcW(mut st, 5)
+        tcOwnNode(mut st, NodeRef(k - LAMKEY))
+        tcRec(mut st, e.ty)
+    } else if k >= FORSRCKEY {
         tcW(mut st, 4)
         tcOwnNode(mut st, NodeRef(k - FORSRCKEY))
         tcW(mut st, e.ty)

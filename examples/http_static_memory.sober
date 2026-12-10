@@ -3,7 +3,8 @@ package main
 // Staticのmemory:（language.md 28節「静的ファイル」）: rootの記録が置き場に持つバイトの上限。1ファイルの上限はmemory: の1/8で、越えるファイルは
 // 置き場に持たずに開いて送る（応答は同じ）。memory: 0は持たない。状態はhttp.server.Ledger()のstatic: capは登録したrootのmemory: の和・
 // usedは置き場が持つバイト・missは置き場から返せずに開いた回数。
-// loopbackで1本のtaskがDial → パイプラインのリクエストを送る → AcceptしてServeConn → 受けたバイト数を出す。
+// loopbackで客の子のtaskがDial → パイプラインのリクエストを送る → 受けたバイト数を数え、親のtaskがAcceptしてServeConnに渡す。
+// 客はサーバーと並行に読む: 読まずにサーバーの終わりを待つ形は、応答の全部がカーネルのソケットのバッファに収まることを前提にしてしまう。
 // リポジトリのルートを cwd にして実行する（作業域は実行ごとの out/http_static_memory.<n>）
 
 import "std/http/server"
@@ -32,6 +33,58 @@ func req(path string, last bool) string {
 }
 
 // 1本だけ受けてServeConnに渡す（Connection: closeで返る）
+// 客の側（子のtask）: port へ繋いで rq を送り、閉じられるまでに受けたバイト数の行。誤りは中身の1語と、それまでに受けたバイト数・
+// 状態行の数（何本目の応答の途中か）・送りの結果を出力に出す（飲み込まない）
+func fetch(port int, rq string) string {
+    mut n := 0
+    mut sent := "none"
+    mut got := mut []byte{}
+    e := fetchAll(port, rq, mut n, mut sent, mut got)
+    return if e == nil { "received ${n} bytes\n" } else { "fetch failed: ${errText(e)} after ${n} bytes, ${statusLines(got)} status lines (send: ${sent})\n" }
+}
+
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired, io.Closed, net.Bad, net.NoHost, net.NonASCIIHost)
+func fetchAll(port int, rq string, n mut int, sent mut string, got mut []byte) error? {
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        se := net.Send(c, bytes(rq))
+        sent = if se == nil { "ok" } else { errText(se) }
+        if se != nil {
+            return se
+        }
+        for chunk <- net.Recv(c)? {
+            n += len(chunk)
+            for b <- chunk {
+                got = append(got, b)
+            }
+        }
+    }
+    return nil
+}
+
+// 受けたバイト列の中の "HTTP/1.1 " の数（応答の状態行。本体に同じ綴りは無い — small.txtとbig.binとx.txtの中身）
+func statusLines(b []byte) int {
+    pat := bytes("HTTP/1.1 ")
+    mut k := 0
+    mut i := 0
+    while i + len(pat) <= len(b) {
+        mut j := 0
+        while j < len(pat) && b[i + j] == pat[j] {
+            j += 1
+        }
+        if j == len(pat) {
+            k += 1
+        }
+        i += 1
+    }
+    return k
+}
+
+// serveOne の誤りの1行（無ければ ""）
+func served(l net.Listener, w string) string {
+    _, e := serveOne(l, w)
+    return if e == nil { "" } else { "serve failed: ${errText(e)}\n" }
+}
+
 func serveOne(l net.Listener, w string) (int, error?) {
     // /m = 1 MiB（1ファイル128 KiBまで）・/z = 持たない
     rs := http.server.Merge(http.server.Static("/m", w + "/www", memory: 1048576), http.server.Static("/z", w + "/off", memory: 0))
@@ -46,18 +99,17 @@ func serveOne(l net.Listener, w string) (int, error?) {
 func run(w string) error? {
     setup(w)?
     for l <- net.Listen("127.0.0.1:0")? {
-        for c <- net.Dial("127.0.0.1:${net.Port(l)}")? {
-            net.Send(c, bytes(req("/m/small.txt", false) + req("/m/small.txt", false) + req("/m/big.bin", false) + req("/z/x.txt", true)))?
-            _, e := task.Run((s task.Scope) => serveOne(l, w) catch -1, deadline: 5000 * task.MS)
-            if e != nil {
-                println("serve failed")
-            }
-            mut n := 0
-            for chunk <- net.Recv(c)? {
-                n += len(chunk)
-            }
-            println("received ${n} bytes")
+        port := net.Port(l)
+        all := req("/m/small.txt", false) + req("/m/small.txt", false) + req("/m/big.bin", false) + req("/z/x.txt", true)
+        got, e := task.Run((s task.Scope) => {
+            x := task.Spawn(s, () => fetch(port, all))
+            sv := served(l, w)
+            "${sv}${task.Join(x)}"
+        }, deadline: 5000 * task.MS)
+        if e != nil {
+            println("serve failed: ${errText(e)}")
         }
+        io.WriteStdout(bytes(got))?
     }
     st := http.server.Ledger().static
     // small.txtの記録だけが置き場にある（big.binは1ファイルの上限を越えて開いた・/zは登録しない）

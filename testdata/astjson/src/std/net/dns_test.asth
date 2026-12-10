@@ -1,5 +1,5 @@
-@@full	44658686bc4b2dd8	11459	371143
-@head	f8273dce9de220f4	0	395
+@@full	eeeebae3ae7f140c	11390	369770
+@head	d08f5b595a4ef1b4	0	436
 func TestCandidates	489b6a7b6dad704e	61	2071
 func TestDialLocalhost	89c9bc7a3ee53fdb	56	2041
 func TestHosts	f91346548d11c157	110	3528
@@ -11,13 +11,13 @@ func TestResolveFake	f42d1f344de604a0	110	3748
 func addrsText	4897fd207ba7cc8b	61	2022
 func fakeReply	92fa075c124f14bb	304	9152
 func fakeTcp	d62ccf28ccadd5de	102	3182
-func fakeUdp	52b426cd6394f520	112	3509
+func fakeUdp	cccd54cdb4a8392f	105	3362
 func firstOctets	00779058f92945a8	59	1959
 func look	f82ff310506fb59c	16	693
-func lookQuit	dca6d995a4724107	89	3224
+func lookQuit	ca5f4e9d733c3398	86	3384
 func resp	8ebfa8861b48c535	68	2478
 func rr	6cd98a49c3c1f1b3	77	2591
 func viaFake	251923d5d292904a	10	457
-func viaFakeRun	cf8053bd91d706b8	138	4416
+func viaFakeRun	af3f4fb3ff0a2733	135	4592
 func wire	7fbbf20e96a983c4	50	1713
 func zeros	1540dcd8ca6567d2	18	728

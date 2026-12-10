@@ -7,7 +7,7 @@ package lower
 // 重ならないと言える番地（別名の事実 — 番地の根の出どころで言う。mut の単一書き手の前提には依らない）:
 //   ① 確保した番地: region.alloc の結果・確保する rt（rt.region_alloc / rt.region_alloc8 / rt.slice_grow / rt.slice_grow8）の結果とその gep
 //      （確保したばかりのセルは関数の入口で既にあった P の指す先に属さない）
-//   ② rt の大域・ワーカーの表（globaladdr / fsaddr）とスロット（この関数の局所 — 呼び手のセルを指す P とは別）
+//   ② rt の大域・ワーカーの表（globaladdr / wkaddr）とスロット（この関数の局所 — 呼び手のセルを指す P とは別）
 //   ③ P 自身のデータ（`itop(load P[0])` から gep した番地 — slice は自分自身を要素に含められないので、P のデータの中に P のヘッダは無い）
 // ループの中で許す呼び出しは rt.slice_grow / rt.slice_grow8（ヘッダの値を引数で受け、古い列のデータを読んで新しい列と rt の表を書く —
 // P のセルは読み書きしない）と戻らない rt.panic だけ。region の op（enter / depth / setdepth / bump / alloc）は rt の状態だけを触る。
@@ -230,7 +230,7 @@ func hlSafe(st mut St, f FnRef, w mut m2rW, pw mut PrW, v0 int, p int) bool {
                 if !(dx >= 0 && irInsOp(mut st, InsRef(dx)) == OpLoad && irInsA(mut st, InsRef(dx)) == p && irInsB(mut st, InsRef(dx)) == 0) {
                     return false
                 }
-            } else if !(op == OpRAlloc || op == OpSlotaddr || op == OpGlobal || op == OpFsAddr) {
+            } else if !(op == OpRAlloc || op == OpSlotaddr || opGlobalAddr(op)) {
                 return false
             }
         } else {

@@ -1,0 +1,614 @@
+package lower
+
+// 宛先構築の着かないバイトの計量（開発用 SOBER_DVFY_METER — dvfy.soberの計量と同じbuildで掛かる）。
+// 宛先・anchor・入口の深度Dへの確保（dvfyのV5の分類）ごとに、確保した範囲 [lo, hi) を記録の列へ積む。深度は変えないので、動作と出力は通常のbuildと同じ。
+// 関数の出口（retの直前 — 結果の境界コピーと深度の復元の後）で、結果（sret）とmutの仮引数から、型に沿って歩いて届くセル列に印を付ける（relocateToの印だけの形 — コピーしない）。
+// その呼び出しの入口から後に積んだ記録（今のtaskの分）を判定する:
+//   深度が入口の深度より深い  → 呼び先が自分のregionへ作った値。宛先構築の外なので外す
+//   印が無い                → 着かなかった（点ごとに数えて外す）
+//   印がある                → 呼び手の出口で判定する（呼び手が結果を捨てれば、そこで着かなかったになる）
+// 各確保は1回だけ判定される。歩けない呼び出し（taskの子・クロージャ・ラムダ・再帰型へ届く歩き）は、その出口の記録を丸ごと「数えられない」に入れる。
+// 境界コピーが写した確保の元は、写した後の結果から届かないので着かなかったに入る（元のセルは捨てられる）。
+// 計量のカウンタと記録の列は原子的でない（測る実行は SOBER_WORKERS=1）
+
+import "ast"
+import "desugar"
+import "std/iter"
+import "std/os"
+import "std/table"
+
+const DVM_RW = 8          // 記録の1項: 0 lo, 1 hi, 2 点, 3 深度, 4 task（-1 = 判定済み）, 5 通し番号, 6 印（0 = 未 / 1 = 着いた / 2 = 判定の外）
+const DVM_CAP = 4194304   // 記録の列の項数の上限（超えた分は数えられないへ）
+const DVM_GW = 20         // 大域の語の数
+const DVM_LOG = 0
+const DVM_LEN = 1
+const DVM_SEQ = 2
+const DVM_REM = 3         // 印の付いていない判定の対象の数（0なら歩きを止める）
+const DVM_UNC = 4         // この出口は数えられない
+const DVM_S0 = 5          // 判定中の呼び出しの入口の通し番号
+const DVM_RECB = 6        // 宛先構築で外に作ったバイト・回数
+const DVM_RECN = 7
+const DVM_MISSB = 8       // 着かなかったバイト・回数
+const DVM_MISSN = 9
+const DVM_UNCB = 10       // 数えられないバイト・回数
+const DVM_UNCN = 11
+const DVM_OVER = 12       // 列の上限を超えた回数
+const DVM_NEG = 13        // 確保の前後でbumpが戻った回数（チャンクの切り替え — 範囲が取れない）
+const DVM_DEEPB = 14      // 呼び手の自分のregionへ着いたバイト（判定の外へ出た分）
+const DVM_WALK = 15       // 歩いた出口の数
+const DVM_SW = 4          // 点ごとの語: 0 作ったバイト, 1 着かなかったバイト, 2 数えられないバイト, 3 回数
+
+// 大域（dvMeterDumpと計装の先に来た方が作る — 同じ名前の大域は1つ）
+func dvmGlobals(st mut St) {
+    if st.dvm3G == 0 {
+        st.dvm3G = addGlobalInit(mut st, int(strLit(mut st, "dvm3.g")), DVM_GW, -1)
+        st.dvm3Cnt = addGlobalInit(mut st, int(strLit(mut st, "dvm3.cnt")), 1, -1)
+    }
+}
+
+// 記録のrtと大域を（初出なら）宣言して組む
+func dvmRt(st mut St) {
+    if int(st.rtDvmRec) != 0 {
+        return
+    }
+    dvmGlobals(mut st)
+    st.rtDvmRec = addFunc(mut st, int(strLit(mut st, "rt.dvm_rec")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), -1)
+    st.rtDvmEnter = addFunc(mut st, int(strLit(mut st, "rt.dvm_enter")), desugar.ListRef(list0(mut st)), TyI64)
+    st.rtDvmBegin = addFunc(mut st, int(strLit(mut st, "rt.dvm_begin")), desugar.ListRef(list1(mut st, TyI64)), -1)
+    st.rtDvmMark = addFunc(mut st, int(strLit(mut st, "rt.dvm_mark")), desugar.ListRef(list2(mut st, TyI64, TyI64)), -1)
+    st.rtDvmUnc = addFunc(mut st, int(strLit(mut st, "rt.dvm_unc")), desugar.ListRef(list0(mut st)), -1)
+    st.rtDvmExit = addFunc(mut st, int(strLit(mut st, "rt.dvm_exit")), desugar.ListRef(list2(mut st, TyI64, TyI64)), -1)
+    saved := st.fn
+    savedCur := st.cur
+    savedLen := st.slen
+    dvmBuildRec(mut st)
+    dvmBuildEnter(mut st)
+    dvmBuildBegin(mut st)
+    dvmBuildMark(mut st)
+    dvmBuildUnc(mut st)
+    dvmBuildExit(mut st)
+    st.fn = saved
+    st.cur = savedCur
+    st.slen = savedLen
+}
+
+func dvmTcb(st mut St) int {
+    return if st.taskUse { curTcb(mut st) } else { iconst(mut st, 0) }
+}
+
+func dvmAdd(st mut St, p int, off int, v int) {
+    store(mut st, p, off, bin(mut st, BAdd, load(mut st, p, off), v))
+}
+
+// 条件cが真なら抜ける（rt.dvm_* の本体の頭）
+func dvmRetIf(st mut St, c int) {
+    out := newBlock(mut st)
+    cont := newBlock(mut st)
+    condbr(mut st, c, out, -1, cont, -1)
+    setCur(mut st, out)
+    ret(mut st, -1)
+    setCur(mut st, cont)
+}
+
+// 項i（0始まり）の番地
+func dvmAt(st mut St, log int, i int) int {
+    return gepWord(mut st, log, bin(mut st, BMul, i, iconst(mut st, DVM_RW)))
+}
+
+// rt.dvm_rec(lo, hi, 点, 深度)
+func dvmBuildRec(st mut St) {
+    begin(mut st, st.rtDvmRec)
+    lo := 0
+    hi := 1
+    site := 2
+    dep := 3
+    g := globaladdr(mut st, st.dvm3G)
+    neg := relocateArm(mut st, cmp(mut st, CLt, hi, lo))
+    dvmAdd(mut st, g, DVM_NEG, iconst(mut st, 1))
+    br(mut st, neg, -1)
+    setCur(mut st, neg)
+    dvmRetIf(mut st, cmp(mut st, CLe, hi, lo))
+    b := bin(mut st, BSub, hi, lo)
+    dvmAdd(mut st, g, DVM_RECB, b)
+    dvmAdd(mut st, g, DVM_RECN, iconst(mut st, 1))
+    c := gepWord(mut st, globaladdr(mut st, st.dvm3Cnt), bin(mut st, BMul, site, iconst(mut st, DVM_SW)))
+    dvmAdd(mut st, c, 0, b)
+    dvmAdd(mut st, c, 3, iconst(mut st, 1))
+    fresh := relocateArm(mut st, cmp(mut st, CEq, load(mut st, g, DVM_LOG), iconst(mut st, 0)))
+    store(mut st, g, DVM_LOG, sysMmap(mut st, iconst(mut st, DVM_CAP * DVM_RW * 8)))
+    br(mut st, fresh, -1)
+    setCur(mut st, fresh)
+    n := load(mut st, g, DVM_LEN)
+    full := newBlock(mut st)
+    room := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGe, n, iconst(mut st, DVM_CAP)), full, -1, room, -1)
+    setCur(mut st, full)
+    dvmAdd(mut st, g, DVM_OVER, iconst(mut st, 1))
+    dvmAdd(mut st, g, DVM_UNCB, b)
+    dvmAdd(mut st, g, DVM_UNCN, iconst(mut st, 1))
+    dvmAdd(mut st, c, 2, b)
+    ret(mut st, -1)
+    setCur(mut st, room)
+    r := dvmAt(mut st, itop(mut st, load(mut st, g, DVM_LOG)), n)
+    seq := load(mut st, g, DVM_SEQ)
+    store(mut st, r, 0, lo)
+    store(mut st, r, 1, hi)
+    store(mut st, r, 2, site)
+    store(mut st, r, 3, dep)
+    store(mut st, r, 4, dvmTcb(mut st))
+    store(mut st, r, 5, seq)
+    store(mut st, r, 6, iconst(mut st, 0))
+    store(mut st, g, DVM_SEQ, bin(mut st, BAdd, seq, iconst(mut st, 1)))
+    store(mut st, g, DVM_LEN, bin(mut st, BAdd, n, iconst(mut st, 1)))
+    ret(mut st, -1)
+}
+
+// rt.dvm_enter() → 今の通し番号（この呼び出しの入口より後に積む記録は、これ以上の番号を持つ）
+func dvmBuildEnter(st mut St) {
+    begin(mut st, st.rtDvmEnter)
+    ret(mut st, load(mut st, globaladdr(mut st, st.dvm3G), DVM_SEQ))
+}
+
+// 入口の通し番号 s0 以後の記録を末尾から歩く（番号は末尾ほど大きい）。返った時点の cur = 項ごとの本体（項の番地 r）。
+// 本体は next へ br する。尽きたら done へ
+type DvmScan struct {
+    r int
+    next BlkRef
+    done BlkRef
+}
+
+func dvmScan(st mut St, s0 int) DvmScan {
+    g := globaladdr(mut st, st.dvm3G)
+    log := itop(mut st, load(mut st, g, DVM_LOG))
+    n := load(mut st, g, DVM_LEN)
+    loop := newBlock(mut st)
+    i := param(mut st, loop, TyI64)
+    chk := newBlock(mut st)
+    body := newBlock(mut st)
+    next := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, loop, list1(mut st, bin(mut st, BSub, n, iconst(mut st, 1))))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CGe, i, iconst(mut st, 0)), chk, -1, done, -1)
+    setCur(mut st, chk)
+    r := dvmAt(mut st, log, i)
+    condbr(mut st, cmp(mut st, CGe, load(mut st, r, 5), s0), body, -1, done, -1)
+    setCur(mut st, next)
+    br(mut st, loop, list1(mut st, bin(mut st, BSub, i, iconst(mut st, 1))))
+    setCur(mut st, body)
+    return DvmScan{r: r, next: next, done: done}
+}
+
+// rt.dvm_begin(s0): 判定の対象（今のtask・深度が今の深度〔= 入口の深度〕以下）の印を0に、ほかを2に。対象の数をREMへ
+func dvmBuildBegin(st mut St) {
+    begin(mut st, st.rtDvmBegin)
+    s0 := 0
+    g := globaladdr(mut st, st.dvm3G)
+    tcb := dvmTcb(mut st)
+    dep := load(mut st, rfMetaHere(mut st), W_DEPTH)
+    store(mut st, g, DVM_S0, s0)
+    store(mut st, g, DVM_UNC, iconst(mut st, 0))
+    store(mut st, g, DVM_REM, iconst(mut st, 0))
+    sc := dvmScan(mut st, s0)
+    done := sc.done
+    r := sc.r
+    ok := bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, r, 4), tcb), cmp(mut st, CLe, load(mut st, r, 3), dep))
+    yes := newBlock(mut st)
+    no := newBlock(mut st)
+    condbr(mut st, ok, yes, -1, no, -1)
+    setCur(mut st, yes)
+    // ミュータント dvmeter-mark-all（計量の自己検査）: 対象を全部、着いたとする
+    store(mut st, r, 6, iconst(mut st, if mutIs(st.rtMut, "dvmeter-mark-all") { 1 } else { 0 }))
+    dvmAdd(mut st, g, DVM_REM, iconst(mut st, 1))
+    br(mut st, sc.next, -1)
+    setCur(mut st, no)
+    store(mut st, r, 6, iconst(mut st, 2))
+    br(mut st, sc.next, -1)
+    setCur(mut st, done)
+    walk := relocateArm(mut st, cmp(mut st, CNe, load(mut st, g, DVM_REM), iconst(mut st, 0)))
+    dvmAdd(mut st, g, DVM_WALK, iconst(mut st, 1))
+    br(mut st, walk, -1)
+    setCur(mut st, walk)
+    ret(mut st, -1)
+}
+
+func dvmTraceEnv() bool {
+    v, err := os.Getenv("SOBER_DVM_TRACE")
+    return err == nil && v != nil
+}
+
+// rt.dvm_mark(p, e): [p, e)（e ≤ p なら番地pだけ）と重なる未印の対象に印を付ける（その場の伸長は、セル列の先頭でなく末尾の確保になる）
+func dvmBuildMark(st mut St) {
+    begin(mut st, st.rtDvmMark)
+    p := 0
+    e0 := 1
+    if dvmTraceEnv() {
+        toStderr(mut st, rfMetaHere(mut st))
+        printLit(mut st, "dvmm p=")
+        call(mut st, st.rtPint, list1(mut st, p))
+        printLit(mut st, " e=")
+        call(mut st, st.rtPint, list1(mut st, e0))
+        printLit(mut st, "\n")
+        call(mut st, st.rtFlush, list0(mut st))
+        store(mut st, rfMetaHere(mut st), W_FD, iconst(mut st, 1))
+    }
+    // ミュータント dvmeter-mark-none（計量の自己検査）: 印を付けない
+    if mutIs(st.rtMut, "dvmeter-mark-none") {
+        ret(mut st, -1)
+        return
+    }
+    e := bin(mut st, BAdd, p, bin(mut st, BMul, cmp(mut st, CGt, e0, p), bin(mut st, BSub, e0, p)))
+    e1 := bin(mut st, BAdd, e, cmp(mut st, CEq, e, p))
+    g := globaladdr(mut st, st.dvm3G)
+    dvmRetIf(mut st, cmp(mut st, CEq, load(mut st, g, DVM_REM), iconst(mut st, 0)))
+    sc := dvmScan(mut st, load(mut st, g, DVM_S0))
+    done := sc.done
+    r := sc.r
+    hit := bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, r, 6), iconst(mut st, 0)), bin(mut st, BAnd, cmp(mut st, CLt, load(mut st, r, 0), e1), cmp(mut st, CLt, p, load(mut st, r, 1))))
+    yes := newBlock(mut st)
+    condbr(mut st, hit, yes, -1, sc.next, -1)
+    setCur(mut st, yes)
+    store(mut st, r, 6, iconst(mut st, 1))
+    store(mut st, g, DVM_REM, bin(mut st, BSub, load(mut st, g, DVM_REM), iconst(mut st, 1)))
+    br(mut st, sc.next, -1)
+    setCur(mut st, done)
+    ret(mut st, -1)
+}
+
+// rt.dvm_unc(): この出口を数えられないに
+func dvmBuildUnc(st mut St) {
+    begin(mut st, st.rtDvmUnc)
+    store(mut st, globaladdr(mut st, st.dvm3G), DVM_UNC, iconst(mut st, 1))
+    ret(mut st, -1)
+}
+
+// rt.dvm_exit(s0, 関数の番号): 判定して外し、末尾の判定済みを詰める。関数の番号の行（「fn <関数>」）へ、判定したバイト・着かなかった・数えられない・判定した回数を足す
+func dvmBuildExit(st mut St) {
+    begin(mut st, st.rtDvmExit)
+    s0 := 0
+    fx := 1
+    fc := gepWord(mut st, globaladdr(mut st, st.dvm3Cnt), bin(mut st, BMul, fx, iconst(mut st, DVM_SW)))
+    g := globaladdr(mut st, st.dvm3G)
+    tcb := dvmTcb(mut st)
+    dep := load(mut st, rfMetaHere(mut st), W_DEPTH)
+    unc := load(mut st, g, DVM_UNC)
+    cnt := globaladdr(mut st, st.dvm3Cnt)
+    sc := dvmScan(mut st, s0)
+    done := sc.done
+    r := sc.r
+    mine := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, r, 4), tcb), mine, -1, sc.next, -1)
+    setCur(mut st, mine)
+    if dvmTraceEnv() {
+        toStderr(mut st, rfMetaHere(mut st))
+        printLit(mut st, "dvmx site=")
+        call(mut st, st.rtPint, list1(mut st, load(mut st, r, 2)))
+        printLit(mut st, " d=")
+        call(mut st, st.rtPint, list1(mut st, load(mut st, r, 3)))
+        printLit(mut st, " dep=")
+        call(mut st, st.rtPint, list1(mut st, dep))
+        printLit(mut st, " mark=")
+        call(mut st, st.rtPint, list1(mut st, load(mut st, r, 6)))
+        printLit(mut st, " unc=")
+        call(mut st, st.rtPint, list1(mut st, unc))
+        printLit(mut st, " lo=")
+        call(mut st, st.rtPint, list1(mut st, load(mut st, r, 0)))
+        printLit(mut st, "\n")
+        call(mut st, st.rtFlush, list0(mut st))
+        store(mut st, rfMetaHere(mut st), W_FD, iconst(mut st, 1))
+    }
+    b := bin(mut st, BSub, load(mut st, r, 1), load(mut st, r, 0))
+    c := gepWord(mut st, cnt, bin(mut st, BMul, load(mut st, r, 2), iconst(mut st, DVM_SW)))
+    deep := newBlock(mut st)
+    inb := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGt, load(mut st, r, 3), dep), deep, -1, inb, -1)
+    setCur(mut st, deep)
+    dvmAdd(mut st, g, DVM_DEEPB, b)
+    store(mut st, r, 4, iconst(mut st, -1))
+    br(mut st, sc.next, -1)
+    setCur(mut st, inb)
+    dvmAdd(mut st, fc, 0, b)
+    dvmAdd(mut st, fc, 3, iconst(mut st, 1))
+    ub := newBlock(mut st)
+    nu := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, unc, iconst(mut st, 0)), ub, -1, nu, -1)
+    setCur(mut st, ub)
+    dvmAdd(mut st, g, DVM_UNCB, b)
+    dvmAdd(mut st, g, DVM_UNCN, iconst(mut st, 1))
+    dvmAdd(mut st, c, 2, b)
+    dvmAdd(mut st, fc, 2, b)
+    store(mut st, r, 4, iconst(mut st, -1))
+    br(mut st, sc.next, -1)
+    setCur(mut st, nu)
+    miss := newBlock(mut st)
+    keep := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, r, 6), iconst(mut st, 0)), miss, -1, keep, -1)
+    setCur(mut st, miss)
+    dvmAdd(mut st, g, DVM_MISSB, b)
+    dvmAdd(mut st, g, DVM_MISSN, iconst(mut st, 1))
+    dvmAdd(mut st, c, 1, b)
+    dvmAdd(mut st, fc, 1, b)
+    store(mut st, r, 4, iconst(mut st, -1))
+    br(mut st, sc.next, -1)
+    setCur(mut st, keep)
+    store(mut st, r, 6, iconst(mut st, 0))
+    br(mut st, sc.next, -1)
+    // 末尾の判定済みを詰める
+    setCur(mut st, done)
+    log := itop(mut st, load(mut st, g, DVM_LOG))
+    tl := newBlock(mut st)
+    n := param(mut st, tl, TyI64)
+    tc := newBlock(mut st)
+    tp := newBlock(mut st)
+    te := newBlock(mut st)
+    br(mut st, tl, list1(mut st, load(mut st, g, DVM_LEN)))
+    setCur(mut st, tl)
+    condbr(mut st, cmp(mut st, CGt, n, iconst(mut st, 0)), tc, -1, te, -1)
+    setCur(mut st, tc)
+    n1 := bin(mut st, BSub, n, iconst(mut st, 1))
+    condbr(mut st, cmp(mut st, CEq, load(mut st, dvmAt(mut st, log, n1), 4), iconst(mut st, -1)), tp, -1, te, -1)
+    setCur(mut st, tp)
+    br(mut st, tl, list1(mut st, n1))
+    setCur(mut st, te)
+    store(mut st, g, DVM_LEN, n)
+    ret(mut st, -1)
+}
+
+// ── 歩き（relocateToの印だけの形 — st.relocMarkの間、cont.soberのrelocateTo / relocateCellsがここへ来る）──
+
+// ヘッダhのセル列（と、mapなら索引）に印を付け、中身へ降りる（inner: relocateCellsと同じ）。対象が尽きたら降りない
+func dvmMarkCells(st mut St, h int, cellw int, t int, inner int) {
+    // 長さ0のヘッダは何も持たない（番地は確保の境界で、後の無関係の確保の先頭と重なりうる）
+    some := newBlock(mut st)
+    none := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGt, load(mut st, h, 1), iconst(mut st, 0)), some, -1, none, -1)
+    setCur(mut st, some)
+    dvmMarkCells0(mut st, h, cellw, t, inner)
+    br(mut st, none, -1)
+    setCur(mut st, none)
+}
+
+func dvmMarkCells0(st mut St, h int, cellw int, t int, inner int) {
+    p0 := load(mut st, h, 0)
+    if tTag(mut st, t) == TMap {
+        call(mut st, st.rtDvmMark, list2(mut st, p0, iconst(mut st, 0)))
+        call(mut st, st.rtDvmMark, list2(mut st, load(mut st, h, 3), iconst(mut st, 0)))
+    } else {
+        nb := if isBytes(mut st, t) { load(mut st, h, 1) } else { bin(mut st, BMul, load(mut st, h, 1), iconst(mut st, 8 * cellw)) }
+        call(mut st, st.rtDvmMark, list2(mut st, p0, bin(mut st, BAdd, p0, nb)))
+    }
+    if inner == 0 {
+        return
+    }
+    g := globaladdr(mut st, st.dvm3G)
+    bs := itop(mut st, load(mut st, h, 0))
+    n := load(mut st, h, 1)
+    loop := newBlock(mut st)
+    i := param(mut st, loop, TyI64)
+    chk := newBlock(mut st)
+    body := newBlock(mut st)
+    after := newBlock(mut st)
+    br(mut st, loop, list1(mut st, iconst(mut st, 0)))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLt, i, n), chk, -1, after, -1)
+    setCur(mut st, chk)
+    condbr(mut st, cmp(mut st, CNe, load(mut st, g, DVM_REM), iconst(mut st, 0)), body, -1, after, -1)
+    setCur(mut st, body)
+    cp := cellAt(mut st, bs, i, cellw)
+    if inner == 1 {
+        relocateTo(mut st, cp, 0, desugar.HeapGet(mut st.d, t + 1), iconst(mut st, 0))
+    } else {
+        r := mapRepr(mut st, t)
+        mrRelocKey(mut st, r, cp, iconst(mut st, 0))
+        if containsSlice(mut st, r.vt) {
+            live := relocateArm(mut st, cmp(mut st, CNe, mrTag(mut st, r, cp), iconst(mut st, 0)))
+            relocateTo(mut st, cp, r.valOff, r.vt, iconst(mut st, 0))
+            br(mut st, live, -1)
+            setCur(mut st, live)
+        }
+    }
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, i, iconst(mut st, 1))))
+    setCur(mut st, after)
+}
+
+// 再帰型へ届く歩き: この出口を数えられないに
+func dvmMarkRec(st mut St) {
+    call(mut st, st.rtDvmUnc, list0(mut st))
+}
+
+// ── 関数への計装（dvfyの計量の後 — 最後のregionのパスの後のIRへ）──
+
+// 関数fの歩きの補助を組んで返す: 引数 = 根（sretとmutの仮引数）の値の番号。歩けなければ -1（数えられない）・根が無ければ -2
+type DvmWalk struct {
+    f FnRef
+    args []int
+}
+
+func dvmWalker(st mut St, f FnRef, fi int) DvmWalk {
+    mut args := mut []int{}
+    x := infoAt(mut st, fi)
+    if isKid(mut st, fi) || closFnRec(mut st, fi) >= 0 || strIs(mut st, sA(nodeOf(mut st, x.decl)), "lambda") {
+        return DvmWalk{f: FnRef(-1), args: []int{}}
+    }
+    mutp := irFnMutP(mut st, f)
+    mut idx := 0
+    mut tys := mut []int{}
+    mut offs := mut []int{}
+    rs := x.results
+    savedEnv := st.tenv
+    st.tenv = x.env
+    if (mutp >> F_SRET_BIT) & 1 == 1 {
+        args = append(args, 0)
+        idx = 1
+    }
+    ps := lC(nodeOf(mut st, x.decl))
+    for j <- iter.Range(0, lenL(mut st, ps)) {
+        t := latI(mut st, x.params, j)
+        if ast.ParamIsMut(nodeOf(mut st, latN(mut st, ps, j))) {
+            if idx >= F_SRET_BIT || (mutp >> idx) & 1 != 1 {
+                st.tenv = savedEnv
+                return DvmWalk{f: FnRef(-1), args: []int{}}
+            }
+            if containsSlice(mut st, t) {
+                args = append(args, idx)
+                tys = append(tys, t)
+            }
+            idx += 1
+        } else if !isScalar(mut st, t) && refParamTy(mut st, t) {
+            idx += 1
+        } else {
+            idx += tWords(mut st, t)
+        }
+    }
+    hasRes := len(args) > len(tys) && resultsHoldSlice(mut st, rs)
+    if !hasRes && len(tys) == 0 {
+        st.tenv = savedEnv
+        return DvmWalk{f: FnRef(-2), args: []int{}}
+    }
+    if len(args) > len(tys) && !hasRes {
+        // sretの結果がsliceを持たない: 根から外す
+        mut a2 := mut []int{}
+        for k <- iter.Range(1, len(args)) {
+            a2 = append(a2, args[k])
+        }
+        args = a2
+    }
+    pl := listN(mut st, len(args))
+    for k <- iter.Range(0, len(args)) {
+        desugar.HeapSet(mut st.d, pl + 1 + k, TyPtr)
+    }
+    w := addFunc(mut st, int(strLit(mut st, "rt.dvm_walk#${st.dvmWalkN}")), desugar.ListRef(pl), -1)
+    st.dvmWalkN += 1
+    saved := st.fn
+    savedCur := st.cur
+    savedLen := st.slen
+    begin(mut st, w)
+    st.relocMark = true
+    mut a := 0
+    if hasRes {
+        mut off := 0
+        for i <- iter.Range(0, lenL(mut st, rs)) {
+            t := latI(mut st, rs, i)
+            relocateTo(mut st, 0, off, t, iconst(mut st, 0))
+            off += tWords(mut st, t)
+        }
+        a = 1
+    }
+    for k <- iter.Range(0, len(tys)) {
+        relocateTo(mut st, a + k, 0, tys[k], iconst(mut st, 0))
+    }
+    st.relocMark = false
+    ret(mut st, -1)
+    st.fn = saved
+    st.cur = savedCur
+    st.slen = savedLen
+    st.tenv = savedEnv
+    return DvmWalk{f: w, args: freeze(args)}
+}
+
+// 関数fへ、入口の通し番号の読みと、各retの前の判定（歩き + rt.dvm_exit）を足す
+func dvmHooks(st mut St, f FnRef, fi int) {
+    dw := dvmWalker(mut st, f, fi)
+    wk := dw.f
+    args := dw.args
+    saved := st.fn
+    savedCur := st.cur
+    savedLen := st.slen
+    st.fn = f
+    b0 := irFnBHead(mut st, f)
+    mut ins := irBlkIHead(mut st, b0)
+    irSetBlkIHead(mut st, b0, -1)
+    irSetBlkITail(mut st, b0, -1)
+    setCur(mut st, b0)
+    s0 := call(mut st, st.rtDvmEnter, list0(mut st))
+    fx := dvmFnName(mut st, f)
+    while ins != -1 {
+        nx := irInsNext(mut st, ins)
+        linkInst(mut st, b0, ins)
+        ins = nx
+    }
+    mut bb := irFnBHead(mut st, f)
+    while bb != -1 {
+        if irBlkTerm(mut st, bb) == TmRet {
+            setCur(mut st, bb)
+            call(mut st, st.rtDvmBegin, list1(mut st, s0))
+            if int(wk) == -1 {
+                call(mut st, st.rtDvmUnc, list0(mut st))
+            } else if int(wk) >= 0 {
+                al := listN(mut st, len(args))
+                for k <- iter.Range(0, len(args)) {
+                    desugar.HeapSet(mut st.d, al + 1 + k, args[k])
+                }
+                call(mut st, wk, al)
+            }
+            call(mut st, st.rtDvmExit, list2(mut st, s0, iconst(mut st, fx)))
+        }
+        bb = irBlkNext(mut st, bb)
+    }
+    st.fn = saved
+    st.cur = savedCur
+    st.slen = savedLen
+}
+
+// 判定した関数の行の名前（「fn <関数>」）を表へ足し、番号を返す
+func dvmFnName(st mut St, f FnRef) int {
+    table.Push(mut st.dvmEnts, table.Len(mut st.dvmBytes))
+    mut nmb := mut []byte{}
+    for x <- bytes("fn ") {
+        nmb = append(nmb, x)
+    }
+    printName(mut st, mut nmb, irFnName(mut st, f))
+    for x <- nmb {
+        table.Push(mut st.dvmBytes, int(x))
+    }
+    table.Push(mut st.dvmEnts, len(nmb))
+    st.dvmN += 1
+    return st.dvmN - 1
+}
+
+// 計量の表の点ごとの行と合計を stderr へ（rt.depth_reportの頭 — dvMeterDumpから）:
+// 「dvm3 <名前> <作ったバイト> <着かなかったバイト> <数えられないバイト> <回数>」・「dvm3-total 作った 回数 着かなかった 回数 数えられない 回数 上限越え bumpの戻り 判定の外 歩いた出口 残り」
+func dvm3Dump(st mut St) {
+    dvmGlobals(mut st)
+    g3 := st.dvm3G
+    c3 := st.dvm3Cnt
+    tbl := globaladdr(mut st, st.dvmTbl)
+    cnt := globaladdr(mut st, c3)
+    blob := globaladdr(mut st, st.dvmBlob)
+    n := load(mut st, tbl, 0)
+    loop := newBlock(mut st)
+    i := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    hit := newBlock(mut st)
+    next := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, loop, list1(mut st, iconst(mut st, 0)))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLt, i, n), body, -1, done, -1)
+    setCur(mut st, body)
+    c := gepWord(mut st, cnt, bin(mut st, BMul, i, iconst(mut st, DVM_SW)))
+    condbr(mut st, cmp(mut st, CNe, load(mut st, c, 3), iconst(mut st, 0)), hit, -1, next, -1)
+    setCur(mut st, hit)
+    ent := gepWord(mut st, tbl, bin(mut st, BAdd, bin(mut st, BMul, i, iconst(mut st, 2)), iconst(mut st, 1)))
+    name := newHeader(mut st, mkString(mut st), gepByte(mut st, blob, load(mut st, ent, 0)), load(mut st, ent, 1), iconst(mut st, 0))
+    printLit(mut st, "dvm3 ")
+    call(mut st, st.rtPstr, list1(mut st, name))
+    for k <- iter.Range(0, DVM_SW) {
+        printLit(mut st, " ")
+        call(mut st, st.rtPint, list1(mut st, load(mut st, c, k)))
+    }
+    printLit(mut st, "\n")
+    br(mut st, next, -1)
+    setCur(mut st, next)
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, i, iconst(mut st, 1))))
+    setCur(mut st, done)
+    g := globaladdr(mut st, g3)
+    printLit(mut st, "dvm3-total")
+    for k <- iter.Range(DVM_RECB, DVM_WALK + 1) {
+        printLit(mut st, " ")
+        call(mut st, st.rtPint, list1(mut st, load(mut st, g, k)))
+    }
+    printLit(mut st, " ")
+    call(mut st, st.rtPint, list1(mut st, load(mut st, g, DVM_LEN)))
+    printLit(mut st, "\n")
+}

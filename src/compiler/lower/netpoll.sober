@@ -60,7 +60,7 @@ func epCtl(st mut St, rec int, op int, fd int, ev int, ud int) int {
     a := urAdd(mut st, rec, EP_CTL * 8)
     store(mut st, rp, EP_CTL, ev)
     store(mut st, itop(mut st, urAdd(mut st, a, 4)), 0, ud)
-    return urSys(mut st, 233, []int{load(mut st, rp, EP_FD), iconst(mut st, op), fd, a})
+    return urSys(mut st, sysNr(mut st, "SYS_EPOLL_CTL"), []int{load(mut st, rp, EP_FD), iconst(mut st, op), fd, a})
 }
 
 // 待ち手tをresでウェイクアップする（実行待ちの列へ・待ち手の数 − 1）
@@ -69,7 +69,7 @@ func epWake(st mut St, t int, res int) {
     wk := globaladdr(mut st, st.wkG)
     tp := itop(mut st, t)
     mut bDrop := BlkRef(-1)
-    if st.rtMut == 31 {
+    if mutIs(st.rtMut, "31") {
         // ミュータント31（受け入れ検証のテスト群）: 1/2048でウェイクアップを落とす
         bDrop = newBlock(mut st)
         bKeep := newBlock(mut st)
@@ -80,7 +80,7 @@ func epWake(st mut St, t int, res int) {
     store(mut st, tp, TC_IORES, res)
     readyPush(mut st, tk, t)
     store(mut st, wk, WK_NETW, urAdd(mut st, load(mut st, wk, WK_NETW), -1))
-    if st.rtMut == 31 {
+    if mutIs(st.rtMut, "31") {
         bJn := newBlock(mut st)
         br(mut st, bJn, -1)
         setCur(mut st, bDrop)
@@ -107,7 +107,7 @@ func buildFdWait(st mut St) {
         // task の無いプログラム: poll(&{fd, ev}, 1, -1)
         p := newSlotAddr(mut st, 1)
         store(mut st, p, 0, bin(mut st, BOr, 0, bin(mut st, BShl, 1, iconst(mut st, 32))))
-        ret(mut st, imin(mut st, urSys(mut st, 7, []int{ptoi(mut st, p), iconst(mut st, 1), iconst(mut st, -1)}), zero))
+        ret(mut st, imin(mut st, urSys(mut st, sysNr(mut st, "SYS_POLL"), []int{ptoi(mut st, p), iconst(mut st, 1), iconst(mut st, -1)}), zero))
         return
     }
     wk := globaladdr(mut st, st.wkG)
@@ -177,8 +177,8 @@ func epRec(st mut St, wk int) int {
     setCur(mut st, bMk)
     m := sysMmap(mut st, iconst(mut st, 4096))
     mp := itop(mut st, m)
-    store(mut st, mp, EP_FD, urSys(mut st, 291, []int{iconst(mut st, 524288)}))
-    efd := urSys(mut st, 290, []int{zero, iconst(mut st, 526336)})
+    store(mut st, mp, EP_FD, urSys(mut st, sysNr(mut st, "SYS_EPOLL_CREATE1"), []int{iconst(mut st, 524288)}))
+    efd := urSys(mut st, sysNr(mut st, "SYS_EVENTFD2"), []int{zero, iconst(mut st, 526336)})
     store(mut st, mp, UR_EFD, efd)
     store(mut st, mp, UR_ONE, iconst(mut st, 1))
     epCtl(mut st, m, 1, efd, iconst(mut st, 1), iconst(mut st, UD_WAKE))
@@ -268,14 +268,14 @@ func buildEpPoll(st mut St) {
     tmo := bin(mut st, BMul, tm2, cmp(mut st, CEq, load(mut st, tk, TK_READY), zero))
     // 通常の build は受け皿の大きさの定数を syscall の引数の位置で作る（IR の並びを変えない）
     mut maxev := -1
-    if st.rtMut == 30 {
+    if mutIs(st.rtMut, "30") {
         maxev = iconst(mut st, EP_MAXEV)
         // カオス（ミュータント30）: 1/4で受け皿を1〜8に縮める（残りのreadinessは次の呼び出しへ）・1/8で先にsched_yield
         r := chRoll(mut st)
         sm := cmp(mut st, CEq, bin(mut st, BAnd, r, iconst(mut st, 3)), iconst(mut st, 3))
         maxev = bin(mut st, BSub, maxev, bin(mut st, BMul, sm, bin(mut st, BSub, maxev, bin(mut st, BAdd, bin(mut st, BAnd, bin(mut st, BSar, r, iconst(mut st, 8)), iconst(mut st, 7)), iconst(mut st, 1)))))
         bY := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, bin(mut st, BSar, r, iconst(mut st, 16)), iconst(mut st, 7)), iconst(mut st, 7)))
-        syscall(mut st, list1(mut st, iconst(mut st, 24)))
+        syscall(mut st, list1(mut st, iconst(mut st, sysNr(mut st, "SYS_SCHED_YIELD"))))
         br(mut st, bY, -1)
         setCur(mut st, bY)
     }
@@ -285,7 +285,7 @@ func buildEpPoll(st mut St) {
     logBeforeSleep(mut st)
     br(mut st, bCk, -1)
     setCur(mut st, bCk)
-    n := urSys(mut st, 232, []int{load(mut st, rp, EP_FD), evs, if maxev == -1 { iconst(mut st, EP_MAXEV) } else { maxev }, tmo})
+    n := urSys(mut st, sysNr(mut st, "SYS_EPOLL_WAIT"), []int{load(mut st, rp, EP_FD), evs, if maxev == -1 { iconst(mut st, EP_MAXEV) } else { maxev }, tmo})
     frRec(mut st, FK_EPWAIT, n, tmo)
     // 今を読み直す（uring.soberのenterの後と同じ — スリープの明けにウェイクアップするtaskの時刻）
     store(mut st, globaladdr(mut st, st.wkG), WK_NOW, tscOp(mut st))
@@ -308,7 +308,7 @@ func buildEpPoll(st mut St) {
     bTk := newBlock(mut st)
     condbr(mut st, cmp(mut st, CEq, ud, iconst(mut st, UD_WAKE)), bRd, -1, bT, -1)
     setCur(mut st, bRd)
-    urSys(mut st, 0, []int{load(mut st, rp, UR_EFD), urAdd(mut st, rec, UR_EBUF * 8), iconst(mut st, 8)})
+    urSys(mut st, sysNr(mut st, "SYS_READ"), []int{load(mut st, rp, UR_EFD), urAdd(mut st, rec, UR_EBUF * 8), iconst(mut st, 8)})
     br(mut st, en, -1)
     setCur(mut st, bT)
     bLv := newBlock(mut st)
@@ -375,7 +375,7 @@ func epAccDrain(st mut St, rec int, tab int, np int, fd int, zero int) {
     setCur(mut st, al)
     condbr(mut st, cmp(mut st, CLt, i, iconst(mut st, EP_ACCN)), ab, -1, ad, -1)
     setCur(mut st, ab)
-    acc := urSys(mut st, 288, []int{fd, zero, zero, iconst(mut st, 526336)})
+    acc := urSys(mut st, sysNr(mut st, "SYS_ACCEPT4"), []int{fd, zero, zero, iconst(mut st, 526336)})
     bOk := newBlock(mut st)
     bNg := newBlock(mut st)
     condbr(mut st, cmp(mut st, CGe, acc, zero), bOk, -1, bNg, -1)
@@ -466,7 +466,7 @@ func dlUnlink(st mut St, me int, dlv int) {
 // ringの期限のチェーンUR_DLQにme（期限dlv ≠ 0）を積み、最早の期限の下界UR_DLMINをdlvまで下げる
 func dlqPush(st mut St, rg int, me int, dlv int) {
     awPush(mut st, urAdd(mut st, rg, UR_DLQ * 8), me)
-    if st.rtMut != 51 && st.rtMut != 146 {
+    if !mutIs(st.rtMut, "51") && !mutIs(st.rtMut, "146") {
         rp := itop(mut st, rg)
         store(mut st, rp, UR_DLMIN, imin(mut st, load(mut st, rp, UR_DLMIN), dlv))
     }
@@ -477,7 +477,7 @@ func dlqPush(st mut St, rg int, me int, dlv int) {
 
 // 双方向の待ちのチェーン（TC_AWNEXT / TC_AWPREV — 期限の待ちのチェーンと入場の待ちのチェーン。taskは同時に1本のチェーンにしか居ない）: 頭のワードの番地headにtを積む
 func awPush(st mut St, head int, t int) {
-    if st.rtMut == 91 || st.rtMut == 92 || st.rtMut == 138 {
+    if mutIs(st.rtMut, "91") || mutIs(st.rtMut, "92") || mutIs(st.rtMut, "138") {
         awOffCheck(mut st, t)
     }
     tp := itop(mut st, t)
@@ -529,7 +529,7 @@ func awCut(st mut St, pv int, t int) {
         chkFail(mut st, cmp(mut st, CNe, load(mut st, itop(mut st, pv), 0), t), "io-check: the word before task ", t, " on a wait chain does not point at it\n")
     }
     store(mut st, itop(mut st, pv), 0, nx)
-    if st.rtMut != 50 && st.rtMut != 145 {
+    if !mutIs(st.rtMut, "50") && !mutIs(st.rtMut, "145") {
         bN := branchIf(mut st, cmp(mut st, CNe, nx, iconst(mut st, 0)))
         store(mut st, itop(mut st, nx), TC_AWPREV, pv)
         br(mut st, bN, -1)
@@ -547,7 +547,7 @@ func awCut(st mut St, pv int, t int) {
 
 // 待ちのチェーンと期限の下界の照合のビルド（ミュータント144 = これだけ・145 = 50 + これ・146 = 51 + これ・147 = 126 + これ・148 = 127 + これ。iouring）
 func ioChk(st mut St) bool {
-    return st.rtMut >= 144 && st.rtMut <= 148
+    return mutIs(st.rtMut, "144") || mutIs(st.rtMut, "145") || mutIs(st.rtMut, "146") || mutIs(st.rtMut, "147") || mutIs(st.rtMut, "148")
 }
 
 // 検査のビルドの破れ: badが立てば「<msg>前半 a msg後半」を印字して終了コード103
@@ -598,7 +598,7 @@ func sleepRing(st mut St, rg int, ms int, bFull BlkRef) {
     wk := globaladdr(mut st, st.wkG)
     zero := iconst(mut st, 0)
     // ミュータント168（照合のbuild 167の自己検査 — TestLazyRegion）: 昇格せずに親の番地で待つ
-    me := if st.rtMut == 168 { waitSelfRaw(mut st) } else { waitSelf(mut st) }
+    me := if mutIs(st.rtMut, "168") { waitSelfRaw(mut st) } else { waitSelf(mut st) }
     tp := itop(mut st, me)
     tgt0 := bin(mut st, BAdd, sleepClock(mut st), bin(mut st, BMul, ms, iconst(mut st, 1000000)))
     mut tgt := tgt0
@@ -652,7 +652,7 @@ func sleepClock(st mut St) int {
     vdsoCall(mut st, list3(mut st, fp, iconst(mut st, 1), ptoi(mut st, ts)))
     br(mut st, bGo, -1)
     setCur(mut st, bSys)
-    syscall(mut st, list3(mut st, iconst(mut st, 228), iconst(mut st, 1), ptoi(mut st, ts)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOCK_GETTIME")), iconst(mut st, 1), ptoi(mut st, ts)))
     br(mut st, bGo, -1)
     setCur(mut st, bGo)
     return bin(mut st, BAdd, bin(mut st, BMul, load(mut st, ts, 0), iconst(mut st, 1000000000)), load(mut st, ts, 1))
@@ -693,14 +693,14 @@ func tmrEnt(st mut St, hp int, i int) int {
 // スタックは先読みしない — 起きたtaskのスタックはmn_nextの次の候補の先読みが覆い、ここで引き直すとL2を汚すだけ。
 // 計測ツールの変異: 34 = 先読みしない（対照）・35 / 36 = スタックも足す（棄てた形の再現）
 func tmrPrefetch(st mut St, t int) {
-    if st.rtMut != 34 {
+    if !mutIs(st.rtMut, "34") {
         mut j := 0
         while j < 7 {
             prefetchOp(mut st, urAdd(mut st, t, j * 64))
             j += 1
         }
     }
-    if st.rtMut == 35 || st.rtMut == 36 {
+    if mutIs(st.rtMut, "35") || mutIs(st.rtMut, "36") {
         prefetchStack(mut st, t)
     }
 }
@@ -710,7 +710,7 @@ func buildTmr(st mut St) {
     if st.rtTmrPush == -1 {
         return
     }
-    cap := if st.rtMut == 16 { 2 } else { TMR_CAP }
+    cap := if mutIs(st.rtMut, "16") { 2 } else { TMR_CAP }
     begin(mut st, st.rtTmrPush)
     zero := iconst(mut st, 0)
     wk := globaladdr(mut st, st.wkG)
@@ -805,7 +805,7 @@ func buildTmr(st mut St) {
     setCur(mut st, bCh)
     mut m := c
     mut mk := load(mut st, tmrEnt(mut st, h, c), 0)
-    if st.rtMut != 17 {
+    if !mutIs(st.rtMut, "17") {
         mut j := 1
         while j < 4 {
             cj := urAdd(mut st, c, j)
@@ -843,7 +843,7 @@ func buildTmr(st mut St) {
         bGo := newBlock(mut st)
         bWk := newBlock(mut st)
         // 送らない: 期限で切った要素か、閉じが送らないフラグ（長さ0）を付けた。ミュータント85（テスト群）: 期限で切ったフラグを見ない
-        cutE := if st.rtMut == 85 { z } else { cmp(mut st, CNe, bin(mut st, BAnd, t, iconst(mut st, FD_CAP)), z) }
+        cutE := if mutIs(st.rtMut, "85") { z } else { cmp(mut st, CNe, bin(mut st, BAnd, t, iconst(mut st, FD_CAP)), z) }
         condbr(mut st, bin(mut st, BOr, cutE, cmp(mut st, CEq, sstLen(mut st, sst), z)), bCut, -1, bGo, -1)
         setCur(mut st, bCut)
         sstSet(mut st, npt, bin(mut st, BOr, sstMake(mut st, iconst(mut st, SS_ERR), iconst(mut st, 110), z), bin(mut st, BAnd, sst, iconst(mut st, SS_WAIT))))

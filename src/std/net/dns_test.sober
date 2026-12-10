@@ -4,6 +4,7 @@ package net
 
 import "std/internal/conn"
 import "std/internal/ip"
+import "std/internal/sys"
 import "std/io"
 import "std/iter"
 import "std/os"
@@ -239,7 +240,7 @@ func fakeUdp(fd int) int {
         mut from := mut []byte{}
         zeros(mut from, 28)
         mut fl := mut []byte{28, 0, 0, 0}
-        n := sysCall(45, fd, sysAddr(buf), 512, 0, sysAddr(from), sysAddr(fl))
+        n := internal.sys.RecvFrom(fd, mut buf, 0, mut from, mut fl)
         if n < 0 {
             if internal.conn.Again(n, fd, evIn) != 0 {
                 return 0
@@ -251,7 +252,7 @@ func fakeUdp(fd int) int {
             b := freeze(buf)
             r := fakeReply(sliceBytes(b, 0, n), false)
             if len(r) > 0 {
-                _ = sysCall(44, fd, sysAddr(r), len(r), 0, sysAddr(from), int(fl[0]))
+                _ = internal.sys.SendTo(fd, r, 0, sliceBytes(freeze(from), 0, int(fl[0])))
             }
         }
     }
@@ -288,8 +289,8 @@ func viaFakeRun(host string, name string) (string, error?) {
     for l <- Listen(serverAddr(host, 0))? {
         p := Port(l)
         sa := sockaddr(serverAddr(host, p))
-        fd := sysCall(41, internal.conn.Family(sa), 526338, 0, 0, 0, 0)
-        _ = sysCall(49, fd, sysAddr(sa), len(sa), 0, 0, 0)
+        fd := internal.sys.Socket(internal.conn.Family(sa), internal.sys.SOCK_DGRAM | internal.sys.SOCK_NONBLOCK | internal.sys.SOCK_CLOEXEC, 0)
+        _ = internal.sys.Bind(fd, sa)
         r, e := task.Run((s task.Scope) => {
             u := task.Spawn(s, () => fakeUdp(fd))
             c := task.Spawn(s, () => lookQuit(host, name, p, sa))
@@ -299,7 +300,7 @@ func viaFakeRun(host string, name string) (string, error?) {
             _ = task.Join(u)
             task.Join(c)
         }, deadline: 5000 * task.MS)
-        _ = sysCall(3, fd, 0, 0, 0, 0, 0)
+        _ = internal.sys.Close(fd)
         out = if e != nil { "fail" } else { r }
     }
     return out, nil
@@ -310,10 +311,10 @@ func viaFakeRun(host string, name string) (string, error?) {
 func lookQuit(host string, name string, p int, sa []byte) string {
     cf := dnsConf{servers: []string{host}, search: []string{}, ndots: 1, timeout: 300 * task.MS, attempts: 1}
     ips, e := resolveIn(name, cf, "", p)
-    q := sysCall(41, internal.conn.Family(sa), 526338, 0, 0, 0, 0)
+    q := internal.sys.Socket(internal.conn.Family(sa), internal.sys.SOCK_DGRAM | internal.sys.SOCK_NONBLOCK | internal.sys.SOCK_CLOEXEC, 0)
     quit := bytes("quit")
-    _ = sysCall(44, q, sysAddr(quit), 4, 0, sysAddr(sa), len(sa))
-    _ = sysCall(3, q, 0, 0, 0, 0, 0)
+    _ = internal.sys.SendTo(q, quit, 0, sa)
+    _ = internal.sys.Close(q)
     return switch e {
     case nil: addrsText(ips)
     case NoHost{}: "NoHost"

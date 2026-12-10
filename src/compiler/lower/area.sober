@@ -45,13 +45,13 @@ func areaGuardRawIf(st mut St, t int, cond int) {
     condbr(mut st, cond, bG, -1, bJ, -1)
     setCur(mut st, bG)
     g := bin(mut st, BSub, load(mut st, t, TC_AREA), iconst(mut st, TASK_STACK + TASK_GUARD))
-    r := syscall(mut st, list4(mut st, iconst(mut st, 28), g, iconst(mut st, TASK_GUARD), iconst(mut st, 102)))
+    r := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), g, iconst(mut st, TASK_GUARD), iconst(mut st, 102)))
     bInv := newBlock(mut st)
     bR := newBlock(mut st)
     rv := param(mut st, bR, TyI64)
     condbr(mut st, cmp(mut st, CEq, r, iconst(mut st, -22)), bInv, -1, bR, list1(mut st, r))
     setCur(mut st, bInv)
-    br(mut st, bR, list1(mut st, syscall(mut st, list4(mut st, iconst(mut st, 10), g, iconst(mut st, TASK_GUARD), iconst(mut st, 0)))))
+    br(mut st, bR, list1(mut st, syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MPROTECT")), g, iconst(mut st, TASK_GUARD), iconst(mut st, 0)))))
     setCur(mut st, bR)
     bBad := newBlock(mut st)
     bOk := newBlock(mut st)
@@ -90,23 +90,23 @@ func areaSwap(st mut St, from int) {
     setCur(mut st, bR)
     bZ := newBlock(mut st)
     bNz := newBlock(mut st)
-    zomb := if st.rtMut == 185 { iconst(mut st, 0) } else { cmp(mut st, CEq, load(mut st, wk, WK_ZOMBIE), ptoi(mut st, from)) }
+    zomb := if mutIs(st.rtMut, "185") { iconst(mut st, 0) } else { cmp(mut st, CEq, load(mut st, wk, WK_ZOMBIE), ptoi(mut st, from)) }
     condbr(mut st, zomb, bZ, -1, bNz, -1)
     setCur(mut st, bZ)
     store(mut st, from, TC_ONW, bin(mut st, BAnd, w, iconst(mut st, -3)))
     br(mut st, bJ, -1)
     setCur(mut st, bNz)
-    if st.rtMut != 183 {
+    if !mutIs(st.rtMut, "183") {
         areaGuardRawIf(mut st, from, iconst(mut st, 1))
     }
     br(mut st, bG, -1)
     setCur(mut st, bG)
     a := load(mut st, from, TC_AREA)
     // ミュータント63 / 64 = 交換の片側だけ（taskの側だけ / ワーカーの側だけ — areacheckの保存則が捕まえる）
-    if st.rtMut != 64 {
+    if !mutIs(st.rtMut, "64") {
         store(mut st, from, TC_AREA, load(mut st, wk, WK_AREA))
     }
-    if st.rtMut != 63 {
+    if !mutIs(st.rtMut, "63") {
         store(mut st, wk, WK_AREA, a)
     }
     store(mut st, from, TC_ONW, bin(mut st, BAnd, w, iconst(mut st, -3 - AREA_RAW)))
@@ -127,7 +127,7 @@ func areaExit(st mut St, t int) {
     // 持っているエリアが未ガード（AREA_RAW）ならワーカーのエリアで終わる（本体より下の枠は死んでいて、ワーカーのエリアを使う者は他にいない）。
     // 平文の接続が閉じるたびにガードを置く費用とページテーブルの増えを避ける。ミュータント185 = 印を見ない（未ガードのエリアの上で終わりを走る）
     mut onw := bin(mut st, BAnd, bin(mut st, BSar, w, iconst(mut st, 1)), iconst(mut st, 1))
-    if st.rtMut != 185 {
+    if !mutIs(st.rtMut, "185") {
         onw = bin(mut st, BOr, onw, bin(mut st, BAnd, bin(mut st, BSar, w, iconst(mut st, 8)), iconst(mut st, 1)))
     }
     sp := bin(mut st, BAdd, held, bin(mut st, BMul, onw, bin(mut st, BSub, load(mut st, globaladdr(mut st, st.wkG), WK_AREA), held)))
@@ -151,16 +151,16 @@ func areaPark(st mut St, from int) int {
     bJ := newBlock(mut st)
     sv := param(mut st, bJ, TyPtr)
     // ミュータント71 = AREA_NEARを見ない（遠いパスの本体も浅くスリープして、エリアにあった本体の枠を失う — areacheckの遠いパスの行）
-    shv := if st.rtMut == 71 { AREA_SARM } else { AREA_SARM + AREA_NEAR }
+    shv := if mutIs(st.rtMut, "71") { AREA_SARM } else { AREA_SARM + AREA_NEAR }
     sh := iconst(mut st, shv)
     // エリアの予約ページの深度に中身があれば（AREA_FULL）浅くスリープしない: 予約ページはエリアと一緒にtaskが持ってスリープする。
     // ミュータント78 = エリアの予約ページを見ない（中身を残したまま浅くスリープして、ワーカーのエリアの予約ページを次のtaskが上書きする）
-    shm := if st.rtMut == 78 || !winArm(mut st) { sh } else { iconst(mut st, shv + AREA_FULL) }
+    shm := if mutIs(st.rtMut, "78") || !winArm(mut st) { sh } else { iconst(mut st, shv + AREA_FULL) }
     condbr(mut st, cmp(mut st, CEq, bin(mut st, BAnd, w, shm), sh), bS, -1, bD, -1)
     setCur(mut st, bS)
     condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, 2)), iconst(mut st, 0)), bY, list1(mut st, w), bX, -1)
     setCur(mut st, bX)
-    if st.rtMut != 183 {
+    if !mutIs(st.rtMut, "183") {
         areaGuardRaw(mut st, from, w)
     }
     a := load(mut st, from, TC_AREA)
@@ -170,10 +170,10 @@ func areaPark(st mut St, from int) int {
     // taskが受け取ったエリア（ワーカーの前のエリア — 誰の枠も無く、前の利用の跡のページを持つ）のスタックの範囲を返す。シャロースリープの間は触らない。
     // 返すのはtaskの一生に1回（AREA_DROP — spawnで消える）: ハンドラの中で深く待つ接続は要求ごとにここを通るので、毎回返すと要求ごとのmadviseになる。
     // ミュータント202 = 返さない（待っている接続が跡のページを持つ）・203 = 印を見ない（交換のたびに返す）
-    if st.rtMut != 202 {
-        bDr := if st.rtMut == 203 { branchIf(mut st, iconst(mut st, 1)) } else { branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, w, iconst(mut st, AREA_DROP)), iconst(mut st, 0))) }
+    if !mutIs(st.rtMut, "202") {
+        bDr := if mutIs(st.rtMut, "203") { branchIf(mut st, iconst(mut st, 1)) } else { branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, w, iconst(mut st, AREA_DROP)), iconst(mut st, 0))) }
         wa := load(mut st, from, TC_AREA)
-        syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BSub, wa, iconst(mut st, TASK_STACK)), iconst(mut st, TASK_STACK), iconst(mut st, 4)))
+        syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BSub, wa, iconst(mut st, TASK_STACK)), iconst(mut st, TASK_STACK), iconst(mut st, 4)))
         bPs := branchIf(mut st, pstatOn(mut st))
         atomicXadd(mut st, globaladdr(mut st, st.pstatG), PS_ADROP, iconst(mut st, 1))
         br(mut st, bPs, -1)
@@ -185,7 +185,7 @@ func areaPark(st mut St, from int) int {
     br(mut st, bY, list1(mut st, bin(mut st, BOr, bin(mut st, BAnd, w, iconst(mut st, -1 - AREA_RAW)), iconst(mut st, AREA_DROP))))
     setCur(mut st, bY)
     // ミュータント70 = bit 1を立てない（ディープスリープの後の受けから浅くスリープして起きた本体が、ワーカーのエリアの上なのに次のディープスリープで交換しない — areacheckのdeep-againの相）
-    on := if st.rtMut == 70 { iconst(mut st, AREA_SPARK) } else { iconst(mut st, AREA_SPARK + 2) }
+    on := if mutIs(st.rtMut, "70") { iconst(mut st, AREA_SPARK) } else { iconst(mut st, AREA_SPARK + 2) }
     store(mut st, from, TC_ONW, bin(mut st, BOr, wy, on))
     store(mut st, wk, WK_PSHAL, bin(mut st, BAdd, load(mut st, wk, WK_PSHAL), iconst(mut st, 1)))
     br(mut st, bJ, list1(mut st, gepWord(mut st, wk, iconst(mut st, WK_SJUNK))))
@@ -215,13 +215,13 @@ func buildShallowLand(st mut St) {
     zero := iconst(mut st, 0)
     if st.areaOn && winArm(mut st) {
         awinRebase(mut st, t)
-        if st.rtMut == 91 || st.rtMut == 92 || st.rtMut == 138 || st.rtMut == 153 {
+        if mutIs(st.rtMut, "91") || mutIs(st.rtMut, "92") || mutIs(st.rtMut, "138") || mutIs(st.rtMut, "153") {
             awinAnchorCheck(mut st, t)
         }
     }
     parkReacquire(mut st)
     // ミュータント72 = 期限のチェーンから外さない（起きたtaskがチェーンに残る — areacheckのdiscardedの相）。138 = 72 + 積む点の照合（netpoll.sober awOffCheck）
-    if dlFn(st.rtD3) != 0 && st.rtMut != 72 && st.rtMut != 138 {
+    if dlFn(st.rtD3) != 0 && !mutIs(st.rtMut, "72") && !mutIs(st.rtMut, "138") {
         awUnlink(mut st, ptoi(mut st, t))
     }
     store(mut st, itop(mut st, load(mut st, t, TC_SNP)), NR_WAIT, zero)
@@ -233,8 +233,8 @@ func buildShallowLand(st mut St) {
     mut v := bin(mut st, BAdd, r, bin(mut st, BAdd, cmp(mut st, CEq, r, zero), bin(mut st, BMul, cmp(mut st, CEq, r, iconst(mut st, PEND_RT)), iconst(mut st, 2 - PEND_RT))))
     // ミュータント73 = ウェイクアップされた（0）も見直し（2 — 本体がもう一度rt.netwaitを呼ぶパスを毎回踏ませる・保存則も答えも保つ）・74 = ウェイクアップされたを誤り（-9）にする
     // （73の行がこの値のパスを通る証。stdの受けは期限が来ていなければ -110と2の取り違えを読み直しで吸収するので、-110では区別できない）
-    if st.rtMut == 73 || st.rtMut == 74 {
-        v = bin(mut st, BAdd, v, bin(mut st, BMul, cmp(mut st, CEq, r, zero), bin(mut st, BSub, iconst(mut st, if st.rtMut == 73 { 2 } else { -9 }), v)))
+    if mutIs(st.rtMut, "73") || mutIs(st.rtMut, "74") {
+        v = bin(mut st, BAdd, v, bin(mut st, BMul, cmp(mut st, CEq, r, zero), bin(mut st, BSub, iconst(mut st, if mutIs(st.rtMut, "73") { 2 } else { -9 }), v)))
     }
     store(mut st, t, TC_IORES, v)
     store(mut st, t, TC_ONW, bin(mut st, BAnd, load(mut st, t, TC_ONW), iconst(mut st, -1 - AREA_SPARK)))
@@ -253,7 +253,7 @@ func rfdShallow(st mut St, fd int, n int, out int) {
     bJ := newBlock(mut st)
     m := iconst(mut st, RFD_DIRECT + RFD_PLAIN)
     on := cmp(mut st, CEq, bin(mut st, BAnd, n, m), iconst(mut st, RFD_DIRECT))
-    condbr(mut st, if st.rtMut == 69 { iconst(mut st, 0) } else { on }, bW, -1, bRd, -1)
+    condbr(mut st, if mutIs(st.rtMut, "69") { iconst(mut st, 0) } else { on }, bW, -1, bRd, -1)
     setCur(mut st, bW)
     w := call(mut st, nw, list1(mut st, fd))
     condbr(mut st, cmp(mut st, CEq, w, iconst(mut st, 2)), bW, -1, bChk, -1)
@@ -273,7 +273,7 @@ func rfdShallow(st mut St, fd int, n int, out int) {
 // taskが深くスリープしてエリアを持ち去っていれば違う）。空なので表の基底とbumpを差分だけずらす（予約ページから本物のスロットへ移した深度はそのまま）。
 // ミュータント80 = 付け替えない（153 = 80 + 着地の点の照合 awinAnchorCheck）
 func awinRebase(st mut St, t int) {
-    if st.rtMut == 80 || st.rtMut == 153 {
+    if mutIs(st.rtMut, "80") || mutIs(st.rtMut, "153") {
         return
     }
     tp := t
@@ -314,7 +314,7 @@ func awinAnchorCheck(st mut St, t int) {
 // 浅くスリープする形（退避しない。着地はワーカーのエリアの頂上）と、走り始めていないto・自分自身へ切り替えるto（退避はこの切り替えで書く）・
 // 所有エリアを持たないtask（エリアの形をとらないプログラムのmain）は見ない
 func areaSpCheck(st mut St, from int, to int) {
-    if st.rtMut != 91 && st.rtMut != 92 {
+    if !mutIs(st.rtMut, "91") && !mutIs(st.rtMut, "92") {
         return
     }
     spark := iconst(mut st, AREA_SPARK)

@@ -46,9 +46,9 @@ func mkInst(st mut St, res int, op int, a int, b int, c int) InsRef {
 // globaladdr @rt.meta の命令を b へ足して値を返す
 func metaAddr(st mut St, f FnRef, b BlkRef) int {
     v := newValueIn(mut st, f)
-    // std/task を使うプログラムではワーカーの表（fsaddr の穴: ここだけ大域の番地のままで、ワーカー k の深度・bump が
+    // std/task を使うプログラムではワーカーの表（wkaddr の穴: ここだけ大域の番地のままで、ワーカー k の深度・bump が
     // ワーカー 0 の表を読み書きしていた。ワーカー 1 では表 = 大域なので観測に出なかった）
-    linkInst(mut st, b, mkInst(mut st, v, if st.taskUse && desugar.HeapGet(mut st.d, st.meta + G_WSLOT) >= 0 { OpFsAddr } else { OpGlobal }, st.meta, 0, 0))
+    linkInst(mut st, b, mkInst(mut st, v, if st.taskUse && desugar.HeapGet(mut st.d, st.meta + G_WSLOT) >= 0 { OpWkAddr } else { OpGlobal }, st.meta, 0, 0))
     return v
 }
 
@@ -68,6 +68,10 @@ func rtlower(st mut St) {
                 if st.rtMemHw != -1 && (op == OpRSetDepth || (op == OpCall && st.rtRenterLL != -1 && a == int(st.rtRenterLL))) {
                     // ミュータント39: regionを捨てる点の手前で高水位を標本（高水位は捨てる直前でだけ極大になる）
                     linkInst(mut st, b, mkInst(mut st, -1, OpCall, int(st.rtMemHw), list0(mut st), 0))
+                }
+                if op == OpRSetDepth && st.rtRPoison != -1 {
+                    // regionの毒（rpoison.sober）: 出る深度の中身を、深度を下ろす前に塗る
+                    linkInst(mut st, b, mkInst(mut st, -1, OpCall, int(st.rtRPoison), list1(mut st, a), 0))
                 }
                 if op == OpREnter {
                     linkInst(mut st, b, mkInst(mut st, -1, OpCall, int(st.rtRenter), list0(mut st), 0))
@@ -123,7 +127,7 @@ func valueTypes(st mut St, f FnRef) int {
             r := irInsRes(mut st, ins)
             if r >= 0 {
                 op := irInsOp(mut st, ins)
-                t := if op == OpGepW || op == OpGepB || op == OpItop || op == OpSlotaddr || op == OpGlobal || op == OpFsAddr || op == OpRAlloc || op == OpRBump {
+                t := if op == OpGepW || op == OpGepB || op == OpItop || op == OpSlotaddr || op == OpGlobal || op == OpWkAddr || op == OpRAlloc || op == OpRBump {
                     TyPtr
                 } else if op == OpLoad {
                     if irInsC(mut st, ins) == 1 { TyPtr } else { TyI64 }
@@ -705,7 +709,7 @@ func llIns(st mut St, out mut []byte, lc mut LlCur, ins InsRef, bi int, cs int, 
         obuf.Lit(mut out, " = getelementptr i64, ptr %s")
         num(mut out, ia)
         obuf.Lit(mut out, ", i64 0\n")
-    case OpGlobal | OpFsAddr:
+    case OpGlobal | OpWkAddr:
         obuf.Lit(mut out, "  ")
         vreg(mut out, r)
         obuf.Lit(mut out, " = getelementptr i64, ptr ")

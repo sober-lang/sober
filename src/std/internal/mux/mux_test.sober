@@ -771,11 +771,11 @@ func TestOwnerPoolFull() {
 }
 
 // 参照の合図（PostRef）: 写さずに範囲を持ち、取り出しの写し（Bytes・AppendAt）は範囲から読む。溜めの数えは長さの組の量（Maxなら
-// 16 KiBのチャンク1つ分 — 最小のチャンク1つではない）で、Freeで戻る。世代の語の下位16ビットが変わるとStale
+// 16 KiBのチャンク1つ分 — 最小のチャンク1つではない。Maxを越える範囲は16 KiBのチャンクの数ぶん）で、Freeで戻る。世代の語の下位16ビットが変わるとStale
 func TestPostRef() {
     rec := fresh()
     m := Of(rec)
-    src := pat(4, Max)
+    src := pat(4, RefMax)
     mut gw := mut []int{7}
     gen := addrn(gw) | (7 << 48)
     mut s0 := 0
@@ -783,7 +783,7 @@ func TestPostRef() {
         RefGen(m, s0, gen)
         s0 += 1
     }
-    ns := []int{0, 1, 479, 480, 481, 4096, Max}
+    ns := []int{0, 1, 479, 480, 481, 4096, Max, Max + 1, 3 * Max, RefMax}
     for n <- ns {
         assert(PostRef(m, 3, sysAddr(src), n, 0) == Ok)
         sg := Take(m)
@@ -813,8 +813,19 @@ func TestPostRef() {
     gw[0] = 8
     for a <- sgs {
         sg := Sig{at: a}
-        assert(Stale(sg) && same(Bytes(sg), src))
+        assert(Stale(sg) && same(Bytes(sg), src[0:Max]))
         Free(m, sg)
+    }
+    assert(PoolUse() == 0)
+    // Maxを越える参照は、写せば要る16 KiBのチャンクの数ぶん（Max + 1 = 2つ・RefMax = 5つ）
+    assert(PostRef(m, 6, sysAddr(src), Max + 1, 0) == Ok && PoolUse() == 2)
+    assert(PostRefEnd(m, 7, sysAddr(src), RefMax, 1) == Ok && PoolUse() == 7)
+    k = 0
+    while k < 2 {
+        sg := Take(m)
+        assert(IsRef(sg) && same(Bytes(sg), src[0:Len(sg)]))
+        Free(m, sg)
+        k += 1
     }
     assert(PoolUse() == 0)
     // 参照でない合図は、IsRefもStaleも偽
@@ -822,5 +833,5 @@ func TestPostRef() {
     sg := Take(m)
     assert(!IsRef(sg) && !Stale(sg))
     Free(m, sg)
-    assert(PostRef(m, 3, sysAddr(src), Max + 1, 0) == TooLong && PostRef(m, 3, sysAddr(src), 1, -1) == TooLong)
+    assert(PostRef(m, 3, sysAddr(src), RefMax + 1, 0) == TooLong && PostRefEnd(m, 3, sysAddr(src), RefMax + 1, 0) == TooLong && PostRef(m, 3, sysAddr(src), 1, -1) == TooLong)
 }

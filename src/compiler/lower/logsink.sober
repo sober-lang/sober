@@ -396,7 +396,7 @@ func buildLogWord(st mut St) {
     cpos := load(mut st, lg, LG_CUR)
     store(mut st, logAt(mut st, lg, cpos), 0, v)
     store(mut st, lg, LG_CUR, bin(mut st, BAdd, cpos, n))
-    if st.rtMut == 114 || st.rtMut == 155 {
+    if mutIs(st.rtMut, "114") || mutIs(st.rtMut, "155") {
         // 変異（logcheck）: 積んだ端を書きかけの途中で進める（落とした記録の途中までが出る）。155 = 114 + log_endの入口の照合
         store(mut st, lg, LG_TAIL, bin(mut st, BAdd, cpos, n))
     }
@@ -442,7 +442,7 @@ func buildLogBytes(st mut St) {
     br(mut st, bl, list1(mut st, urAdd(mut st, bi, 1)))
     setCur(mut st, bd)
     store(mut st, lg, LG_CUR, bin(mut st, BAdd, cpos, n))
-    if st.rtMut == 114 || st.rtMut == 155 {
+    if mutIs(st.rtMut, "114") || mutIs(st.rtMut, "155") {
         // 変異（logcheck）: 積んだ端を書きかけの途中で進める（落とした記録の途中までが出る）。155 = 114 + log_endの入口の照合
         store(mut st, lg, LG_TAIL, bin(mut st, BAdd, cpos, n))
     }
@@ -465,7 +465,7 @@ func buildLogEnd(st mut St) {
     bKeep := branchIf(mut st, cmp(mut st, CNe, load(mut st, lg, LG_OVF), zero))
     store(mut st, lg, LG_CUR, load(mut st, lg, LG_START))
     store(mut st, lg, LG_OVF, zero)
-    if st.rtMut != 115 {
+    if !mutIs(st.rtMut, "115") {
         // 変異115（logcheck）: 落とした記録を数えない
         store(mut st, lg, LG_DROPPED, urAdd(mut st, load(mut st, lg, LG_DROPPED), 1))
     }
@@ -491,7 +491,7 @@ func buildLogEnd(st mut St) {
 
 // 記録の列の照合のビルド（ミュータント154 = これだけ・155 = 114 + これ・156 = 117 + これ。logcheck）
 func lgChk(st mut St) bool {
-    return st.rtMut >= 154 && st.rtMut <= 156
+    return mutIs(st.rtMut, "154") || mutIs(st.rtMut, "155") || mutIs(st.rtMut, "156")
 }
 
 // 区間 [a, b) の改行の数。8バイトずつ: x = w ^ 0x0a…0a の0のバイトを数える（t = ((x & 0x7f…7f) + 0x7f…7f) | x は0でないバイトの最上位ビットが立つ。
@@ -542,7 +542,7 @@ func buildLogFlush(st mut St) {
     // fdの種類（最初の書き出しで1回 — パイプ・ソケットはRWF_NOWAIT）
     bKnown := branchIf(mut st, cmp(mut st, CEq, load(mut st, lg, LG_FDK), zero))
     sb := gepWord(mut st, lg, iconst(mut st, LG_STAT))
-    r0 := syscall(mut st, list3(mut st, iconst(mut st, 5), fd, ptoi(mut st, sb)))
+    r0 := syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_FSTAT")), fd, ptoi(mut st, sb)))
     ty := bin(mut st, BAnd, load8(mut st, gepByte(mut st, sb, iconst(mut st, 25)), 0), iconst(mut st, 240))
     nw := bin(mut st, BAnd, cmp(mut st, CEq, r0, zero), bin(mut st, BOr, cmp(mut st, CEq, ty, iconst(mut st, 16)), cmp(mut st, CEq, ty, iconst(mut st, 192))))
     store(mut st, lg, LG_FDK, bin(mut st, BSub, iconst(mut st, 2), nw))
@@ -567,7 +567,7 @@ func buildLogFlush(st mut St) {
     mpos := load(mut st, logMq(mut st, lg, mqh, zero), 0)
     isM := bin(mut st, BAnd, hasM, cmp(mut st, CEq, mpos, head))
     // 変異117（logcheck）: 塊をPIPE_BUFで切らない。156 = 117 + 塊の照合
-    lim0 := urAdd(mut st, head, if st.rtMut == 117 || st.rtMut == 156 { LG_CAP } else { LG_CHUNK })
+    lim0 := urAdd(mut st, head, if mutIs(st.rtMut, "117") || mutIs(st.rtMut, "156") { LG_CAP } else { LG_CHUNK })
     lim1 := bin(mut st, BAdd, lim0, bin(mut st, BMul, cmp(mut st, CGt, lim0, tail), bin(mut st, BSub, tail, lim0)))
     lim2 := bin(mut st, BAdd, lim1, bin(mut st, BMul, bin(mut st, BAnd, hasM, cmp(mut st, CLt, mpos, lim1)), bin(mut st, BSub, mpos, lim1)))
     lim := bin(mut st, BAdd, lim2, bin(mut st, BMul, isM, bin(mut st, BSub, urAdd(mut st, head, 1), lim2)))
@@ -625,7 +625,7 @@ func buildLogFlush(st mut St) {
     store(mut st, iov, 1, ln)
     // pwritev2(fd, iov, 1, pos_l = -1, pos_h = 0, RWF_NOWAIT) — 位置 -1 = ファイルの今の位置
     args := listN(mut st, 7)
-    desugar.HeapSet(mut st.d, args + 1, iconst(mut st, 328))
+    desugar.HeapSet(mut st.d, args + 1, iconst(mut st, sysNr(mut st, "SYS_PWRITEV2")))
     desugar.HeapSet(mut st.d, args + 2, fd)
     desugar.HeapSet(mut st.d, args + 3, ptoi(mut st, iov))
     desugar.HeapSet(mut st.d, args + 4, one)
@@ -640,7 +640,7 @@ func buildLogFlush(st mut St) {
     setCur(mut st, bNs)
     br(mut st, res, list1(mut st, rn))
     setCur(mut st, bPlain)
-    br(mut st, res, list1(mut st, syscall(mut st, list4(mut st, one, fd, base, ln))))
+    br(mut st, res, list1(mut st, syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_WRITE")), fd, base, ln))))
     setCur(mut st, res)
     // EINTR = やり直し・EAGAIN = 残して終わる・他の誤り = この塊を落とす・書けた分は数えて進める
     bIntr := branchIf(mut st, cmp(mut st, CEq, r, iconst(mut st, -4)))
@@ -794,17 +794,17 @@ func logSigExit(st mut St, sig int) {
     }
     zero := iconst(mut st, 0)
     call(mut st, st.rtLogDrain, list0(mut st))
-    pid := syscall(mut st, list1(mut st, iconst(mut st, 39)))
+    pid := syscall(mut st, list1(mut st, iconst(mut st, sysNr(mut st, "SYS_GETPID"))))
     bInit := branchIf(mut st, cmp(mut st, CNe, pid, iconst(mut st, 1)))
     sa := newSlotAddr(mut st, 4)
     for w <- iter.Range(0, 4) {
         store(mut st, sa, w, zero)
     }
     // rt_sigaction(sig, SIG_DFL)・kill(pid, sig)・rt_sigprocmask(SIG_UNBLOCK, {sig})
-    syscall(mut st, list5(mut st, iconst(mut st, 13), iconst(mut st, sig), ptoi(mut st, sa), zero, iconst(mut st, 8)))
-    syscall(mut st, list3(mut st, iconst(mut st, 62), pid, iconst(mut st, sig)))
+    syscall(mut st, list5(mut st, iconst(mut st, sysNr(mut st, "SYS_RT_SIGACTION")), iconst(mut st, sig), ptoi(mut st, sa), zero, iconst(mut st, 8)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_KILL")), pid, iconst(mut st, sig)))
     store(mut st, sa, 0, iconst(mut st, 1 << (sig - 1)))
-    syscall(mut st, list5(mut st, iconst(mut st, 14), iconst(mut st, 1), ptoi(mut st, sa), zero, iconst(mut st, 8)))
+    syscall(mut st, list5(mut st, iconst(mut st, sysNr(mut st, "SYS_RT_SIGPROCMASK")), iconst(mut st, 1), ptoi(mut st, sa), zero, iconst(mut st, 8)))
     br(mut st, bInit, -1)
     setCur(mut st, bInit)
 }

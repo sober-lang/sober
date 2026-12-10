@@ -282,7 +282,8 @@ package main
 
 // std/http/server のレスポンスの stream（language.md 28 節 w2）: route が返す Response の stream はリクエストの path を
 // 捕捉したクロージャで、ServeConn が頭（Content-Length = length）を送ってから呼ぶ。File はクロージャに捕捉させず、path を受けて stream の中で開く
-// （sendFile — emit は借り: 文形 for の本体が捕捉して呼ぶ）。loopback で 1 本の task が Dial → リクエストを送る → Accept して ServeConn → レスポンスを受ける（net_echo の形）
+// （sendFile — emit は借り: 文形 for の本体が捕捉して呼ぶ）。loopback で客の子の task が Dial → リクエストを送る → レスポンスを受け続け、親の task が Accept して ServeConn に渡す。
+// 客はサーバーと並行に読む: 読まずにサーバーの終わりを待つ形は、応答の全部がカーネルのソケットのバッファに収まることを前提にしてしまう
 
 import "std/http/server"
 import "std/io"
@@ -314,24 +315,68 @@ func route(dir string, r http.server.Request) http.server.Response {
 func run(dir string) error? {
     io.WriteFile(dir + "/http_stream.tmp", bytes(body()))?
     for l <- net.Listen("127.0.0.1:0")? {
-        for c <- net.Dial("127.0.0.1:${net.Port(l)}")? {
-            // パイプライン 3 本: HEAD（頭だけ — stream は呼ばない）・GET（stream）・その後ろのリクエスト（stream の後も同じ切片の残りを続けて処理する）
-            net.Send(c, bytes("HEAD /file/http_stream.tmp HTTP/1.1\r\nHost: x\r\n\r\nGET /file/http_stream.tmp HTTP/1.1\r\nHost: x\r\n\r\nGET /none HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))?
-            _, e := task.Run((s task.Scope) => serveOne(l, dir) catch -1, deadline: 5000 * task.MS)
-            if e != nil {
-                println("serve failed")
-            }
-            mut got := mut []byte{}
-            for chunk <- net.Recv(c)? {
-                for x <- chunk { got = append(got, x) }
-            }
-            io.WriteStdout(freeze(got))?
+        port := net.Port(l)
+        // パイプライン 3 本: HEAD（頭だけ — stream は呼ばない）・GET（stream）・その後ろのリクエスト（stream の後も同じ切片の残りを続けて処理する）
+        all := "HEAD /file/http_stream.tmp HTTP/1.1\r\nHost: x\r\n\r\nGET /file/http_stream.tmp HTTP/1.1\r\nHost: x\r\n\r\nGET /none HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        got, e := task.Run((s task.Scope) => {
+            x := task.Spawn(s, () => fetch(port, all))
+            sv := served(l, dir)
+            noted(sv, task.Join(x))
+        }, deadline: 5000 * task.MS)
+        if e != nil {
+            println("serve failed: ${errText(e)}")
         }
+        io.WriteStdout(got)?
     }
     return nil
 }
 
 // 1 本だけ受けて ServeConn に渡す（Connection: close で返る）
+// 客の側（子のtask）: port へ繋いで rq を送り、閉じられるまでに受けた全部。誤りは中身の1語を出力に出す（飲み込まない）
+func fetch(port int, rq string) []byte {
+    got, e := fetchAll(port, rq)
+    return if e == nil { got } else { bytes("fetch failed: ${errText(e)}\n") }
+}
+
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired, io.Closed, net.Bad, net.NoHost, net.NonASCIIHost)
+func fetchAll(port int, rq string) ([]byte, error?) {
+    mut got := mut []byte{}
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        net.Send(c, bytes(rq))?
+        for chunk <- net.Recv(c)? {
+            for x <- chunk { got = append(got, x) }
+        }
+    }
+    return freeze(got), nil
+}
+
+// serveOne の誤りの1行（無ければ ""）
+func served(l net.Listener, dir string) string {
+    _, e := serveOne(l, dir)
+    return if e == nil { "" } else { "serve failed: ${errText(e)}\n" }
+}
+
+// note（空でなければ1行）を b の前に置いた列
+func noted(note string, b []byte) []byte {
+    mut o := mut []byte{}
+    for x <- bytes(note) { o = append(o, x) }
+    for x <- b { o = append(o, x) }
+    return freeze(o)
+}
+
+// 誤りの中身の1語（成功の経路の出力は変わらない）
+func errText(e error) string {
+    return switch e {
+    case io.Other{errno}: "other ${errno}"
+    case io.NotFound{}: "not-found"
+    case io.Denied{}: "denied"
+    case io.Timeout{}: "timeout"
+    case io.Expired{}: "expired"
+    case io.Closed{}: "closed"
+    default: "other-kind"
+    }
+}
+
 func serveOne(l net.Listener, dir string) (int, error?) {
     for c <- net.Accept(l)? {
         http.server.ServeConn(c, (r http.server.Request) => route(dir, r))?

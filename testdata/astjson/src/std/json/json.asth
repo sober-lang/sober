@@ -1,4 +1,4 @@
-@@full	f2e9b8f7593999f6	19504	683950
+@@full	14df68f1b06d1c83	19493	684179
 @head	21f123db81005fd6	3	369
 const BadUtf8	52c78936c6b66cdf	1	47
 const DuplicateKey	8e3ff6f3b3c8ec46	1	52
@@ -13,7 +13,7 @@ const kObj	c1cd7814741bc861	1	44
 const kStr	230a9c0e2c69637d	1	44
 const kStrEsc	90b16cce89028f11	1	47
 const kTrue	13638dd589dfe78d	1	45
-func At	65c72e740b6c8bd8	100	3770
+func At	07f0328661bd602b	97	3693
 func Format	792a2cabc7151ac8	193	6178
 func Get	c35bc7bddff50a86	13	541
 func GetAt	7c6d1f08a6fd0daf	159	5228

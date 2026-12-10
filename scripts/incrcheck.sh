@@ -2,7 +2,7 @@
 # checkの関数単位キャッシュのstaleの検査（タスク2 R2 — report-1263）: 1つの温めた配置先（SOBER_CHECK_CACHE=1 — 切り口D）に編集の列を「積み重ねて」当て、
 # 各段の温の check の出力（判定 JSON・stderr・終了コード）がキャッシュなしの check とバイトで一致すること。
 #   自己checkのチェーン: base（冷）→ 編集を1つずつ積む（本体・署名・型・拒否の往復・拒否の位置の付け直し・ラムダの落ち・共有の
-#     インスタンスの落ちと作り手の離脱・E2-Sの逃げの2周目〔esc — 周回の間の表〕）→ none（同じ木 — 全部当たり）。基準（off）は毎段 W1・本来のパス、温は (W ∈ {1, 8}) × (パス ∈ {本来の木,
+#     インスタンスの落ちと作り手の離脱・E2-Sの逃げの2周目〔esc — 周回の間の表〕・2段先の呼び先の「展開するか」の変化〔fwd — 宛先構築の先読みが辿る〕）→ none（同じ木 — 全部当たり）。基準（off）は毎段 W1・本来のパス、温は (W ∈ {1, 8}) × (パス ∈ {本来の木,
 #     長い別パスのコピー}) の4組をステージごとに巡回する。検証モード（SOBER_CACHE_VERIFY=1 — 当たりも作り直してバイト比較・食い違いはstaleで落ちる）はINCR_VFYのステージ・
 #     扉の監査（=2）はINCR_AUDのステージ（既定base — 冷で全Def）
 #     チェーンの後ろに γ のステージ（タスク2 R4 — bld = 配置先へbuildして γ を書く・analyzerだけが拒否する編集・freezeの違反・依存の宣言・本体・省略可の関数型）
@@ -68,6 +68,9 @@ edit() {
         esc) printf '\ntype IncrEW struct {\n    n int\n}\n\nfunc incrEsc(a mut IncrEW, n int) {\n    mut m := mut []int{n, 1}\n    mut s := m\n    s = s[0:1]\n    a.n = len(s)\n}\n\nfunc incrEscUse(n int) int {\n    mut w := IncrEW{n: 0}\n    incrEsc(mut w, n)\n    return w.n\n}\n' >> "$T/$L" ;;
         esc-pad) sed -i '0,/^func /s//func incrPad4() int {\n    return 4\n}\n\nfunc /' "$T/$L" ;;
         esc-fix) sed -i 's|^    s = s\[0:1\]$|    s = append(s, 2)|' "$T/$L" ;;
+        fwd) printf '\ntype IncrFS struct {\n    k int\n}\n\nfunc incrFwdG(st mut IncrFS, m mut map[int]int, e int) int {\n    m[e] = st.k\n    if e > 0 {\n        return incrFwdG(mut st, mut m, e - 1)\n    }\n    return st.k\n}\n\nfunc incrFwdMid(st mut IncrFS, m mut map[int]int, e int) int {\n    return incrFwdG(mut st, mut m, e)\n}\n\nfunc incrFwdTop(st mut IncrFS, e int) int {\n    mut m := mut map[int]int{}\n    return incrFwdMid(mut st, mut m, e)\n}\n' >> "$T/$L" ;;
+        fwd-flip) sed -i 's|^        return incrFwdG(mut st, mut m, e - 1)$|        return st.k + 1|' "$T/$L" ;;
+        fwd-back) sed -i 's|^        return st.k + 1$|        return incrFwdG(mut st, mut m, e - 1)|' "$T/$L" ;;
         # 脱糖の拒否の値と再生（タスク2 R3 — report-1266）: 拒否 → 前に字句を足す（拒否のDefは当たり — 値から位置を付け直して再生）→ 直す
         dlen) printf '\nfunc incrDLen(s string) int {\n    return len(s)\n}\n' >> "$T/$L" ;;
         dlen-pad) sed -i '0,/^func /s//func incrPad2() int {\n    return 2\n}\n\nfunc /' "$T/$L" ;;
@@ -103,11 +106,11 @@ edit() {
         *) echo "incrcheck: unknown edit $1" >&2; exit 2 ;;
     esac
 }
-EDITS=${INCR_EDITS:-base body sig type rej rej-pad fix lam lam-fix inst inst-drop inst-fix exp exp-rej exp-fix callee callee-sig callee-fix esc esc-pad esc-fix dlen dlen-pad dlen-fix dnex dnex-pad dnex-fix dinst dinst-drop dinst-fix bld aerr bld aerr-fix frz frz-fix bld dep-decl listat-sem optfn-def bld optfn-site reach reach-drop none}
+EDITS=${INCR_EDITS:-base body sig type rej rej-pad fix lam lam-fix inst inst-drop inst-fix exp exp-rej exp-fix callee callee-sig callee-fix esc esc-pad esc-fix fwd fwd-flip fwd-back dlen dlen-pad dlen-fix dnex dnex-pad dnex-fix dinst dinst-drop dinst-fix bld aerr bld aerr-fix frz frz-fix bld dep-decl listat-sem optfn-def bld optfn-site reach reach-drop none}
 [ "$MODE" = ex ] && EDITS=
-VFY=" ${INCR_VFY:-sig esc dinst-drop listat-sem optfn-site reach reach-drop none} "
+VFY=" ${INCR_VFY:-sig esc fwd-flip fwd-back dinst-drop listat-sem optfn-site reach reach-drop none} "
 # 扉の監査（SOBER_CACHE_VERIFY=2 — 外れのDefの脱糖が読んだ項目 ∈ 鍵の届く集合・外は `cache: door outside` で落ちる）のステージ: 冷のbaseは全Defが外れ
-AUD=" ${INCR_AUD:-base reach} "
+AUD=" ${INCR_AUD:-base fwd reach} "
 # 木の中身のハッシュ（相対パス + 中身）
 treehash() {
     (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)

@@ -11,10 +11,10 @@ knucleotide rt.map_find.1.1.6.1 98 62
 nbody main.advance 256 208
 mandelbrot main.main 736 512
 revcomp main.main 244 172
-httparena std/internal/jsonw.Int 15 13
+httparena std/internal/jsonw.Int 4 4
 httparena std/internal/deflate.symbols 116 78
 httparena std/internal/deflate.pick 790 730
-httparena std/internal/deflate.lazy 6953 6192
+httparena std/internal/deflate.lazy 7081 6256
 httparena std/http/server.frameAt 1572 1215
 httparena std/http/server.Dispatch 222 82
 httparena std/http/server.hostCheck 37 37

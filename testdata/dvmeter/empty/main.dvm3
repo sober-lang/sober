@@ -1,0 +1,5 @@
+dvm3 @main.scan b0 %11 D sz=32 96 96 0 3
+dvm3 @main.add b0 %5 D sz=8 8 0 0 1
+dvm3 fn @main.scan 96 96 0 3
+dvm3 fn @main.add 8 0 0 1
+dvm3-total 104 4 96 3 0 0 0 0 8 4 0

@@ -13,6 +13,19 @@ import "std/iter"
 
 // 多値を許す評価。呼び出しは結果の並び、他の式は 1 値（値なしは空）。到達しないなら -1
 func evalMulti(st mut St, e desugar.NodeRef) (int, error?) {
+    yc := st.ydCur
+    yn := st.ydCallN
+    if st.ydOn {
+        st.ydCur = ydOwner(mut st, e)
+        st.ydCallN = ydCallOwner(mut st, e)
+    }
+    r := evalMulti0(mut st, e)?
+    st.ydCur = yc
+    st.ydCallN = yn
+    return r, nil
+}
+
+func evalMulti0(st mut St, e desugar.NodeRef) (int, error?) {
     k := kindN(mut st, e)
     switch k {
     case ast.ECall:
@@ -278,7 +291,7 @@ func concatN(st mut St, pieces desugar.ListRef, np int, dest bool, at desugar.No
     for i <- iter.Range(0, np) {
         n = bin(mut st, BAdd, n, load(mut st, desugar.HeapGet(mut st.d, vs + 1 + i), 1))
     }
-    d := if dest { st.destDepth } else { regionDepth(mut st) }
+    d := ydPick(mut st, if dest { st.destDepth } else { regionDepth(mut st) }, true, false)
     // 先頭の片が深度 d の先端ならその場で伸ばす（concatHead — 先端一致の concat）
     v0 := desugar.HeapGet(mut st.d, vs + 1)
     l0 := load(mut st, v0, 1)
@@ -640,10 +653,18 @@ func emitCall0(st mut St, irf FnRef, fv int, params desugar.ListRef, results des
     // 関数値の呼び出し: 呼び先は結果が slice を持てば全部入口で読んで 0 に戻す（持ち上げたラムダ・関数値として使われうる名前付き関数 —
     // loader/dest.soberのvalueFnNamesとliftLambdaFnのフラグ）ので、フラグのある呼び出しは書いてよい
     ind := irf == -1 && st.transparent && resultsHoldSlice(mut st, results)
-    if int(at) >= 0 && kindN(mut st, at) == ast.ECall && destHere(mut st, at) && (ind || int(fi) >= 0 && destReads(mut st, fi, results)) {
+    // 一様な規約（destConv）では、呼び先が読むかを本体の旗（M9・M12・M13）でなく結果の型で決める（読む側の条件 convRd と同じ）
+    reads := int(fi) >= 0 && (if st.destConv { convReads(mut st, results) } else { destReads(mut st, fi, results) })
+    today := int(at) >= 0 && kindN(mut st, at) == ast.ECall && destHere(mut st, at) && (ind || reads)
+    if st.destConv && !today && (ind || int(fi) >= 0 && convReads(mut st, results)) && !mutIs(st.rtMut, "dest-conv-skip") {
+        // 一様な規約: 今の規則が書かない呼び出しは 0（宛先の指定なし — 呼び先は入口の深度を使う）を書く。今の深度を読まない（葉の省略が
+        // enter の後の region.depth で断る）。Yの判定（SOBER_DEST=new）が外なら、その深度を書く
+        store(mut st, globaladdr(mut st, st.meta), W_DEST, ydPick(mut st, iconst(mut st, 0), true, true))
+    }
+    if today {
         // 返る列へ追記する呼び出し（フラグ3）は関数の宛先に旗DEST_RETを足して書く — 呼ばれた側は戻りのコピーの床も宛先にする
         // （結果は丸ごと宛先で生きる値。フラグ1は保守側に余分に立ちうるので床は入口の深度のまま）
-        store(mut st, globaladdr(mut st, st.meta), W_DEST, if nodeOf(mut st, at).e == 3 { bin(mut st, BAdd, st.fnDest, iconst(mut st, DEST_RET)) } else { st.destDepth })
+        store(mut st, globaladdr(mut st, st.meta), W_DEST, if nodeOf(mut st, at).e == 3 { bin(mut st, BAdd, st.fnDest, iconst(mut st, DEST_RET)) } else { ydPick(mut st, st.destDepth, true, true) })
     }
     r := if irf != -1 { call(mut st, irf, argl) } else { callIndirectM(mut st, fv, argl, if sret { CALLI_SRET } else if nr == 0 { -1 } else { TyI64 }, mm) }
     out := listN(mut st, nr * 2)
@@ -983,7 +1004,15 @@ func convExpr(st mut St, e desugar.NodeRef, cv int) (Val, error?) {
 // ── 式 ──
 
 func expr(st mut St, e desugar.NodeRef) (Val, error?) {
+    yc := st.ydCur
+    yn := st.ydCallN
+    if st.ydOn {
+        st.ydCur = ydOwner(mut st, e)
+        st.ydCallN = ydCallOwner(mut st, e)
+    }
     v := expr0(mut st, e)?
+    st.ydCur = yc
+    st.ydCallN = yn
     if st.ymode == 2 {
         yCompare(mut st, e, v.t)
     }

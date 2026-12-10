@@ -85,6 +85,13 @@ func TestIntrinsicAppendDateOnlyInHttpServer() {
     assert(intrinsicKind(g, "std/time") == 5)
 }
 
+func TestIntrinsicSyscallOnlyInSys() {
+    g := "package p\n\n@intrinsic(\"syscall\")\nfunc c(nr int, a int, b int, c int, d int, e int, f int) int\n"
+    assert(intrinsicKind(g, "std/internal/sys") == 0)
+    assert(intrinsicKind(g, "std/io") == 5)
+    assert(intrinsicKind(g, "std/net") == 5)
+}
+
 func TestEmbedFit() {
     // 小さいファイルは収まる
     k0, _ := embedFit(1000, 100, []int{10, 10}, []int{100, 200})

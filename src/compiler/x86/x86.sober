@@ -169,7 +169,7 @@ func MovRegMem(c mut table.Table[byte], dst int, base int, disp int) {
     opMem(mut c, true, 0x8b, -1, dst, base, disp, false)
 }
 
-// mov dst, qword ptr fs:[disp] — 64 REX.W 8B /r + SIB（base も index も無い disp32 の形）。ワーカーの記録の表を引く（IR の fsaddr）
+// mov dst, qword ptr fs:[disp] — 64 REX.W 8B /r + SIB（base も index も無い disp32 の形）。ワーカーの記録の表を引く（IR の wkaddr）
 func MovRegFs(c mut table.Table[byte], dst int, disp int) {
     put(mut c, 0x64)
     rex(mut c, true, hi(dst), 0, 0, false)

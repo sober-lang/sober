@@ -33,6 +33,8 @@ done
 [ "${#ipkgs[@]}" -eq 0 ] || "$SOBER" test "${ipkgs[@]}" || fail=1
 # ミュータント112（lease_op 12がTLSの受けの持ち越しの席を格納場所の深度でなく今の深度に確保する）をstd/tlsのTestNetConnが捕まえる
 SOBER_TEST_RT_MUTANT=112 "$SOBER" test --fresh --run TestNetConn std/tls > /dev/null 2>&1 && { echo "FAIL: mutant 112 (lease_op 12 allocates the TLS carry seat at the current depth) was not caught by TestNetConn"; fail=1; }
+# 240 = lease_op 12が席を記録した深度に確保する。std/tlsのopenConnが記録するのは自分のregionの深度で、openConnが返ると死ぬ
+SOBER_TEST_RT_MUTANT=240 "$SOBER" test --fresh --run TestNetConnOpen std/tls > /dev/null 2>&1 && { echo "FAIL: mutant 240 (lease_op 12 allocates the TLS carry seat at the recorded depth) was not caught by TestNetConnOpen"; fail=1; }
 SOBER_TEST_RT_MUTANT=114 "$SOBER" test --fresh --run TestH2Conns std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 114 (a plain spawn counts a task on the pool node — conns: fills with HTTP/2 stream children) was not caught by TestH2Conns"; fail=1; }
 SOBER_TEST_RT_MUTANT=113 "$SOBER" test --fresh --run TestH2ChildDeath std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 113 (a dead HTTP/2 stream child does not set its dead-slot bit) was not caught by TestH2ChildDeath"; fail=1; }
 SOBER_TEST_RT_MUTANT=129 "$SOBER" test --fresh --run TestDieAfterFin std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 129 (posting a stream child's last signal does not clear its death mark) was not caught by TestDieAfterFin"; fail=1; }
@@ -58,6 +60,10 @@ SOBER_TEST_RT_MUTANT=201 "$SOBER" test --fresh --run TestOwnerPoolFull std/inter
 # 参照の合図の世代の確かめ（op 77）: 236 = 世代を見ない（使い回された範囲から写した中身を送る — TestH2StaticStale）
 SOBER_TEST_RT_MUTANT=236 "$SOBER" test --fresh --run TestH2StaticStale std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant 236 (a reference signal ignores its generation) was not caught by TestH2StaticStale"; fail=1; }
 # Staticの置き場のmemory: を根の台帳の固定の項に足す（lease_op 15）: 211 = 足さない（TestMemoryMax）
+SOBER_TEST_RT_MUTANT=anchor-give-skip "$SOBER" test --fresh --run TestH2StaticHandOff std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant anchor-give-skip (the HTTP/2 connection does not give back a seat its child handed over) was not caught by TestH2StaticHandOff"; fail=1; }
+SOBER_TEST_RT_MUTANT=anchor-give-twice "$SOBER" test --fresh --run TestH2StaticHandOff std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant anchor-give-twice (the HTTP/2 connection gives a handed seat back twice) was not caught by TestH2StaticHandOff"; fail=1; }
+SOBER_TEST_RT_MUTANT=anchor-nomark "$SOBER" test --fresh --run TestHandOffKeepsHeld std/internal/fcache > /dev/null 2>&1 && { echo "FAIL: mutant anchor-nomark (the static cache's anchor does not put its mark on the lease chain) was not caught by TestHandOffKeepsHeld"; fail=1; }
+SOBER_TEST_RT_MUTANT=anchor-unanchor-first "$SOBER" test --fresh --run TestH2StaticHandOffCut std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant anchor-unanchor-first (the HTTP/2 connection gives its anchor back before the handed seats) was not caught by TestH2StaticHandOffCut"; fail=1; }
 SOBER_TEST_RT_MUTANT=211 "$SOBER" test --fresh --run TestMemoryMax std/internal/fcache > /dev/null 2>&1 && { echo "FAIL: mutant 211 (the static cache's memory is not added to the root ledger) was not caught by TestMemoryMax"; fail=1; }
 # 遅延task化（lazy.sober — M:Nだけ）: 照合のbuild 167（昇格前の子が待てば終了コード103）でmuxとhttpのサーバーが通る。
 # 168 = rt.sleepで昇格せずに待つ（167が止める）・171 = 昇格で生きている子の数を足さない（scopeの出口が待たない）
@@ -70,6 +76,9 @@ SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=171 "$SOBER" test --fresh --run TestLazySco
 # 174 = 昇格で隠した分の移しを1深度ずらす（TestLazyRegion）・175 = 昇格で子の区間を切り出さない（TestLazyOutの印字の順）・
 # 176 = spawnの点で隠さない（TestLazyRegion）・177 = 返った点で戻さない（TestLazyRegionPar — 戻さないスロットをほかの親の子が取る）
 # 187 = 上げ幅を見ずに返った子のスロットを控えに置く（TestLazyCarryBig: W_MADVを越えたページが常駐に残る）
+# 241 = 控えから採った深度にbumpを置かない（子がその深度に入らずに返ると、返しが親の残したbumpで数える — 167の返しの照合が止める）
+o=$(SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=241 "$SOBER" test --fresh --run TestLazyCarryShallow std/internal/mux 2>&1)
+[[ "$o" == *"exit 103"* ]] || { echo "FAIL: mutant 241 (a carried depth keeps the parent's bump) was not stopped by the check build"; fail=1; }
 lzo=$(SOBER_WORKERS=4 "$SOBER" test --run TestLazyOut std/internal/mux 2>/dev/null | grep '^lazyout' | tr '\n' ' ')
 [ "$lzo" = "$(for i in 1 2 3 4; do printf 'lazyout k1 lazyout k2 lazyout p1 lazyout p2 '; done)" ] || { echo "FAIL: TestLazyOut printed out of order: $lzo"; fail=1; }
 lzo=$(SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=175 "$SOBER" test --fresh --run TestLazyOut std/internal/mux 2>/dev/null | grep '^lazyout' | tr '\n' ' ')
@@ -77,6 +86,12 @@ lzo=$(SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=175 "$SOBER" test --fresh --run TestL
 for mt in 170:TestLazyDie 172:TestLazyFdLeft 174:TestLazyRegion 176:TestLazyRegion 177:TestLazyRegionPar 187:TestLazyCarryBig; do
     SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=${mt%%:*} "$SOBER" test --fresh --run ${mt#*:} std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant ${mt%%:*} (lazy child) was not caught by ${mt#*:}"; fail=1; }
 done
+# 宛先構築の検査器（lower/dvfy.sober）の素通し: dvfy-cycle-pass = V4を見逃す（TestDvfyV4）・dvfy-depth-pass = V5を見逃す（TestDvfyV5）
+for mt in dvfy-cycle-pass:TestDvfyV4 dvfy-depth-pass:TestDvfyV5; do
+    (cd "$ROOT/src/compiler" && SOBER_TEST_RT_MUTANT=${mt%%:*} "$SOBER" test --fresh --run ${mt#*:} lower > /dev/null 2>&1) && { echo "FAIL: mutant ${mt%%:*} (the dest verifier passes everything) was not caught by ${mt#*:}"; fail=1; }
+done
 SOBER_TEST_RT_MUTANT=164 "$SOBER" test --fresh --run TestBlobOwn std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 164 (a task end does not return its blob) was not caught by TestBlobOwn"; fail=1; }
+# 着かないバイトの計量の自己検査と、宛先構築の解析の判定の突き合わせ（判定が内の点に着いたバイトが無い — scripts/dvmeter.sh）
+"$ROOT/scripts/dvmeter.sh" || fail=1
 echo "unittest: ${#pkgs[@]} compiler packages (${pkgs[*]}) + ${#spkgs[@]} std packages + ${#ipkgs[@]} std white-box (${ipkgs[*]}), fail=$fail"
 [ "$fail" = 0 ]

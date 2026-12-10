@@ -36,6 +36,7 @@ func regionLightModule(st mut St) {
 // 確保しうるなら軽い enter（深度 +1・上限の検査・bump の初期化 — madvise の返却のループを省く）に置き換える。
 // 反復ごとの full の enter が熱いループの支配項になった（stage3 の自己 build で rt.region_enter 8% — 実測）。
 // 消しても観測は同じ（確保しないregionは空のまま捨てられるだけ・レベルの深度はenterの直後のregion.depthで読む）。返却は関数の入口のfullのenterで
+// 前提: 入口のブロックの外の enter は入れ子の region（関数自身の enter は入口のブロック — 検査器 entVerify・entvfy.sober）。
 // 前提: ヘッダの深度のマークXの値は深度Xのregion以上に生きる（消すと深度Xが外のregionと合流する — regionの外の領域〔子の結果の預かり・
 // チャネルの小アリーナ〕はマーク = MAX_DEPTHで、この前提の外に置く）
 func loopLightModule(st mut St, dirty mut map[int]int) {
@@ -427,7 +428,7 @@ func apTaint(st mut St, f FnRef, fw mut []int, at int) bool {
         mut i := irBlkIHead(mut st, b)
         while i != -1 {
             op := irInsOp(mut st, i)
-            if (op == OpGlobal || op == OpFsAddr) && irInsA(mut st, i) == st.meta {
+            if (opGlobalAddr(op)) && irInsA(mut st, i) == st.meta {
                 metas = append(metas, irInsRes(mut st, i))
             }
             if op == OpLoad && irInsB(mut st, i) == W_ANCHOR && apIn(mut metas, irInsA(mut st, i)) {
@@ -524,7 +525,7 @@ func apTaint(st mut St, f FnRef, fw mut []int, at int) bool {
                 if apList(mut st, mut tv, irInsA(mut st, i)) {
                     return true
                 }
-            } else if op != OpBin && op != OpCmp && op != OpDead && op != OpConst && op != OpGlobal && op != OpFsAddr && op != OpSlotaddr && op != OpFuncaddr && op != OpRDepth && op != OpREnter {
+            } else if op != OpBin && op != OpCmp && op != OpDead && op != OpConst && !opGlobalAddr(op) && op != OpSlotaddr && op != OpFuncaddr && op != OpRDepth && op != OpREnter {
                 // 知らない命令は保守的に使う扱い
                 return true
             }
@@ -615,7 +616,7 @@ func apScan(st mut St, f FnRef, rd mut map[int]int, prune bool) bool {
     while b != -1 {
         mut i := irBlkIHead(mut st, b)
         while i != -1 {
-            if (irInsOp(mut st, i) == OpGlobal || irInsOp(mut st, i) == OpFsAddr) && irInsA(mut st, i) == st.meta {
+            if (opGlobalAddr(irInsOp(mut st, i))) && irInsA(mut st, i) == st.meta {
                 metas = append(metas, irInsRes(mut st, i))
             }
             i = irInsNext(mut st, i)
@@ -808,7 +809,9 @@ func llFnOwnAlloc(st mut St, f FnRef, skipErr bool) bool {
         mut i := irBlkIHead(mut st, b)
         while i != -1 {
             op := irInsOp(mut st, i)
-            if op == OpCall && !llRtKnown(mut st, irInsFn(mut st, i)) {
+            if op == OpCall && leaseQuiet(mut st, f, i) {
+                // 今の深度を読まず確保しないlease_op
+            } else if op == OpCall && !llRtKnown(mut st, irInsFn(mut st, i)) {
                 // 利用者の関数の呼び出しは固定点で見る
             } else if skipErr && op == OpCall && irInsFn(mut st, i) == st.rtErrAlloc {
                 // 失敗の戻りのパスの確保（呼び手は失敗の辺で数える — llErrEdge）
@@ -838,7 +841,9 @@ func llFnOwnAlloc(st mut St, f FnRef, skipErr bool) bool {
 
 // enter する関数 f の確保の深度の値 v が呼び手の深度でありうるか: 入口のブロックの enter より前の region.depth（呼び手の深度）・
 // 宛先の深度のレジスタ（W_DEST）の読み・それらの算術・ブロックの引数は真（保守的）。enter の後の region.depth（自分の深度か深い）と
-// メモリのヘッダの深度の読み（既存の値の深度 — 持ち主の region）は偽
+// メモリのヘッダの深度の読み（既存の値の深度 — 持ち主の region）は偽。
+// 前提: 呼ぶのは入口のブロックに enter のある関数だけ（rlEnters）で、そのとき入口のブロックの外の region.depth はどの経路でも enter の後。
+// 入口で開く関数の enter が入口のブロックにあることは、検査器 entVerify（entvfy.sober）が見る
 func llCallerDepth(st mut St, f FnRef, v0 int) bool {
     b0 := irFnBHead(mut st, f)
     mut v := v0
@@ -890,7 +895,7 @@ func llCallerDepth(st mut St, f FnRef, v0 int) bool {
     return true
 }
 
-// 関数 f の値の定義の表: 値 → 定義の命令 × 4 + 入口のブロックか × 2 + 入口のブロックの enter より前か
+// 関数 f の値の定義の表: 値 → 定義の命令 × 4 + 入口のブロックか × 2 + 入口のブロックの enter より前か（前提は llCallerDepth と同じ — entvfy.sober）
 func llDefMap(st mut St, f FnRef) map[int]int {
     mut m := mut map[int]int{}
     b0 := irFnBHead(mut st, f)
@@ -973,7 +978,7 @@ func llCallees(st mut St, f FnRef, cs mut []int) {
         mut cd := !own || (bid >= 0 && bid < len(cdb) && cdb[bid])
         mut i := irBlkIHead(mut st, b)
         while i != -1 {
-            if !skip && irInsOp(mut st, i) == OpCall && !llRtKnown(mut st, irInsFn(mut st, i)) {
+            if !skip && irInsOp(mut st, i) == OpCall && !llRtKnown(mut st, irInsFn(mut st, i)) && !leaseQuiet(mut st, f, i) {
                 g := int(irInsFn(mut st, i))
                 cs = append(cs, if cd { g } else { 0 - g - 2 })
                 cs[at + 1] = cs[at + 1] + 1
@@ -1006,13 +1011,28 @@ func llFnEscape(st mut St, f FnRef) bool {
     return false
 }
 
-// 関数 f が宛先の深度のレジスタ（W_DEST）へ書くか（呼び先がその深度 — 呼び手の深度 — へ作りうる）
+// 関数 f が宛先の深度のレジスタ（W_DEST）へ書くか（呼び先がその深度 — 呼び手の深度 — へ作りうる）。
+// 一様な規約（destConv）では 0（宛先の指定なし — 呼び先は入口の深度 = 今の深度を使う）を書く store を数えない: 書かずに呼んだのと同じ意味
 func llStoresDest(st mut St, f FnRef) bool {
+    mut zero := mut map[int]bool{}
+    if st.destConv {
+        mut zb := irFnBHead(mut st, f)
+        while zb != -1 {
+            mut zi := irBlkIHead(mut st, zb)
+            while zi != -1 {
+                if irInsOp(mut st, zi) == OpConst && irInsA(mut st, zi) == 0 {
+                    zero[irInsRes(mut st, zi)] = true
+                }
+                zi = irInsNext(mut st, zi)
+            }
+            zb = irBlkNext(mut st, zb)
+        }
+    }
     mut b := irFnBHead(mut st, f)
     while b != -1 {
         mut i := irBlkIHead(mut st, b)
         while i != -1 {
-            if irInsOp(mut st, i) == OpStore && irInsB(mut st, i) == W_DEST {
+            if irInsOp(mut st, i) == OpStore && irInsB(mut st, i) == W_DEST && zero[irInsC(mut st, i)] == nil {
                 return true
             }
             i = irInsNext(mut st, i)
@@ -1047,7 +1067,8 @@ func llSetCaller(st mut St, f FnRef, v int, dv mut map[int]int) bool {
 }
 
 // 入口で region を開く関数 f のブロックごとに、入口で今の深度が呼び手の深度でありうるか（前方の固定点 — 偽から真へ単調。
-// 入口のブロックは真から始まり、入口の enter で偽になる）。setdepth の値の判定はブロックごとに 1 回（出口の状態の写像を先に作る）
+// 入口のブロックは真から始まり、入口の enter で偽になる）。setdepth の値の判定はブロックごとに 1 回（出口の状態の写像を先に作る）。
+// region.depth の分類の前提は llCallerDepth と同じ（入口の enter は入口のブロック — entvfy.sober）
 func llCallerBlocks(st mut St, f FnRef, dv mut map[int]int) []bool {
     nb := irFnNBlk(mut st, f)
     mut cd := mut []bool{}
@@ -1157,7 +1178,7 @@ func llAllocContinues(st mut St, f FnRef, b0 BlkRef, ma mut map[int]int, eo mut 
         mut hit := false
         mut full := false
         while i != -1 && !full {
-            if llInsAllocs(mut st, i, mut ma, own) {
+            if llInsAllocs(mut st, i, mut ma, own) && !leaseQuiet(mut st, f, i) {
                 hit = true
                 mut viaErr := false
                 if irInsOp(mut st, i) == OpCall && eo[int(irInsFn(mut st, i))] != nil {
@@ -1539,7 +1560,8 @@ func rlOpenRet(st mut St, g FnRef) bool {
     return !rlEnters(mut st, g) && llReturns(mut st, g)
 }
 
-// 入口で region に入る関数か（region.enter か、置き換え済みの軽い enter の呼び出しが入口のブロックにある）
+// 入口で region に入る関数か（region.enter か、置き換え済みの軽い enter の呼び出しが入口のブロックにある）。
+// 入口で開く関数は enter を入口のブロックに持つ（検査器 entVerify — entvfy.sober）ので、入口のブロックだけを見ればよい
 func rlEnters(st mut St, g FnRef) bool {
     b := irFnBHead(mut st, g)
     if b == -1 {
@@ -1854,7 +1876,7 @@ func reQuiet(st mut St, qm mut map[int]int, g FnRef, nth int) bool {
                     free := r >= 0 && desugar.HeapGet(mut st.d, r) == 1
                     if h == st.rtRalloc || h == st.rtAlloc8 || h == st.rtErrAlloc {
                         ok = false
-                    } else if !free && !reRtOk(mut st, h) && reReturns(mut st, h, nth) {
+                    } else if !free && !reRtOk(mut st, h) && !leaseQuiet(mut st, FnRef(f), i) && reReturns(mut st, h, nth) {
                         y := qm[int(h)]
                         if y != nil {
                             ok = y == 1
@@ -1950,7 +1972,7 @@ func reEligible(st mut St, qm mut map[int]int, why bool, f FnRef, nth int) bool 
                 r := irFnRFree(mut st, g)
                 free := r >= 0 && desugar.HeapGet(mut st.d, r) == 1
                 // 戻らない利用者の関数も可（rlEligibleと同じ特例 — 727。戻らないのでfへ戻る路が無く、深度の加算は死ぬパスの1回分だけ）
-                if !free && !reRtOk(mut st, g) && reReturns(mut st, g, nth) && !reQuiet(mut st, mut qm, g, nth) {
+                if !free && !reRtOk(mut st, g) && !leaseQuiet(mut st, f, i) && reReturns(mut st, g, nth) && !reQuiet(mut st, mut qm, g, nth) {
                     reWhy(mut st, why, f, "callee using regions:", g)
                     return false
                 }
@@ -1973,6 +1995,7 @@ func reEligible(st mut St, qm mut map[int]int, why bool, f FnRef, nth int) bool 
 
 // f の region.enter と relocate を消す
 func reRewrite(st mut St, f FnRef) {
+    entUnmark(mut st, f)
     mut b := irFnBHead(mut st, f)
     while b != -1 {
         mut i := irBlkIHead(mut st, b)
@@ -2045,7 +2068,7 @@ func relocNoopFunc(st mut St, f FnRef) {
             while jn != -1 {
                 op := irInsOp(mut st, jn)
                 rv := irInsRes(mut st, jn)
-                if (op == OpGlobal || op == OpFsAddr) && irInsA(mut st, jn) == st.meta {
+                if (opGlobalAddr(op)) && irInsA(mut st, jn) == st.meta {
                     if !apIn(mut mts, rv) {
                         mts = append(mts, rv)
                     }
@@ -2099,3 +2122,4 @@ func relocNoopFunc(st mut St, f FnRef) {
         optRenumber(mut st, f)
     }
 }
+

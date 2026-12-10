@@ -1,5 +1,5 @@
-@@full	347bc61038a03945	49539	1611562
-@globals	1ea28fbb0f4cdd4c	145	7485
+@@full	886efd4519ad7ff7	49556	1611982
+@globals	eb4f5fc0fbf3cd05	145	7485
 main.kind	67cff34b56ba127f	153	5054
 main.main	d74e7bde3683c979	770	28559
 main.pack	a8dc1c6d36bf9940	53	1933
@@ -90,7 +90,7 @@ std/internal/deflate.greedy	d3f9f06efc260fc8	680	21144
 std/internal/deflate.hashBits	ded920374c7337ef	105	2869
 std/internal/deflate.hput	1de9c7c44cd80a2c	220	6005
 std/internal/deflate.insert	c3d1b3f5571fa39d	224	6985
-std/internal/deflate.lazy	9f2f0eb3e07ddb04	1200	35753
+std/internal/deflate.lazy	2c8258f916c4b1a5	1217	36173
 std/internal/deflate.lengths	c1cf8599673a6e7d	3722	122071
 std/internal/deflate.lg16	7bbc3cfc983e6cae	282	7016
 std/internal/deflate.longest	4f929d7a601c4984	588	17585

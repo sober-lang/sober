@@ -308,7 +308,7 @@ func prLoop(st mut St, f FnRef, w mut m2rW, pw mut PrW, h int, pre int) bool {
 // メモリを書かず、ループの中にあっても昇格を妨げない命令か（load / store は呼び手が見る）
 func prQuiet(op int) bool {
     return op == OpConst || op == OpBin || op == OpCmp || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSlotaddr ||
-        op == OpGlobal || op == OpFsAddr || op == OpFuncaddr || op == OpRDepth
+        opGlobalAddr(op) || op == OpFuncaddr || op == OpRDepth
 }
 
 // 前置き pre を支配する `load hp[1]`（B と同じヘッダの長さ）の値（無ければ -1）

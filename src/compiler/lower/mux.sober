@@ -24,11 +24,12 @@ package lower
 // 74 = 2つのバイト列を1つのチャンクへ積む（m, a = 種類 | 前半の長さ << 8 | ストリームID << 24, b = [前半の番地, 後半の番地, 後半の長さ, 枠 + 1] の番地 → op 50と同じ。
 //      前半の長さはMXC_TAGの48ビット目から — op 52のa = 5）・
 // 76 = 参照の合図を積む（m, a = 種類 | 長さ << 8 | ストリームID << 24, b = 範囲の番地 | (枠 + 1) << 48 → op 50と同じ。枠は要る — 世代はop 78で枠に置いたもの）。
-//      バイト列を写さず、範囲だけを最小の組のチャンクに持つ（MXC_TAGのMXC_REF・中身の語 = MXR_*）。溜めの予算には長さ分の組の量を数える（写す合図と同じ点で止まる）。
+//      バイト列を写さず、範囲だけを最小の組のチャンクに持つ（MXC_TAGのMXC_REF・中身の語 = MXR_*）。長さはMUX_REFMAXまで。溜めの予算には長さ分の組の量を数える（写す合図と同じ点で止まる。
+//      MUX_MAXを越える長さは、写せば要る最大の組のチャンクの数ぶん）。
 //      op 53は範囲を読む（op 52のa = 3はチャンクの中の番地のまま — 参照の合図を直に送らない）・77 = 合図mについて、a = 0: 世代の語の下位16ビットが世代の値と違えば1（範囲の持ち主が死んで、範囲が使い回されうる）・
 //      a = 1: 参照の合図なら1（参照でない合図はどちらも0）・78 = 枠aの参照の世代を置く（m, b = 世代の語の番地 | 世代の値 << 48 → 0 — 次のop 76が合図へ写す）。
 //      世代を合図ごとの記述で渡さないのは、子が積むたびに記述を確保すると、待って眠る子が深度を1つ余分に持つため（スロットとそのページテーブルが倍になった）。
-//      種類はRespだけ（子の終わりを兼ねない — 直の列へ積まない）。
+//      種類はRespかRespEnd（RespEndはstd/http/serverが、範囲の席を接続へ渡した後の最後の参照に使う）。直の列へは積まない。
 // 子の終わりを兼ねる種類（2・5・6・8）を積めたら、今のtaskの死の印がこの記録のこの枠を指していれば消す（枠はこの合図の消費で空き、別のストリームに使い回される —
 // その後に罠から戻っても、使い回した枠のビットを立てない）
 
@@ -67,6 +68,8 @@ const MXC_IDX = 3    // 組の中の番号 | 組 << MXC_KSHIFT
 const MXC_DATA = 4
 const MUX_CHUNK = 16384
 const MUX_MAX = MUX_CHUNK - MXC_DATA * 8
+// 参照の合図（op 76）の長さの上限（タグの長さの欄は16ビット — 範囲を写さないのでMUX_MAXに縛られない）
+const MUX_REFMAX = 65535
 // 組: k = 0〜MUX_NCLS - 1、チャンクの大きさ MUX_SMALL << k（最小の組 = 合図の頭・終わり・小さい応答・小さい要求の塊。最大の組 = MUX_CHUNK）。
 // 溜めの上限はバイトの予算で、全部の組で分け合う（数えの単位 = 最小のチャンク1つ。組kのチャンクは2^k単位・最大の組はMUX_UNITS単位）
 const MUX_SMALL = 512
@@ -346,7 +349,7 @@ func muxOpBody(st mut St, k int) {
         gp := bin(mut st, BAdd, m, bin(mut st, BMul, isRef77, bin(mut st, BSub, load(mut st, mp, MXR_GEN), m)))
         gv := bin(mut st, BAnd, load(mut st, itop(mut st, gp), 0), iconst(mut st, 65535))
         // ミュータント236（検査の自己検査 — TestH2StaticStale）: 世代を見ない（参照の範囲が使い回されても写した中身を送る）
-        stale := if st.rtMut == 236 { zero } else { cmp(mut st, CNe, gv, load(mut st, mp, MXR_GVAL)) }
+        stale := if mutIs(st.rtMut, "236") { zero } else { cmp(mut st, CNe, gv, load(mut st, mp, MXR_GVAL)) }
         q := bin(mut st, BOr, cmp(mut st, CNe, a, zero), stale)
         ret(mut st, bin(mut st, BAnd, isRef77, q))
         return
@@ -457,7 +460,7 @@ func muxOpBody(st mut St, k int) {
     if k == 75 {
         if st.dieOn {
             own := cmp(mut st, CEq, load(mut st, itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR)), TC_BLOB), m)
-            if st.rtMut == 162 {
+            if mutIs(st.rtMut, "162") {
                 // ミュータント162（照合の自己検査）: 参照を渡した直後に塊を溜めへ返す（照合1が止める）
                 bO := branchIf(mut st, own)
                 blobFree(mut st, m)
@@ -1218,14 +1221,14 @@ func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
     tag1 := bin(mut st, BOr, kind, bin(mut st, BShl, bin(mut st, BSar, tag0, iconst(mut st, 24)), iconst(mut st, 8)))
     tag2 := bin(mut st, BOr, tag1, bin(mut st, BShl, s1, iconst(mut st, 40)))
     tag := if ref { bin(mut st, BOr, tag2, iconst(mut st, MXC_REF)) } else if dsc < 0 { tag2 } else { bin(mut st, BOr, tag2, bin(mut st, BShl, n1, iconst(mut st, 48))) }
-    bOkLen := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CLe, n, iconst(mut st, MUX_MAX)), cmp(mut st, CLe, s1, iconst(mut st, MX_NSLOT))))
+    bOkLen := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CLe, n, iconst(mut st, if ref { MUX_REFMAX } else { MUX_MAX })), cmp(mut st, CLe, s1, iconst(mut st, MX_NSLOT))))
     useSlot := bin(mut st, BAnd, muxIsData(mut st, kind), cmp(mut st, CNe, s1, zero))
     sp := gepWord(mut st, mp, urAdd(mut st, bin(mut st, BMul, urAdd(mut st, s1, -1), iconst(mut st, 2)), MX_SLOT0))
     mut mei := 0
     mut me := 0
     if st.taskUse {
         // 直の受け（昇格前の子が持ち主の上で積む）は昇格しない — 今のtaskの番地を直に読む。待ちうるふつうの経路はwaitSelfで昇格してから
-        // 参照の合図（Resp — 子の終わりを兼ねない）は直の列へ積まない
+        // 参照の合図は直の列へ積まない
         if st.dieOn && !ref {
             mei0 := load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
             muxPostDirect(mut st, mp, itop(mut st, mei0), kind, tag, useSlot, sp, n, n1, addr, addr2, n2, dsc)
@@ -1262,7 +1265,7 @@ func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
         // ミュータント200: 持ち主でも待つ
         bOwn := newBlock(mut st)
         bOth := newBlock(mut st)
-        own := if st.rtMut == 200 { iconst(mut st, 0) } else { cmp(mut st, CEq, mei, load(mut st, mp, MX_OWN)) }
+        own := if mutIs(st.rtMut, "200") { iconst(mut st, 0) } else { cmp(mut st, CEq, mei, load(mut st, mp, MX_OWN)) }
         condbr(mut st, own, bOwn, -1, bOth, -1)
         setCur(mut st, bOwn)
         store(mut st, sp, 0, urAdd(mut st, load(mut st, sp, 0), 1))
@@ -1288,7 +1291,14 @@ func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
     setCur(mut st, tl0)
     kc := mpCls(mut st, n)
     // 参照: 最小の組のチャンクに、長さの組との差の量（ex）を足して数える
-    ex := if ref { urAdd(mut st, bin(mut st, BShl, iconst(mut st, 1), kc), -1) } else { 0 }
+    // MUX_MAXを越える参照は、写せば要る最大の組のチャンクの数（⌈n ÷ MUX_MAX⌉ × MUX_UNITS単位）
+    mut ex := 0
+    if ref {
+        big := cmp(mut st, CGt, n, iconst(mut st, MUX_MAX))
+        exB := urAdd(mut st, bin(mut st, BMul, bin(mut st, BDiv, urAdd(mut st, n, MUX_MAX - 1), iconst(mut st, MUX_MAX)), iconst(mut st, MUX_UNITS)), -1)
+        exS := urAdd(mut st, bin(mut st, BShl, iconst(mut st, 1), kc), -1)
+        ex = bin(mut st, BAdd, bin(mut st, BMul, big, exB), bin(mut st, BMul, bin(mut st, BXor, big, iconst(mut st, 1)), exS))
+    }
     c := if ref { mpTakeRef(mut st, ex) } else { mpTake(mut st, kc) }
     bGot := newBlock(mut st)
     bNone := newBlock(mut st)
@@ -1303,7 +1313,7 @@ func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
         // 接続のtaskは子が返った後のh2Deadでストリームを閉じる。shedに数える。ミュータント201: 持ち主でも待つ
         bOwn2 := newBlock(mut st)
         bOth2 := newBlock(mut st)
-        own2 := if st.rtMut == 201 { iconst(mut st, 0) } else { cmp(mut st, CEq, mei, load(mut st, mp, MX_OWN)) }
+        own2 := if mutIs(st.rtMut, "201") { iconst(mut st, 0) } else { cmp(mut st, CEq, mei, load(mut st, mp, MX_OWN)) }
         condbr(mut st, own2, bOwn2, -1, bOth2, -1)
         setCur(mut st, bOwn2)
         atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LSHED, one)
@@ -1389,7 +1399,7 @@ func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
 // 同じ枠の中の順が崩れない）。ミュータント165（検査の自己検査 — TestDirectPromote）: 終わりを兼ねない合図も直の列へ積む
 func muxPostDirect(st mut St, mp int, me int, kind int, tag int, useSlot int, sp int, n int, n1 int, addr int, addr2 int, n2 int, dsc int) {
     zero := iconst(mut st, 0)
-    fin := if st.rtMut == 165 { iconst(mut st, 1) } else { muxIsFin(mut st, kind) }
+    fin := if mutIs(st.rtMut, "165") { iconst(mut st, 1) } else { muxIsFin(mut st, kind) }
     own := load(mut st, mp, MX_OWN)
     lazyOf := bin(mut st, BAnd, cmp(mut st, CEq, ptoi(mut st, me), own), cmp(mut st, CNe, load(mut st, me, TC_LAZYC), zero))
     free := bin(mut st, BOr, cmp(mut st, CEq, useSlot, zero), cmp(mut st, CEq, load(mut st, sp, 0), zero))
@@ -1435,7 +1445,7 @@ func muxPostDirect(st mut St, mp int, me int, kind int, tag int, useSlot int, sp
 // ミュータント166（検査の自己検査 — TestDirectOrder）: 列より先に直の列を取る
 func muxTakeDirect(st mut St, mp int) {
     zero := iconst(mut st, 0)
-    bNo := branchIf(mut st, if st.rtMut == 166 { iconst(mut st, 1) } else { cmp(mut st, CEq, load(mut st, mp, MX_HEAD), zero) })
+    bNo := branchIf(mut st, if mutIs(st.rtMut, "166") { iconst(mut st, 1) } else { cmp(mut st, CEq, load(mut st, mp, MX_HEAD), zero) })
     h := load(mut st, mp, MX_DHEAD)
     bNo2 := branchIf(mut st, cmp(mut st, CNe, h, zero))
     nx := load(mut st, itop(mut st, h), MXC_NEXT)
@@ -1447,7 +1457,7 @@ func muxTakeDirect(st mut St, mp int) {
     frRec(mut st, FK_SIG, load(mut st, itop(mut st, h), MXC_TAG), load(mut st, itop(mut st, h), MXC_LEN))
     ret(mut st, h)
     setCur(mut st, bNo2)
-    if st.rtMut == 166 {
+    if mutIs(st.rtMut, "166") {
         br(mut st, bNo, -1)
     } else {
         ret(mut st, zero)
@@ -1461,7 +1471,7 @@ func muxIsFin(st mut St, kind int) int {
 }
 
 func muxDieClear(st mut St, mp int, me int, kind int, s1 int) {
-    if st.rtMut == 129 {
+    if mutIs(st.rtMut, "129") {
         return
     }
     fin := bin(mut st, BOr, bin(mut st, BOr, cmp(mut st, CEq, kind, iconst(mut st, 2)), cmp(mut st, CEq, kind, iconst(mut st, 5))), bin(mut st, BOr, cmp(mut st, CEq, kind, iconst(mut st, 6)), cmp(mut st, CEq, kind, iconst(mut st, 8))))
@@ -1518,7 +1528,7 @@ func muxRoomDead(st mut St, mp int) int {
 // 印の付いた子の枠は接続のtaskがビットを見るまで空かないので、ビットは立っていない — 足し算がORになる
 func muxDieMark(st mut St, v int, r int) {
     // ミュータント113（検査の自己検査 — std/http/serverのTestH2ChildDeath）: ビットを立てない（死んだストリームが閉じず、接続の終わりが子を待ち続ける）
-    if st.rtMut == 113 {
+    if mutIs(st.rtMut, "113") {
         return
     }
     zero := iconst(mut st, 0)
@@ -1765,7 +1775,7 @@ func muxFdWait(st mut St, mp int, fd int, eag int) {
     bDryM := newBlock(mut st)
     condbr(mut st, bin(mut st, BOr, cmp(mut st, CEq, load(mut st, rp, UR_PB), zero), cmp(mut st, CEq, load(mut st, rp, UR_PBF), zero)), bDryM, -1, bArmOk, -1)
     setCur(mut st, bDryM)
-    if st.poolOn && st.rtMut != 222 {
+    if st.poolOn && !mutIs(st.rtMut, "222") {
         rcvUnarm(mut st, np, fd)
     }
     br(mut st, bPoll, -1)
@@ -1953,7 +1963,7 @@ func muxRoomReg(st mut St, mp int, add bool) {
 // 照合のbuild（ミュータント161〜163 — 要求の塊の持ち主の不変条件を照合し、破れたらexit 103）: 161 = 照合だけ・162 / 163 = 壊す版 + 照合。
 // 通常のbuildは照合を組まない（IRは不変）。印 = 持ち主へ渡した塊の最初のチャンクのMXC_TAGの62ビット目
 func blobChk(st mut St) bool {
-    return st.rtMut >= 161 && st.rtMut <= 163
+    return mutIs(st.rtMut, "161") || mutIs(st.rtMut, "162") || mutIs(st.rtMut, "163")
 }
 
 const BLOB_MARK = 4611686018427387904
@@ -2008,7 +2018,7 @@ func blobOwnEnd(st mut St, tcb int) {
         store(mut st, cp, MXC_TAG, bin(mut st, BAnd, tg, iconst(mut st, BLOB_MARK - 1)))
     }
     // ミュータント164（検査の自己検査 — std/http/serverのTestH2BlobOwn）: 返さない（溜めの使っている数が戻らない）
-    if st.rtMut != 164 {
+    if !mutIs(st.rtMut, "164") {
         blobFree(mut st, v)
     }
     br(mut st, bV, -1)

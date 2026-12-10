@@ -27,8 +27,12 @@ for g in astjson checkverdict corejson irtext lltext stdref outline effectsdump 
     echo "regen: $g ec=$ec ${secs}s — $(tail -n 1 "$W/$g.log")"
     [ "$ec" = 0 ] || { fail=1; cat "$W/$g.log"; }
 done
+# panicの位置（stdの行）を含む例の .stderr（panicmsg のゴールデン）: 既にあるものだけを作り直す
+s=$(date +%s); scripts/panicmsg.sh --regen-existing > "$W/panicmsg.log" 2>&1; ec=$?
+echo "regen: panicmsg ec=$ec $(( $(date +%s) - s ))s — $(tail -n 1 "$W/panicmsg.log")"
+[ "$ec" = 0 ] || { fail=1; cat "$W/panicmsg.log"; }
 echo "regen: wall $(( $(date +%s) - t0 ))s (JOBS=$JOBS), fail=$fail"
 # 差分の量（宣言なき軸のしきい値 — report-1283: 動いたゴールデンの本数とバイトをコミットの前に目に入れる）としきい値の照合（scripts/axes.sh --warn — 越えたらWARNの行）
-echo "regen: golden changes — $(git -c core.quotepath=off status --porcelain -- testdata docs/std | wc -l) files ($(git diff --shortstat -- testdata docs/std | sed 's/^ *//')); untracked $(git ls-files --others --exclude-standard -- testdata docs/std | xargs -r stat -c %s | awk '{ t += $1 } END { printf "%.1f MB", t / 1e6 }')"
+echo "regen: golden changes — $(git -c core.quotepath=off status --porcelain -- testdata docs/std examples | wc -l) files ($(git diff --shortstat -- testdata docs/std | sed 's/^ *//')); untracked $(git ls-files --others --exclude-standard -- testdata docs/std | xargs -r stat -c %s | awk '{ t += $1 } END { printf "%.1f MB", t / 1e6 }')"
 scripts/axes.sh --warn | grep -E '^(WARN|axes:)'
 [ "$fail" = 0 ]

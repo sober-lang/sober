@@ -575,7 +575,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`server.HeaderList`](http-server.ja.md#headerlist) — rのヘッダの全部（受けた順・同じ名前の行は別の要素）。
 - [`server.Headers`](http-server.ja.md#headers) — 任意ヘッダの列（Responseのフィールドをoptionの包みにしてあるのは、フィールドを持たないレスポンス〔大半〕のパスに空の列の確保とregionの付け替えを積まないため）
 - [`server.Json`](http-server.ja.md#json) — 200・application/jsonのレスポンス（sは組み上がったJSON — std/jsonのPut… / Done）
-- [`server.JsonDoc`](http-server.ja.md#jsondoc) — 本文を JSON として読んだ表（std/json の Doc — 型へは `json.Decode[T](d, json.Root(d))`。
+- [`server.JsonDoc`](http-server.ja.md#jsondoc) — 本文を JSON として読んだ表（std/json の Doc — 型へは `json.Decode[T](d, json.Root(d))`）FIXME(decode-generic): json.Decode の型引数は具体の struct でないといけないので、T を受ける総称の包みが書けない。
 - [`server.Ledger`](http-server.ja.md#ledger) — 読んだ値はスケジュールと時刻に依る
 - [`server.LedgerView`](http-server.ja.md#ledgerview) — Ledger()の結果（機能ごとの組）
 - [`server.Merge`](http-server.ja.md#merge) — a と b を繋いだ表

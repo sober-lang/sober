@@ -138,7 +138,9 @@ const MN_GFAIL = MN_SPAR + 13
 // 受信の上界 RCV_UB で数えている接続（io_uringの経路で張りが外れた）・送信の上界 SND_UB で数えている接続（送りが溜まった — 両方の経路）の今の本数（Ledgerの rcvHeld・sndHeld）
 const MN_RCVH = MN_SPAR + 14
 const MN_SNDH = MN_SPAR + 15
-const MN_WORDS = MN_SPAR + 16
+// 縮退した子の記帳のバイトの和（根 — 借りの判定ledBorrowAddが台帳から引く。記帳は入場の判定にだけ使う）
+const MN_LINLB = MN_SPAR + 16
+const MN_WORDS = MN_SPAR + 17
 // rt.mn_llc の作業域（経路 LLC_PATH・読んだ中身 LLC_DATA から LLC_CAP バイト）
 const LLC_PATH = 0
 const LLC_DATA = 128
@@ -276,7 +278,7 @@ const MK_MAGIC = 6074321610230353747 // "SOBERSLT"
 
 // スロットのカウンタのワードkにvを足す（ミュータント4だけ — vを作る命令は呼び手がミュータント4の中で作る）
 func mAdd(st mut St, k int, v int) {
-    if st.rtMut != 4 {
+    if !mutIs(st.rtMut, "4") {
         return
     }
     atomicXadd(mut st, globaladdr(mut st, st.mnG), MK0 + k, v)
@@ -284,18 +286,18 @@ func mAdd(st mut St, k int, v int) {
 
 // スロットのカウンタのワードkに1を足す（ミュータント4だけ）
 func mInc(st mut St, k int) {
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         mAdd(mut st, k, iconst(mut st, 1))
     }
 }
 
 // プールから取ったスロットsの先頭1 MiBの常駐のページをmincoreで数えてワード16 / 17へ（ミュータント4だけ）
 func mPopRes(st mut St, s int) {
-    if st.rtMut != 4 {
+    if !mutIs(st.rtMut, "4") {
         return
     }
     wk := globaladdr(mut st, st.wkG)
-    syscall(mut st, list4(mut st, iconst(mut st, 27), s, iconst(mut st, 1048576), ptoi(mut st, gepWord(mut st, wk, iconst(mut st, WK_KMC)))))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MINCORE")), s, iconst(mut st, 1048576), ptoi(mut st, gepWord(mut st, wk, iconst(mut st, WK_KMC)))))
     lo := iconst(mut st, 72340172838076673) // 0x0101010101010101 — ページのフラグ（各バイトの最下位ビット）の和を掛け算で上の1バイトへ
     mut acc := iconst(mut st, 0)
     for i <- iter.Range(0, 32) {
@@ -308,7 +310,7 @@ func mPopRes(st mut St, s int) {
 
 // スロットのカウンタのコピー（ミュータント4だけ — 自分のrunの数が256の倍数のときに時刻を見て、前回から100 ms経っていれば取った1本がwrite(2)）
 func kSnap(st mut St) {
-    if st.rtMut != 4 {
+    if !mutIs(st.rtMut, "4") {
         return
     }
     wk := globaladdr(mut st, st.wkG)
@@ -329,7 +331,7 @@ func kSnap(st mut St) {
     store(mut st, mn, MK0, iconst(mut st, MK_MAGIC))
     store(mut st, mn, MK0 + 1, now)
     store(mut st, mn, MK0 + 11, bin(mut st, BAdd, load(mut st, globaladdr(mut st, st.sresG), 0), load(mut st, globaladdr(mut st, st.sdpG), 0)))
-    syscall(mut st, list4(mut st, iconst(mut st, 1), iconst(mut st, 2), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MK0))), iconst(mut st, 8 * MK_N)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_WRITE")), iconst(mut st, 2), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MK0))), iconst(mut st, 8 * MK_N)))
     br(mut st, bE, -1)
     setCur(mut st, bE)
 }
@@ -345,7 +347,7 @@ func chRoll(st mut St) int {
     return x3
 }
 
-// 非ringのパスのioのsyscallの前の注入（ミュータント30だけ — 呼び手はst.rtMut == 30で呼ぶ）: 1/8で -11（EAGAIN — 呼び手のagainがreadinessを待つ）を返し、
+// 非ringのパスのioのsyscallの前の注入（ミュータント30だけ — 呼び手はmutIs(st.rtMut, "30")で呼ぶ）: 1/8で -11（EAGAIN — 呼び手のagainがreadinessを待つ）を返し、
 // 1/8 で長さ n を 1〜1024 バイトに縮めた値を返す（それ以外は n）
 func chIo(st mut St, n int) int {
     r := chRoll(mut st)
@@ -359,7 +361,7 @@ func chIo(st mut St, n int) int {
 
 // 計装のワードkにvを足す（ミュータント4だけ — vを作る命令は呼び手がミュータント4の中で作る）
 func kAdd(st mut St, k int, v int) {
-    if st.rtMut != 4 {
+    if !mutIs(st.rtMut, "4") {
         return
     }
     wk := globaladdr(mut st, st.wkG)
@@ -368,7 +370,7 @@ func kAdd(st mut St, k int, v int) {
 
 // kxAdd / kxMaxは追加の計装のワードk（WK_KX + k）にvを足す / vとの最大にする（ミュータント4だけ）
 func kxAdd(st mut St, k int, v int) {
-    if st.rtMut != 4 {
+    if !mutIs(st.rtMut, "4") {
         return
     }
     wk := globaladdr(mut st, st.wkG)
@@ -376,7 +378,7 @@ func kxAdd(st mut St, k int, v int) {
 }
 
 func kxMax(st mut St, k int, v int) {
-    if st.rtMut != 4 {
+    if !mutIs(st.rtMut, "4") {
         return
     }
     wk := globaladdr(mut st, st.wkG)
@@ -385,12 +387,12 @@ func kxMax(st mut St, k int, v int) {
 
 // 計装のワードkに1を足す（ミュータント4だけ — それ以外は何も出さない）
 func kInc(st mut St, k int) {
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kAdd(mut st, k, iconst(mut st, 1))
     }
 }
 
-// 環の深さdをWK_KDのヒストグラムに数える（ミュータント4だけ — 呼び手がst.rtMut == 4で呼ぶ）
+// 環の深さdをWK_KDのヒストグラムに数える（ミュータント4だけ — 呼び手がmutIs(st.rtMut, "4")で呼ぶ）
 func kDepth(st mut St, d int) {
     wk := globaladdr(mut st, st.wkG)
     mut idx := cmp(mut st, CGe, d, iconst(mut st, 1))
@@ -404,7 +406,7 @@ func kDepth(st mut St, d int) {
     store(mut st, p, 0, bin(mut st, BAdd, load(mut st, p, 0), iconst(mut st, 1)))
 }
 
-// 時間a（TSCの数）をwkのワードbaseからの8バケットに数える（ミュータント4だけ — 呼び手がst.rtMut == 4で呼ぶ）
+// 時間a（TSCの数）をwkのワードbaseからの8バケットに数える（ミュータント4だけ — 呼び手がmutIs(st.rtMut, "4")で呼ぶ）
 func kAge(st mut St, base int, a int) {
     wk := globaladdr(mut st, st.wkG)
     mut idx := cmp(mut st, CGe, a, iconst(mut st, 16384))
@@ -464,10 +466,10 @@ const SLOT_KEEP = 16
 // 宣言（needTaskRt から）
 func needMnRt(st mut St) {
     lsNeed(mut st, NEED_MN, 0)
-    st.mnG = addGlobalInit(mut st, int(strLit(mut st, "rt.mn")), MN_WORDS + (if st.rtMut == 4 { MK_N } else { 0 }), -1)
+    st.mnG = addGlobalInit(mut st, int(strLit(mut st, "rt.mn")), MN_WORDS + (if mutIs(st.rtMut, "4") { MK_N } else { 0 }), -1)
     st.sresG = addGlobalInit(mut st, int(strLit(mut st, "rt.sres")), 3 + SRES_CAP, -1)
     st.sdpG = addGlobalInit(mut st, int(strLit(mut st, "rt.sdp")), SDP_S + (DP_MASK + 1) * SRES_CAP, -1)
-    st.wkG = addWorkerGlobal(mut st, int(strLit(mut st, "rt.wk")), WK_WORDS + (if st.rtMut == 4 { WK_KN } else if st.rtMut >= 30 && st.rtMut <= 32 { 1 } else { 0 }))
+    st.wkG = addWorkerGlobal(mut st, int(strLit(mut st, "rt.wk")), WK_WORDS + (if mutIs(st.rtMut, "4") { WK_KN } else if (mutIs(st.rtMut, "30") || mutIs(st.rtMut, "31") || mutIs(st.rtMut, "32")) { 1 } else { 0 }))
     st.rtMnStart = addFunc(mut st, int(strLit(mut st, "rt.mn_start")), desugar.ListRef(list0(mut st)), -1)
     st.rtWorkerMain = addFunc(mut st, int(strLit(mut st, "rt.worker_main")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtTaskGoMn = addFunc(mut st, int(strLit(mut st, "rt.task_go_mn")), desugar.ListRef(list2(mut st, TyPtr, TyPtr)), -1)
@@ -568,7 +570,7 @@ func mnInit(st mut St, sp int) {
     condbr(mut st, cmp(mut st, CEq, n0, iconst(mut st, 0)), bAff, -1, bSet, list1(mut st, n0))
     setCur(mut st, bAff)
     // sched_getaffinity(0, 128, 作業域) = 書いたバイト数（失敗は負 — 1 ワーカー）
-    r := syscall(mut st, list4(mut st, iconst(mut st, 204), iconst(mut st, 0), iconst(mut st, 128), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_AFF)))))
+    r := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_SCHED_GETAFFINITY")), iconst(mut st, 0), iconst(mut st, 128), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_AFF)))))
     nw := bin(mut st, BMul, bin(mut st, BSar, r, iconst(mut st, 3)), cmp(mut st, CGt, r, iconst(mut st, 0)))
     wl := newBlock(mut st)
     wi := param(mut st, wl, TyI64)
@@ -627,7 +629,7 @@ func mnInit(st mut St, sp int) {
     store(mut st, mn, MN_SLICE, bin(mut st, BMul, sl, cmp(mut st, CNe, pin, iconst(mut st, 0))))
     // SOBER_WORKERS があると上で affinity を読んでいない — 固定するなら読む
     bPa := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CNe, pin, iconst(mut st, 0)), cmp(mut st, CNe, n0, iconst(mut st, 0))))
-    syscall(mut st, list4(mut st, iconst(mut st, 204), iconst(mut st, 0), iconst(mut st, 128), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_AFF)))))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_SCHED_GETAFFINITY")), iconst(mut st, 0), iconst(mut st, 128), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_AFF)))))
     br(mut st, bPa, -1)
     setCur(mut st, bPa)
 
@@ -636,7 +638,7 @@ func mnInit(st mut St, sp int) {
     store(mut st, mn, MN_TRACE, load(mut st, sg, 2))
     // 遅延注入はワーカー2以上でシードがあるときだけ（ワーカー1はsched_pickの乱択 — 今までどおり）
     store(mut st, wk, WK_RND, bin(mut st, BMul, load(mut st, sg, SCHED_SEED), cmp(mut st, CGt, n, iconst(mut st, 1))))
-    if st.rtMut >= 30 && st.rtMut <= 32 {
+    if (mutIs(st.rtMut, "30") || mutIs(st.rtMut, "31") || mutIs(st.rtMut, "32")) {
         store(mut st, wk, WK_CHS, envMb(mut st, sp, "SOBER_CHAOS_SEED=", 1, true))
     }
     // 飛行記録（flight.sober — SOBER_FLIGHT）
@@ -665,7 +667,7 @@ func buildMnStart(st mut St) {
     store(mut st, mn, MN_UP, one)
     store(mut st, mn, MN_NRUN, n)
     // ミュータント207（検査の自己検査）: 起きていないワーカーを暇に数えない（起こさない — ワーカー0だけで走る）
-    if st.rtMut != 207 {
+    if !mutIs(st.rtMut, "207") {
         atomicXadd(mut st, mn, MN_IDLE, bin(mut st, BSub, n, one))
     }
     // 固定の結果（Ledgerのpin / pinGroups）はN本の予定の配置から数える（固定はしない — 各ワーカーの入口で）
@@ -681,7 +683,7 @@ func buildMnStart(st mut St) {
     br(mut st, pl, list1(mut st, bin(mut st, BAdd, pk, one)))
     setCur(mut st, bPc)
     // ミュータント208（検査の自己検査）: 最初のspawnで全部を起こす（前の形）
-    if st.rtMut == 208 {
+    if mutIs(st.rtMut, "208") {
         call(mut st, st.rtMnGrowAll, list0(mut st))
     }
     ret(mut st, -1)
@@ -733,7 +735,7 @@ func buildMnGrow(st mut St) {
     recw := if st.nwslot > 0 { st.nwslot } else { 1 }
     tsz := iconst(mut st, total + recw * 8)
     margs := listN(mut st, 7)
-    desugar.HeapSet(mut st.d, margs + 1, iconst(mut st, 9))
+    desugar.HeapSet(mut st.d, margs + 1, iconst(mut st, sysNr(mut st, "SYS_MMAP")))
     desugar.HeapSet(mut st.d, margs + 2, zero)
     desugar.HeapSet(mut st.d, margs + 3, tsz)
     desugar.HeapSet(mut st.d, margs + 4, iconst(mut st, 3))
@@ -782,7 +784,7 @@ func buildMnGrow(st mut St) {
                 mix := bin(mut st, BXor, s0, bin(mut st, BMul, k, iconst(mut st, 40503)))
                 store(mut st, a, WK_RND, bin(mut st, BMul, mix, cmp(mut st, CNe, s0, iconst(mut st, 0))))
                 frWorker(mut st, a, k)
-                if st.rtMut >= 30 && st.rtMut <= 32 {
+                if (mutIs(st.rtMut, "30") || mutIs(st.rtMut, "31") || mutIs(st.rtMut, "32")) {
                     c0 := load(mut st, globaladdrRaw(mut st, g), WK_CHS)
                     cmix := bin(mut st, BXor, c0, bin(mut st, BMul, k, iconst(mut st, 40503)))
                     store(mut st, a, WK_CHS, bin(mut st, BMul, cmix, cmp(mut st, CNe, c0, iconst(mut st, 0))))
@@ -806,7 +808,7 @@ func buildMnGrow(st mut St) {
     store(mut st, tcb, TC_SEG, zero)
     bCf := newBlock(mut st)
     // ミュータント209（失敗の注入 — 緑のままであるべき）・210（209 + 失敗の後に実効の数を下げない — 検査の自己検査）: 番号2のワーカーはcloneせずに失敗の扱いに
-    if st.rtMut == 209 || st.rtMut == 210 {
+    if mutIs(st.rtMut, "209") || mutIs(st.rtMut, "210") {
         bCl := newBlock(mut st)
         condbr(mut st, cmp(mut st, CEq, k, iconst(mut st, 2)), bCf, -1, bCl, -1)
         setCur(mut st, bCl)
@@ -822,11 +824,11 @@ func buildMnGrow(st mut St) {
     setCur(mut st, bCf)
     store(mut st, gepWord(mut st, mn, bin(mut st, BAdd, k, iconst(mut st, MN_WK))), 0, zero)
     call(mut st, st.rtTcbFree, list1(mut st, tcb))
-    syscall(mut st, list3(mut st, iconst(mut st, 11), base, tsz))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), base, tsz))
     br(mut st, bFail, -1)
     setCur(mut st, bFail)
     atomicXadd(mut st, mn, MN_GFAIL, one)
-    if st.rtMut == 210 {
+    if mutIs(st.rtMut, "210") {
         // 下げない: 起こすはずだった1本だけを暇に戻す（次のkickがまた起こしに来る）
         atomicXadd(mut st, mn, MN_IDLE, one)
     } else {
@@ -865,7 +867,7 @@ func buildWorkerMain(st mut St) {
     store(mut st, wk, WK_SS, alt)
     store(mut st, wk, WK_SS + 1, iconst(mut st, 0))
     store(mut st, wk, WK_SS + 2, iconst(mut st, SIG_ALT))
-    syscall(mut st, list3(mut st, iconst(mut st, 131), ptoi(mut st, gepWord(mut st, wk, iconst(mut st, WK_SS))), iconst(mut st, 0)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_SIGALTSTACK")), ptoi(mut st, gepWord(mut st, wk, iconst(mut st, WK_SS))), iconst(mut st, 0)))
     store(mut st, globaladdr(mut st, st.taskG), TK_CUR, ptoi(mut st, 0))
     mnPinPoint(mut st)
     call(mut st, st.rtUringInit, list0(mut st))
@@ -891,7 +893,7 @@ func mnPinPoint(st mut St) {
     }
     store(mut st, a, 0, iconst(mut st, 56))
     store(mut st, a, 3, sl)
-    syscall(mut st, list4(mut st, iconst(mut st, 314), iconst(mut st, 0), ptoi(mut st, a), iconst(mut st, 0)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_SCHED_SETATTR")), iconst(mut st, 0), ptoi(mut st, a), iconst(mut st, 0)))
     br(mut st, bS, -1)
     setCur(mut st, bS)
     br(mut st, bP, -1)
@@ -972,14 +974,14 @@ func buildMnPin(st mut St) {
     br(mut st, bLow, -1)
     setCur(mut st, bLow)
     bSet := branchIf(mut st, cmp(mut st, CEq, 1, zero))
-    syscall(mut st, list4(mut st, iconst(mut st, 203), zero, iconst(mut st, 128), ptoi(mut st, m)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_SCHED_SETAFFINITY")), zero, iconst(mut st, 128), ptoi(mut st, m)))
     br(mut st, bSet, -1)
     setCur(mut st, bSet)
     br(mut st, bEnd, -1)
     // 固定しないワーカー: clone はワーカー 0（固定済み）の affinity を継ぐので許可の全体へ戻す
     setCur(mut st, bAll)
     bSetA := branchIf(mut st, cmp(mut st, CEq, 1, zero))
-    syscall(mut st, list4(mut st, iconst(mut st, 203), zero, iconst(mut st, 128), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_AFF)))))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_SCHED_SETAFFINITY")), zero, iconst(mut st, 128), ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_AFF)))))
     br(mut st, bSetA, -1)
     setCur(mut st, bSetA)
     br(mut st, bEnd, -1)
@@ -1011,14 +1013,14 @@ func putBytesAt(st mut St, base int, at int, s string, nul bool) int {
 
 // 番地 base のバイト位置 LLC_PATH の経路のファイルを LLC_DATA へ読み（≤ LLC_CAP − 1 バイト・後ろに NUL）、読んだバイト数（失敗・溢れは -1）
 func llcRead(st mut St, base int) int {
-    fd := syscall(mut st, list4(mut st, iconst(mut st, 257), iconst(mut st, -100), ptoi(mut st, gepByte(mut st, base, iconst(mut st, LLC_PATH))), iconst(mut st, 524288)))
+    fd := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_OPENAT")), iconst(mut st, -100), ptoi(mut st, gepByte(mut st, base, iconst(mut st, LLC_PATH))), iconst(mut st, 524288)))
     bOk := newBlock(mut st)
     bJ := newBlock(mut st)
     r := param(mut st, bJ, TyI64)
     condbr(mut st, cmp(mut st, CLt, fd, iconst(mut st, 0)), bJ, list1(mut st, iconst(mut st, -1)), bOk, -1)
     setCur(mut st, bOk)
-    n := syscall(mut st, list4(mut st, iconst(mut st, 0), fd, ptoi(mut st, gepByte(mut st, base, iconst(mut st, LLC_DATA))), iconst(mut st, LLC_CAP)))
-    syscall(mut st, list2(mut st, iconst(mut st, 3), fd))
+    n := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_READ")), fd, ptoi(mut st, gepByte(mut st, base, iconst(mut st, LLC_DATA))), iconst(mut st, LLC_CAP)))
+    syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), fd))
     fit := bin(mut st, BAnd, cmp(mut st, CGt, n, iconst(mut st, 0)), cmp(mut st, CLt, n, iconst(mut st, LLC_CAP)))
     // 溢れ・失敗は -1（fit = 0 → n × 0 − 1）
     nn := bin(mut st, BSub, bin(mut st, BMul, bin(mut st, BAdd, n, iconst(mut st, 1)), fit), iconst(mut st, 1))
@@ -1040,7 +1042,7 @@ func buildMnLlc(st mut St) {
     fail := newBlock(mut st)
     // 経路 = /sys/devices/system/cpu/cpu<c>/cache/index3/…（c < 1024 — 10 進は高々 4 桁。上の桁から書く: 桁の外の書きは先頭の 1 桁に重なり、本物の先頭の桁が最後に上書きする）
     // ミュータント48 = 群が読めないマシン（index9）・49 = 作業ディレクトリのllc-fake/ の作った木を読む（scripts/pincheck.sh — 多群のマシンの模造）
-    root := if st.rtMut == 49 { "llc-fake/cpu" } else { "/sys/devices/system/cpu/cpu" }
+    root := if mutIs(st.rtMut, "49") { "llc-fake/cpu" } else { "/sys/devices/system/cpu/cpu" }
     p0 := putBytesAt(mut st, base, iconst(mut st, LLC_PATH), root, false)
     nd := bin(mut st, BAdd, one, bin(mut st, BAdd, cmp(mut st, CGe, c, iconst(mut st, 10)), bin(mut st, BAdd, cmp(mut st, CGe, c, iconst(mut st, 100)), cmp(mut st, CGe, c, iconst(mut st, 1000)))))
     for t <- iter.Range(0, 4) {
@@ -1054,7 +1056,7 @@ func buildMnLlc(st mut St) {
         store8(mut st, gepByte(mut st, base, at), 0, dg)
     }
     p1 := bin(mut st, BAdd, p0, nd)
-    dir := if st.rtMut == 48 { "/cache/index9/" } else { "/cache/index3/" }
+    dir := if mutIs(st.rtMut, "48") { "/cache/index9/" } else { "/cache/index3/" }
     p2 := putBytesAt(mut st, base, p1, dir, false)
     putBytesAt(mut st, base, p2, "level", true)
     nl := llcRead(mut st, base)
@@ -1143,7 +1145,7 @@ func buildTaskGoMn(st mut St) {
     store(mut st, 1, TC_ENTRY, funcaddr(mut st, st.rtTaskStartMn))
     // 生まれた task は温かい（親が今 TCB を書いた）— 走り出しの時刻を今に（TCB の使い回しの古い値も消す）
     store(mut st, 1, TC_LRUN, load(mut st, globaladdr(mut st, st.wkG), WK_NOW))
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         store(mut st, 1, TC_KT0, clockNs(mut st))
         kInc(mut st, 14)
         mInc(mut st, 14)
@@ -1241,7 +1243,7 @@ func buildTaskGoMn(st mut St) {
     // 空から積むならMN_DQBの自分のビットをTの公開より前に立てる（Tが見えればビットも見える。スタックが続く間は列が空にならないのでビットは
     // 立ったまま — 共有の線を書くのは空からの遷移だけ）。空の判定は had ≤ 0: 引き返す盗み手は H を一瞬 T + 1 にしてから戻すので had は −1 に
     // 読めることがある（== 0では立て損ねて、ビットが0のまま列に子が残る）。ミュータント44（検査の自己検査）: 立てない
-    if st.rtMut != 44 {
+    if !mutIs(st.rtMut, "44") {
         bChk := newBlock(mut st)
         bSet := newBlock(mut st)
         bSet2 := newBlock(mut st)
@@ -1258,7 +1260,7 @@ func buildTaskGoMn(st mut St) {
     // Tをxchgで進める（全順序の柵 — 公開してから暇の数を読む: スリープする側は暇の数を足してから列を見る）
     atomicXchg(mut st, wk, WK_DT, bin(mut st, BAdd, dt, iconst(mut st, 1)))
     // ミュータント45（検査の自己検査）: 積んだ直後に自分のビットを倒す（空でない列のビットが0 — 盗みから見えない）
-    if st.rtMut == 45 {
+    if mutIs(st.rtMut, "45") {
         bC := newBlock(mut st)
         bC2 := newBlock(mut st)
         bit := bin(mut st, BShl, iconst(mut st, 1), load(mut st, wk, WK_ID))
@@ -1354,7 +1356,7 @@ func buildMnSteal(st mut St) {
     condbr(mut st, cmp(mut st, CGt, load(mut st, wp, WK_DT), load(mut st, wp, WK_DH)), bTry, -1, next, list2(mut st, x2, rest))
     setCur(mut st, bTry)
     // ミュータント6（開発用 — 盗みの検査一式の自己検査）: 盗み手が被害者の鍵を取らない（盗み手どうしが同じhを取る — 子が2回走る）
-    if st.rtMut != 6 {
+    if !mutIs(st.rtMut, "6") {
         spinLock(mut st, wp, WK_DLOCK)
     }
     h := load(mut st, wp, WK_DH)
@@ -1477,7 +1479,7 @@ const TK_BKD = 13
 const BK_GAP_MAX = 8 * MN_BACKLOG_EVERY
 
 func bkChk(st mut St) bool {
-    return st.rtMut >= 157 && st.rtMut <= 160
+    return mutIs(st.rtMut, "157") || mutIs(st.rtMut, "158") || mutIs(st.rtMut, "159") || mutIs(st.rtMut, "160")
 }
 
 // 実行待ちの列の順の照合（検査のビルドだけ: ミュータント157〜160。159 = 93 + これ・160 = 98 + これ。starve）: 環から取ったtaskの積んだ時刻（TC_WAKE）は、
@@ -1549,7 +1551,7 @@ func buildMnNext(st mut St) {
     wk := globaladdr(mut st, st.wkG)
     tk := globaladdr(mut st, st.taskG)
     zero := iconst(mut st, 0)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kRunEnd(mut st)
     }
     loop := newBlock(mut st)
@@ -1583,7 +1585,7 @@ func buildMnNext(st mut St) {
     gkind := param(mut st, bGot, TyI64)
     setCur(mut st, bRc)
     // ミュータント124（署名の列の検査の自己検査 — 123の照合つき）: 間引きの周を待たずに、毎周まず署名の列から取る
-    if st.rtMut == 124 && st.signOn {
+    if mutIs(st.rtMut, "124") && st.signOn {
         bNs := newBlock(mut st)
         signPop(mut st, tk, bGot, bNs, BlkRef(-1))
         setCur(mut st, bNs)
@@ -1610,7 +1612,7 @@ func buildMnNext(st mut St) {
         signPop(mut st, tk, bGot, bOwnB, BlkRef(-1))
         setCur(mut st, bOwnB)
     }
-    if st.rtMut != 99 && st.rtMut != 158 {
+    if !mutIs(st.rtMut, "99") && !mutIs(st.rtMut, "158") {
         ownPop(mut st, wk, bGot, bR)
     } else {
         br(mut st, bR, -1)
@@ -1626,13 +1628,13 @@ func buildMnNext(st mut St) {
     br(mut st, bCk, -1)
     setCur(mut st, bCk)
     spo0 := load(mut st, tk, TK_SPO)
-    rp := itop(mut st, if st.rtMut == 93 || st.rtMut == 98 || st.rtMut == 159 || st.rtMut == 160 { readyPopMut(mut st, tk, pick) } else { readyPopTail(mut st, tk) })
+    rp := itop(mut st, if mutIs(st.rtMut, "93") || mutIs(st.rtMut, "98") || mutIs(st.rtMut, "159") || mutIs(st.rtMut, "160") { readyPopMut(mut st, tk, pick) } else { readyPopTail(mut st, tk) })
     fifoCheck(mut st, tk, spo0, rp)
     if st.hwFold {
         prefetchNext2(mut st, mn, tk)
     }
     // 計装（ミュータント4だけ）: 門の判定点の環の深さ・取ったtaskの環での待ち・off-CPU（冷え）の分布
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kDepth(mut st, bin(mut st, BSub, load(mut st, tk, TK_RQH), load(mut st, tk, TK_RQT)))
         kAge(mut st, WK_KA, bin(mut st, BSub, now, load(mut st, rp, TC_WAKE)))
         kAge(mut st, WK_KO, bin(mut st, BSub, now, load(mut st, rp, TC_LRUN)))
@@ -1711,7 +1713,7 @@ func buildMnNext(st mut St) {
     }
     // 盗む（他のワーカーの列の頭 — 未着手の子だけ）。その前に、溜めた子の返しを反映して待ち手を起こす（admit.sober parkFlushIdle — 起こしたら列を見直す）
     setCur(mut st, bStl)
-    if st.poolOn && st.areaOn && !ledMut(mut st, 132) {
+    if st.poolOn && st.areaOn && !mutIs(st.rtMut, "136") {
         bSt2 := newBlock(mut st)
         condbr(mut st, cmp(mut st, CNe, parkFlushIdle(mut st), zero), loop, -1, bSt2, -1)
         setCur(mut st, bSt2)
@@ -1776,7 +1778,7 @@ func buildMnNext(st mut St) {
     store(mut st, gp, TC_WORKER, load(mut st, wk, WK_ID))
     store(mut st, gp, TC_LRUN, now)
     mnTraceIf(mut st, gkind, load(mut st, gp, TC_ID))
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kInc(mut st, 0)
         kAdd(mut st, 1, cmp(mut st, CEq, gkind, iconst(mut st, 3)))
         kSnap(mut st)
@@ -1836,9 +1838,9 @@ func buildMnNext(st mut St) {
     // 眠る前に、待ちの台帳の未反映の縮めを反映する（負荷が止まれば台帳が正確な値に戻る — admit.sober parkFlush）
     ledChkSleep(mut st)
     parkFlush(mut st)
-    kt0 := if st.rtMut == 4 { clockNs(mut st) } else { 0 }
+    kt0 := if mutIs(st.rtMut, "4") { clockNs(mut st) } else { 0 }
     call(mut st, st.rtUpoll, list1(mut st, iconst(mut st, 1)))
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kInc(mut st, 3)
         kAdd(mut st, 4, bin(mut st, BSub, clockNs(mut st), kt0))
     }
@@ -1898,14 +1900,14 @@ func buildMnNext(st mut St) {
     ledChkSleep(mut st)
     parkFlush(mut st)
     args := listN(mut st, 5)
-    desugar.HeapSet(mut st.d, args + 1, iconst(mut st, 202))
+    desugar.HeapSet(mut st.d, args + 1, iconst(mut st, sysNr(mut st, "SYS_FUTEX")))
     desugar.HeapSet(mut st.d, args + 2, ptoi(mut st, gepWord(mut st, wk, iconst(mut st, WK_SLEEP))))
     desugar.HeapSet(mut st.d, args + 3, iconst(mut st, 128))
     desugar.HeapSet(mut st.d, args + 4, iconst(mut st, 1))
     desugar.HeapSet(mut st.d, args + 5, iconst(mut st, 0))
-    kf0 := if st.rtMut == 4 { clockNs(mut st) } else { 0 }
+    kf0 := if mutIs(st.rtMut, "4") { clockNs(mut st) } else { 0 }
     syscall(mut st, args)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kInc(mut st, 5)
         kAdd(mut st, 6, bin(mut st, BSub, clockNs(mut st), kf0))
     }
@@ -1945,11 +1947,11 @@ func mnClaim(st mut St, wp int, done BlkRef, miss BlkRef) {
     r0 := load(mut st, wp, WK_RING)
     epr := if netOn(mut st) { load(mut st, wp, WK_EP) } else { 0 }
     rec := itop(mut st, if netOn(mut st) { bin(mut st, BAdd, r0, bin(mut st, BMul, cmp(mut st, CNe, epr, iconst(mut st, 0)), bin(mut st, BSub, epr, r0))) } else { r0 })
-    syscall(mut st, list4(mut st, iconst(mut st, 1), load(mut st, rec, UR_EFD), ptoi(mut st, gepWord(mut st, rec, iconst(mut st, UR_ONE))), iconst(mut st, 8)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_WRITE")), load(mut st, rec, UR_EFD), ptoi(mut st, gepWord(mut st, rec, iconst(mut st, UR_ONE))), iconst(mut st, 8)))
     br(mut st, done, -1)
     setCur(mut st, bF)
     atomicXadd(mut st, mn, MN_IDLE, iconst(mut st, -1))
-    syscall(mut st, list4(mut st, iconst(mut st, 202), ptoi(mut st, gepWord(mut st, wp, iconst(mut st, WK_SLEEP))), iconst(mut st, 129), iconst(mut st, 1)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_FUTEX")), ptoi(mut st, gepWord(mut st, wp, iconst(mut st, WK_SLEEP))), iconst(mut st, 129), iconst(mut st, 1)))
     br(mut st, done, -1)
 }
 
@@ -1997,7 +1999,7 @@ func buildMnWake(st mut St) {
     readyPush(mut st, tk, ptoi(mut st, 0))
     ret(mut st, -1)
     setCur(mut st, bOther)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         // カウンタ: 別のワーカーのtaskをウェイクアップした数（rt.mn[MN_PTAIL] — 使っていないワードを借りる）
         atomicXadd(mut st, mn, MN_PTAIL, iconst(mut st, 1))
     }
@@ -2043,7 +2045,7 @@ func buildMnDelay(st mut St) {
     bE := newBlock(mut st)
     condbr(mut st, cmp(mut st, CEq, bin(mut st, BAnd, bin(mut st, BSar, x3, iconst(mut st, 40)), iconst(mut st, 7)), iconst(mut st, 0)), bY, -1, bE, -1)
     setCur(mut st, bY)
-    syscall(mut st, list1(mut st, iconst(mut st, 24)))
+    syscall(mut st, list1(mut st, iconst(mut st, sysNr(mut st, "SYS_SCHED_YIELD"))))
     br(mut st, bE, -1)
     setCur(mut st, bE)
     ret(mut st, -1)
@@ -2054,7 +2056,7 @@ func buildMnDelay(st mut St) {
 func buildDpGive(st mut St) {
     begin(mut st, st.rtDpGive)
     meta := globaladdr(mut st, st.meta)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         mInc(mut st, 3)
         mAdd(mut st, 9, 1)
     }
@@ -2063,8 +2065,8 @@ func buildDpGive(st mut St) {
     bGo := newBlock(mut st)
     condbr(mut st, cmp(mut st, CGt, 1, keepB), bAdv, -1, bGo, -1)
     setCur(mut st, bAdv)
-    if st.rtMut != 5 {
-        syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BAdd, 0, keepB), bin(mut st, BSub, 1, keepB), iconst(mut st, 4)))
+    if !mutIs(st.rtMut, "5") {
+        syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAdd, 0, keepB), bin(mut st, BSub, 1, keepB), iconst(mut st, 4)))
     }
     br(mut st, bGo, -1)
     setCur(mut st, bGo)
@@ -2088,7 +2090,7 @@ func buildDpGive(st mut St) {
     setCur(mut st, bFull)
     lockGive(mut st, mn, MN_RLOCK)
     mInc(mut st, 5)
-    syscall(mut st, list3(mut st, iconst(mut st, 11), 0, load(mut st, meta, W_SLOT_DEF)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), 0, load(mut st, meta, W_SLOT_DEF)))
     if st.poolOn {
         slotVaAdd(mut st, bin(mut st, BSub, iconst(mut st, 0), load(mut st, meta, W_SLOT_DEF)))
     }
@@ -2276,7 +2278,7 @@ func buildTcbTrim(st mut St) {
     setCur(mut st, cb)
     nc := load(mut st, itop(mut st, c), TC_NEXT)
     base := bin(mut st, BSub, c, iconst(mut st, tcbOff))
-    syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BAdd, base, iconst(mut st, TASK_GUARD)), iconst(mut st, size - TASK_GUARD), iconst(mut st, 4)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAdd, base, iconst(mut st, TASK_GUARD)), iconst(mut st, size - TASK_GUARD), iconst(mut st, 4)))
     spinLock(mut st, mn, MN_RLOCK)
     n := load(mut st, tc, 0)
     bPut := newBlock(mut st)
@@ -2291,7 +2293,7 @@ func buildTcbTrim(st mut St) {
     br(mut st, bNx, -1)
     setCur(mut st, bUnm)
     lockGive(mut st, mn, MN_RLOCK)
-    syscall(mut st, list3(mut st, iconst(mut st, 11), base, iconst(mut st, size)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), base, iconst(mut st, size)))
     br(mut st, bNx, -1)
     setCur(mut st, bNx)
     br(mut st, cl, list1(mut st, nc))
@@ -2386,11 +2388,11 @@ func tcbTrimA(st mut St, k int) {
     cp := itop(mut st, c)
     at := load(mut st, cp, TC_AREA)
     // 持っているエリア: スタックと、エリアの予約ページ（頂上 + AWIN_OFF から頭の終わりまで）
-    syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BSub, at, iconst(mut st, TASK_STACK)), iconst(mut st, TASK_STACK), iconst(mut st, 4)))
-    syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BAdd, at, iconst(mut st, AWIN_OFF)), iconst(mut st, 4096 + TASK_HEAD - AWIN_OFF), iconst(mut st, 4)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BSub, at, iconst(mut st, TASK_STACK)), iconst(mut st, TASK_STACK), iconst(mut st, 4)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAdd, at, iconst(mut st, AWIN_OFF)), iconst(mut st, 4096 + TASK_HEAD - AWIN_OFF), iconst(mut st, 4)))
     // 自分の頭: TCBのページの後からエリアの予約ページの手前まで（退避の列の続きとtaskの予約ページ。後ろのエリアの予約ページは自分のエリアの持ち主の物）
     pg := bin(mut st, BSub, c, iconst(mut st, TCB_TOP_ROOM))
-    syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BAdd, pg, iconst(mut st, 4096)), iconst(mut st, AWIN_OFF - 4096), iconst(mut st, 4)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAdd, pg, iconst(mut st, 4096)), iconst(mut st, AWIN_OFF - 4096), iconst(mut st, 4)))
     br(mut st, cl, list1(mut st, load(mut st, cp, TC_NEXT)))
     setCur(mut st, cd)
     br(mut st, bl, list2(mut st, load(mut st, itop(mut st, bh), TC_INEXT), bh))
@@ -2462,48 +2464,49 @@ func mnTcbReserveAt(st mut St, tkOff int, mnOff int) int {
 // scopeの記録を原子的に数え、区間を閉じ（鍵の中）、待ち手をウェイクアップし、自前のスロットを返して次のtaskへ切り替える（戻らない）
 func buildTaskStartMn(st mut St) {
     begin(mut st, st.rtTaskStartMn)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         // カウンタ（開発用）: 走り始めたtaskの数（MN_CNT_START）と、spawnしたtaskと別のワーカーで走り始めた数（MN_CNT_CROSS）
         mnS := globaladdr(mut st, st.mnG)
         atomicXadd(mut st, mnS, MN_CNT_START, iconst(mut st, 1))
         crossS := cmp(mut st, CNe, load(mut st, itop(mut st, bin(mut st, BAnd, load(mut st, 0, TC_WAKER), iconst(mut st, -2))), TC_WORKER), load(mut st, globaladdr(mut st, st.wkG), WK_ID))
         atomicXadd(mut st, mnS, MN_CNT_CROSS, crossS)
     }
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kAdd(mut st, 13, bin(mut st, BSub, clockNs(mut st), load(mut st, 0, TC_KT0)))
         kInc(mut st, 12)
     }
     frame := itop(mut st, load(mut st, 0, TC_FRAME))
     // ミュータント97: rt.task_startと同じ（rt.segvの検査）
-    r := trapCall(mut st, if st.rtMut == 97 { funcaddr(mut st, st.rtSegvProbe) } else { load(mut st, 0, TC_KID) }, fieldPtr(mut st, frame, FR_RES))
-    taskEndMn(mut st, frame, r)
+    r := trapCall(mut st, if mutIs(st.rtMut, "97") { funcaddr(mut st, st.rtSegvProbe) } else { load(mut st, 0, TC_KID) }, fieldPtr(mut st, frame, FR_RES))
+    // 終わりは今のtaskのTCBを読み直して使う（仮引数0を罠の呼び出しの後へ生かさない — 子の本体の眠りの間、TCBの番地の写しを子の枠の退避に残さない）
+    taskEndMn(mut st, itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR)), frame, r)
 }
 
 // taskの終わり（rt.task_start_mn・昇格した子のrt.task_lazy_run — 今のtask = 仮引数0のチャンク・罠から戻った後）: 枠を公開し（結果 → 死因 → 状態）、
 // scopeの記録を原子的に数え、区間を閉じ（鍵の中）、待ち手をウェイクアップし、自前のスロットを返して次のtaskへ切り替える（戻らない）
-func taskEndMn(st mut St, frame int, r int) {
+func taskEndMn(st mut St, me int, frame int, r int) {
     // ミュータント62 = 出口形を外す（taskの終わりのスタックがページ0から自分のチャンクのスタックの領域へ伸びる — areacheckが捕まえる）
-    if st.areaOn && st.rtMut != 62 {
-        areaExit(mut st, 0)
+    if st.areaOn && !mutIs(st.rtMut, "62") {
+        areaExit(mut st, me)
     }
     if st.domUse {
-        domDiedIn(mut st, 0)
+        domDiedIn(mut st, me)
     }
-    cellDiedIn(mut st, 0)
-    muxDiedIn(mut st, 0, r)
-    frRec(mut st, FK_END, ptoi(mut st, 0), r)
-    fdDrainCall(mut st)
-    orphEnd(mut st, 0)
+    cellDiedIn(mut st, me)
+    muxDiedIn(mut st, me, r)
+    frRec(mut st, FK_END, ptoi(mut st, me), r)
+    fdDrainCall(mut st, me)
+    orphEnd(mut st, me)
     tg := globaladdr(mut st, st.trapG)
     cause := bin(mut st, BOr, bin(mut st, BShl, load(mut st, tg, TW_SITE), iconst(mut st, 8)), load(mut st, tg, TW_CODE))
     store(mut st, frame, FR_CAUSE, cause)
     // 切られたか死んだか: 罠へ戻ったか打ち切りのフラグが1度でも立ったプログラムだけ遅いパス（rt.cut_end — 判定・後ろの兄弟のフラグ・開いているscopeの子を待つ）
-    cut := cutEnd(mut st, 0, frame, r)
+    cut := cutEnd(mut st, me, frame, r)
     dead := bin(mut st, BMul, r, bin(mut st, BSub, iconst(mut st, 1), cut))
     mnDelayPoint(mut st)
     store(mut st, frame, FR_STATE, bin(mut st, BAdd, bin(mut st, BAdd, r, iconst(mut st, 1)), bin(mut st, BMul, cut, bin(mut st, BSub, iconst(mut st, 2), r))))
     rec := itop(mut st, load(mut st, frame, FR_SREC))
-    if st.rtMut == 1 {
+    if mutIs(st.rtMut, "1") {
         // ミュータント1: 完了したerrorの子でerrがnilでなければ、到着順で最初の失敗として記録へ
         eoff := load(mut st, frame, FR_EOFF)
         failed := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CEq, r, iconst(mut st, 0)), cmp(mut st, CNe, eoff, iconst(mut st, 0))),
@@ -2517,22 +2520,22 @@ func taskEndMn(st mut St, frame int, r int) {
         setCur(mut st, bF2)
     }
     deadAdd(mut st, rec, dead)
-    poolDied(mut st, 0, dead)
+    poolDied(mut st, me, dead)
     mn := globaladdr(mut st, st.mnG)
     bOc := newBlock(mut st)
     bOc2 := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CEq, load(mut st, 0, TC_SEG), iconst(mut st, 0)), bOc2, -1, bOc, -1)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, me, TC_SEG), iconst(mut st, 0)), bOc2, -1, bOc, -1)
     setCur(mut st, bOc)
     spinLock(mut st, mn, MN_OLOCK)
-    outClose(mut st, 0)
+    outClose(mut st, me)
     lockGive(mut st, mn, MN_OLOCK)
     br(mut st, bOc2, -1)
     setCur(mut st, bOc2)
     // 入場で足した量を台帳へ返す（起こした scope の出口より先に）
-    admitReturn(mut st, 0)
+    admitReturn(mut st, me)
     // Join / Tryで待つtask（取ってウェイクアップする — 待ちの型のウェイクアップする側）
     mut jn := 0
-    if st.rtMut == 2 || st.rtMut == 140 {
+    if mutIs(st.rtMut, "2") || mutIs(st.rtMut, "140") {
         // ミュータント2: ウェイクアップする側の取り出しを素のload / storeに
         jn = load(mut st, frame, FR_JOINER)
         store(mut st, frame, FR_JOINER, iconst(mut st, 0))
@@ -2556,11 +2559,11 @@ func taskEndMn(st mut St, frame int, r int) {
     call(mut st, st.rtMnWake, list1(mut st, itop(mut st, load(mut st, rec, SR_WAITER))))
     br(mut st, bW2, -1)
     setCur(mut st, bW2)
-    pstatCall(mut st, st.rtPstatEnd, list1(mut st, 0))
-    if st.rtMut == 4 {
+    pstatCall(mut st, st.rtPstatEnd, list1(mut st, me))
+    if mutIs(st.rtMut, "4") {
         mAdd(mut st, 10, iconst(mut st, -1))
     }
-    admitEnd(mut st, 0, slotReleaseMn(mut st, 0, false))
+    admitEnd(mut st, me, slotReleaseMn(mut st, me, false))
     nx := lazyNextOf(mut st, true)
     // 前に終わったチャンクを返し、自分を次に返す側へ（自分のスタックの上では返さない）
     wk := globaladdr(mut st, st.wkG)
@@ -2572,8 +2575,8 @@ func taskEndMn(st mut St, frame int, r int) {
     call(mut st, st.rtTcbFree, list1(mut st, itop(mut st, z)))
     br(mut st, bZ2, -1)
     setCur(mut st, bZ2)
-    store(mut st, wk, WK_ZOMBIE, ptoi(mut st, 0))
-    call(mut st, st.rtTaskSwitch, list2(mut st, 0, nx))
+    store(mut st, wk, WK_ZOMBIE, ptoi(mut st, me))
+    call(mut st, st.rtTaskSwitch, list2(mut st, me, nx))
     ret(mut st, -1)
 }
 
@@ -2590,25 +2593,39 @@ func slotReleaseMn(st mut St, tcb int, carry bool) int {
     done := newBlock(mut st)
     dacc := param(mut st, done, TyI64)
     hi := load(mut st, sg, SLOT_OWN)
+    // 控えの道（carry）: ループの中で変わらない語（どの経路もループの中で書かない）は前で1回読む。
+    // 普通のtaskの終わりでは前で読まない（呼び出しを跨いで生きる値が増え、rt.task_start_mnの枠が大きくなって、帯に入る本体が減る）
+    szC := if carry { load(mut st, meta, W_SLOT_SIZE) } else { 0 }
+    anC := if carry && winArm(mut st) { winAnchor(mut st, ptoi(mut st, tcb)) } else { 0 }
+    lim := if carry { imin(mut st, iconst(mut st, WM_ADOPT_MAX), load(mut st, meta, W_MADV)) } else { 0 }
+    isDef := if carry { cmp(mut st, CEq, szC, load(mut st, meta, W_SLOT_DEF)) } else { 0 }
     br(mut st, loop, list2(mut st, bin(mut st, BAdd, load(mut st, tcb, TC_BASE), iconst(mut st, 1)), iconst(mut st, 0)))
     setCur(mut st, loop)
     condbr(mut st, cmp(mut st, CLe, k, hi), body, -1, done, list1(mut st, acc))
     setCur(mut st, body)
-    s := slotReal(mut st, meta, load(mut st, gepWord(mut st, sg, k), 0), ptoi(mut st, tcb))
+    s := if carry { slotRealW(mut st, load(mut st, gepWord(mut st, sg, k), 0), szC, anC) } else { slotReal(mut st, meta, load(mut st, gepWord(mut st, sg, k), 0), ptoi(mut st, tcb)) }
     bp := gepWord(mut st, meta, k)
-    used := winUsed(mut st, meta, s, bin(mut st, BSub, load(mut st, bp, W_BUMP), s), ptoi(mut st, tcb))
+    usedNc := if carry { 0 } else { winUsed(mut st, meta, s, bin(mut st, BSub, load(mut st, bp, W_BUMP), s), ptoi(mut st, tcb)) }
+    // 照合のbuild（ミュータント167・241）: 返った遅延の子の深度のbumpが、その深度のスロットの中にある（外なら使用量が他のスロットまでの距離になる）
+    if carry && (mutIs(st.rtMut, "167") || mutIs(st.rtMut, "241")) {
+        off := bin(mut st, BSub, load(mut st, bp, W_BUMP), s)
+        blobChkFail(mut st, cmp(mut st, CUlt, szC, off), "lazycheck: a returned lazy child left a depth whose bump is outside its slot\n")
+    }
     // 既定より大きいスロット（自前の mmap — slot_new）はプールへ返さず munmap
     bBig := newBlock(mut st)
     bDef := newBlock(mut st)
     bGo := newBlock(mut st)
-    sz := load(mut st, meta, W_SLOT_SIZE)
+    // 控えへ置いた深度（carry）は返さないので使用量を数えない（遅延の子の戻りは和を使わない）
+    bKept := if carry { newBlock(mut st) } else { bGo }
+    sz := if carry { szC } else { load(mut st, meta, W_SLOT_SIZE) }
     if carry {
-        slotCarryPut(mut st, meta, sg, k, s, sz, bGo)
+        slotCarryPut(mut st, sg, k, s, sz, lim, isDef, bKept)
     }
+    used := if carry { winUsedW(mut st, s, bin(mut st, BSub, load(mut st, bp, W_BUMP), s), szC, anC) } else { usedNc }
     // 既定より小さいスロット（task.sober smallRel）はワーカーの小さいスロットのチェーンへ
     smallRel(mut st, meta, k, s, used, sz, bBig, bDef, bGo, tcb)
     setCur(mut st, bBig)
-    syscall(mut st, list3(mut st, iconst(mut st, 11), s, sz))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), s, sz))
     if st.poolOn {
         slotVaAdd(mut st, bin(mut st, BSub, iconst(mut st, 0), sz))
     }
@@ -2628,14 +2645,14 @@ func slotReleaseMn(st mut St, tcb int, carry bool) int {
     keepB := load(mut st, meta, W_MADV)
     condbr(mut st, cmp(mut st, CGt, used, keepB), bAdv, -1, bPush, -1)
     setCur(mut st, bAdv)
-    if st.rtMut != 5 {
-        syscall(mut st, list4(mut st, iconst(mut st, 28), bin(mut st, BAdd, s, keepB), bin(mut st, BSub, used, keepB), iconst(mut st, 4)))
+    if !mutIs(st.rtMut, "5") {
+        syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAdd, s, keepB), bin(mut st, BSub, used, keepB), iconst(mut st, 4)))
     }
     br(mut st, bPush, -1)
     setCur(mut st, bPush)
     store(mut st, gepWord(mut st, wk, bin(mut st, BAdd, bin(mut st, BAdd, bin(mut st, BMul, r, iconst(mut st, DP_CAP)), c), iconst(mut st, WK_DPS))), 0, s)
     store(mut st, cp, 0, bin(mut st, BAdd, c, iconst(mut st, 1)))
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         mInc(mut st, 3)
         mAdd(mut st, 18, iconst(mut st, 1))
     }
@@ -2647,6 +2664,12 @@ func slotReleaseMn(st mut St, tcb int, carry bool) int {
     store(mut st, bp, W_BUMP, iconst(mut st, 0))
     genBump(mut st, k)
     br(mut st, loop, list2(mut st, bin(mut st, BAdd, k, iconst(mut st, 1)), bin(mut st, BAdd, acc, used)))
+    if carry {
+        setCur(mut st, bKept)
+        store(mut st, bp, W_BUMP, iconst(mut st, 0))
+        genBump(mut st, k)
+        br(mut st, loop, list2(mut st, bin(mut st, BAdd, k, iconst(mut st, 1)), acc))
+    }
     setCur(mut st, done)
     return dacc
 }
@@ -2654,13 +2677,13 @@ func slotReleaseMn(st mut St, tcb int, carry bool) int {
 // 深度kのスロット（本物の先頭s・大きさsz）を控えSLOT_CYへ置けるなら置いてbGoへ（bumpを0にして世代を進めるのはbGoで、返す経路と同じ）。
 // 置けるのは、既定の大きさで、上げ幅（計上済みの上限 − 先頭）がmin(WM_ADOPT_MAX, W_MADV)以下で、項目が空のときだけ。上げ幅がW_MADV以下なので、
 // どの命の高水位も先頭 + W_MADV以下（返すページは無く、返す経路のmadviseと同じ結果）。置けなければ返す経路へ続く
-func slotCarryPut(st mut St, meta int, sg int, k int, s int, sz int, bGo BlkRef) {
+// lim = min(WM_ADOPT_MAX, W_MADV)・isDef = szが既定の大きさか（呼び手がループの外で1回読む）
+func slotCarryPut(st mut St, sg int, k int, s int, sz int, lim int, isDef int, bGo BlkRef) {
     f := load(mut st, gepWord(mut st, sg, k), 0)
     ep := gepWord(mut st, sg, bin(mut st, BAdd, bin(mut st, BAnd, k, iconst(mut st, CY_N - 1)), iconst(mut st, SLOT_CY)))
-    lim := imin(mut st, iconst(mut st, WM_ADOPT_MAX), load(mut st, meta, W_MADV))
     // ミュータント187（持ち越しの決まり。TestLazyCarryBig）: 上げ幅を見ずに置く（大きく上げた深度のページを返さずに次の子へ渡す）
-    small := if st.rtMut == 187 { iconst(mut st, 1) } else { cmp(mut st, CLe, bin(mut st, BSub, bin(mut st, BAdd, f, sz), s), lim) }
-    ok := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CEq, sz, load(mut st, meta, W_SLOT_DEF)), small), cmp(mut st, CEq, load(mut st, ep, 0), iconst(mut st, 0)))
+    small := if mutIs(st.rtMut, "187") { iconst(mut st, 1) } else { cmp(mut st, CLe, bin(mut st, BSub, bin(mut st, BAdd, f, sz), s), lim) }
+    ok := bin(mut st, BAnd, bin(mut st, BAnd, isDef, small), cmp(mut st, CEq, load(mut st, ep, 0), iconst(mut st, 0)))
     bPut := newBlock(mut st)
     bNo := newBlock(mut st)
     condbr(mut st, ok, bPut, -1, bNo, -1)
@@ -2721,7 +2744,7 @@ const PF_COLD = 1 << 22
 func prefetchIfCold(st mut St, t int, c int) {
     bC := newBlock(mut st)
     bJ := newBlock(mut st)
-    if st.rtMut == 37 {
+    if mutIs(st.rtMut, "37") {
         br(mut st, bC, -1)
     } else {
         condbr(mut st, cmp(mut st, CNe, c, iconst(mut st, 0)), bC, -1, bJ, -1)
@@ -2739,7 +2762,7 @@ func readyPopMut(st mut St, tk int, pick int) int {
     zero := iconst(mut st, 0)
     h := load(mut st, tk, TK_RQH)
     mut nw := cmp(mut st, CNe, h, load(mut st, tk, TK_RQT))
-    if st.rtMut == 98 || st.rtMut == 160 {
+    if mutIs(st.rtMut, "98") || mutIs(st.rtMut, "160") {
         nw = bin(mut st, BAnd, nw, cmp(mut st, CNe, bin(mut st, BAnd, pick, iconst(mut st, 1023)), zero))
     }
     bH := newBlock(mut st)

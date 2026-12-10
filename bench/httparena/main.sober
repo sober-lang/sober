@@ -197,7 +197,7 @@ func routes(ds []Item) []http.server.Route {
         http.server.Route{method: "GET", path: "/pipeline", handler: (r) => http.server.Text("ok"), middleware: none},
         http.server.Route{method: "GET", path: "/baseline11", handler: baseline, middleware: none},
         http.server.Route{method: "POST", path: "/baseline11", handler: baseline, middleware: none},
-        http.server.Route{method: "GET", path: "/baseline2", handler: baseline, middleware: none},
+        http.server.Route{method: "GET", path: "/baseline2", handler: baseline, middleware: none, cache: http.server.Unstated{}},
         http.server.Route{method: "GET", path: "/delay/:ms", handler: delay, middleware: none},
         http.server.Route{method: "GET", path: "/json/:count", handler: (r) => items(ds, r), middleware: none, cache: http.server.Unstated{}},
         http.server.Route{method: "POST", path: "/echo", handler: echo, middleware: none},
@@ -224,9 +224,10 @@ func certs() tls.Config? {
 func serveTls(ds []Item, cfg tls.Config, tport string) int {
     _ = io.WriteStdout(bytes("tls-ready ${tport}\n"))
     // ServeConn is written straight in the lambda: k is expanded into the connection task's body, so a connection
-    // waiting for its next request holds no stack. The route table is built per request: a table built per connection
-    // would stay in the connection task's region while it waits (one page per waiting connection)
-    e := tls.Serve("0.0.0.0:${tport}", cfg, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(routes(ds), r), maxBody: maxBody))
+    // waiting for its next request holds no stack. The route table is built once for the listener (not per connection:
+    // a table built per connection would stay in the connection task's region while it waits)
+    rs := routes(ds)
+    e := tls.Serve("0.0.0.0:${tport}", cfg, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody))
     return endRc(e)
 }
 
@@ -484,16 +485,17 @@ func plainDb(rs []http.server.Route, gzw task.Local, port string, p pg.Pool) err
 }
 
 // HTTP/2 over TLS with ALPN on the fourth port (8443 in the harness): the same routes plus /static
-// served by http.server.Static (the baseline-h2 and static-h2 profiles). The route table is built per
-// request for the same reason as serveTls.
+// served by http.server.Static (the baseline-h2 and static-h2 profiles). The route table is built once
+// for the listener: built per request, Merge and Static cost about as much as the rest of a baseline-h2 response
 func h2Tls(ds []Item, cfg tls.Config, port string) int {
     _ = io.WriteStdout(bytes("h2-tls-ready ${port}\n"))
-    e := tls.Serve("0.0.0.0:${port}", tls.Alpn(cfg, []string{"h2", "http/1.1"}), (c net.Conn) => serveH2TlsConn(ds, c))
+    rs := h2Routes(ds)
+    e := tls.Serve("0.0.0.0:${port}", tls.Alpn(cfg, []string{"h2", "http/1.1"}), (c net.Conn) => serveH2TlsConn(rs, c))
     return endRc(e)
 }
 
-func serveH2TlsConn(ds []Item, c net.Conn) error? {
-    return http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(h2Routes(ds), r), maxBody: maxBody, proto: http.server.Both)
+func serveH2TlsConn(rs []http.server.Route, c net.Conn) error? {
+    return http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, proto: http.server.Both)
 }
 
 func h2Routes(ds []Item) []http.server.Route {

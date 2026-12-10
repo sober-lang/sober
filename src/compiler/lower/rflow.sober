@@ -116,7 +116,7 @@ func regionFlowModule(st mut St) {
                     isite = append(isite, kx)
                     isite = append(isite, lenL(mut st, desugar.ListRef(irInsB(mut st, ins))))
                     isite = append(isite, calliTy(irInsC(mut st, ins)))
-                } else if (op == OpGlobal || op == OpFsAddr) && irInsA(mut st, ins) == st.meta {
+                } else if (opGlobalAddr(op)) && irInsA(mut st, ins) == st.meta {
                     mts = append(mts, irInsRes(mut st, ins))
                 } else if op == OpLoad && irInsB(mut st, ins) == W_DEPTH && apIn(mut mts, irInsA(mut st, ins)) {
                     rtDep[kx] = true
@@ -529,7 +529,7 @@ func rfJudge(st mut St, ff FnRef, fx mut map[int]int, fl mut []int, isRtF mut []
                 if av >= 0 && av < nval && rOff[av] >= 0 && iv >= 0 && iv < nval && isCv[iv] {
                     rOff[rv] = rOff[av] + cv[iv]
                 }
-            } else if (op == OpGlobal || op == OpFsAddr) && irInsA(mut st, ins) == st.meta {
+            } else if (opGlobalAddr(op)) && irInsA(mut st, ins) == st.meta {
                 mts = append(mts, rv)
             } else if op == OpLoad && irInsB(mut st, ins) == W_DEST && apIn(mut mts, irInsA(mut st, ins)) && rv >= 0 && rv < nval {
                 fw[rv] = true
@@ -543,7 +543,7 @@ func rfJudge(st mut St, ff FnRef, fx mut map[int]int, fl mut []int, isRtF mut []
                 gf := irInsFn(mut st, ins)
                 jx := fx[int(gf)]
                 if jx != nil {
-                    if isRtF[jx] && rfRtImplicit(mut st, gf, rtDep[jx]) {
+                    if isRtF[jx] && rfRtImplicit(mut st, gf, rtDep[jx]) && !leaseQuiet(mut st, ff, ins) {
                         rfWhyCallee(mut st, ff, "rt allocating at the current depth", gf)
                         return false
                     }
@@ -870,7 +870,7 @@ func rfJudge(st mut St, ff FnRef, fx mut map[int]int, fl mut []int, isRtF mut []
                             moved = true
                         }
                     }
-                } else if rv >= 0 && rv < nval && op != OpConst && op != OpRDepth && op != OpCmp && !isNarrowLd(op) && op != OpGlobal && op != OpFsAddr && op != OpFuncaddr {
+                } else if rv >= 0 && rv < nval && op != OpConst && op != OpRDepth && op != OpCmp && !isNarrowLd(op) && !opGlobalAddr(op) && op != OpFuncaddr {
                     // 知らない結果は外の番地（保守 — 書けば着かない・読めば中身は空）
                     if !vU[rv] {
                         vU[rv] = true
@@ -1094,6 +1094,9 @@ func rfRewrite(st mut St, ff FnRef) {
     while ins != -1 {
         if irInsOp(mut st, ins) == OpREnter {
             irSetInsOp(mut st, ins, OpDead)
+            if !mutIs(st.rtMut, "entry-unmark") {
+                entUnmark(mut st, ff)
+            }
             optReset(mut st, irFnNVal(mut st, ff), irFnNBlk(mut st, ff))
             optDce(mut st, ff)
             optRenumber(mut st, ff)
@@ -1152,7 +1155,7 @@ func rfVerify(st mut St, ff FnRef) string {
             while jn != -1 {
                 op := irInsOp(mut st, jn)
                 rv := irInsRes(mut st, jn)
-                if (op == OpGlobal || op == OpFsAddr) && irInsA(mut st, jn) == st.meta {
+                if (opGlobalAddr(op)) && irInsA(mut st, jn) == st.meta {
                     if !apIn(mut mts, rv) {
                         mts = append(mts, rv)
                     }
@@ -1372,7 +1375,7 @@ func rfPtrMask(st mut St, gf FnRef) int {
                 if av >= 0 && av < nval && off[av] >= 0 && iv >= 0 && iv < nval && isc[iv] {
                     off[rv] = off[av] + cvl[iv]
                 }
-            } else if (op == OpGlobal || op == OpFsAddr) && irInsA(mut st, ins) == st.meta {
+            } else if (opGlobalAddr(op)) && irInsA(mut st, ins) == st.meta {
                 mts = append(mts, rv)
             } else if op == OpLoad && irInsB(mut st, ins) == W_DEST && apIn(mut mts, irInsA(mut st, ins)) && rv >= 0 && rv < nval {
                 dst[rv] = true
@@ -1445,7 +1448,7 @@ func rfPrescan(st mut St, ff FnRef, fx mut map[int]int, fl mut []int, isRtF mut 
                 jx := fx[int(gf)]
                 if jx != nil {
                     if isRtF[jx] {
-                        if rfRtImplicit(mut st, gf, rtDep[jx]) || gf == st.rtMapGrow {
+                        if (rfRtImplicit(mut st, gf, rtDep[jx]) && !leaseQuiet(mut st, ff, ins)) || gf == st.rtMapGrow {
                             rfWhyCallee(mut st, ff, "rt allocating at the current depth", gf)
                             return false
                         }
@@ -1703,7 +1706,7 @@ func rfFreshBodyX(st mut St, fx mut map[int]int, isRtF mut []bool, rtDep mut []b
                         adr := if lenL(mut st, ll) > 0 { latI(mut st, ll, 0) } else { -1 }
                         setM = !apIn(mut entD, flr) || rfFv(mut fv, adr)
                     } else if isRtF[cj] {
-                        if rfRtImplicit(mut st, cf, rtDep[cj]) || llRtAlloc(mut st, cf) {
+                        if (rfRtImplicit(mut st, cf, rtDep[cj]) || llRtAlloc(mut st, cf)) && !leaseQuiet(mut st, gf, ins) {
                             setV = true
                             setM = true
                         } else {
@@ -1766,7 +1769,7 @@ func rfFv(fv mut []bool, vv int) bool {
 // 今の深度の表の番地（std/task を使うプログラムではワーカーの表 — metaAddr と同じ選び方。task は途中で別のワーカーへ移りうるので使う所ごとに読む）
 func rfMetaHere(st mut St) int {
     if st.taskUse && desugar.HeapGet(mut st.d, st.meta + G_WSLOT) >= 0 {
-        return push(mut st, true, OpFsAddr, st.meta, 0, 0)
+        return push(mut st, true, OpWkAddr, st.meta, 0, 0)
     }
     return globaladdr(mut st, st.meta)
 }

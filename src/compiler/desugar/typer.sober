@@ -1740,6 +1740,10 @@ func yNamedCall(st mut S, fi int, an ListRef, at ListRef, ex ListRef, cn NodeRef
                     yUnify(mut st, latI(mut st, yLb(YAt(mut st, pt)), j), latI(mut st, yLa(YAt(mut st, r)), j), env)
                 }
             }
+            if yk(mut st, pt) == YFn {
+                // 期待する関数型を、本体の結果で決まった型引数を代入して記録し直す（LamFnType は新しい記録を読む）
+                yPut(mut st, 0 - LAMKEY - int(a), ySubst(mut st, pt, env))
+            }
         }
     }
     if nt > 0 {
@@ -1868,6 +1872,10 @@ func yLambda(st mut S, lam NodeRef, pt0 int) int {
     // mut仮引数のある関数型の位置のラムダは、ラムダの節に期待型を記録する（analyzerが仮引数をmut仮引数として数えるインターフェース — LamMutSeats）
     if pt >= 0 && yk(mut st, pt) == YFn && yFnSeats(mut st, YAt(mut st, pt)) != 0 {
         yPut(mut st, int(lam), pt)
+    }
+    // 期待する関数型を別キーに記録する（値の位置か展開かに依らない — 宛先構築の解析が関数値の呼び出しを関数型ごとに解くインターフェース LamFnType）
+    if pt >= 0 && yk(mut st, pt) == YFn {
+        yPut(mut st, 0 - LAMKEY - int(lam), pt)
     }
     saved := st.yenv
     ps := lA(nodeOf(mut st, lam))
@@ -2800,4 +2808,56 @@ func LamParamScalar(st mut S, lam NodeRef, i int) bool {
     }
     k := yk(mut st, latI(mut st, yLa(YAt(mut st, y)), i))
     return k == YInt || k == YBool || k == YString || k == YByte || k == YFloat
+}
+
+// 表層型の構造の一致（型宣言は節の同一性。宛先構築の解析が関数型ごとの組を作るのに使う）
+func YEq(st mut S, a int, b int) bool {
+    return yEq(mut st, a, b)
+}
+
+// ラムダ lam の期待する関数型の表層型（YFn — 期待型の無いラムダは -1）
+func LamFnType(st mut S, lam NodeRef) int {
+    return yGet(mut st, 0 - LAMKEY - int(lam))
+}
+
+// 関数表の fi 番の関数の仮引数 i（負なら最後）の表層型。総称なら呼び出しの callee の節 cn の型引数を代入する（決まらなければ型変数を含む）。
+// 展開される関数も読む（yFnSig は読まない）。宛先構築の解析が文の形のforの継続の型を引くのに使う
+func FnParamType(st mut S, fi int, i int, cn NodeRef) int {
+    ps := fnParams(mut st, fi)
+    n := lenL(mut st, ps)
+    if n == 0 {
+        return -1
+    }
+    j := if i < 0 { n - 1 } else { i }
+    if j >= n {
+        return -1
+    }
+    yLate(mut st, fnPkg(mut st, fi))
+    y := yTe(mut st, fnPkg(mut st, fi), fnTParams(mut st, fi), nB(nodeOf(mut st, latN(mut st, ps, j))))
+    ta := if cn == -1 { ListRef(-1) } else { YTArgsOf(mut st, cn) }
+    return if ta == -1 { y } else { ySubst(mut st, y, ta) }
+}
+
+// 名前付き関数型（総称も — 型引数を代入する）を関数型（YFn）として読む（他はそのまま）。宛先構築の解析が関数型ごとの組の鍵に使う
+func YFnViewAll(st mut S, y int) int {
+    if y < 0 || yk(mut st, y) != YDecl {
+        return y
+    }
+    x := YAt(mut st, y)
+    body := nC(nodeOf(mut st, yNa(x)))
+    if kindN(mut st, body) != ast.BFunc {
+        return y
+    }
+    tps := lB(nodeOf(mut st, yNa(x)))
+    ps := yTeList(mut st, x.b, tps, lA(nodeOf(mut st, body)))
+    rs := yTeList(mut st, x.b, tps, lB(nodeOf(mut st, body)))
+    if ps == -1 || rs == -1 {
+        return y
+    }
+    return yFnT(mut st, ySubstList(mut st, ps, yLc(x)), ySubstList(mut st, rs, yLc(x)), int(yNa(x)) + 1)
+}
+
+// 名前付き関数型の値の表層型を関数値の型（YFn）として読む（他はそのまま）。宛先構築の解析（lower/ydest.sober）が関数型で値を組に分けるのに使う
+func YFnView(st mut S, y int) int {
+    return yFnView(mut st, y)
 }

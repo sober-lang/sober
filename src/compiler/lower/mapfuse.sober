@@ -157,6 +157,10 @@ func mfClear(st mut St, blk mut []int, def mut []int, pc mut []int, pl mut []int
         }
         return i == c2
     }
+    // 入口のブロックはほかのブロックに支配されない（前任が無いので、下の逆の辿りが空のまま通ってしまう）
+    if b2 == entry {
+        return false
+    }
     // 2 回目のブロックの前任から逆に辿る（1 回目のブロックで止まる）
     mut sp := 0
     for q <- iter.Range(pc[b2], pc[b2 + 1]) {
@@ -212,7 +216,7 @@ func mfClear(st mut St, blk mut []int, def mut []int, pc mut []int, pl mut []int
 func mfHarmless(st mut St, def mut []int, i InsRef, h int, kp int, c1 InsRef, b1 int, blk mut []int) bool {
     op := irInsOp(mut st, i)
     if op == OpDead || op == OpConst || op == OpBin || op == OpCmp || op == OpLoad || isNarrowLd(op) || op == OpGepW || op == OpGepB ||
-        op == OpPtoi || op == OpItop || op == OpSlotaddr || op == OpGlobal || op == OpFsAddr || op == OpFuncaddr {
+        op == OpPtoi || op == OpItop || op == OpSlotaddr || opGlobalAddr(op) || op == OpFuncaddr {
         return true
     }
     if op != OpStore && !isNarrowSt(op) {

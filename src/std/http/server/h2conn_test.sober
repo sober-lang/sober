@@ -676,7 +676,9 @@ func h2fClient(port int, req []byte) ([]int, error?) {
     mut code := -1
     mut heads := 0
     for c <- net.Dial("127.0.0.1:${port}")? {
-        net.Send(c, req)?
+        // 送りの誤りは無視して読む: サーバーは上限で読みを止め、GOAWAYを送って閉じる。未読が残るとRSTになり、送りきれない大きい列（負荷でバッファが小さいときを含む）の
+        // 送りはECONNRESETで返るが、届いたGOAWAYは読める
+        _ = net.Send(c, req)
         mut buf := mut []byte{}
         for chunk <- net.Recv(c)? {
             for x <- chunk {
@@ -930,7 +932,9 @@ func h2rReq(n int) []byte {
 func h2gClient(port int, req []byte) (int, error?) {
     mut code := -1
     for c <- net.Dial("127.0.0.1:${port}")? {
-        net.Send(c, req)?
+        // 送りの誤りは無視して読む: サーバーは上限で読みを止め、GOAWAYを送って閉じる。未読が残るとRSTになり、送りきれない大きい列（負荷でバッファが小さいときを含む）の
+        // 送りはECONNRESETで返るが、届いたGOAWAYは読める
+        _ = net.Send(c, req)
         mut buf := mut []byte{}
         for chunk <- net.Recv(c)? {
             for x <- chunk {
@@ -1270,8 +1274,22 @@ func TestH2HostileConn() {
         }
         k += 1
     }
+    // 同じ洪水を約4 MiB（カーネルのバッファに収まらない — 相手の送りは途中でRSTを受ける）: GOAWAYは相手に届く
+    mut o4 := mut []byte{}
+    for x <- o3 {
+        o4 = append(o4, x)
+    }
+    while k < 256 {
+        internal.h2frame.PutHead(mut o4, len(fill), internal.h2frame.Continuation, 0, 1)
+        for x <- fill {
+            o4 = append(o4, x)
+        }
+        k += 1
+    }
     r3 := h2fRun(freeze(o3))
     assert(len(r3) == 3 && r3[1] == internal.h2frame.EnhanceYourCalm && r3[2] == 0)
+    r4 := h2fRun(freeze(o4))
+    assert(len(r4) == 3 && r4[1] == internal.h2frame.EnhanceYourCalm && r4[2] == 0)
 }
 
 // Ledgerのstreams: 応答を積んだ後は最大が0より大きく、接続が終われば使っているバイトは0に戻る

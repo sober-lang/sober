@@ -1,1 +1,1 @@
-summary fns=7762 lambdas=55 edges=97586 any=block, io, panic, nondet any-calls=0 fvalues=0 declared=203 violations=0
+summary fns=8037 lambdas=56 edges=101000 any=block, io, panic, nondet any-calls=0 fvalues=0 declared=236 violations=0

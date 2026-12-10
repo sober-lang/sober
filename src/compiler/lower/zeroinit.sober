@@ -37,62 +37,43 @@ func xZeroNeed(st mut St, f FnRef, ws []int) []int {
     nv := xfNVal(mut st, f)
     nb := xfNBlk(mut st, f)
     nw := (total + 63) / 64
-    // 走査1回目: 定数・番地（addr[v] = 値vが指すスロットのワードの通し番号・-1 = スロットの番地でない）・gen（ブロックの中のstoreのワード —
-    // 書き済みの集合はワードのビット集合〔64ワード / int〕・nb × nwの平らな表）。並びの順で定義が先に来ないgep / storeは後で解く（pg / ps）。
-    // 命令を読む走査はこれと最後のマークの2回だけ（全語の列で毎周ブロックを歩き直すと自己buildの命令が大きく増える）
+    // 走査1回目: 定数・番地（addr[v] = 値vが指すスロットのワードの通し番号・-1 = スロットの番地でない）。
+    // 並びの順で定義が先に来ないgepは後で解く（pg）
     mut cval := mut []int{}
     xFill(mut cval, nv, 0)
     mut isc := mut []int{}
     xFill(mut isc, nv, 0)
     mut addr := mut []int{}
     xFill(mut addr, nv, -1)
-    mut gen := mut []int{}
-    xFill(mut gen, nb * nw, 0)
     mut bref := mut []int{}
     xFill(mut bref, nb, -1)
     mut pg := mut []int{}
-    mut ps := mut []int{}
-    mut psr := mut []int{}
     mut b := xfBHead(mut st, f)
     entry := xbId(mut st, b)
     while b != -1 {
-        id := xbId(mut st, b)
-        bref[id] = int(b)
+        bref[xbId(mut st, b)] = int(b)
         mut ins := xbIHead(mut st, b)
         while ins != -1 {
             op := xiOp(mut st, ins)
-            if op == OpStore {
-                if !zeroGen(mut gen, mut addr, ws, sa, sg, nw, id, xiA(mut st, ins), xiB(mut st, ins)) {
-                    ps = append(ps, int(ins))
-                    ps = append(ps, id)
-                }
-            } else if (op == OpCall || op == OpCallI) && zeroSretP(mut st, ins) >= 0 {
-                // sret の受け皿（引数 0）の全語を書く call（F_SRET_BIT の約束）— 番地が後で解ける形なら後で
-                if !zeroGenSret(mut gen, mut addr, ws, sa, sg, nw, id, zeroSretP(mut st, ins)) {
-                    psr = append(psr, int(ins))
-                    psr = append(psr, id)
-                }
-            } else if op == OpGepW {
-                if !zeroGep(mut addr, mut isc, mut cval, ws, sa, sg, xiRes(mut st, ins), xiA(mut st, ins), xiB(mut st, ins)) {
+            r := xiRes(mut st, ins)
+            if op == OpGepW {
+                if !zeroGep(mut addr, mut isc, mut cval, ws, sa, sg, r, xiA(mut st, ins), xiB(mut st, ins)) {
                     pg = append(pg, int(ins))
                 }
-            } else {
-                r := xiRes(mut st, ins)
-                if op == OpConst && r >= 0 {
-                    isc[r] = 1
-                    cval[r] = xiA(mut st, ins)
-                } else if op == OpSlotaddr && r >= 0 {
-                    k := xiA(mut st, ins)
-                    if k >= 0 && k < ns {
-                        addr[r] = sa[k]
-                    }
+            } else if op == OpConst && r >= 0 {
+                isc[r] = 1
+                cval[r] = xiA(mut st, ins)
+            } else if op == OpSlotaddr && r >= 0 {
+                k := xiA(mut st, ins)
+                if k >= 0 && k < ns {
+                    addr[r] = sa[k]
                 }
             }
             ins = xiNext(mut st, ins)
         }
         b = xbNext(mut st, b)
     }
-    // 後で解く gep（定義は使う点を支配するが並びの順とは限らないので、変わらなくなるまで）と store
+    // 後で解く gep（定義は使う点を支配するが並びの順とは限らないので、変わらなくなるまで）
     mut changed := len(pg) > 0
     while changed {
         changed = false
@@ -104,76 +85,295 @@ func xZeroNeed(st mut St, f FnRef, ws []int) []int {
             }
         }
     }
-    for q <- iter.Range(0, len(ps) / 2) {
-        i := InsRef(ps[2 * q])
-        _ = zeroGen(mut gen, mut addr, ws, sa, sg, nw, ps[2 * q + 1], xiA(mut st, i), xiB(mut st, i))
-    }
-    for q <- iter.Range(0, len(psr) / 2) {
-        _ = zeroGenSret(mut gen, mut addr, ws, sa, sg, nw, psr[2 * q + 1], zeroSretP(mut st, InsRef(psr[2 * q])))
-    }
     ad := freeze(addr)
-    // 必ず書き済み（前向きの must 解析 — ブロックの入り = 前任の出の積集合・入口は全部未書き・到達しないブロックは全部書き済み）。
-    // 出 = 入り ∪ gen（逃げは書き済みを変えない — 書き済みに数えるのは自分の store だけ）
-    mut pcnt := mut []int{}
-    xFill(mut pcnt, nb + 1, 0)
+    // 走査2回目: 事象をワードの列（64ワード）ごとのビットで積む。ZE_SET = 書き済みにする（storeとsretの受け皿）・
+    // ZE_USE = 書き済みでなければ要零（load・番地が逃げる点）。ブロックの番号の順、ブロックの中は並びの順
+    mut ev := ZeEv{c: mut []int{}, i: mut []int{}, k: mut []int{}, m: mut []int{}}
+    for id <- iter.Range(0, nb) {
+        if bref[id] >= 0 {
+            zeroEvents(mut st, BlkRef(bref[id]), id, ad, sg, sa, ws, nv, mut ev)
+        }
+    }
+    // 後続と前任（到達しないブロックは並びに無いので、どちらにも出ない）
+    mut sOff := mut []int{}
+    xFill(mut sOff, nb + 1, 0)
+    mut pOff := mut []int{}
+    xFill(mut pOff, nb + 1, 0)
     for id <- iter.Range(0, nb) {
         if bref[id] >= 0 {
             for k <- iter.Range(0, xNSucc(mut st, BlkRef(bref[id]))) {
                 t := xSucc(mut st, BlkRef(bref[id]), k)
-                pcnt[t + 1] = pcnt[t + 1] + 1
+                sOff[id + 1] = sOff[id + 1] + 1
+                pOff[t + 1] = pOff[t + 1] + 1
             }
         }
     }
     for id <- iter.Range(0, nb) {
-        pcnt[id + 1] = pcnt[id + 1] + pcnt[id]
+        sOff[id + 1] = sOff[id + 1] + sOff[id]
+        pOff[id + 1] = pOff[id + 1] + pOff[id]
     }
-    mut preds := mut []int{}
-    xFill(mut preds, pcnt[nb], 0)
+    mut sTo := mut []int{}
+    xFill(mut sTo, sOff[nb], 0)
+    mut pFr := mut []int{}
+    xFill(mut pFr, pOff[nb], 0)
     mut pfill := mut []int{}
     xFill(mut pfill, nb, 0)
     for id <- iter.Range(0, nb) {
         if bref[id] >= 0 {
             for k <- iter.Range(0, xNSucc(mut st, BlkRef(bref[id]))) {
                 t := xSucc(mut st, BlkRef(bref[id]), k)
-                preds[pcnt[t] + pfill[t]] = id
+                sTo[sOff[id] + k] = t
+                pFr[pOff[t] + pfill[t]] = id
                 pfill[t] = pfill[t] + 1
             }
         }
     }
-    // 以後は読むだけの表（compiler/ はブートストラップチェーンの最後のステージの言語 — 暗黙のfreezeは無いので明示）
-    pr := freeze(preds)
-    pc := freeze(pcnt)
-    gn := freeze(gen)
-    mut outw := mut []int{}
-    xFill(mut outw, nb * nw, -1)
-    mut inw := mut []int{}
-    xFill(mut inw, nw, 0)
-    mut again := true
-    while again {
-        again = false
-        for id <- iter.Range(0, nb) {
-            if bref[id] < 0 {
-                continue
+    // 入口から届くブロック（書きの無い列の出は、届くブロックで全部未書き・届かないブロックで全部書き済み）
+    mut fromE := mut []int{}
+    xFill(mut fromE, nb, 0)
+    mut rq := mut []int{}
+    fromE[entry] = 1
+    rq = append(rq, entry)
+    mut rh := 0
+    while rh < len(rq) {
+        x := rq[rh]
+        rh += 1
+        for j <- iter.Range(sOff[x], sOff[x + 1]) {
+            t := sTo[j]
+            if bref[t] >= 0 && fromE[t] == 0 {
+                fromE[t] = 1
+                rq = append(rq, t)
             }
-            zeroInto(mut inw, mut outw, pr, pc, id, entry, nw)
-            for w <- iter.Range(0, nw) {
-                x := inw[w] | gn[id * nw + w]
-                if outw[id * nw + w] != x {
-                    outw[id * nw + w] = x
-                    again = true
+        }
+    }
+    // 事象を列ごとに（安定 — 列の中はブロックの番号の順・並びの順のまま）
+    ne := len(ev.c)
+    mut cOff := mut []int{}
+    xFill(mut cOff, nw + 1, 0)
+    for e <- iter.Range(0, ne) {
+        cOff[ev.c[e] + 1] = cOff[ev.c[e] + 1] + 1
+    }
+    for w <- iter.Range(0, nw) {
+        cOff[w + 1] = cOff[w + 1] + cOff[w]
+    }
+    mut ord := mut []int{}
+    xFill(mut ord, ne, 0)
+    mut cfill := mut []int{}
+    xFill(mut cfill, nw, 0)
+    for e <- iter.Range(0, ne) {
+        ord[cOff[ev.c[e]] + cfill[ev.c[e]]] = e
+        cfill[ev.c[e]] = cfill[ev.c[e]] + 1
+    }
+    // 列ごとに、必ず書き済み（前向きの must 解析 — 入り = 前任の出の積集合・入口は全部未書き・前任の無いブロックは全部書き済み。
+    // 出 = 入り ∪ gen）を作業の列で解き、事象を歩いて要零を立てる。出の表はブロックの数の長さの1本を列ごとに使い回す（全部1に戻す）
+    mut outc := mut []int{}
+    xFill(mut outc, nb, -1)
+    mut cg := mut []int{}
+    xFill(mut cg, nb, 0)
+    mut inq := mut []int{}
+    xFill(mut inq, nb, 0)
+    mut wq := mut []int{}
+    xFill(mut wq, nb, 0)
+    mut tch := mut []int{}
+    for w <- iter.Range(0, nw) {
+        mut hasSet := false
+        for j <- iter.Range(cOff[w], cOff[w + 1]) {
+            e := ord[j]
+            if ev.k[e] == ZE_SET {
+                cg[ev.i[e]] = cg[ev.i[e]] | ev.m[e]
+                hasSet = true
+            }
+        }
+        if hasSet {
+            // 作業の列（環状 — 1つのブロックは列に高々1回）。入口の出は gen で決まり、変わらない
+            mut qh := 0
+            mut qn := 0
+            outc[entry] = cg[entry]
+            tch = append(tch, entry)
+            if cg[entry] != -1 {
+                for j <- iter.Range(sOff[entry], sOff[entry + 1]) {
+                    t := sTo[j]
+                    if inq[t] == 0 && t != entry && bref[t] >= 0 {
+                        inq[t] = 1
+                        wq[(qh + qn) % nb] = t
+                        qn += 1
+                    }
+                }
+            }
+            while qn > 0 {
+                x := wq[qh]
+                qh = (qh + 1) % nb
+                qn -= 1
+                inq[x] = 0
+                mut iw := -1
+                for j <- iter.Range(pOff[x], pOff[x + 1]) {
+                    iw = iw & outc[pFr[j]]
+                }
+                o := iw | cg[x]
+                if o != outc[x] {
+                    if outc[x] == -1 {
+                        tch = append(tch, x)
+                    }
+                    outc[x] = o
+                    for j <- iter.Range(sOff[x], sOff[x + 1]) {
+                        t := sTo[j]
+                        if inq[t] == 0 && t != entry && bref[t] >= 0 {
+                            inq[t] = 1
+                            wq[(qh + qn) % nb] = t
+                            qn += 1
+                        }
+                    }
                 }
             }
         }
-    }
-    // 走査2回目（マーク）: 入りから歩いて、書き済みでないワードのloadを要零に。番地の他の使い道（逃げ）はその点で書き済みでないワードを要零に
-    for id <- iter.Range(0, nb) {
-        if bref[id] < 0 {
-            continue
+        // マーク: ブロックの入りから事象を並びの順に歩く
+        mut j := cOff[w]
+        while j < cOff[w + 1] {
+            id := ev.i[ord[j]]
+            mut wb := 0
+            if id != entry {
+                wb = -1
+                for q <- iter.Range(pOff[id], pOff[id + 1]) {
+                    p := pFr[q]
+                    wb = wb & (if hasSet { outc[p] } else if fromE[p] == 1 { 0 } else { -1 })
+                }
+            }
+            while j < cOff[w + 1] && ev.i[ord[j]] == id {
+                e := ord[j]
+                if ev.k[e] == ZE_SET {
+                    wb = wb | ev.m[e]
+                } else {
+                    x := ev.m[e] & (-1 ^ wb)
+                    if x != 0 {
+                        for t <- iter.Range(0, 64) {
+                            if (x >> t) & 1 == 1 {
+                                need[w * 64 + t] = 1
+                            }
+                        }
+                    }
+                }
+                j += 1
+            }
         }
-        zeroInto(mut inw, mut outw, pr, pc, id, entry, nw)
-        zeroScan(mut st, BlkRef(bref[id]), mut inw, ad, sg, sa, ws, nv, mut need)
+        for q <- iter.Range(0, len(tch)) {
+            outc[tch[q]] = -1
+        }
+        tch = mut []int{}
+        for q <- iter.Range(cOff[w], cOff[w + 1]) {
+            cg[ev.i[ord[q]]] = 0
+        }
     }
     return xZeroByPos(freeze(need), ws)
+}
+
+// 要零の事象の種類
+const ZE_USE = 0
+const ZE_SET = 1
+
+// 要零の事象の列（4本を同じ添字で — 列・ブロック・種類・列の中のビット）
+type ZeEv struct {
+    c mut []int
+    i mut []int
+    k mut []int
+    m mut []int
+}
+
+// ワード [s, e) の事象を列ごとに1つずつ積む
+func zeRange(ev mut ZeEv, id int, kind int, s int, e int) {
+    mut g := s
+    while g < e {
+        c := g >> 6
+        ce := if (c + 1) * 64 < e { (c + 1) * 64 } else { e }
+        n := ce - g
+        ev.c = append(ev.c, c)
+        ev.i = append(ev.i, id)
+        ev.k = append(ev.k, kind)
+        ev.m = append(ev.m, if n == 64 { -1 } else { ((1 << n) - 1) << (g & 63) })
+        g = ce
+    }
+}
+
+// スロットkの番地が逃げる点: 書き済みでないワードを要零に（逃げた先が読みうる）。逃げた先の書きは書き済みに数えない
+// （例外はマークのあるsretの受け皿だけ — zeroEventsのcallの分岐）
+func zeEscape(ev mut ZeEv, id int, k int, start []int, ws []int) {
+    zeRange(mut ev, id, ZE_USE, start[k], start[k] + ws[k])
+}
+
+// ブロックbの事象を積む（書き済みでないワードのload・逃げる点で書き済みでないワード・書き済みにするstoreとsretの受け皿）
+func zeroEvents(st mut St, b BlkRef, id int, addr []int, slotOfG []int, start []int, ws []int, nv int, ev mut ZeEv) {
+    mut ins := xbIHead(mut st, b)
+    while ins != -1 {
+        op := xiOp(mut st, ins)
+        if op == OpLoad {
+            p := xiA(mut st, ins)
+            if addr[p] >= 0 {
+                g := addr[p] + xiB(mut st, ins)
+                k := slotOfG[addr[p]]
+                if g < start[k] || g >= start[k] + ws[k] {
+                    zeEscape(mut ev, id, k, start, ws)
+                } else {
+                    zeRange(mut ev, id, ZE_USE, g, g + 1)
+                }
+            }
+        } else if op == OpStore {
+            p := xiA(mut st, ins)
+            v := xiC(mut st, ins)
+            if v >= 0 && v < nv && addr[v] >= 0 {
+                zeEscape(mut ev, id, slotOfG[addr[v]], start, ws)
+            }
+            if addr[p] >= 0 {
+                g := addr[p] + xiB(mut st, ins)
+                k := slotOfG[addr[p]]
+                if g < start[k] || g >= start[k] + ws[k] {
+                    zeEscape(mut ev, id, k, start, ws)
+                } else {
+                    zeRange(mut ev, id, ZE_SET, g, g + 1)
+                }
+            }
+        } else if op == OpGepW && xiRes(mut st, ins) >= 0 && addr[xiRes(mut st, ins)] >= 0 {
+            // 定数の変位の番地 — 基底は逃げない
+            gi := xiB(mut st, ins)
+            if gi >= 0 && gi < nv && addr[gi] >= 0 {
+                zeEscape(mut ev, id, slotOfG[addr[gi]], start, ws)
+            }
+        } else if (op == OpCall || op == OpCallI) && zeroSretP(mut st, ins) >= 0 {
+            // 受け皿以外の引数は逃げ（呼ばれた関数が読みうる）。受け皿（スロットの頭）は全語を書き済みに — 呼ばれた関数は書く前に読まない。
+            // 被演算子の並び: 直接 = [引数…]（受け皿は 0）・間接 = [callee, 引数…]（受け皿は 1）
+            sk := if op == OpCallI { 1 } else { 0 }
+            for k <- iter.Range(0, xNOps(mut st, ins)) {
+                if k == sk {
+                    continue
+                }
+                o := xOpnd(mut st, ins, k)
+                if o >= 0 && o < nv && addr[o] >= 0 {
+                    zeEscape(mut ev, id, slotOfG[addr[o]], start, ws)
+                }
+            }
+            p := zeroSretP(mut st, ins)
+            if p < nv && addr[p] >= 0 {
+                k := slotOfG[addr[p]]
+                if addr[p] == start[k] {
+                    zeRange(mut ev, id, ZE_SET, start[k], start[k] + ws[k])
+                } else {
+                    zeEscape(mut ev, id, k, start, ws)
+                }
+            }
+        } else if op != OpSlotaddr {
+            for k <- iter.Range(0, xNOps(mut st, ins)) {
+                o := xOpnd(mut st, ins, k)
+                if o >= 0 && o < nv && addr[o] >= 0 {
+                    zeEscape(mut ev, id, slotOfG[addr[o]], start, ws)
+                }
+            }
+        }
+        ins = xiNext(mut st, ins)
+    }
+    for k <- iter.Range(0, xNTermOps(mut st, b)) {
+        o := xTermOpnd(mut st, b, k)
+        if o >= 0 && o < nv && addr[o] >= 0 {
+            zeEscape(mut ev, id, slotOfG[addr[o]], start, ws)
+        }
+    }
 }
 
 // gep.word の結果 r の番地を解く（基底がスロットの番地・変位が定数・同じスロットの中のとき）。解けなければ false
@@ -188,19 +388,6 @@ func zeroGep(addr mut []int, isc mut []int, cval mut []int, ws []int, start []in
         return true
     }
     return false
-}
-
-// store（番地p・ワードの変位off）のワードをブロックidのgenへ。番地がまだ解けていなければfalse（範囲の外のstoreは書きに数えないのでtrue）
-func zeroGen(gen mut []int, addr mut []int, ws []int, start []int, slotOfG []int, nw int, id int, p int, off int) bool {
-    if addr[p] < 0 {
-        return false
-    }
-    g := addr[p] + off
-    k := slotOfG[addr[p]]
-    if g >= start[k] && g < start[k] + ws[k] {
-        gen[id * nw + (g >> 6)] = gen[id * nw + (g >> 6)] | (1 << (g & 63))
-    }
-    return true
 }
 
 // ワードの通し番号の列needをフレームの位置の列へ（[P] — P = cum[k] - j・[0] は使わない）
@@ -234,22 +421,6 @@ func slotPoisonEnv() bool {
     return v != nil
 }
 
-// ブロックidの入り（ビット集合nwワード）をinwへ（前任の出の積集合 — 入口は全部0・前任の無いブロックは到達しないので全部1）
-func zeroInto(inw mut []int, outw mut []int, preds []int, pcnt []int, id int, entry int, nw int) {
-    for w <- iter.Range(0, nw) {
-        inw[w] = if id == entry { 0 } else { -1 }
-    }
-    if id == entry {
-        return
-    }
-    for q <- iter.Range(pcnt[id], pcnt[id + 1]) {
-        p := preds[q]
-        for w <- iter.Range(0, nw) {
-            inw[w] = inw[w] & outw[p * nw + w]
-        }
-    }
-}
-
 // 命令 ins が sret の受け皿を渡す call（呼ぶ関数の F_MUTP の F_SRET_BIT・間接なら c = CALLI_SRET）なら受け皿の値（引数 0）、それ以外は -1
 func zeroSretP(st mut St, ins InsRef) int {
     if xiOp(mut st, ins) == OpCallI && calliTy(xiC(mut st, ins)) == CALLI_SRET && xLen(mut st, xiB(mut st, ins)) > 0 {
@@ -260,119 +431,4 @@ func zeroSretP(st mut St, ins InsRef) int {
     }
     m := xg(mut st, xiA(mut st, ins) + F_MUTP)
     return if m >= 0 && (m >> F_SRET_BIT) & 1 == 1 { xAt(mut st, xiB(mut st, ins), 0) } else { -1 }
-}
-
-// 受け皿 p（スロットの頭の番地のときだけ）の全語をブロック id の gen へ。番地がまだ解けていなければ false
-func zeroGenSret(gen mut []int, addr mut []int, ws []int, start []int, slotOfG []int, nw int, id int, p int) bool {
-    if p >= len(addr) {
-        return true
-    }
-    if addr[p] < 0 {
-        return false
-    }
-    k := slotOfG[addr[p]]
-    if addr[p] == start[k] {
-        for g <- iter.Range(start[k], start[k] + ws[k]) {
-            gen[id * nw + (g >> 6)] = gen[id * nw + (g >> 6)] | (1 << (g & 63))
-        }
-    }
-    return true
-}
-
-// ワードgが書き済みか・zwSetは書き済みにする（ビット集合wb）
-func zwHas(wb mut []int, g int) bool {
-    return ((wb[g >> 6] >> (g & 63)) & 1) == 1
-}
-
-func zwSet(wb mut []int, g int) {
-    wb[g >> 6] = wb[g >> 6] | (1 << (g & 63))
-}
-
-// ブロックbを歩いてwb（書き済みのビット集合）を進め、要零を立てる（書き済みでないワードのload・逃げる点で書き済みでないワード）
-func zeroScan(st mut St, b BlkRef, wb mut []int, addr []int, slotOfG []int, start []int, ws []int, nv int, need mut []int) {
-    mut ins := xbIHead(mut st, b)
-    while ins != -1 {
-        op := xiOp(mut st, ins)
-        if op == OpLoad {
-            p := xiA(mut st, ins)
-            if addr[p] >= 0 {
-                g := addr[p] + xiB(mut st, ins)
-                k := slotOfG[addr[p]]
-                if g < start[k] || g >= start[k] + ws[k] {
-                    zeroEscape(mut wb, k, start, ws, mut need)
-                } else if !zwHas(mut wb, g) {
-                    need[g] = 1
-                }
-            }
-        } else if op == OpStore {
-            p := xiA(mut st, ins)
-            v := xiC(mut st, ins)
-            if v >= 0 && v < nv && addr[v] >= 0 {
-                zeroEscape(mut wb, slotOfG[addr[v]], start, ws, mut need)
-            }
-            if addr[p] >= 0 {
-                g := addr[p] + xiB(mut st, ins)
-                k := slotOfG[addr[p]]
-                if g < start[k] || g >= start[k] + ws[k] {
-                    zeroEscape(mut wb, k, start, ws, mut need)
-                } else {
-                    zwSet(mut wb, g)
-                }
-            }
-        } else if op == OpGepW && xiRes(mut st, ins) >= 0 && addr[xiRes(mut st, ins)] >= 0 {
-            // 定数の変位の番地 — 基底は逃げない
-            gi := xiB(mut st, ins)
-            if gi >= 0 && gi < nv && addr[gi] >= 0 {
-                zeroEscape(mut wb, slotOfG[addr[gi]], start, ws, mut need)
-            }
-        } else if (op == OpCall || op == OpCallI) && zeroSretP(mut st, ins) >= 0 {
-            // 受け皿以外の引数は逃げ（呼ばれた関数が読みうる）。受け皿（スロットの頭）は全語を書き済みに — 呼ばれた関数は書く前に読まない。
-            // 被演算子の並び: 直接 = [引数…]（受け皿は 0）・間接 = [callee, 引数…]（受け皿は 1）
-            sk := if op == OpCallI { 1 } else { 0 }
-            for k <- iter.Range(0, xNOps(mut st, ins)) {
-                if k == sk {
-                    continue
-                }
-                o := xOpnd(mut st, ins, k)
-                if o >= 0 && o < nv && addr[o] >= 0 {
-                    zeroEscape(mut wb, slotOfG[addr[o]], start, ws, mut need)
-                }
-            }
-            p := zeroSretP(mut st, ins)
-            if p < nv && addr[p] >= 0 {
-                k := slotOfG[addr[p]]
-                if addr[p] == start[k] {
-                    for g <- iter.Range(start[k], start[k] + ws[k]) {
-                        zwSet(mut wb, g)
-                    }
-                } else {
-                    zeroEscape(mut wb, k, start, ws, mut need)
-                }
-            }
-        } else if op != OpSlotaddr {
-            for k <- iter.Range(0, xNOps(mut st, ins)) {
-                o := xOpnd(mut st, ins, k)
-                if o >= 0 && o < nv && addr[o] >= 0 {
-                    zeroEscape(mut wb, slotOfG[addr[o]], start, ws, mut need)
-                }
-            }
-        }
-        ins = xiNext(mut st, ins)
-    }
-    for k <- iter.Range(0, xNTermOps(mut st, b)) {
-        o := xTermOpnd(mut st, b, k)
-        if o >= 0 && o < nv && addr[o] >= 0 {
-            zeroEscape(mut wb, slotOfG[addr[o]], start, ws, mut need)
-        }
-    }
-}
-
-// スロットkの番地が逃げる点: 書き済みでないワードを要零に（逃げた先が読みうる）。逃げた先の書きは書き済みに数えない
-// （例外はマークのあるsretの受け皿だけ — zeroScanのcallの分岐・zeroGenSret）
-func zeroEscape(wb mut []int, k int, start []int, ws []int, need mut []int) {
-    for g <- iter.Range(start[k], start[k] + ws[k]) {
-        if !zwHas(mut wb, g) {
-            need[g] = 1
-        }
-    }
 }

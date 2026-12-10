@@ -74,6 +74,33 @@ func TestLazyCarryBig() {
     assert(r < 6 << 20)
 }
 
+// 返った子のスロットの控えを、次の子が採ってその深度に入らずに返る（親はその深度を前に使っている）。
+// 返しが親の残したbumpで使用量を数えると、子のスロットから親のスロットまでのページを手放す
+func TestLazyCarryShallow() {
+    r, e := task.Run((s task.Scope) => {
+        mine := pat(3, 5000)
+        m0 := lzSum(mine)
+        mut ok := 0
+        mut i := 0
+        while i < 8 {
+            _ = sysNetOp(5, 0 - 2, 0, 0)
+            h := task.Spawn(s, () => lzTouch(2000, 4))
+            v := task.Join(h)
+            t := lzTouch(3000, 6)
+            j := i + 1
+            _ = sysNetOp(5, 0 - 2, 0, 0)
+            h2 := task.Spawn(s, () => j)
+            if v == lzSum(pat(7, 2000)) && t == lzSum(pat(7, 3000)) && task.Join(h2) == j {
+                ok += 1
+            }
+            i += 1
+        }
+        if lzSum(mine) == m0 { ok } else { 0 - 1 }
+    })
+    assert(e == nil)
+    assert(r == 8)
+}
+
 func TestLazyRegion() {
     assert(lzRegionRound(40, 3) == 40)
 }
@@ -273,8 +300,9 @@ func lzDieRound() int {
 }
 
 // mainのtaskの上の遅延の子は、子のregionをmainの深度ごとの固定のスロットから取らない（scripts/unittest.shのミュータント193の検出）。
-// 子Aがregionにnバイトを作ってから合図を待つ（昇格）。その間に、親（テストのtask = main）が同じ深度で遅延の子Bを走らせ、
-// 自分でも子より深いregionを使う。最後に合図を送り、Aが作った値のままかを検算する。並びはspawnと合図で決まり、時間に依らない。
+// 子Aが入れ子のregionのLZ_LV + 1レベルにnバイトずつ作ってから合図を待つ（昇格）。その間に、親（テストのtask = main）が遅延の子Bを走らせ、
+// Bと親も同じだけの入れ子のregionに作る。最後に合図を送り、Aが作った値のままかを検算する。並びはspawnと合図で決まり、時間に依らない。
+// 3者とも連続した深度の全部に値を持つので、個々の確保がどの深度のregionに置かれても（呼び先のregionか呼び手の宛先か）重なる深度が残る。
 // ワーカー1本（協調形）では遅延の子を作らない（ふつうのspawn）ので、検査はワーカー2本以上で意味を持つ
 func TestLazyMainSlot() {
     r, e := task.Run((s task.Scope) => {
@@ -285,11 +313,11 @@ func TestLazyMainSlot() {
             n := 1000 + k * 1000
             kk := k
             _ = sysNetOp(5, 0 - 2, 0, 0)
-            ha := task.Spawn(s, () => lzWaitKid(d, n, kk))
+            ha := task.Spawn(s, () => lzWaitKid(d, n, kk, LZ_LV))
             _ = sysNetOp(5, 0 - 2, 0, 0)
-            hb := task.Spawn(s, () => lzSum(pat(9, n)))
+            hb := task.Spawn(s, () => lzTouch(n, LZ_LV))
             _ = task.Join(hb)
-            t := lzTouch(n, 2)
+            t := lzTouch(n, LZ_LV + 1)
             task.Update(d, (g mut lzCount) => {
                 g.n += 1
                 0
@@ -307,10 +335,19 @@ func TestLazyMainSlot() {
     assert(r == 0)
 }
 
-// 子: regionにnバイトを作り、合図（d.n > k）を待ってから検算する（0 = 作ったときのまま・1 = 変わった・2 = 待ちの失敗）
-func lzWaitKid(d task.Domain[lzCount], n int, k int) int {
-    b := pat(5, n)
+// 子・親が値を持つ入れ子のレベルの数 − 1
+const LZ_LV = 3
+
+// 子: 入れ子のregionのlv + 1レベルにnバイトずつ作り、いちばん深いレベルで合図（d.n > k）を待ってから、戻りながら検算する
+// （0 = 作ったときのまま・1 = 変わった・2 = 待ちの失敗）
+func lzWaitKid(d task.Domain[lzCount], n int, k int, lv int) int {
+    b := pat(5 + lv, n)
     s0 := lzSum(b)
+    below := if lv > 0 { lzWaitKid(d, n, k, lv - 1) } else { lzAwait(d, k) }
+    return if below != 0 { below } else if lzSum(b) == s0 && len(b) == n { 0 } else { 1 }
+}
+
+func lzAwait(d task.Domain[lzCount], k int) int {
     _ = task.Await(d, (g mut lzCount) => 0, when: (g lzCount) => g.n > k) catch return 2
-    return if lzSum(b) == s0 && len(b) == n { 0 } else { 1 }
+    return 0
 }

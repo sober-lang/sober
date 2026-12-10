@@ -285,6 +285,7 @@ examples/shadow_block.sober: sober: load error at examples/shadow_block.sober:8:
 examples/shadow_lambda.sober: sober: load error at examples/shadow_lambda.sober:7:14: a local binding cannot shadow or redeclare another local binding
 examples/shadow_pattern.sober: sober: load error at examples/shadow_pattern.sober:13:12: a local binding cannot shadow or redeclare another local binding
 examples/shape.sober: examples/shape.sober:23:12: error: switch without a single subject is outside the core fragment (CoreFragment)
+examples/string_hex_escape_neg.sober: sober: load error at examples/string_hex_escape_neg.sober:6:18: invalid escape \xff in a string literal: the string is not valid UTF-8 from here — a string holds UTF-8 text; write other bytes as a []byte
 examples/string_neg_slice.sober: sober: desugar error at examples/string_neg_slice.sober:7:11 (Malformed)
 examples/struct.sober: examples/struct.sober:15:9: error: type other than struct, union, error, or a function type (Unsupported)
 examples/switch_multi_nil_cover.sober: sober: load error at examples/switch_multi_nil_cover.sober:16:5: case _, e also matches a nil error: the nil cases must cover every value (case v, nil:)

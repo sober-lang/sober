@@ -10,6 +10,7 @@ import "std/internal/inflate"
 import "std/io"
 import "std/iter"
 import "std/os"
+import "std/sort"
 
 // n バイトの圧縮の効く列（語の繰り返しに乱数のバイトを混ぜる — seed で形を変える）
 func text(n int, seed int) []byte {
@@ -239,7 +240,7 @@ func TestStreamSizes() {
         cs = append(cs, at)
     }
     c64 := freeze(cs)
-    want := []int{1, 96125, 96131, 96226, 98715, 6, 82635, 82641, 82738, 85098, 9, 74503, 74509, 74611, 77094}
+    want := []int{1, 96125, 96131, 96226, 98715, 6, 83110, 83116, 83197, 85583, 9, 74503, 74509, 74611, 77094}
     mut k := 0
     while k < len(want) {
         lv := want[k]
@@ -341,7 +342,7 @@ func TestCodeTables() {
     assert(e.ct[dcOff] == 0 && e.ct[dcOff + 256 + (32767 >> 7)] == 29)
 }
 
-// 旧 lengths（頻度の鍵の挿入ソート）の写し — 数え上げのソートに換えた lengths と出力の一致を照合する
+// 頻度の鍵を比較ソートで並べる参照実装。数え上げのソートを使うlengthsと出力の一致を照合する
 func lengthsRef(f []int, maxBits int) []int {
     n := len(f)
     mut fq := mut []int{}
@@ -362,20 +363,17 @@ func lengthsRef(f []int, maxBits int) []int {
         }
         z += 1
     }
-    // 使う記号を頻度の昇順（同じなら番号順 — 決定的）に: 鍵 ks = 頻度 × 512 + 番号（一意）の挿入ソート（記号は 286 個まで。
-    // sort.Order は閉包を取る形の check が通らないので使わない）
-    mut ks := mut []int{}
+    // 使う記号を頻度の昇順（同じなら番号順。決定的）に: 鍵 ks = 頻度 × 512 + 番号（一意）で並べる
+    mut ku := mut []int{}
     for i <- iter.Range(0, n) {
         if fq[i] > 0 {
-            k := fq[i] * 512 + i
-            ks = append(ks, k)
-            mut j := len(ks) - 1
-            while j > 0 && ks[j - 1] > k {
-                ks[j] = ks[j - 1]
-                j -= 1
-            }
-            ks[j] = k
+            ku = append(ku, fq[i] * 512 + i)
         }
+    }
+    ord := sort.Order(len(ku), (i, j) => ku[i] < ku[j])
+    mut ks := mut []int{}
+    for o <- ord {
+        ks = append(ks, ku[o])
     }
     m := len(ks)
     // a[i] = 昇順 i 番目の頻度 → 深さ・sy[i] = その記号
@@ -567,7 +565,7 @@ func TestRev() {
 }
 
 // 表の幅（16 ビットの項目 — Work の head の注釈）の網: 入口の消去（同じ Work を使い回して値の上限を何度も越える）とずらし（1 回の符号化・Stream の中で
-// 上限に届く）の後も、出力は新しい Work の Encode・64 ビットの表の頃の出力（CRC-32 の黄金）とバイト一致
+// 上限に届く）の後も、出力は新しい Work の Encode・CRC-32 の黄金とバイト一致
 func TestTableWidth() {
     // 同じ Work に 8 KB 級を 24 本（入口の消去が 3 回）・大きい入力（ずらし）の直後の小さい入力・hb の違う入力の交互
     mut w := Work{}
@@ -585,8 +583,8 @@ func TestTableWidth() {
     }
     big := text(300000, 7)
     small := text(300, 9)
-    // 64 ビットの表の頃（9f8fd82a2）の出力の CRC-32
-    lvs := []int{1, 3152095773, 6, 3425056632, 9, 885930943}
+    // 出力の CRC-32（lv1・lv9 は 64 ビットの表の頃の出力と同じ値・lv6 は長い一致の末尾も鎖に足さない形の値）
+    lvs := []int{1, 3152095773, 6, 1371495578, 9, 885930943}
     mut k := 0
     while k < len(lvs) {
         lv := lvs[k]
@@ -606,7 +604,7 @@ func TestTableWidth() {
         at = if at + 65536 > len(d) { len(d) } else { at + 65536 }
         cs = append(cs, at)
     }
-    slvs := []int{1, 388202343, 1682117032, 6, 2744036928, 276029054}
+    slvs := []int{1, 388202343, 1682117032, 6, 3029606484, 232456762}
     mut j := 0
     while j < len(slvs) {
         lv := slvs[j]

@@ -17,7 +17,9 @@ L-2. 浮動小数のリテラルは10進だけで、小数点の両側に数字�
 決定: [language.md 33節・37節](../language.md)
 
 L-3. 文字列リテラル `"…"` の中の `${式}` は補間（2章T-14）。穴の中の式は囲む関数の文脈で読む — 呼び出しも `?` も書ける。
-例: [`examples/interp.sober`](../../examples/interp.sober)・[`examples/interp_holes.sober`](../../examples/interp_holes.sober)
+エスケープは `\n` `\t` `\r` `\0` `\\` `\"` `\$` と `\xHH`（16進の2桁固定・大文字と小文字）。デコードした結果は、補間の定数部のそれぞれが単独で正しいUTF-8でなければならず（2章T-13）、そうでないリテラルと不正なエスケープは、バックスラッシュの位置を指す診断で拒否する。
+例: [`examples/interp.sober`](../../examples/interp.sober)・[`examples/interp_holes.sober`](../../examples/interp_holes.sober)・[`examples/string_hex_escape.sober`](../../examples/string_hex_escape.sober)
+拒否: [`examples/string_hex_escape_neg.sober`](../../examples/string_hex_escape_neg.sober)
 決定: [language.md 24節](../language.md)
 
 L-4. セミコロンは自動で挿入する（Goと同じ）。行末が識別子・リテラル・`)` `]` `}` に加えて後置の `?` のときも挿入する。だから `f()? L{…}` は同じ行にあれば包み替え（7章E-8）、`?` で改行すれば伝播だけ。

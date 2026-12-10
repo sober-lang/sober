@@ -76,6 +76,8 @@ const PL_CUT = SR_LED + 10    // 天井で切った数（この節で入場し�
 const PL_TCAP = SR_LED + 11
 // net.Serve の受け付けのループが accept の一時的な失敗で受け直した数（netring.sober acceptRetryOp — rt.netop の op 32）
 const PL_ARETRY = SR_LED + 13
+// この節の下の縮退した子の記帳のバイトの和（借りの判定ledBorrowAddが台帳のワードから引く — 記帳は入場の判定にだけ使う）
+const PL_INLB = SR_LED + 14
 
 // 名前つきプールの rt の宣言（NewPool / SpawnIn / Ledger を使うプログラムだけ — 使わないプログラムの IR は不変）
 func needPoolRt(st mut St) {
@@ -116,7 +118,7 @@ func buildPoolNew(st mut St) {
     nwR := imax(mut st, load(mut st, mnR, MN_N), iconst(mut st, 1))
     rhiC := imin(mut st, bin(mut st, BSar, bin(mut st, BDiv, load(mut st, mnR, MN_CAP), bin(mut st, BMul, nwR, iconst(mut st, RES_DIV))), iconst(mut st, 13)), iconst(mut st, RES_HI >> 13))
     // ミュータント217: 天井と比べない定数（RES_HI）に戻す（parbudgetの⑯で鳴る）
-    rhi := if st.rtMut == 217 { iconst(mut st, RES_HI >> 13) } else { rhiC }
+    rhi := if mutIs(st.rtMut, "217") { iconst(mut st, RES_HI >> 13) } else { rhiC }
     smR := globaladdr(mut st, st.ssmG)
     store(mut st, smR, SSM_RLO, bin(mut st, BDiv, bin(mut st, BMul, rhi, iconst(mut st, RES_CAP >> 13)), iconst(mut st, RES_HI >> 13)))
     store(mut st, smR, SSM_RHI, rhi)
@@ -195,8 +197,8 @@ func buildLedger(st mut St) {
     // -13 = メモリ制限のうち全体の上限に入れない分（入口のRSS + PCAP_SLACK）・-14 = 待ち受けのループの和に許す量（全体の上限の1/8）。
     // std/internal/connのServeが、和がこれを越えたら必要な最小のメモリ制限を出して終える
     // ミュータント218: 許す量を無限にする（越えても終えない）・219: 必要な最小から余白を落とす（どちらもparbudgetの⑰で鳴る）
-    resv := if st.rtMut == 219 { load(mut st, mn, MN_RSS0) } else { bin(mut st, BAdd, load(mut st, mn, MN_RSS0), iconst(mut st, PCAP_SLACK)) }
-    loopsMax := if st.rtMut == 218 { iconst(mut st, 1 << 62) } else { bin(mut st, BSar, load(mut st, mn, MN_CAP), iconst(mut st, 3)) }
+    resv := if mutIs(st.rtMut, "219") { load(mut st, mn, MN_RSS0) } else { bin(mut st, BAdd, load(mut st, mn, MN_RSS0), iconst(mut st, PCAP_SLACK)) }
+    loopsMax := if mutIs(st.rtMut, "218") { iconst(mut st, 1 << 62) } else { bin(mut st, BSar, load(mut st, mn, MN_CAP), iconst(mut st, 3)) }
     ledgerPick(mut st, bin(mut st, BSub, iconst(mut st, -13), k), []int{resv, loopsMax})
     // −15 / −16 = 受信の上界・送信の上界で数えている接続の今の本数（Ledgerの rcvHeld・sndHeld）
     ledgerPick(mut st, bin(mut st, BSub, iconst(mut st, -15), k), []int{load(mut st, mn, MN_RCVH), load(mut st, mn, MN_SNDH)})
@@ -421,7 +423,11 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
         bSlow := newBlock(mut st)
         condbr(mut st, ok1, bChk, -1, bSlow, -1)
         setCur(mut st, bChk)
-        if ledMut(mut st, 133) {
+        // 照合のbuildは打ち消しの点に来たことを標準エラーへ書く（parkresの⑤: 137が鳴らずに生きている回が、場面が起きなかったのか捕まえ損ねたのかを分ける）
+        if ledChk(mut st) {
+            segvWrite(mut st, "led-check: at the netting point\n")
+        }
+        if mutIs(st.rtMut, "137") {
             br(mut st, bNet, -1)
         } else {
             ol := newBlock(mut st)
@@ -561,14 +567,14 @@ func admitIn(st mut St, code int, decl int, pool int, pw int) Adm {
         // 根のバイトであふれた: 節であふれたときと同じく、根とチェーンの節から戻してshed。待つ入場（Serveの受け付けのループ）も根では待たない:
         // 全体の上限は、攻撃の接続が持ち続ける限り空かないので、待つと新しい接続が応答も閉じも無いまま残る。
         // ミュータント220: 戻さずに超過で入場する（conns: のプールの天井が全体の上限を越えて入場する — mapcapの段で鳴る）
-        if st.rtMut == 220 {
+        if mutIs(st.rtMut, "220") {
             atomicXadd(mut st, itop(mut st, n0), PL_ADMIT, one)
             br(mut st, bGive, -1)
         } else {
             atomicXadd(mut st, mn, MN_LED, bin(mut st, BSub, zero, e))
             ledUndo(mut st, n0, zero, e, zero)
             // ミュータント230: 根でも待つ形に戻す（mapcapの⑤のsendの段の、攻撃の間の新しい接続の決着で鳴る）
-            if awFn(st.rtD3) != 0 && st.rtMut == 230 {
+            if awFn(st.rtD3) != 0 && mutIs(st.rtMut, "230") {
                 poolWait(mut st, zero, rw, bin(mut st, BAnd, pw, one), g0, bTry, true)
             }
             quietR := cmp(mut st, CNe, bin(mut st, BAnd, pw, iconst(mut st, 2)), zero)
@@ -783,7 +789,7 @@ func poolNodeBit(st mut St, n int) int {
 // SpawnInで入るtaskだけ。接続のtaskの子〔HTTP/2のストリームなど〕はバイトだけを節に足す）。scopeのbudget:の節と根は今どおり数える
 func ledNodeE(st mut St, n int, e int, plain int) int {
     // ミュータント114（検査の自己検査 — std/http/serverのTestH2Conns）: 普通のspawnもプールの節にtaskの数を足す（`conns:` の節がストリームの子で埋まる）
-    if st.rtMut == 114 || !st.poolOn {
+    if mutIs(st.rtMut, "114") || !st.poolOn {
         return e
     }
     return bin(mut st, BSub, e, bin(mut st, BMul, bin(mut st, BAnd, plain, poolNodeBit(mut st, n)), iconst(mut st, LED_ONE)))
@@ -919,6 +925,35 @@ func pestInit(st mut St) {
     }
 }
 
+// 縮退した子の記帳のバイトb（負なら返す）を根と、節n0から根までのプールの節の記帳の和へ足す（借りの判定が台帳から引く — ledBorrowAdd）
+func inlBytes(st mut St, n0 int, b int) {
+    atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LINLB, b)
+    if !st.poolOn {
+        return
+    }
+    zero := iconst(mut st, 0)
+    loop := newBlock(mut st)
+    n := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, loop, list1(mut st, n0))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CEq, n, zero), done, -1, body, -1)
+    setCur(mut st, body)
+    np := itop(mut st, n)
+    lo := bin(mut st, BSub, bin(mut st, BAdd, ptoi(mut st, globaladdr(mut st, st.poolG)), iconst(mut st, 8)), iconst(mut st, SR_LED * 8))
+    off := bin(mut st, BSub, n, lo)
+    bP := newBlock(mut st)
+    bN := newBlock(mut st)
+    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CGe, off, zero), cmp(mut st, CLt, off, iconst(mut st, POOL_MAX * POOL_W * 8))), bP, -1, bN, -1)
+    setCur(mut st, bP)
+    atomicXadd(mut st, np, PL_INLB, b)
+    br(mut st, bN, -1)
+    setCur(mut st, bN)
+    br(mut st, loop, list1(mut st, load(mut st, np, SR_PNODE)))
+    setCur(mut st, done)
+}
+
 // rt.task_inline(frame, kid, idx, koff)（縮退 — 入場できない子をその場で）: 今のチャンクのフィールドを子のものへ付け替えて罠を張って呼び、
 // 枠に死因・状態を書き、scopeの記録の死の数を数え、フィールドを戻す。生きている子の数・出力の区間・ウェイクアップには触れない（子のhandleはまだ誰も持っていない）
 func buildTaskInline(st mut St) {
@@ -929,6 +964,9 @@ func buildTaskInline(st mut St) {
     // 縮退の記帳（admitIn が rt.task_new の中で置いた量と節 — 子の終わりで返す）
     ie := load(mut st, tk, TK_INLE)
     inode := load(mut st, tk, TK_INLN)
+    // 記帳は入場の判定にだけ使う: 子の間は借りの判定から外す（子の確保は親の計上に入る）
+    ib := bin(mut st, BAnd, ie, iconst(mut st, LED_BMAX))
+    inlBytes(mut st, inode, ib)
     f0 := load(mut st, me, TC_FRAME)
     k0 := load(mut st, me, TC_KID)
     o0 := load(mut st, me, TC_KOFF)
@@ -979,22 +1017,23 @@ func buildTaskInline(st mut St) {
     // 親の枠を上書きしうる）。子が止まったときの交換は親の本当の位置（bit 1）で決まる。返った点（死んで罠から戻った点も同じ）で戻す。
     // ミュータント90 = 消さない（子の本体がエリアの付け替えをして、親の枠のあるエリアを交換で渡すか上書きする。areacheckの縮退の相）・92 = 90 + 切り替えの点の照合
     mut onw0 := zero
-    if st.areaOn && st.rtMut != 90 && st.rtMut != 92 {
+    if st.areaOn && !mutIs(st.rtMut, "90") && !mutIs(st.rtMut, "92") {
         ow := load(mut st, me, TC_ONW)
         onw0 = bin(mut st, BAnd, ow, iconst(mut st, 1 + AREA_NEAR))
         store(mut st, me, TC_ONW, bin(mut st, BAnd, ow, iconst(mut st, -1 - 1 - AREA_NEAR)))
     }
     mut r := zero
-    if st.rtMut == 8 {
+    if mutIs(st.rtMut, "8") {
         // ミュータント8（検査の自己検査 — parbudget）: 縮退した子の罠を張らない（子の死が親の死に化ける）
         callIndirect(mut st, 1, list1(mut st, fieldPtr(mut st, frame, FR_RES)), -1)
     } else {
         // ミュータント97（rt.segvの検査。segvcheck）: 本体の代わりに不正な番地を読む子を罠の中で呼ぶ
-        r = trapCall(mut st, if st.rtMut == 97 { funcaddr(mut st, st.rtSegvProbe) } else { 1 }, fieldPtr(mut st, frame, FR_RES))
+        r = trapCall(mut st, if mutIs(st.rtMut, "97") { funcaddr(mut st, st.rtSegvProbe) } else { 1 }, fieldPtr(mut st, frame, FR_RES))
     }
-    if st.areaOn && st.rtMut != 90 && st.rtMut != 92 {
+    if st.areaOn && !mutIs(st.rtMut, "90") && !mutIs(st.rtMut, "92") {
         store(mut st, me, TC_ONW, bin(mut st, BOr, load(mut st, me, TC_ONW), onw0))
     }
+    inlBytes(mut st, inode, bin(mut st, BSub, zero, ib))
     if st.domUse {
         // 縮退した子は親の TCB の上で走る — 子の本体で死んだら親の TC_DOM に残る
         domDiedIn(mut st, me)
@@ -1026,6 +1065,8 @@ func buildTaskInline(st mut St) {
     store(mut st, frame, FR_STATE, bin(mut st, BAdd, bin(mut st, BAdd, r, iconst(mut st, 1)), bin(mut st, BMul, cut, bin(mut st, BSub, iconst(mut st, 2), r))))
     rec := itop(mut st, load(mut st, frame, FR_SREC))
     deadAdd(mut st, rec, dead)
+    // 子の死は、天井で切った数（cut — borrowInが今のtaskの節に数える）と同じ節のdiedにも数える（cutはdiedの内数）
+    poolDied(mut st, me, dead)
     store(mut st, me, TC_FRAME, f0)
     store(mut st, frame, FR_JOINER, zero)
     frameDrop(mut st, frame, rec, dead)
@@ -1043,7 +1084,7 @@ func buildTaskInline(st mut St) {
     if dlFn(st.rtD3) != 0 {
         store(mut st, me, TC_DL, dl0)
     }
-    if st.rtMut != 7 {
+    if !mutIs(st.rtMut, "7") {
         atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LED, bin(mut st, BSub, zero, ie))
         ledUndo(mut st, inode, zero, ie, if st.poolOn { iconst(mut st, 1) } else { 0 - 1 })
         if awFn(st.rtD3) != 0 {
@@ -1056,12 +1097,12 @@ func buildTaskInline(st mut St) {
 // task tcb の終わり（結果を公開した後・待ち手をウェイクアップする前 — ウェイクアップされたscopeの出口より先に台帳が空く）: 入場で足した量を根と天井の節
 // （TC_NODE から）から引く（入場していない task〔走らせ直し〕は 0）
 func admitReturn(st mut St, tcb int) {
-    if st.rtMut == 7 {
+    if mutIs(st.rtMut, "7") {
         // ミュータント7（検査の自己検査 — parbudget）: 終わりで台帳へ返さない（漏れ — 入場が細り続け縮退が増える）
         return
     }
     // 借りた量は借りの和から引く（台帳のワードには足していない）。ミュータント109（parbudget・httpcheckの検査）: 借りた分を返さない（こことrt.bor_give）
-    if st.rtMut != 109 {
+    if !mutIs(st.rtMut, "109") {
         bor := borAmount(mut st, tcb)
         bB := newBlock(mut st)
         bB2 := newBlock(mut st)
@@ -1088,7 +1129,7 @@ func admitReturn(st mut St, tcb int) {
         nd := bin(mut st, BAdd, load(mut st, wk, WK_PDEBT), a)
         okD := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CNe, bin(mut st, BAnd, a0, iconst(mut st, ADM_PLAIN)), iconst(mut st, 0)), cmp(mut st, CEq, load(mut st, wk, WK_PNODE), n0)),
             cmp(mut st, CLt, bin(mut st, BAnd, nd, iconst(mut st, LED_BMAX)), iconst(mut st, PARK_Q)))
-        ok := if ledMut(mut st, 130) { okD } else { bin(mut st, BAnd, okD, cmp(mut st, CEq, ledWaiters(mut st), iconst(mut st, 0))) }
+        ok := if mutIs(st.rtMut, "135") { okD } else { bin(mut st, BAnd, okD, cmp(mut st, CEq, ledWaiters(mut st), iconst(mut st, 0))) }
         bEnd = newBlock(mut st)
         bD := newBlock(mut st)
         bX := newBlock(mut st)
@@ -1123,13 +1164,9 @@ func admitReturn(st mut St, tcb int) {
 // 照合のbuild（ミュータント134〜137 — scripts/parkres.sh）: 134 = 子の返しの溜めの不変条件の照合だけ・135 / 136 / 137 = 130 / 132 / 133 + 照合。
 // 通常のbuildは照合を組まない（IRは不変）
 func ledChk(st mut St) bool {
-    return st.rtMut >= 134 && st.rtMut <= 137
+    return mutIs(st.rtMut, "134") || mutIs(st.rtMut, "135") || mutIs(st.rtMut, "136") || mutIs(st.rtMut, "137")
 }
 
-// ミュータント m（130・132・133）か、その照合つきの版（135・136・137）か
-func ledMut(st mut St, m int) bool {
-    return st.rtMut == m || st.rtMut == (if m == 130 { 135 } else if m == 132 { 136 } else { 137 })
-}
 
 // 照合のbuildの破れ: c ≠ 0なら印字して終了コード103
 func ledChkFail(st mut St, c int, msg string) {
@@ -1327,7 +1364,9 @@ func ledBorrowAdd(st mut St, tp int, amt int, tot int) int {
         condbr(mut st, bin(mut st, BAnd, cmp(mut st, CGe, off, zero), cmp(mut st, CLt, off, iconst(mut st, POOL_MAX * POOL_W * 8))), bP, -1, bS, -1)
         setCur(mut st, bP)
         sp := bin(mut st, BAdd, atomicXadd(mut st, np, PL_BSUM, amt), amt)
-        br(mut st, bNx, list1(mut st, bin(mut st, BOr, fl, bin(mut st, BMul, cmp(mut st, CNe, bin(mut st, BAnd, bin(mut st, BAdd, led, sp), ovB), zero), iconst(mut st, BOR_DIED)))))
+        // 縮退した子の記帳は数えない（子は親の上で走り、子の確保は親の計上に入る — 記帳と二重に数えない）
+        lp := bin(mut st, BSub, led, load(mut st, np, PL_INLB))
+        br(mut st, bNx, list1(mut st, bin(mut st, BOr, fl, bin(mut st, BMul, cmp(mut st, CNe, bin(mut st, BAnd, bin(mut st, BAdd, lp, sp), ovB), zero), iconst(mut st, BOR_DIED)))))
         setCur(mut st, bS)
     }
     br(mut st, bNx, list1(mut st, bin(mut st, BOr, fl, bin(mut st, BMul, cmp(mut st, CNe, bin(mut st, BAnd, bin(mut st, BAdd, led, tot), ovB), zero), iconst(mut st, BOR_SCOPE)))))
@@ -1335,7 +1374,7 @@ func ledBorrowAdd(st mut St, tp int, amt int, tot int) int {
     br(mut st, loop, list2(mut st, load(mut st, np, SR_PNODE), f2))
     setCur(mut st, bRoot)
     sr := bin(mut st, BAdd, atomicXadd(mut st, mn, MN_LBSUM, amt), amt)
-    rl := bin(mut st, BAnd, load(mut st, mn, MN_LED), fm)
+    rl := bin(mut st, BSub, bin(mut st, BAnd, load(mut st, mn, MN_LED), fm), load(mut st, mn, MN_LINLB))
     return bin(mut st, BOr, fl, cmp(mut st, CNe, bin(mut st, BAnd, bin(mut st, BAdd, rl, sr), ovB), zero))
 }
 
@@ -1369,7 +1408,7 @@ func borrowIn(st mut St, tp int, chg int) {
     old := load(mut st, tp, TC_BOR)
     fl0 := ledBorrowAdd(mut st, tp, b, bin(mut st, BAdd, bin(mut st, BAnd, old, iconst(mut st, -4)), b))
     // ミュータント108（parbudgetの検査）: scopeの節のあふれでも死ぬ
-    fl := if st.rtMut == 108 { bin(mut st, BOr, fl0, bin(mut st, BMul, cmp(mut st, CNe, bin(mut st, BAnd, fl0, iconst(mut st, BOR_SCOPE)), iconst(mut st, 0)), iconst(mut st, BOR_DIED))) } else { fl0 }
+    fl := if mutIs(st.rtMut, "108") { bin(mut st, BOr, fl0, bin(mut st, BMul, cmp(mut st, CNe, bin(mut st, BAnd, fl0, iconst(mut st, BOR_SCOPE)), iconst(mut st, 0)), iconst(mut st, BOR_DIED))) } else { fl0 }
     bD := newBlock(mut st)
     bL := newBlock(mut st)
     condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, fl, iconst(mut st, BOR_DIED)), iconst(mut st, 0)), bD, -1, bL, -1)
@@ -1400,7 +1439,7 @@ func buildBorGive(st mut St) {
     bE := newBlock(mut st)
     condbr(mut st, cmp(mut st, CGt, r, iconst(mut st, 0)), bR, -1, bE, -1)
     setCur(mut st, bR)
-    if st.rtMut != 109 {
+    if !mutIs(st.rtMut, "109") {
         store(mut st, tp, TC_BOR, bin(mut st, BSub, load(mut st, tp, TC_BOR), r))
         _ = ledBorrowAdd(mut st, tp, bin(mut st, BSub, iconst(mut st, 0), r), iconst(mut st, 0))
         ceilWake(mut st)
@@ -1425,7 +1464,7 @@ const ONW_DSHIFT = 16
 const ONW_GONE = 32768
 
 func parkShrink(st mut St, t int) {
-    if !st.poolOn || st.rtMut == 122 {
+    if !st.poolOn || mutIs(st.rtMut, "122") {
         return
     }
     zero := iconst(mut st, 0)
@@ -1441,7 +1480,7 @@ func parkShrink(st mut St, t int) {
     condbr(mut st, cmp(mut st, CNe, d0, zero), bH, -1, bJ, -1)
     setCur(mut st, bH)
     // 待っている間も持ち続ける region とページテーブルの分は縮めない（ミュータント221 = 見ない — 頭の途中で待つ接続が数えから落ちる）
-    held := if st.rtMut == 221 { zero } else { parkHeld(mut st, t) }
+    held := if mutIs(st.rtMut, "221") { zero } else { parkHeld(mut st, t) }
     d := bin(mut st, BMul, bin(mut st, BSub, d0, held), cmp(mut st, CGt, d0, held))
     condbr(mut st, cmp(mut st, CNe, d, zero), bS, -1, bJ, -1)
     setCur(mut st, bS)
@@ -1497,7 +1536,7 @@ func parkHeld(st mut St, t int) int {
     real := if winArm(mut st) { cmp(mut st, CEq, cmp(mut st, CUlt, bin(mut st, BSub, bin(mut st, BAdd, f, sz), rs.anc), iconst(mut st, (WIN_N - 1) * WIN_SZ + 1)), zero) } else { iconst(mut st, 1) }
     u0 := imax(mut st, bin(mut st, BSub, load(mut st, sv, TC_SAVE + 1), s0), zero)
     // ミュータント223: 本物のスロットも使った量だけを数え、slabも数えない（頭の途中で待つ接続の触ったページと2つ目の深度とソケットが数えから落ちる — mapcap ⑤のheadの段で鳴る）
-    hw := if st.rtMut == 223 { zero } else { real }
+    hw := if mutIs(st.rtMut, "223") { zero } else { real }
     // 計上済みの上限は bump 以上（越える確保は上限を上げてから）なので、本物のスロットは上限 − 先頭をそのまま使う
     u := bin(mut st, BAdd, u0, bin(mut st, BMul, bin(mut st, BSub, bin(mut st, BSub, bin(mut st, BAdd, f, sz), s0), u0), hw))
     pg := bin(mut st, BAnd, bin(mut st, BAdd, u, iconst(mut st, 4095)), iconst(mut st, -4096))
@@ -1507,7 +1546,7 @@ func parkHeld(st mut St, t int) int {
     setCur(mut st, done)
     // 接続のカーネルの分: ソケットのslab（読みを張っている接続 — 受信の列はリングへ移るので0）。epollの経路の接続は読みを張らないので、受信の上界も足す
     epl := netNoRing(mut st)
-    slab := if st.rtMut == 223 { 0 } else { SOCK_SLAB }
+    slab := if mutIs(st.rtMut, "223") { 0 } else { SOCK_SLAB }
     return bin(mut st, BAdd, sum, bin(mut st, BAdd, iconst(mut st, slab), bin(mut st, BMul, epl, iconst(mut st, RCV_UB))))
 }
 
@@ -1533,7 +1572,7 @@ func parkFlush(st mut St) {
     condbr(mut st, cmp(mut st, CEq, n, zero), bD, -1, body, -1)
     setCur(mut st, body)
     np := itop(mut st, n)
-    en := if st.rtMut == 131 { debt } else { bin(mut st, BSub, debt, bin(mut st, BMul, tf, poolNodeBit(mut st, n))) }
+    en := if mutIs(st.rtMut, "131") { debt } else { bin(mut st, BSub, debt, bin(mut st, BMul, tf, poolNodeBit(mut st, n))) }
     atomicXadd(mut st, np, SR_LED, bin(mut st, BSub, zero, en))
     br(mut st, loop, list1(mut st, load(mut st, np, SR_PNODE)))
     setCur(mut st, bD)

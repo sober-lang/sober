@@ -10,13 +10,8 @@ package crypto
 // 検査: scripts/ctcheck.sh（ctの関数の機械語の条件分岐の数をゴールデンで照合）
 
 import "std/arg"
+import "std/internal/sys"
 import "std/iter"
-
-@intrinsic("syscall")
-func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
-
-@intrinsic("addr")
-func sysAddr(b []byte) int
 
 // a と b のバイト列が等しいか。長さは公開の値として扱う（長さが違えばすぐ false）。中身は全バイトの xor を OR で畳み、最後に 1 回だけ判定する
 // （どこで食い違ったかが時間に出ない — MAC の tag の比較に使う関数）
@@ -72,8 +67,8 @@ func Rand(n int) []byte {
     }
     mut off := 0
     while off < n {
-        r := sysCall(318, sysAddr(b) + off, n - off, 0, 0, 0, 0)
-        if r < 0 && r != -4 {
+        r := internal.sys.GetRandom(mut b, off, 0)
+        if r < 0 && r != 0 - internal.sys.EINTR {
             return panic(NoEntropy{errno: -r})
         }
         if r > 0 {

@@ -3,8 +3,9 @@
 //      ⊆ docs/guide/env.ja.md の表（ランタイムが rt の中で字句でなく読む名前は "…" の照合に掛からない — 表の側の全数は見ていない）
 //   ③ bin/sober と scripts/ が sober に渡すフラグの綴り ⊆ そのコマンドの表の宣言（dev 込み）+ 予約の綴り + bin/sober だけが解くフラグ
 //      （行の中の `"$S2" <command> …` 等の呼び出しの形と、bin/soberのcmd_<command> のcaseの分岐を読む — 検査は粗く「表に無い綴り」だけを赤にする）
-//   ④ build --rt-mutant の許可の列 ≡ src/compiler/lower が分岐に使う変異の番号（`rtMut` / `mut0` と数・名前つきの定数の == / != と、
-//      `rtMut >= a && st.rtMut <= b` の範囲を読む）。欠番は VACANT に理由つきで書き、列にも実装にも無いことを見る
+//   ④ rtのミュータントの一覧（src/compiler/lower/mutants.sober — 名前と1行の説明）≡ src/compiler/lower が判定に使う名前の集合（`mutIs(…, "名前")` と、
+//      文字列の定数を渡す `mutIs(…, 定数)` を読む）。名前の綴り（英小文字・数字・ハイフン）・重複・説明の空・番号の比較の残り（`rtMut == 数`）と、
+//      scripts/ が字句で渡す `--rt-mutant=<名前>`・`SOBER_TEST_RT_MUTANT=<名前>` が一覧にあることも見る
 import { readFileSync, readdirSync } from "node:fs";
 
 const spec = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -67,51 +68,35 @@ for (const f of files) {
     });
 }
 // ④
-const VACANT: Record<number, string> = {
-    18: "どの版のCLIにも無かった番号",
-    19: "廃止（slot_newの深度の検査を既定のrtに常設した — a266b5288）",
-    23: "廃止（実行待ちの列をFIFOだけにした — 085cb9fd5）",
-    24: "廃止（同上 — 085cb9fd5）",
-    82: "使われなかった番号（並走の作業の予約 — 09b1259e4は84から足した）",
-    83: "使われなかった番号（同上）",
-    104: "使われなかった番号（並走の作業の予約 — c3dc9b9d0は105から足した）",
-    130: "使われなかった番号（案A'の変異は135〜137が照合つきで持つ — 分岐そのものはlowerに置かなかった）",
-    132: "使われなかった番号（同上）",
-    133: "使われなかった番号（同上）",
-    169: "計画したが実装しなかった番号（親を積む時刻を昇格の時刻にする変異。計測でしか見えない性質で、gatemutの対象外）",
-    188: "使われなかった番号（並走の枝との衝突を避けて、F-lzp1の変異は193から足した — e8e1ff5f2）",
-    189: "使われなかった番号（同上）",
-    190: "使われなかった番号（同上）",
-    191: "並走の枝slotcap-local（未取り込み）が使う番号。取り込みのときにこの行を消す",
-    192: "並走の枝slotcap-local（未取り込み）が使う番号。取り込みのときにこの行を消す",
-    216: "使われなかった番号（fixed-budget・S1の変異は217〜221を使う）",
-    234: "予約（bldのdied-fieldsのvecchk用 — died-fieldsは直し中で未取り込み。その枝が入るときにこの行を消す）",
-    237: "予約（bldのdied-fieldsのareacheck用 — died-fieldsは保留中で未取り込み。その枝が入るときにこの行を消す）",
-    238: "使われなかった番号（F1 — 展開後のmem2regを刈ったSSAにする案。効きが無く棄てた）",
-};
-const allow = new Set<number>(spec.commands.find((c: any) => c.name === "build").flags.find((f: any) => f.name === "rt-mutant").allow);
+const MUTS = "src/compiler/lower/mutants.sober";
+const listed = new Map<string, string>();
+for (const m of readFileSync(MUTS, "utf8").matchAll(/mutantRow\{name: "([^"]*)", doc: "([^"]*)"\}/g)) {
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(m[1])) red(`rt mutant name ${JSON.stringify(m[1])} (${MUTS}) is not lower-case letters, digits and hyphens`);
+    if (listed.has(m[1])) red(`rt mutant ${m[1]} is listed twice in ${MUTS}`);
+    if (m[2].trim() === "") red(`rt mutant ${m[1]} has no description in ${MUTS}`);
+    listed.set(m[1], m[2]);
+}
 const lowerFiles = walk("src/compiler/lower");
-const consts = new Map<string, number>();
-for (const f of lowerFiles) for (const m of readFileSync(f, "utf8").matchAll(/^const ([A-Z][A-Z0-9_]*) = (\d+)\b/gm)) consts.set(m[1], +m[2]);
-const num = (t: string, at: string) => {
-    const v = /^\d/.test(t) ? +t : consts.get(t);
-    if (v === undefined) red(`rt mutant constant ${t} (${at}) is not a numeric const of src/compiler/lower`);
-    return v;
-};
-const impl = new Map<number, string>();
+const strConsts = new Map<string, string>();
+for (const f of lowerFiles) for (const m of readFileSync(f, "utf8").matchAll(/^const ([A-Z][A-Z0-9_]*) = "([^"]*)"/gm)) strConsts.set(m[1], m[2]);
+const impl = new Map<string, string>();
 for (const f of lowerFiles) readFileSync(f, "utf8").split("\n").forEach((l, i) => {
     const at = `${f}:${i + 1}`;
-    const add = (v: number | undefined) => { if (v !== undefined && !impl.has(v)) impl.set(v, at); };
-    for (const m of l.matchAll(/\b(?:rtMut|mut0) *(?:==|!=) *([A-Z][A-Z0-9_]*|\d+)\b/g)) add(num(m[1], at));
-    for (const m of l.matchAll(/\brtMut *>= *([A-Z][A-Z0-9_]*|\d+) *&& *st\.rtMut *<= *([A-Z][A-Z0-9_]*|\d+)/g)) {
-        const a = num(m[1], at), b = num(m[2], at);
-        if (a !== undefined && b !== undefined) for (let k = a; k <= b; k++) add(k);
+    if (/^\s*\/\//.test(l)) return;
+    for (const m of l.matchAll(/\bmutIs\([^,()]+, *(?:"([^"]*)"|([A-Z][A-Z0-9_]*))\)/g)) {
+        const v = m[1] ?? strConsts.get(m[2]);
+        if (v === undefined) red(`rt mutant constant ${m[2]} (${at}) is not a string const of src/compiler/lower`);
+        else if (!impl.has(v)) impl.set(v, at);
+    }
+    if (/\b(?:rtMut|mut0) *(?:==|!=|>=|<=|<|>) *\d/.test(l)) red(`rt mutant compared as a number (${at}) — write mutIs(…, "<name>")`);
+});
+for (const n of listed.keys()) if (!impl.has(n)) red(`rt mutant ${n} is listed in ${MUTS} but src/compiler/lower has no mutIs on it`);
+for (const [n, at] of impl) if (!listed.has(n)) red(`rt mutant ${n} (${at}) is not listed in ${MUTS}`);
+const shFiles = readdirSync("scripts").filter(f => /\.(sh|ts)$/.test(f)).map(f => `scripts/${f}`);
+for (const f of shFiles) readFileSync(f, "utf8").split("\n").forEach((l, i) => {
+    for (const m of l.matchAll(/(?:--rt-mutant[= ]|SOBER_TEST_RT_MUTANT=)"?([a-z0-9][a-z0-9-]*)\b/g)) {
+        if (!listed.has(m[1])) red(`${f}:${i + 1} passes the rt mutant ${m[1]}, which is not listed in ${MUTS}`);
     }
 });
-for (const n of allow) if (!impl.has(n)) red(`rt mutant ${n} is allowed by build --rt-mutant but src/compiler/lower has no branch on it`);
-for (const [n, at] of impl) if (!allow.has(n)) red(`rt mutant ${n} (${at}) is not in the allow list of build --rt-mutant (src/compiler/app/main.sober)`);
-for (const k of Object.keys(VACANT)) if (allow.has(+k) || impl.has(+k)) red(`rt mutant ${k} is listed as vacant in scripts/clidoc.ts but is in use`);
-const top = Math.max(...impl.keys());
-for (let k = 1; k <= top; k++) if (!allow.has(k) && !(k in VACANT)) red(`rt mutant ${k} is missing from the allow list without a reason in VACANT (scripts/clidoc.ts)`);
 if (bad > 0) process.exit(1);
-console.log(`clidoc: env ${seen.size} ⊆ declared ${declared.size} · std env ${stdSeen.size} ⊆ guide ${guide.size} · flags ok · rt mutants ${allow.size} ≡ lower (vacant ${Object.keys(VACANT).length})`);
+console.log(`clidoc: env ${seen.size} ⊆ declared ${declared.size} · std env ${stdSeen.size} ⊆ guide ${guide.size} · flags ok · rt mutants ${listed.size} ≡ lower`);

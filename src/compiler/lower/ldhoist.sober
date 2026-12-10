@@ -140,7 +140,7 @@ func lhCallOk(st mut St, g FnRef) bool {
 // メモリを書かない・Pのチェーンの値を運ばない命令か（load / store / 呼び出しは呼び手が見る）
 func lhQuiet(op int) bool {
     return op == OpDead || op == OpConst || op == OpBin || op == OpCmp || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSlotaddr ||
-        op == OpGlobal || op == OpFsAddr || op == OpFuncaddr || op == OpScanB || op == OpPArith || op == OpCrcFold
+        opGlobalAddr(op) || op == OpFuncaddr || opMachOpaque(op) || op == OpPArith
 }
 
 // 番地の値v0の根をP（mut仮引数p）に対して分類する: (LH_SELF, ワードの変位〔-1 = 言えない〕) / (LH_SAFE, 0) / (LH_UNK, 0)。
@@ -184,7 +184,7 @@ func lhRoot(st mut St, f FnRef, np int, def mut []int, v0 int, p int) (int, int)
         } else if op == OpLoad || isNarrowLd(op) {
             viaLoad = true
             v = irInsA(mut st, i)
-        } else if op == OpSlotaddr || op == OpGlobal || op == OpFsAddr {
+        } else if op == OpSlotaddr || opGlobalAddr(op) {
             return LH_SAFE, 0
         } else if op == OpCall {
             g := irInsFn(mut st, i)

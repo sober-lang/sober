@@ -3,6 +3,7 @@ package os
 // プロセスとOSのAPI: 引数（Args）・子プロセス（Run・RunTo・RunToEnv）・環境変数（Getenv）・ファイルの属性と名前（WriteMode・Mkdir・Rename・Remove・RemoveDir・ModTime）・スリープ（Sleep）・期限（Alarm）・単調時計（Monotonic）
 
 import "std/strings"
+import "std/internal/sys"
 import "std/io"
 import "std/iter"
 
@@ -38,11 +39,6 @@ func sysSleep(ms int) int
 func sysEnviron() []byte
 
 // std 専用の生の syscall（language.md 28 節「生の syscall の囲い」— std/io・std/net と同じ信頼の島。Remove / RemoveDir が使う）
-@intrinsic("syscall")
-func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
-
-@intrinsic("addr")
-func sysAddr(b []byte) int
 
 // プロセスの属性（language.md 28 節の追記 — R31）。ファイルシステムの操作は std/io
 
@@ -147,7 +143,7 @@ func openOut(out string, errOut string) (int, int, error?) {
     }
     efd := if errOut == out { ofd } else { openTrunc(errOut) }
     if efd < 0 {
-        _ = sysCall(3, ofd, 0, 0, 0, 0, 0)
+        _ = internal.sys.Close(ofd)
         return 0, 0, errOf(0 - efd)
     }
     return ofd, efd, nil
@@ -155,9 +151,9 @@ func openOut(out string, errOut string) (int, int, error?) {
 
 // 子の終了 r を受けて捕まえる先を閉じる（r が負なら io の errno のラベル）
 func ranTo(r int, ofd int, efd int) (int, error?) {
-    _ = sysCall(3, ofd, 0, 0, 0, 0, 0)
+    _ = internal.sys.Close(ofd)
     if efd != ofd {
-        _ = sysCall(3, efd, 0, 0, 0, 0, 0)
+        _ = internal.sys.Close(efd)
     }
     if r < 0 {
         return 0, errOf(0 - r)
@@ -208,8 +204,8 @@ func openTrunc(path string) int {
         return -22
     }
     p := freeze(pb)
-    // 0x80241 = O_CLOEXEC | O_TRUNC | O_CREAT | O_WRONLY・0644 = 420
-    return sysCall(2, sysAddr(p), 524865, 420, 0, 0, 0)
+    // 0644 = 420
+    return internal.sys.Open(p, internal.sys.O_CLOEXEC | internal.sys.O_TRUNC | internal.sys.O_CREAT | internal.sys.O_WRONLY, 420)
 }
 
 // path のファイルの許可の bit（mode — chmod(2) の 12 bit: 0o755 = 493 等）を書く（対の ReadMode は実需まで足さない — language.md 34 節の規則 2）。
@@ -258,7 +254,7 @@ func Remove(path string) error? {
         return io.Other{errno: 22}
     }
     p := freeze(b)
-    e := sysCall(87, sysAddr(p), 0, 0, 0, 0, 0)
+    e := internal.sys.Unlink(p)
     if e < 0 {
         return errOf(0 - e)
     }
@@ -275,7 +271,7 @@ func RemoveDir(path string) error? {
         return io.Other{errno: 22}
     }
     p := freeze(b)
-    e := sysCall(84, sysAddr(p), 0, 0, 0, 0, 0)
+    e := internal.sys.Rmdir(p)
     if e < 0 {
         return errOf(0 - e)
     }
@@ -319,7 +315,7 @@ func Alarm(ms int) {
         t = append(t, byte((v >> (8 * (i % 8))) & 255))
     }
     tb := freeze(t)
-    _ = sysCall(38, 0, sysAddr(tb), 0, 0, 0, 0)
+    _ = internal.sys.SetITimer(internal.sys.ITIMER_REAL, tb)
 }
 
 // 単調時計の値（ns — 起点は不定で、同じプロセスの中の 2 点の差だけに意味がある。clock_gettime(2) の CLOCK_MONOTONIC — 壁時計の調整で戻らない）
@@ -330,7 +326,7 @@ func Monotonic() int {
     while len(tb) < 16 {
         tb = append(tb, byte(0))
     }
-    _ = sysCall(228, 1, sysAddr(tb), 0, 0, 0, 0)
+    _ = internal.sys.ClockGetTime(internal.sys.CLOCK_MONOTONIC, mut tb)
     return word(tb, 0) * 1000000000 + word(tb, 8)
 }
 
@@ -413,23 +409,23 @@ func AppendFile(path string, b []byte) error? {
         return io.Other{errno: 22}
     }
     p := freeze(pb)
-    // 0x80441 = O_CLOEXEC | O_APPEND | O_CREAT | O_WRONLY・0644 = 420
-    fd := sysCall(2, sysAddr(p), 525377, 420, 0, 0, 0)
+    // 0644 = 420
+    fd := internal.sys.Open(p, internal.sys.O_CLOEXEC | internal.sys.O_APPEND | internal.sys.O_CREAT | internal.sys.O_WRONLY, 420)
     if fd < 0 {
         return errOf(0 - fd)
     }
     mut off := 0
     mut e := 0
     while off < len(b) && e == 0 {
-        w := sysCall(1, fd, sysAddr(b) + off, len(b) - off, 0, 0, 0)
+        w := internal.sys.Write(fd, b[off:len(b)])
         if w > 0 {
             off += w
-        } else if w != -4 {
+        } else if w != 0 - internal.sys.EINTR {
             // -4 = EINTR（もう 1 回）・0 を返す write は進まないので EIO 扱い
             e = if w < 0 { 0 - w } else { 5 }
         }
     }
-    _ = sysCall(3, fd, 0, 0, 0, 0, 0)
+    _ = internal.sys.Close(fd)
     if e != 0 {
         return errOf(e)
     }

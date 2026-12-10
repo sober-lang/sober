@@ -137,6 +137,8 @@ func IsImplicit(st mut S, e NodeRef) bool {
 
 const FORSRCKEY = 4503599627370496  // 2^52（forの生成元の点のマークの別キー — IMPLKEY〔2^51〕と重ならない）
 
+const LAMKEY = 9007199254740992  // 2^53（ラムダの期待する関数型の別キー — FORSRCKEY〔2^52〕と重ならない）
+
 // 暗黙の freeze の点 e が for の生成元か（診断の文面を分ける — 「渡す」でなく「for で回す」）
 func IsForSource(st mut S, e NodeRef) bool {
     return IsImplicit(mut st, e) && yGet(mut st, 0 - FORSRCKEY - int(e)) >= 0

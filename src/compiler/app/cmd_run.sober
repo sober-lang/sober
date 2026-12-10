@@ -49,6 +49,8 @@ func runExe(p loader.Program, std map[string]string) (string, int) {
     mut kb := mut []byte{}
     lenPut(mut kb, bytes("sober-run 1 elf-passes"))
     lenPut(mut kb, self)
+    // 出力を変える開発用の口（毒入れ・宛先の規約とYの判定）は鍵に入れる
+    lenPut(mut kb, bytes("poison=${if lower.RegionPoisonEnv() { 1 } else { 0 }} dest=${if lower.DestConvEnv() { 1 } else { 0 }}"))
     for k <- iter.Range(0, len(p.pkg_path)) {
         lenPut(mut kb, bytes(p.pkg_path[k]))
         lenPut(mut kb, pkgDigest(p, k, std))

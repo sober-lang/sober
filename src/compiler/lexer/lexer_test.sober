@@ -111,3 +111,74 @@ func TestLexSynth() {
     assert(synthKinds("$ x") == "invalid identifier semicolon eof")
     assert(synthKinds("$1") == "invalid integer_literal semicolon eof")
 }
+
+// 文字列のリテラルの綴り lit（引用符を含む）の、位置 1 のエスケープの（値, 種類）。テストの綴りは `\\` で書く（compiler/ のソースでは \x を使わない）
+func esc1(lit string) (int, int) {
+    b := bytes(lit)
+    return StrEscape(b, 1, len(b) - 1)
+}
+
+func TestStrEscapeHex() {
+    v, k := esc1("\"\\x41\"")
+    assert(v == 65 && k == 0)
+    v0, k0 := esc1("\"\\x00\"")
+    assert(v0 == 0 && k0 == 0)
+    vf, kf := esc1("\"\\xff\"")
+    assert(vf == 255 && kf == 0)
+    vu, ku := esc1("\"\\xAb\"")
+    assert(vu == 171 && ku == 0)
+    // 後ろの字を食わない（2桁固定）
+    v3, k3 := esc1("\"\\x411\"")
+    assert(v3 == 65 && k3 == 0 && StrEscapeLen(bytes("\"\\x411\""), 1) == 4)
+}
+
+func TestStrEscapeBad() {
+    // 桁不足・16進でない字・リテラルの終わりで切れる
+    _, k1 := esc1("\"\\x4\"")
+    assert(k1 == 1)
+    _, k2 := esc1("\"\\xg1\"")
+    assert(k2 == 1)
+    _, k3 := esc1("\"\\x\"")
+    assert(k3 == 1)
+    _, k4 := esc1("\"\\q\"")
+    assert(k4 == 2)
+    v5, k5 := esc1("\"\\$\"")
+    assert(v5 == '$' && k5 == 0)
+}
+
+func TestBadEscape() {
+    b := bytes("\"ab\\xZ1\"")
+    o, k := BadEscape(b, 0, len(b))
+    assert(o == 3 && k == 1)
+    g := bytes("\"\\xe6\\x97\\xa5\\n\"")
+    og, _ := BadEscape(g, 0, len(g))
+    assert(og == -1)
+    // 補間の穴の中の文字列
+    h := bytes("\"a\${\"\\x1\"}\"")
+    oh, kh := BadEscape(h, 0, len(h))
+    assert(oh == 5 && kh == 1)
+}
+
+// デコードした定数部は正しい UTF-8（単独の 0x80 以上・途中で切れた多バイト・エスケープと生の字を混ぜた壊れた並び・穴をまたぐ字は拒否）
+func badKind(lit string) (int, int) {
+    b := bytes(lit)
+    return BadEscape(b, 0, len(b))
+}
+
+func TestBadEscapeUtf8() {
+    o1, k1 := badKind("\"\\xff\"")
+    assert(o1 == 1 && k1 == 3)
+    o2, k2 := badKind("\"ab\\xe6\\x97\"")
+    assert(o2 == 3 && k2 == 3)
+    o3, _ := badKind("\"\\xe6\\x97\\xa5\"")
+    assert(o3 == -1)
+    o4, _ := badKind("\"\\x00\\x7f\"")
+    assert(o4 == -1)
+    // \xc3 の後ろに生の「é」（c3 a9）: デコード後の全体で見るので c3 c3 a9 は壊れている
+    o5, k5 := badKind("\"\\xc3é\"")
+    assert(k5 == 3 && o5 == 1)
+    // 穴をまたいで1つの字を作れない
+    o6, k6 := badKind("\"\\xe6\${1}\\x97\\xa5\"")
+    assert(o6 == 1 && k6 == 3)
+    assert(Utf8Bad(bytes("ok")) == -1)
+}

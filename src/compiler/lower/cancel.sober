@@ -142,16 +142,16 @@ func buildCutEnd(st mut St) {
         // 照合のビルド: 出口の印を1回だけ読み、着いていれば孤児の世代が進んだこと（発火したこと）を見る。148 = 127 + 照合（発火しない）
         ex := cmp(mut st, CEq, load(mut st, rec0, SR_EXIT), iconst(mut st, 1))
         g0 := load(mut st, globaladdr(mut st, st.orphGenG), 0)
-        if st.rtMut != 148 {
+        if !mutIs(st.rtMut, "148") {
             bE := branchIf(mut st, ex)
             orphFire(mut st)
             br(mut st, bE, -1)
             setCur(mut st, bE)
         }
         chkFail(mut st, bin(mut st, BAnd, ex, cmp(mut st, CEq, load(mut st, globaladdr(mut st, st.orphGenG), 0), g0)), "io-check: a child of scope ", ptoi(mut st, rec0), " died after its body reached the exit, and the cut did not fire\n")
-    } else if st.rtMut != 127 && st.orphOn {
+    } else if !mutIs(st.rtMut, "127") && st.orphOn {
         // ミュータント128（orphan.sober の判定と組）では、本体が走っている間も死の時点で発火する
-        bE := branchIf(mut st, if st.rtMut == 128 { iconst(mut st, 1) } else { cmp(mut st, CEq, load(mut st, rec0, SR_EXIT), iconst(mut st, 1)) })
+        bE := branchIf(mut st, if mutIs(st.rtMut, "128") { iconst(mut st, 1) } else { cmp(mut st, CEq, load(mut st, rec0, SR_EXIT), iconst(mut st, 1)) })
         orphFire(mut st)
         br(mut st, bE, -1)
         setCur(mut st, bE)
@@ -774,7 +774,7 @@ func cutThinN(st mut St, f FnRef, s BlkRef, mb mut []int, ms mut []int, rs mut [
     }
     mut n := 1
     // ミュータント10（開発用 — 検査の自己検査）: 間引かない（N = 1 — 間引きの表が食い違う）
-    while n * 2 * w <= CUT_K && n < CUT_NMAX && st.rtMut != 10 {
+    while n * 2 * w <= CUT_K && n < CUT_NMAX && !mutIs(st.rtMut, "10") {
         n *= 2
     }
     return n, w
@@ -782,8 +782,8 @@ func cutThinN(st mut St, f FnRef, s BlkRef, mb mut []int, ms mut []int, rs mut [
 
 // 間引きの表（開発用 `sober build --cut-stat` — 検査scripts/cutstat.sh）: 検査点を置いた利用者のループの頭ごとに1行
 // 「関数b<頭> B=<本体の重み> N=<間引き> <形>」（形 = count〔カウンタ〕/ every〔毎反復〕・Bの負は間引けない理由 — cutThinN）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
-func CutStat(p loader.Program, n int, vmode int) ([]byte, error?) {
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
+func CutStat(p loader.Program, n string, vmode int) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, vmode)
     k.rtMut = n
     k.cutStat = true
@@ -836,7 +836,7 @@ func cutPreds(st mut St, f FnRef, nb int, preds mut []int, pnext mut []int, pfro
 
 // 1 命令の重みが機械語の定数個で抑えられる op か（呼び出し・syscall・データの長さに比例する展開・罠・切替・原子は外す）
 func cutLight(op int) bool {
-    return op == OpConst || op == OpBin || op == OpCmp || op == OpLoad || op == OpStore || op == OpLoad8 || op == OpStore8 || op == OpLoad16 || op == OpStore16 || op == OpLoad32 || op == OpStore32 || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSlotaddr || op == OpGlobal || op == OpFsAddr || op == OpFuncaddr || op == OpRDepth || op == OpRSetDepth || op == OpRBump
+    return op == OpConst || op == OpBin || op == OpCmp || op == OpLoad || op == OpStore || op == OpLoad8 || op == OpStore8 || op == OpLoad16 || op == OpStore16 || op == OpLoad32 || op == OpStore32 || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSlotaddr || opGlobalAddr(op) || op == OpFuncaddr || op == OpRDepth || op == OpRSetDepth || op == OpRBump
 }
 
 // b の終端から s への辺の本数
@@ -877,7 +877,7 @@ func cutSetArgsTo(st mut St, b BlkRef, s BlkRef, l int) {
 // （1BRC並列で予測ミス +1.2 M・cycles +1.3〜1.5%）。カウンタならNより短いループでは一度も発火しない
 func cutThin(st mut St, f FnRef, s BlkRef, n int, mb mut []int, ms mut []int) int {
     // ミュータント9（開発用 — 検査の自己検査）: カウンタが0に戻らない（カウンタを2^40に）— 切れなくなる
-    mut2 := st.rtMut == 9
+    mut2 := mutIs(st.rtMut, "9")
     // 並べ方: 検査のブロック（と遅いパス）は元の終端のコピーで終わる — 続きcontへ合流させると吐く順（逆後順）で検査のブロックがbとcontの間に入り、
     // 熱いパスに飛びが1つ増える（葉のループでcycles +40%）。cutPointの遅いパスと同じ形
     // P1: 頭にカウンタの仮引数cを足す — 外からの入りはN、戻る辺はc − 1（0になったら検査してNへ戻す）

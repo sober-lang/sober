@@ -22,8 +22,8 @@ run() {
     shift
     (ulimit -Sn 64; exec env SOBER_WORKERS=2 "$@" "$bin" > "$W/srv.out" 2> "$W/srv.err") &
     SP=$!
-    for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.1; done
-    out=$([ -n "$port" ] && timeout 60 node --experimental-strip-types --no-warnings testdata/acceptretry/check.ts "$port" 100 20)
+    for _ in $(seq 600); do port=$(sed -n 's/^ready //p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.1; done
+    out=$([ -n "$port" ] && timeout 120 node --experimental-strip-types --no-warnings testdata/acceptretry/check.ts "$port" 100 20 "$W/srv.err")
     sleep 0.3
     kill $SP 2> /dev/null; wait $SP 2> /dev/null; SP=
     echo "$out retry $(sed -n 's/^retry //p' "$W/srv.out" | tail -1) diag $(grep -c '^net.Serve: accept failed: too many open files (EMFILE)' "$W/srv.err") returned $(grep -c '^serve returned' "$W/srv.out")"

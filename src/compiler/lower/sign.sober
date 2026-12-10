@@ -44,9 +44,9 @@ func buildSignRt(st mut St) {
     bMn := newBlock(mut st)
     bCo := newBlock(mut st)
     // ミュータント111（検査の自己検査）: 列に入らずすぐ返す（署名の列の無い形）。149 = 111 + 照合
-    condbr(mut st, if st.rtMut == 111 || st.rtMut == 149 { cmp(mut st, CNe, zero, zero) } else { mnOn(mut st) }, bMn, -1, bCo, -1)
+    condbr(mut st, if mutIs(st.rtMut, "111") || mutIs(st.rtMut, "149") { cmp(mut st, CNe, zero, zero) } else { mnOn(mut st) }, bMn, -1, bCo, -1)
     setCur(mut st, bCo)
-    if st.rtMut == 123 || st.rtMut == 124 || st.rtMut == 149 {
+    if mutIs(st.rtMut, "123") || mutIs(st.rtMut, "124") || mutIs(st.rtMut, "149") {
         // 照合のビルド: M:Nでは署名はいつも署名の列を通る（列を通らずに返るのはワーカー1のときだけ）
         chkFail(mut st, mnOn(mut st), "sign-check: a signature taken outside the sign queue with ", load(mut st, globaladdr(mut st, st.mnG), MN_N), " workers\n")
     }
@@ -120,7 +120,7 @@ func signPop(st mut St, tk int, bGot BlkRef, bFail BlkRef, bBusy BlkRef) {
 // 空の周なら0にする（空になった時点で、それより前の署名を待ちに持つtaskは居ない）。実行待ちの列が空でないときに取るのは、TK_SGDが0のときだけ。
 // 取ったらTK_SGDをMN_BACKLOG_EVERYにする。外れたら印字して終了コード103
 func signGapTick(st mut St, tk int, r int) {
-    if st.rtMut != 123 && st.rtMut != 124 {
+    if !mutIs(st.rtMut, "123") && !mutIs(st.rtMut, "124") {
         return
     }
     zero := iconst(mut st, 0)
@@ -130,7 +130,7 @@ func signGapTick(st mut St, tk int, r int) {
 }
 
 func signGapCheck(st mut St, tk int) {
-    if st.rtMut != 123 && st.rtMut != 124 {
+    if !mutIs(st.rtMut, "123") && !mutIs(st.rtMut, "124") {
         return
     }
     zero := iconst(mut st, 0)

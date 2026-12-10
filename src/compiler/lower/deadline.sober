@@ -49,11 +49,11 @@ func clockNsOf(st mut St, clk int) int {
         vdsoCall(mut st, list3(mut st, fp, iconst(mut st, clk), ptoi(mut st, ts)))
         br(mut st, bGo, -1)
         setCur(mut st, bSys)
-        syscall(mut st, list3(mut st, iconst(mut st, 228), iconst(mut st, clk), ptoi(mut st, ts)))
+        syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOCK_GETTIME")), iconst(mut st, clk), ptoi(mut st, ts)))
         br(mut st, bGo, -1)
         setCur(mut st, bGo)
     } else {
-        syscall(mut st, list3(mut st, iconst(mut st, 228), iconst(mut st, clk), ptoi(mut st, ts)))
+        syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOCK_GETTIME")), iconst(mut st, clk), ptoi(mut st, ts)))
     }
     return bin(mut st, BAdd, bin(mut st, BMul, load(mut st, ts, 0), iconst(mut st, 1000000000)), load(mut st, ts, 1))
 }
@@ -99,7 +99,7 @@ func clockAt(st mut St, clk int) int {
     vdsoCall(mut st, list3(mut st, fp, clk, ptoi(mut st, ts)))
     br(mut st, bGo, -1)
     setCur(mut st, bSys)
-    syscall(mut st, list3(mut st, iconst(mut st, 228), clk, ptoi(mut st, ts)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOCK_GETTIME")), clk, ptoi(mut st, ts)))
     br(mut st, bGo, -1)
     setCur(mut st, bGo)
     return bin(mut st, BAdd, bin(mut st, BMul, load(mut st, ts, 0), iconst(mut st, 1000000000)), load(mut st, ts, 1))

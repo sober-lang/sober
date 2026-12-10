@@ -116,12 +116,50 @@ func raw(out mut []byte, t ast.Tree, s int) {
     }
 }
 
-// 文字列 s を文字列リテラルの中身として escape して書く（引用符は書かない）。
-// NUL と改行は字句の規則で生では書けない。`$` は常に `\$`（`${` を穴と読ませない）
+// 補間の文字列の i 番目の定数部（lits = 値の列・sp = 綴りの列 + 1〔0 = 無し — 綴りがあれば書かれた綴りのまま〕）
+func strSeg(out mut []byte, t ast.Tree, lits int, sp int, i int) {
+    if sp > 0 {
+        raw(mut out, t, t.data[sp - 1 + 1 + i])
+    } else {
+        quoted(mut out, t, t.data[lits + 1 + i])
+    }
+}
+
+// 位置 i から始まる正しい UTF-8 の多バイトの並びの長さ（正しくなければ 0）
+func utf8Run(t ast.Tree, s int, n int, i int) int {
+    c := t.data[s + 1 + i]
+    k := if c >= 0xc2 && c <= 0xdf { 2 } else if c >= 0xe0 && c <= 0xef { 3 } else if c >= 0xf0 && c <= 0xf4 { 4 } else { 0 }
+    if k == 0 || i + k > n {
+        return 0
+    }
+    c1 := t.data[s + 2 + i]
+    // 2バイト目の範囲（過長・サロゲート・U+10FFFFの外を除く）
+    lo := if c == 0xe0 { 0xa0 } else if c == 0xf0 { 0x90 } else { 0x80 }
+    hi := if c == 0xed { 0x9f } else if c == 0xf4 { 0x8f } else { 0xbf }
+    if c1 < lo || c1 > hi {
+        return 0
+    }
+    for j <- iter.Range(2, k) {
+        cj := t.data[s + 1 + i + j]
+        if cj < 0x80 || cj > 0xbf {
+            return 0
+        }
+    }
+    return k
+}
+
+// 文字列 s を文字列リテラルの中身として escape して書く（引用符は書かない）。綴りを持たない文字列（合成の文字列・\x を含まないリテラル）の形:
+// NUL と改行は字句の規則で生では書けない。`$` は常に `\$`（`${` を穴と読ませない）。ほかの制御文字・0x7f・UTF-8 として正しくないバイトは \xHH
 func quoted(out mut []byte, t ast.Tree, s int) {
     n := t.data[s]
+    mut skip := 0
     for i <- iter.Range(0, n) {
         c := t.data[s + 1 + i]
+        if skip > 0 {
+            skip -= 1
+            out = append(out, byte(c))
+            continue
+        }
         if c == '\n' {
             obuf.Lit(mut out, "\\n")
         } else if c == '\t' {
@@ -136,6 +174,14 @@ func quoted(out mut []byte, t ast.Tree, s int) {
             obuf.Lit(mut out, "\\\"")
         } else if c == '$' {
             obuf.Lit(mut out, "\\$")
+        } else if c >= 0x80 && utf8Run(t, s, n, i) > 0 {
+            skip = utf8Run(t, s, n, i) - 1
+            out = append(out, byte(c))
+        } else if c < 0x20 || c >= 0x7f {
+            hx := "0123456789abcdef"
+            obuf.Lit(mut out, "\\x")
+            out = append(out, bytes(hx)[c / 16])
+            out = append(out, bytes(hx)[c % 16])
         } else {
             out = append(out, byte(c))
         }
@@ -751,17 +797,21 @@ func expr(out mut []byte, t ast.Tree, n int, d int, flat bool) {
         out = append(out, ']')
     } else if k == ast.EStrlit {
         out = append(out, '"')
-        quoted(mut out, t, x.a)
+        if x.b > 0 {
+            raw(mut out, t, t.data[x.b])
+        } else {
+            quoted(mut out, t, x.a)
+        }
         out = append(out, '"')
     } else if k == ast.EInterp {
         out = append(out, '"')
-        quoted(mut out, t, t.data[x.a + 1])
+        strSeg(mut out, t, x.a, x.d, 0)
         mut i := 0
         while i < t.data[x.b] {
             obuf.Lit(mut out, "\${")
             expr(mut out, t, t.data[x.b + 1 + i], 0, true)
             out = append(out, '}')
-            quoted(mut out, t, t.data[x.a + 2 + i])
+            strSeg(mut out, t, x.a, x.d, i + 1)
             i += 1
         }
         out = append(out, '"')

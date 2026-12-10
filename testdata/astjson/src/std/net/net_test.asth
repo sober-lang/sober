@@ -1,5 +1,5 @@
-@@full	d1bca337943e2320	6226	191085
-@head	facd3d6d0d660c08	0	395
+@@full	9c525bc2c906e0d9	6244	192604
+@head	fd482ef62cf0c12e	0	436
 func TestAddrForms	1a98ee96fef0b223	168	5253
 func TestBound6	f5339ac021b89be2	66	2256
 func TestDialCap	8dcc09747197cc27	107	3529
@@ -9,8 +9,8 @@ func TestEcho4And6	2ac6597c85804427	42	1382
 func TestInterleave	9487c8d1f97d2c1c	133	4075
 func TestV6Only	7d303946feea10f7	31	1148
 func badAddr	113961da9cd42ab2	15	614
-func blackHole	7757fe8720e3a151	133	4027
-func closeAll	b5353378e4314fe2	28	952
+func blackHole	7fdf5854e047e648	140	4761
+func closeAll	7b9c7f9aac3b73af	24	899
 func echoOne	7ca76f8acb29421b	41	1329
 func echoRun	4f00385e6f552fd1	80	2627
 func echoVia	59e6722ca91fd5cf	11	496

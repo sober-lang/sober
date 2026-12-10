@@ -8,7 +8,7 @@ zigtest: examples lean src/stage1 testdata   # zig build test が stage1 のソ�
 stages: bench/ratchet.txt examples lean testdata/errnonint scripts/inst/README.md scripts/rawcheck.sh scripts/selfhost_cli.sh src/stage1 testdata/checkneg testdata/errpkg testdata/frozen_src testdata/iface testdata/lltext testdata/loader_neg testdata/minic testdata/pkgdemo testdata/selfhost_fmt testdata/selfhost_lex testdata/sobertest
 incrmut: bench examples scripts/checkverdict.sh scripts/incrbuild.sh scripts/incrcheck.sh scripts/irtext.sh src/stage1 testdata scripts/omit/incrbuild.list
 incrcheck_self: src/stage1 ~examples ~scripts/checkverdict.sh ~scripts/irtext.sh ~testdata   # 本文の例題の相（--ex のときだけ）が言及する — --self は読まない
-axes: bench/ratchet.txt testdata/astjson testdata/corejson testdata/irtext testdata/lltext ~testdata   # testdata/<種類> は ratchet.txt の golden/ の行の種類だけ
+axes: bench/ratchet.txt scripts/platmeasure.ts src/compiler src/std testdata/astjson testdata/corejson testdata/irtext testdata/lltext ~testdata   # testdata/<種類> は ratchet.txt の golden/ の行の種類だけ
 incrcheck_ex: examples scripts/checkverdict.sh scripts/irtext.sh src/stage1 testdata
 watchcheck: src/stage1 testdata/watchcheck
 quickfuzz: testdata/quickfuzz
@@ -54,7 +54,7 @@ pkgfin: examples src/stage1 testdata
 splitcache: examples scripts/checkverdict.sh scripts/irtext.sh testdata   # リリースの組（gates.sh --release）— cachesplit のキャッシュの冷・温・検証の部分
 cachekey: examples testdata scripts/omit/cachekey.list scripts/omit/cachekey-gh.list
 panicmsg: examples testdata
-optdiff: bench examples fuzz/progen src/stage1 testdata scripts/noopt-excluded.list   # fuzz/progen = 乱択の母集団の生成器（抽出が拾わない — 手で足す）
+optdiff: bench examples fuzz/progen src/stage1 testdata scripts/noopt-excluded.list   # fuzz/progen = 乱択の母集団の生成器（抽出が拾わない — 手で足す）・testdata は毒の自己検査の題材 testdata/rpoison を含む
 typerdiff: examples scripts/irtext.sh src/stage1 testdata
 corejson: examples scripts/goldtab.ts testdata testdata/golden_skip.txt
 irtext: examples scripts/goldtab.ts testdata testdata/golden_skip.txt
@@ -64,7 +64,7 @@ astjson: examples scripts/goldtab.ts testdata
 loaderjson: examples scripts/loaderjson.list testdata/embed testdata/errpkg testdata/iface testdata/loaderjson testdata/minic testdata/minic_rd testdata/pkgdemo testdata/pool ~testdata   # testdata は監査（report-1222）で読む単位に詰めた — M2 で確認
 selfhost_lex: README.ja.md README.md bench docs examples lean scripts src/stage1 testdata/checkneg testdata/errpkg testdata/frozen_src testdata/iface testdata/loader_neg testdata/pkgdemo testdata/selfhost_lex ~testdata   # testdata は監査（report-1222）で読む単位に詰めた — M2 で確認
 pool_oracle: lean src/stage1 testdata
-analyzer_neg: testdata/analyzer_neg testdata/fieldpkg   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）
+analyzer_neg: testdata/analyzer_neg testdata/fieldpkg   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
 secretdump: examples src/stage1 testdata/secretdump
 effectsdump: examples src/stage1 testdata/effectsdump
 efftrace: examples scripts/efftrace.ts src/stage1 testdata scripts/omit/efftrace.list
@@ -74,12 +74,12 @@ implicitfreeze: bench examples scripts/implicitfreeze.ts testdata scripts/omit/i
 sobertest: testdata/sobertest ~testdata
 doubles: testdata/cells testdata/cells.expect testdata/celldie testdata/cellneg testdata/doubles ~testdata   # 本文の testdata は一時の場所に写した木の中の名前（木の testdata は doubles の下だけ読む）   # 本文の propsfuzz/testdata は一時の場所に写した package の中の名前（木の testdata は読まない）
 jsonsuite: scripts/oracles testdata/jsonfast testdata/jsonpkg testdata/jsontestsuite
-unittest: testdata/crypto testdata/pg testdata/stdtest testdata/tls testdata/tz testdata/wycheproof testdata/x509   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）
+unittest: scripts/dnjoin.ts scripts/dvmeter.sh src/stage1 testdata/crypto testdata/dvmeter testdata/ydscope testdata/pg testdata/stdtest testdata/tls testdata/tz testdata/wycheproof testdata/x509   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
 x86enc: ~examples examples/alias.sober examples/alias.out scripts/mirgen.ts   # mirgen.ts = 生成物（lower/mirop.sober）の鮮度の照合・aliasはミュータント212の題材
 r11lint:    # src/compiler/lower/x86.sober だけを読む（鍵の lower の成分）
 trapprobe: testdata/trapprobe
 seqpar: examples scripts/seqpar.list testdata/lazywake
-xpar: examples   # 題材 = examplesの大きい例4本（群が2つ以上になる大きさ）
+xpar: examples testdata/xparbig   # 題材 = examplesの大きい例4本（群が2つ以上になる大きさ）と、展開の大きい関数（testdata/xparbig）
 lparcfg: scripts/lparcfg.ts
 schedvec: examples scripts/schedvec.list scripts/schedvec.ts
 schedfuzz: examples scripts/schedfuzz.list testdata/readyspill bench/spawn scripts/flight.ts
@@ -101,7 +101,7 @@ ubfstat: bench/1brc examples scripts/ubfstat.list
 framestat: bench/httparena testdata/framestat scripts/framestat.list
 racheck: bench examples
 ragap: bench/fannkuch bench/knucleotide bench/1brc bench/nbody bench/mandelbrot bench/revcomp bench/httparena scripts/ragap.list scripts/ragap ~bench   # ~bench = 題材のパスの組み立て（bench/<題材>/main.sober）が lint にパスと読まれるだけ。題材はlistの @fn の題材で、上に並べたもの
-reqinst: bench/httparena bench/asyncdb bench/pgstub bench/ratchet.txt scripts/reqinst.ts testdata/crypto ~bench ~src/stage1   # testdata/crypto = 題材 tlsecho の証明書（本家と同じ対）・~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及（stage1は全ゲートに共通の成分）・~bench = DATABASE_URL の user 名（postgres://bench:bench@…）が lint にパスと読まれるだけ
+reqinst: bench/httparena bench/asyncdb bench/pgstub bench/ratchet.txt scripts/reqinst.ts testdata/crypto testdata/reqinst ~bench ~src/stage1   # testdata/reqinst = 段 seal の題材・testdata/crypto = 題材 tlsrecv の証明書（本家と同じ対）・~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及（stage1は全ゲートに共通の成分）・~bench = DATABASE_URL の user 名（postgres://bench:bench@…）が lint にパスと読まれるだけ
 ringinst: bench/httparena bench/ratchet.txt scripts/reqinst.ts ~src/stage1   # ~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及（stage1は全ゲートに共通の成分）
 sortcheck: testdata/sortcheck
 matchlencheck: testdata/matchlen
@@ -110,7 +110,7 @@ jcleancheck: testdata/jclean
 jsonmark: examples testdata/jsonmark testdata/httpcheck   # 題材 = testdata/jsonmark（dataset.jsonを読む）と、json.Encodeを使うexamples
 flatecheck: examples testdata/flatecheck testdata/httpcheck
 ctcheck: testdata/ctcheck testdata/secretdump
-cryptocheck: examples testdata/crypto testdata/wycheproof   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）
+cryptocheck: examples testdata/crypto testdata/wycheproof   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
 tlsfsm: lean lean/.lake/build/bin/sober-gen testdata/tls
 tlsfuzz: examples testdata/crypto testdata/tlsfuzz scripts/tlsfuzz-fetch.sh ~scripts   # ~scripts: 本文のscripts/〈名前〉.pyはtlsfuzzerの中のパス。tlsfuzzerの取得物（out/tlsfuzz）は、取得のスクリプトの固定のcommitと版で決まる
 tls12interop: testdata/crypto testdata/tls12   # opensslのs_client（環境の道具の版）と、testdata/tls12/srv.soberのサーバー
@@ -148,7 +148,7 @@ refs: bench docs examples lean scripts src/stage1 testdata
 rootsync: scripts/rootstore.sh scripts/nssroots.ts testdata/x509/nss src/std/internal/x509/roots.sober   # 生成物と取り込んだ certdata.txt と銘
 tzsync: scripts/tzstore.sh scripts/tzgen.ts testdata/tz src/std/time/zones.sober   # 生成物と組んだ TZif の束と銘
 datadce: testdata/datadce examples   # 題材（目印は std の生成物から — std は共通の成分）
-stdref: docs/language.md docs/std examples scripts/stdref/head.ja.md testdata/stdref   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）
+stdref: docs/language.md docs/std examples scripts/stdref/head.ja.md testdata/stdref   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
 corevec: lean lean/.lake/build/bin/sober-gen scripts/corevec_cov.ts testdata/corevec.jsonl
 kindwit: examples lean lean/.lake/build/bin/sober-check   # 推論した kind の行ごとの最小の立会い（旗を 1 つ外したコアを Lean が拒否する）
 kindbuild: examples   # build と check が同じ kind を使い、同じ型引数を拒否する

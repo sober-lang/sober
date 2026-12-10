@@ -83,9 +83,9 @@ func chF(st mut St, k int) FnRef {
 }
 
 // 子の入口の出口でtaskのチェーンに残ったストリームを閉じる（fdDrainCallの前 — Chunksを使うstd/taskのプログラムだけ）
-func chDrainCall(st mut St) {
+func chDrainCall(st mut St, tcb int) {
     if chF(mut st, CHF_DRAIN) != -1 {
-        call(mut st, chF(mut st, CHF_DRAIN), list2(mut st, 0, iconst(mut st, 0)))
+        call(mut st, chF(mut st, CHF_DRAIN), list2(mut st, tcb, iconst(mut st, 0)))
     }
 }
 
@@ -152,9 +152,9 @@ func buildChunkSubmit(st mut St) {
         br(mut st, bSync, -1)
     }
     setCur(mut st, bSync)
-    // 位置が -1 なら read(2)（0 番 — 5 つ目の引数は見ない）・でなければ pread64(2)（17 番）
+    // 位置が -1 なら read(2)（5 つ目の引数は見ない）・でなければ pread64(2)。番号は比較の結果（0 / 1）との掛け算で選ぶ
     pos := load(mut st, rp, CH_POS)
-    nr := bin(mut st, BMul, cmp(mut st, CGe, pos, iconst(mut st, 0)), iconst(mut st, 17))
+    nr := pickNr(mut st, cmp(mut st, CGe, pos, iconst(mut st, 0)), sysNr(mut st, "SYS_READ"), sysNr(mut st, "SYS_PREAD64"))
     loop := newBlock(mut st)
     br(mut st, loop, -1)
     setCur(mut st, loop)
@@ -243,7 +243,7 @@ func chTakeSlots(st mut St, rp int, size int, gens int, bRegion BlkRef, bGo BlkR
     setCur(mut st, bMapped)
     store(mut st, ring, UR_IOV, m)
     store(mut st, ring, UR_IOV + 1, iconst(mut st, AR_N * AR_SLOT))
-    r := urSys(mut st, 427, []int{load(mut st, ring, 0), zero, ptoi(mut st, gepWord(mut st, ring, iconst(mut st, UR_IOV))), iconst(mut st, 1)})
+    r := urSys(mut st, sysNr(mut st, "SYS_IO_URING_REGISTER"), []int{load(mut st, ring, 0), zero, ptoi(mut st, gepWord(mut st, ring, iconst(mut st, UR_IOV))), iconst(mut st, 1)})
     bReg := newBlock(mut st)
     bUnmap := newBlock(mut st)
     condbr(mut st, cmp(mut st, CGe, r, zero), bReg, -1, bUnmap, -1)
@@ -252,7 +252,7 @@ func chTakeSlots(st mut St, rp int, size int, gens int, bRegion BlkRef, bGo BlkR
     store(mut st, ring, UR_FREE, iconst(mut st, (1 << AR_N) - 1))
     br(mut st, bAr, -1)
     setCur(mut st, bUnmap)
-    syscall(mut st, list3(mut st, iconst(mut st, 11), m, iconst(mut st, AR_N * AR_SLOT)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), m, iconst(mut st, AR_N * AR_SLOT)))
     br(mut st, bFail, -1)
     setCur(mut st, bFail)
     store(mut st, ring, UR_ARENA, iconst(mut st, -1))
@@ -397,7 +397,7 @@ func buildChunkClose(st mut St) {
     bDone := newBlock(mut st)
     condbr(mut st, bin(mut st, BAnd, cmp(mut st, CGt, sum, zero), cmp(mut st, CLt, load(mut st, rp, CH_POS), zero)), bSeek, -1, bDone, -1)
     setCur(mut st, bSeek)
-    syscall(mut st, list4(mut st, iconst(mut st, 8), load(mut st, rp, CH_FD), bin(mut st, BSub, zero, sum), iconst(mut st, 1)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_LSEEK")), load(mut st, rp, CH_FD), bin(mut st, BSub, zero, sum), iconst(mut st, 1)))
     br(mut st, bDone, -1)
     setCur(mut st, bDone)
     if st.taskUse {

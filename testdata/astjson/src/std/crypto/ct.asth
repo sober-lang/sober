@@ -1,8 +1,8 @@
-@@full	f57e97653375ed70	1624	45043
-@head	340ac7a8e6cca517	11	847
+@@full	cb4e0813f290ad85	1499	42372
+@head	4582ea792ff3287c	0	174
 func Equal	8544ba3b96e58928	47	1572
 func NonZero	a79bd5ea1a277908	9	384
-func Rand	f85b05b9bef204bb	74	2465
+func Rand	3c4b3d4d91d90d3b	69	2387
 func RandIntn	c6b5848ebea2fd3d	77	2610
 func Select	768423db9824119a	13	569
 func Wipe	02b577684c21ecc0	19	704

@@ -21,9 +21,10 @@ const SUBJ: Record<string, string> = {
   bget: "GET /baseline11?a=13&b=42 HTTP/1.1\r\nHost: localhost:8080\r\n\r\n",
   bpost: "POST /baseline11?a=13&b=42 HTTP/1.1\r\nHost: localhost:8080\r\nContent-Length: 2\r\n\r\n20",
   bchunk: "POST /baseline11?a=13&b=42 HTTP/1.1\r\nHost: localhost:8080\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n20\r\n0\r\n\r\n",
-  // 8gbit の形（POST /echo・本文 10,240 B を TLS の port へ）— 本文が record をまたいで届くので、受けの持ち越し（std/tls の pendCopy）を通る。
+  // 本文 10,240 B を TLS の port へ（8gbit の受けの形）。本文が record をまたいで届くので、受けの持ち越し（std/tls の pendCopy）を通る。応答は /parse の "ok" だけ:
+  // 10 KB を送る応答（/echo）は、送りの部分書き込みの回数が並走の負荷で変わって命令数が揺れる（report-bld-207・208）。封じる計算は reqinst.sh の段 seal が見る。
   // tls* の題材は TLS で繋ぐ（reqinst.sh が証明書を渡して tls-ready の port を読む）
-  tlsecho: "POST /echo HTTP/1.1\r\nHost: localhost:8081\r\nContent-Type: application/octet-stream\r\nContent-Length: 10240\r\n\r\n" + "echo-body:".repeat(1024),
+  tlsrecv: "POST /parse HTTP/1.1\r\nHost: localhost:8081\r\nContent-Type: application/octet-stream\r\nContent-Length: 10240\r\n\r\n" + "echo-body:".repeat(1024),
 };
 const BATCH = 16;
 

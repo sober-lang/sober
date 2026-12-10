@@ -850,25 +850,20 @@ func stringLit(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
     mut holes := mut []int{}
     mut cur := mut []byte{}
     mut hk := cx.first[p]
+    // \x を含むリテラルは、定数部ごとのソースの綴り（引用符と穴を除く）も持つ（整形が書かれた綴りのまま書く）
+    mut spelled := false
     mut i := 1
     while i + 1 < n {
         c := cx.src[s + i]
         if c == '\\' && i + 2 < n {
-            i += 1
-            e := cx.src[s + i]
-            esc := switch e {
-            case 'n': '\n'
-            case 't': '\t'
-            case 'r': '\r'
-            case '0': '\0'
-            case '\\': '\\'
-            case '"': '"'
-            case '$': '$'
-            case _: -1
-            }
+            esc, _ := lexer.StrEscape(cx.src, s + i, s + n - 1)
             if esc < 0 {
                 return -1, p
             }
+            if cx.src[s + i + 1] == 'x' {
+                spelled = true
+            }
+            i += lexer.StrEscapeLen(cx.src, s + i) - 1
             cur = append(cur, byte(esc))
         } else if c == '$' && cx.src[s + i + 1] == '{' {
             end := lexer.InterpEnd(cx.src, s + i + 1)
@@ -876,6 +871,10 @@ func stringLit(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
                 return -1, p
             }
             fc := freeze(cur)
+            // 定数部はそれぞれ単独で正しい UTF-8（stringはUTF-8のテキスト — \x で壊れた並びを書けない・穴をまたいで1つの字を作れない）
+            if lexer.Utf8Bad(fc) >= 0 {
+                return -1, p
+            }
             lits = append(lits, ast.PutBytes(mut db, fc, 0, len(fc)))
             cur = mut []byte{}
             h := interpHole(mut nb, mut db, cx, p, cx.holes[hk])
@@ -891,11 +890,38 @@ func stringLit(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
         i += 1
     }
     fc := freeze(cur)
-    lits = append(lits, ast.PutBytes(mut db, fc, 0, len(fc)))
-    if len(holes) == 0 {
-        return node(mut nb, ast.EStrlit, tk(cx, p), lits[0], 0, 0, 0, 0, 0), p + 1
+    if lexer.Utf8Bad(fc) >= 0 {
+        return -1, p
     }
-    return node(mut nb, ast.EInterp, tk(cx, p), ast.PutList(mut db, freeze(lits)), ast.PutList(mut db, freeze(holes)), 0, 0, 0, 0), p + 1
+    lits = append(lits, ast.PutBytes(mut db, fc, 0, len(fc)))
+    // 綴りの列は \x を含むリテラルだけが持つ。区切りはその時だけ字句を走査し直して求める（どのリテラルにも区切りの列を作らない）
+    sp := if spelled { spellSegs(mut db, cx.src, s, n) + 1 } else { 0 }
+    if len(holes) == 0 {
+        return node(mut nb, ast.EStrlit, tk(cx, p), lits[0], sp, 0, 0, 0, 0), p + 1
+    }
+    return node(mut nb, ast.EInterp, tk(cx, p), ast.PutList(mut db, freeze(lits)), ast.PutList(mut db, freeze(holes)), 0, sp, 0, 0), p + 1
+}
+
+// 文字列リテラル src[s:s+n]（引用符を含む）の定数部ごとの綴り（引用符と穴を除く）の列（データプールの位置）
+func spellSegs(db mut builder.Builder[int], src []byte, s int, n int) int {
+    mut spells := mut []int{}
+    mut seg := 1
+    mut i := 1
+    while i + 1 < n {
+        c := src[s + i]
+        if c == '\\' && i + 2 < n {
+            i += lexer.StrEscapeLen(src, s + i)
+        } else if c == '$' && src[s + i + 1] == '{' {
+            end := lexer.InterpEnd(src, s + i + 1)
+            spells = append(spells, ast.PutBytes(mut db, src, s + seg, s + i))
+            i = end - s
+            seg = i
+        } else {
+            i += 1
+        }
+    }
+    spells = append(spells, ast.PutBytes(mut db, src, s + seg, s + n - 1))
+    return ast.PutList(mut db, freeze(spells))
 }
 
 // 字句 h から始まる穴の字句列を 1 つの式として読む（全節の tok は文字列リテラル p の位置）

@@ -1,0 +1,20 @@
+package main
+
+// 着かないバイトの計量（SOBER_DVFY_METER）の自己検査の題材: mutのコンテナの別名を通して着く値。
+// putのbは仮引数xsの別名（mutのコンテナを別の名前に置くと別名になる）。bの要素へ書いた列（[]int{7, 8}・16 B）は、
+// 呼び手のaへ着く。b[1]へ先に置いた列（8 B）は次の書きで置き換わり、着かない（計量の検査がミュータントを見分ける点）。
+// 解析が別名を見落とすと、列を自分のregionに作ってしまう（計量では着いた点が内の判定の側に出る）
+
+func put(xs mut [][]int, n int) {
+    mut b := xs
+    b[0] = []int{n, n + 1}
+    b[1] = []int{n}
+    b[1] = []int{n, n, n}
+}
+
+func main() {
+    mut a := mut [][]int{[]int{}, []int{}}
+    put(mut a, 7)
+    println(a[0][1])
+    println(len(a))
+}

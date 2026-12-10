@@ -279,7 +279,7 @@ func inlineShape(st mut St, f FnRef) bool {
     while ins != -1 {
         op := irInsOp(mut st, ins)
         if !(op == OpDead || op == OpRDepth || op == OpConst || op == OpBin || op == OpCmp || op == OpLoad || isNarrowLd(op) || op == OpStore ||
-            isNarrowSt(op) || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpGlobal || op == OpFsAddr || op == OpFuncaddr) {
+            isNarrowSt(op) || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || opGlobalAddr(op) || op == OpFuncaddr) {
             return false
         }
         ins = irInsNext(mut st, ins)
@@ -822,7 +822,7 @@ func termOperands(st mut St, b BlkRef, mode int) {
 
 func isPure(op int) bool {
     return op == OpConst || op == OpCmp || op == OpLoad || isNarrowLd(op) || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop ||
-        op == OpSlotaddr || op == OpGlobal || op == OpFsAddr || op == OpFuncaddr || op == OpRDepth || op == OpPArith || op == OpPMem
+        op == OpSlotaddr || opGlobalAddr(op) || op == OpFuncaddr || op == OpRDepth || opPacked(op)
 }
 
 func pureIns(st mut St, ins InsRef) bool {
@@ -1094,7 +1094,7 @@ func unmarkIns(st mut St, ins InsRef) {
     op := irInsOp(mut st, ins)
     if op == OpCall || op == OpCallI || op == OpTrapI || op == OpTSwitch || op == OpTStart || op == OpAtomic || op == OpClone {
         listUnmark(mut st, irInsB(mut st, ins))
-    } else if op == OpSyscall || op == OpScanB || op == OpCrcFold {
+    } else if op == OpSyscall || opMachOpaque(op) {
         listUnmark(mut st, irInsA(mut st, ins))
     }
 }

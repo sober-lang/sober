@@ -637,7 +637,7 @@ func spInfo(st mut St, g FnRef) int {
                     return -1
                 }
             }
-            if op == OpTrapI || op == OpTSwitch || op == OpTStart || op == OpAtomic || op == OpClone || op == OpUnwind || op == OpArea || op == OpScanB || op == OpCrcFold || op == OpPMem || op == OpPArith || op == OpCallI {
+            if op == OpTrapI || op == OpTSwitch || op == OpTStart || op == OpAtomic || op == OpClone || op == OpUnwind || op == OpArea || opMachVec(op) || op == OpCallI {
                 return -1
             }
             if op == OpCmp || op == OpBin {
@@ -859,6 +859,10 @@ func spClone(st mut St, g FnRef, cf FnRef, key []int, gr int, bt CkTab) FnRef {
     }
     irSetFnName(mut st, c, int(strCat(mut st, strCat(mut st, desugar.StrRef(irFnName(mut st, g)), strLit(mut st, "$s")), decimal(mut st, int(c)))))
     irSetFnExport(mut st, c, 0)
+    // 複製は元と同じ入口の enter を持つ
+    if entMarked(mut st, g) {
+        table.Push(mut st.entOpen, int(c))
+    }
     // 安定な鍵の材料: 複製 = (組, callee, 定数の組) — 名前の `$s<番地>` はヒープの並びに依る。組が違えば同じ (callee, 定数の組) の別の複製
     table.Push(mut st.sk, SK_SPEC)
     table.Push(mut st.sk, 2 + len(key))

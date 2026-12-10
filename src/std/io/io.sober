@@ -4,6 +4,7 @@ package io
 // 失敗はerrnoを反映したラベル（NotFound・Denied・Timeout・Other）か、囲むtask.Runの期限が尽きた後のExpiredで返る。
 // text として読むなら `s := string(io.ReadFile(p)?)?`（UTF-8 の検査つき）
 
+import "std/internal/sys"
 import "std/iter"
 import "std/strings"
 
@@ -45,13 +46,6 @@ func sysChunkClose(rec int) int
 // deadline: を書かないプログラムでは定数 0（判定ごと畳まれる）
 @intrinsic("deadline")
 func sysDeadline() int
-
-// std 専用の生の syscall（language.md 28 節「生の syscall の囲い」— std/net と同じ信頼の島。根の下の開き OpenRoot / OpenUnder / Size が使う）
-@intrinsic("syscall")
-func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
-
-@intrinsic("addr")
-func sysAddr(b []byte) int
 
 // fd を今の task の登録簿に積む（std/task のプログラムで task が死んでも出口で閉じる — sysOpen の積み方と同じ。逐次のプログラムでは何もしない）
 @intrinsic("fd_own")
@@ -169,8 +163,7 @@ func OpenRoot(path string) (Root, error?) {
     if len(p) == 0 {
         return Root{fd: -1, seal: rootSeal{}}, Other{errno: 22}
     }
-    // 2686976 = O_PATH | O_DIRECTORY | O_CLOEXEC・-100 = AT_FDCWD
-    fd := owned(sysCall(257, -100, sysAddr(p), 2686976, 0, 0, 0))
+    fd := owned(internal.sys.Open(p, internal.sys.O_PATH | internal.sys.O_DIRECTORY | internal.sys.O_CLOEXEC, 0))
     if fd < 0 {
         return Root{fd: -1, seal: rootSeal{}}, errOf(0 - fd)
     }
@@ -198,8 +191,8 @@ func OpenUnder(r Root, rel string) (File, error?) {
         return File{fd: -1, seal: fileSeal{}}, Other{errno: 22}
     }
     // struct open_how（24 B）: flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC（526336）・mode = 0・resolve = RESOLVE_NO_MAGICLINKS | RESOLVE_BENEATH（10）
-    mut how := mut []byte{0, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0}
-    fd := owned(sysCall(437, r.fd, sysAddr(p), sysAddr(how), 24, 0, 0))
+    how := []byte{0, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0}
+    fd := owned(internal.sys.OpenAt2(r.fd, p, how))
     if fd == -18 {
         return File{fd: -1, seal: fileSeal{}}, Denied{}
     }
@@ -227,18 +220,19 @@ func Stat(f File) (FileInfo, error?) {
     if sysDeadline() != 0 {
         return FileInfo{}, Expired{}
     }
-    // struct stat（144 B — x86-64）: st_mode は 24 B 目の 4 B・st_size は 48 B 目の 8 B・st_mtim は 88 B 目（秒 8 B + ns 8 B）
+    // struct statx: stx_mode は 28 B 目の 2 B・stx_size は 40 B 目の 8 B・stx_mtime は 112 B 目（秒 8 B）・ns は 120 B 目の 4 B
     mut sb := mut []byte{}
-    while len(sb) < 144 {
-        sb = append(sb, byte(0))
+    // 零で埋める形（lower が一括の埋めに下ろす。要素ごとの append にしない）
+    for _ <- iter.Range(0, internal.sys.STATX_SIZE) {
+        sb = append(sb, 0)
     }
-    r := sysCall(5, f.fd, sysAddr(sb), 0, 0, 0, 0)
+    r := internal.sys.Stat(f.fd, mut sb)
     if r < 0 {
         return FileInfo{}, errOf(0 - r)
     }
-    mode := (int(sb[25]) * 256 + int(sb[24])) & 61440
+    mode := (int(sb[29]) * 256 + int(sb[28])) & 61440
     k := if mode == 32768 { 8 } else if mode == 16384 { 4 } else { 0 }
-    return FileInfo{size: le64(sb, 48), modTime: le64(sb, 88) * 1000000000 + le64(sb, 96), kind: kindOf(k)}, nil
+    return FileInfo{size: le64(sb, 40), modTime: le64(sb, 112) * 1000000000 + (le64(sb, 120) & 4294967295), kind: kindOf(k)}, nil
 }
 
 // b[at:at+8) の little endian の 64 ビット
@@ -274,7 +268,7 @@ func owned(fd int) int {
         return fd
     }
     if fd >= 65536 {
-        _ = sysCall(3, fd, 0, 0, 0, 0, 0)
+        _ = internal.sys.Close(fd)
         return -24
     }
     _ = sysFdOwn(fd)
@@ -356,12 +350,11 @@ func ReadAt(f File, off int, n int) ([]byte, error?) {
     }
     mut got := 0
     while got < n {
-        r := sysCall(17, f.fd, sysAddr(b) + got, n - got, off + got, 0, 0)
+        r := internal.sys.PRead(f.fd, mut b, got, off + got)
         if r == 0 {
-            fb := freeze(b)
-            return fb[0:got], nil
+            return freeze(b)[0:got], nil
         }
-        if r < 0 && r != -4 {
+        if r < 0 && r != 0 - internal.sys.EINTR {
             return []byte{}, errOf(0 - r)
         }
         if r > 0 {

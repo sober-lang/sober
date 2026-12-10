@@ -1,13 +1,16 @@
-@@full	6dd4f11b3d4c03de	6988	260368
+@@full	b02c4d0907156acc	7984	298731
 @head	1d443a6b33d15d77	4	626
+const LZ_LV	9c26dcdffcf75610	1	45
 func TestLazyCarryBig	5480f68dec7dfa1b	118	3763
+func TestLazyCarryShallow	29f5b17914726f91	133	4230
 func TestLazyDie	813d87f63cccaae5	75	2440
 func TestLazyFdLeft	b3888faf22424701	32	1188
-func TestLazyMainSlot	24340fc042edd74d	143	4666
+func TestLazyMainSlot	b9e6aeeba99f5b17	144	4711
 func TestLazyOut	06c686df10473ab2	70	2220
 func TestLazyRegion	c332e17916d4fe45	9	357
 func TestLazyRegionPar	3629bc496650e72d	62	2089
 func TestLazyScopeWait	eb07d23eb0b3c75e	98	3182
+func lzAwait	3fdbbe774693e093	25	969
 func lzDie	2ac4fd29982b75b5	31	1121
 func lzDieRound	a891c6aabc236142	122	4165
 func lzFdRound	07ad64c5f0c47e70	52	1711
@@ -16,5 +19,5 @@ func lzRegionRound	7f44fb3bbbc69396	124	4009
 func lzRss	7d3223e863ff53ea	71	2310
 func lzSum	60fcd9282fe62cb1	16	627
 func lzTouch	de33020ad8e39da5	45	1494
-func lzWaitKid	1c9617d7988cb472	51	1792
+func lzWaitKid	5c936f8f341a8f79	61	2053
 type lzCount	63d0b59995d7d233	2	114

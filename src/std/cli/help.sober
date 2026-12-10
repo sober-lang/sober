@@ -407,7 +407,8 @@ func Spec(app App) string {
     return json.Done(mut o)
 }
 
-// ci 番のコマンドの項（コマンドを値で渡さず添字で渡す — 値で渡すと check が c.strs[i] の添字で type error になる・build は受理）
+// ci番のコマンドの項
+// FIXME(param-field-index): 引数で受けた構造体の、スライスのフィールドを添字で読むと、checkがtype errorにする。コマンドを値（c Command）で受ける形に戻す。
 func putCmd(o mut builder.Builder[byte], app App, ci int) {
     c := app.commands[ci]
     json.Put(mut o, "{")

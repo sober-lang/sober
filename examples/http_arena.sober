@@ -40,10 +40,6 @@ func app(c net.Conn) error? {
     return http.server.ServeConn(c, route)
 }
 
-// l で app を回す（Serve の結果を task.Run の本体の値に直に置くと check が拒否するので、名前つきの関数で包む）
-func serve(l net.Listener) error? {
-    return net.Serve(l, app, conns: 64)
-}
 
 // partsを順に送り（間に20 ms — 切片をまたぐ形）、相手が閉じるまでのレスポンスをCRを落として返す
 func talk(port int, parts []string) (string, error?) {
@@ -119,7 +115,7 @@ func run() (string, error?) {
             big := task.Spawn(s, () => client(port, []string{bigHead()}))
             dl := task.Spawn(s, () => client(port, []string{"GET /delay/30 HTTP/1.1\r\n${h}Connection: close\r\n\r\n"}))
             nf := task.Spawn(s, () => client(port, []string{"GET /nope HTTP/1.1\r\n${h}Connection: close\r\n\r\n"}))
-            _, _ = task.Run((s2 task.Scope) => serve(l), deadline: 500 * task.MS)
+            _, _ = task.Run((s2 task.Scope) => net.Serve(l, app, conns: 64), deadline: 500 * task.MS)
             p := task.Join(pipe)
             "${task.Join(get)}\n--\n${task.Join(post)}\n--\n${task.Join(chunked)}\n--\n${task.Join(frag)}\n--\npipelined ok: ${okCount(p)}\n--\n${task.Join(keep)}\n--\n${task.Join(bad)}\n--\n${task.Join(ver)}\n--\n${task.Join(big)}\n--\n${task.Join(dl)}\n--\n${task.Join(nf)}"
         }, deadline: 10000 * task.MS)

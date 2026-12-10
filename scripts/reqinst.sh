@@ -174,6 +174,27 @@ if [ $mut = 1 ]; then
     exit $bad
 fi
 run_all "$S2" all
-echo "reqinst: $n lines (srv/* ireq / hot64 in bench/ratchet.txt), fail=$fail, ratchet fail=$lfail"
+# 段 seal（ネットワークを通さない決まった形）: aesgcm.SealInto で 10,240 B を TLS 1.3 の記録の形に封じる1回の命令数（testdata/reqinst/seal.sober を
+# 回数 10 と 110 で callgrind に掛けた差 ÷ 100）。srv/tlsrecv は応答を小さくして送りの道を網から外したので、封じる計算の部分はここで見る
+# （送りの記録の切り方・書き込みは負荷に依るので見ない — report-bld-208）
+seal_stage() {
+    local k t10 t110 v rc
+    "$S2" build testdata/reqinst/seal.sober --emit=elf --passes -o "$W/seal" > "$W/seal.log" 2>&1 || { echo "reqinst: FAIL build testdata/reqinst/seal.sober: $(tail -c 300 "$W/seal.log")"; fail=$((fail + 1)); return; }
+    for k in 10 110; do
+        taskset -c $CS "$VG" --tool=callgrind --callgrind-out-file="$W/seal.$k" "$W/seal" $k > "$W/seal.out.$k" 2>&1
+        rc=$?
+        if [ $rc = 2 ]; then cant reqinst aes "seal/aesgcm10k (no AES-NI and PCLMULQDQ)" || fail=$((fail + 1)); return; fi
+        [ $rc = 0 ] || { echo "reqinst: FAIL seal $k rc $rc: $(tail -c 300 "$W/seal.out.$k")"; fail=$((fail + 1)); return; }
+    done
+    t10=$(awk '/^totals:/ { print $2 }' "$W/seal.10"); t110=$(awk '/^totals:/ { print $2 }' "$W/seal.110")
+    v=$(awk -v a="$t10" -v b="$t110" 'BEGIN { printf "%.1f", (b - a) / 100 }')
+    n=$((n + 1))
+    ratchet_cmp bench/ratchet.txt seal/aesgcm10k ireq "$v"; rc=$?
+    if [ $rc = 2 ]; then echo "FAIL seal/aesgcm10k ireq = $v — bench/ratchet.txt に行が無い"; lfail=$((lfail + 1))
+    elif [ $rc = 1 ]; then echo "FAIL seal/aesgcm10k ireq = $v > $RATCHET_LIM（bench/ratchet.txt — 封じる計算の増え）"; lfail=$((lfail + 1))
+    else echo "ok: seal/aesgcm10k ireq = $v ≤ $RATCHET_LIM"; fi
+}
+seal_stage
+echo "reqinst: $n lines (srv/* ireq / hot64 and seal/aesgcm10k in bench/ratchet.txt), fail=$fail, ratchet fail=$lfail"
 [ $fail = 0 ] && meas_body_ok
 [ $fail = 0 ] && [ $lfail = 0 ]

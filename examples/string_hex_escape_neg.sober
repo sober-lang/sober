@@ -1,0 +1,7 @@
+package main
+
+// 拒否: デコードした結果が正しいUTF-8でないstringのリテラル（language.md 24 節）。0xff の単独のバイトはstringに書けない（[]byte で書く）
+
+func main() {
+    println("bad \xff")
+}

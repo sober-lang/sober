@@ -94,6 +94,7 @@ func fastLoad(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut Pc
         }
         p.contract_files = freeze(cf)
         p.std_src = sm
+        p.sys_src = sysOf(sm)
         for h <- vals {
             table.Push(mut sink.t, PcPut{PC_VKEY, h.vkA, h.vkB, []byte{}, h.path})
         }

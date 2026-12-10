@@ -4,11 +4,9 @@ package sock
 // net の ring の受け（multishot RECV — 張ったワーカーの ring に完了が届く）を張らずに素の read + 待ち（ring の POLL_ADD 一度きり / epoll の ONESHOT —
 // どちらも待つワーカーで閉じる）で読む。だから別のワーカーの task へ借り渡しても受けの状態が残らない。fd は呼び手が持つ（ここでは閉じない — Close を除く）
 
+import "std/internal/sys"
 import "std/io"
 import "std/net"
-
-@intrinsic("syscall")
-func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
 
 @intrinsic("addr")
 func sysAddr(b []byte) int
@@ -73,8 +71,8 @@ func waitErr(w int) error {
 func Dial(addr string) (int, error?) {
     mut fd := -1
     e := net.Dial(addr, (c) => {
-        // fcntl(F_DUPFD_CLOEXEC = 1030) — コピーは非ブロックのフラグも共有する（ファイルの状態の旗は開いたファイルの側）
-        fd = sysCall(72, c.fd, 1030, 0, 0, 0, 0)
+        // コピーは非ブロックのフラグも共有する（ファイルの状態の旗は開いたファイルの側）
+        fd = internal.sys.Fcntl(c.fd, internal.sys.F_DUPFD_CLOEXEC, 0)
     })
     if e != nil {
         return -1, e

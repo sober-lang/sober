@@ -1,0 +1,41 @@
+package main
+
+// map の引きの融合（compiler/lower/mapfuse — 同じ鍵の 2 回目の引きを 1 回目の結果に付け替える）が、入口のブロックの引きを後のブロックの引きに
+// 付け替えてはいけない形: mut の仮引数の map で `q := m[k]` を関数の頭に置き、`if q == nil { m[k] = x }` で同じ鍵を後のブロックで引く。
+// 入口のブロックはほかのブロックに支配されないので、どちらの引きも残る（scripts/mapfuse.sh が呼び出しの数を照合する）
+
+func setIfAbsent(m mut map[int]int, k int, x int) int {
+    q := m[k]
+    if q == nil {
+        m[k] = x
+    }
+    return 0
+}
+
+// 入口の引きの値を後で使う形（付け替えると、入口の比較が後のブロックの値を読む）
+func addOrInit(m mut map[int]int, k int, x int) int {
+    q := m[k]
+    if q == nil {
+        m[k] = x
+        return x
+    }
+    m[k] = q + x
+    return q + x
+}
+
+func get(m mut map[int]int, k int) int {
+    c := m[k]
+    return if c != nil { c } else { -1 }
+}
+
+func main() {
+    mut m := mut map[int]int{}
+    _ = setIfAbsent(mut m, 3, 4)
+    _ = setIfAbsent(mut m, 3, 5)
+    _ = setIfAbsent(mut m, 7, 1)
+    println("${get(mut m, 3)} ${get(mut m, 7)} ${get(mut m, 9)}")
+    a := addOrInit(mut m, 3, 10)
+    b := addOrInit(mut m, 8, 2)
+    c := addOrInit(mut m, 8, 2)
+    println("${a} ${b} ${c} ${get(mut m, 8)}")
+}

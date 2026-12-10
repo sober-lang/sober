@@ -173,10 +173,6 @@ type Ein struct {
     n int
     o int
     p int
-    q int
-    r int
-    aa int
-    ac int
 }
 
 type Eout struct {
@@ -186,7 +182,7 @@ type Eout struct {
 }
 
 func ein(x int) Ein {
-    return Ein{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24), e: p8(x + 32), f: p8(x + 40), g: p8(x + 48), h: p8(x + 56), i: p8(x + 64), j: p8(x + 72), k: p8(x + 80), l: p8(x + 88), s: p8(x + 104), t: p8(x + 112), ab: p8(x + 128), u: x + 120, v: x + 121, w: x + 122, x: x + 123, y: x + 124, z: x + 125, m: x + 96, n: x + 97, o: x + 98, p: x + 99, q: x + 100, r: x + 101, aa: x + 105, ac: x + 106}
+    return Ein{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24), e: p8(x + 32), f: p8(x + 40), g: p8(x + 48), h: p8(x + 56), i: p8(x + 64), j: p8(x + 72), k: p8(x + 80), l: p8(x + 88), s: p8(x + 104), t: p8(x + 112), ab: p8(x + 128), u: x + 120, v: x + 121, w: x + 122, x: x + 123, y: x + 124, z: x + 125, m: x + 96, n: x + 97, o: x + 98, p: x + 99}
 }
 
 func eout(x int) Eout {
@@ -194,7 +190,7 @@ func eout(x int) Eout {
 }
 
 func einSum(q Ein) int {
-    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d) + p8Sum(q.e) + p8Sum(q.f) + p8Sum(q.g) + p8Sum(q.h) + p8Sum(q.i) + p8Sum(q.j) + p8Sum(q.k) + p8Sum(q.l) + p8Sum(q.s) + p8Sum(q.t) + p8Sum(q.ab) + q.u + q.v + q.w + q.x + q.y + q.z + q.m + q.n + q.o + q.p + q.q + q.r + q.aa + q.ac
+    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d) + p8Sum(q.e) + p8Sum(q.f) + p8Sum(q.g) + p8Sum(q.h) + p8Sum(q.i) + p8Sum(q.j) + p8Sum(q.k) + p8Sum(q.l) + p8Sum(q.s) + p8Sum(q.t) + p8Sum(q.ab) + q.u + q.v + q.w + q.x + q.y + q.z + q.m + q.n + q.o + q.p
 }
 
 func eoutSum(q Eout) int {

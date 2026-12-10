@@ -35,17 +35,17 @@ REQ_LIM=$((4096 - 64))
 # TLSの接続の受けの期限（headWait）を2秒にする: trimは期限の輪の区画の訪問（joinの約1秒後と、最初の訪問の時点の期限）でしか起きないので、
 # 既定の30秒では2回目のtrim（req_hwを読む）が検査の時間の中に来ない
 sed -e 's/^func main() int {/func arenaMain() int {/' \
-    -e '/^func serveTls(/,/^}/s/(c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(routes(ds), r), maxBody: maxBody))$/(c net.Conn) => deepTlsConn(ds, c))/' bench/httparena/main.sober > "$W/arena.sober"
-grep -q '(c net.Conn) => deepTlsConn(ds, c))' "$W/arena.sober" || { echo "stackcheck: FAIL — serveTls's ServeConn call not found in bench/httparena/main.sober (the deep form for trim and req_hw)"; exit 1; }
+    -e '/^func serveTls(/,/^}/s/(c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody))$/(c net.Conn) => deepTlsConn(rs, c))/' bench/httparena/main.sober > "$W/arena.sober"
+grep -q '(c net.Conn) => deepTlsConn(rs, c))' "$W/arena.sober" || { echo "stackcheck: FAIL — serveTls's ServeConn call not found in bench/httparena/main.sober (the deep form for trim and req_hw)"; exit 1; }
 # 止まったときの記録の口: 経路の表の最後に /ledger（台帳の根と節。サーバーをSOBER_CONN_DUMPで立てるので、この読みで接続のtaskの状態も標準エラーに出る）。
 # 表の前の経路の一致は変わらない（往復の経路の深さは同じ）
-sed -i -e '/^func routes(/,/^}/s|^\(        http.server.Route{method: "GET", path: "/baseline2", handler: baseline, middleware: none},\)$|\1\n        http.server.Route{method: "GET", path: "/ledger", handler: (r) => http.server.Text(ledgerText()), middleware: none},|' "$W/arena.sober"
+sed -i -e '/^func routes(/,/^}/s|^\(        http.server.Route{method: "GET", path: "/baseline2", handler: baseline, .*},\)$|\1\n        http.server.Route{method: "GET", path: "/ledger", handler: (r) => http.server.Text(ledgerText()), middleware: none},|' "$W/arena.sober"
 grep -q 'path: "/ledger"' "$W/arena.sober" || { echo "stackcheck: FAIL — the /baseline2 route not found in bench/httparena/main.sober's routes (the /ledger route goes after it)"; exit 1; }
 cat >> "$W/arena.sober" <<'SRC'
 
 // kが名前つきの関数を呼ぶだけの形（受けの待ちはこの関数の中 — ディープスリープで、エリアを持って待つ）
-func deepTlsConn(ds []Item, c net.Conn) error? {
-    return http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(routes(ds), r), maxBody: maxBody, headWait: 2000 * task.MS)
+func deepTlsConn(rs []http.server.Route, c net.Conn) error? {
+    return http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, headWait: 2000 * task.MS)
 }
 SRC
 cat >> "$W/arena.sober" <<'SRC'
@@ -78,7 +78,7 @@ measure() {
     local x=$1 p
     env SOBER_PAR_STATS=1 SOBER_WORKERS=2 DATASET_PATH=testdata/httpcheck/dataset.json "$x" > "$W/out" 2> "$W/err" &
     local pid=$!
-    for _ in $(seq 100); do grep -q '^ready' "$W/out" 2> /dev/null && break; sleep 0.05; done
+    for _ in $(seq 600); do grep -q '^ready' "$W/out" 2> /dev/null && break; sleep 0.05; done
     p=$(awk '/^ready/ { print $2; exit }' "$W/out")
     [ -n "$p" ] && node scripts/stackcheck.ts "$p" 16 300 > "$W/client" 2>&1
     wait $pid
@@ -102,10 +102,10 @@ measureTls() {
     rm -f "$W/fl" "$W/fl.keep"
     env SOBER_FLIGHT="$W/fl" SOBER_CONN_DUMP=1 SOBER_PAR_STATS=1 SOBER_WORKERS=2 STACKCHECK_TLS_PORT=$tp TLS_CERT=testdata/crypto/httparena-server.crt TLS_KEY=testdata/crypto/httparena-server.key DATASET_PATH=testdata/httpcheck/dataset.json "$x" > "$W/out" 2> "$W/err" &
     local pid=$!
-    for _ in $(seq 100); do grep -q '^tls-ready' "$W/out" 2> /dev/null && (exec 3<>/dev/tcp/127.0.0.1/$tp) 2> /dev/null && break; sleep 0.05; done
+    for _ in $(seq 600); do grep -q '^tls-ready' "$W/out" 2> /dev/null && (exec 3<>/dev/tcp/127.0.0.1/$tp) 2> /dev/null && break; sleep 0.05; done
     ln "$W/fl" "$W/fl.keep" 2> /dev/null
     pp=$(awk '/^ready/ { print $2; exit }' "$W/out")
-    STACKCHECK_STALL=$(stallCmd $pid) node --experimental-strip-types --no-warnings scripts/stackcheck.ts "$tp" 16 299 --tls --again 1500 --idle server --cap 5000 --stall "${pp:-0}" > "$W/tclient" 2> "$W/tstall"
+    STACKCHECK_STALL=$(stallCmd $pid) node --experimental-strip-types --no-warnings scripts/stackcheck.ts "$tp" 16 299 --tls --again 1500 --idle server --cap 30000 --stall "${pp:-0}" > "$W/tclient" 2> "$W/tstall"
     wait $pid
     grep -o 'stack_hw=[0-9]*' "$W/err" | cut -d= -f2
 }
@@ -116,7 +116,7 @@ phw=$(grep -o 'park_hw=[0-9]*' "$W/err" | cut -d= -f2)
 rhw=$(grep -o 'req_hw=[0-9]*' "$W/err" | cut -d= -f2)
 limp=$((4096 - 64))
 # 接続のtaskがエリアの形（本体の枠はページ0の余白・下はワーカーのエリア）で走ったか: 入らなかった数area_farが0（framestatの @roomの予測と実際の照合）
-# サーバーが閉じた接続の数（客のclosed — 2周目の後、上限の時間までにheadWaitの満了で閉じられた本数）
+# サーバーが閉じた接続の数（客のclosed — 2周目の後、上限の時間〔30秒 — ハングの保険。閉じるまでの時間は見ない〕までにheadWaitの満了で閉じられた本数）
 clt=$(awk '/^closed/ { print $2 }' "$W/tclient")
 af=$(grep -o 'area_far=[0-9]*' "$W/err" | cut -d= -f2)
 fail=0

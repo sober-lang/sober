@@ -16,6 +16,8 @@
 //      lv6 1.018〔json50 1.0128〕/ 1.118〔noisy 1.1120〕）。lv1〜3・7〜9 は上の値のまま。全形の合算は ≤ 1.006（実測 1.0007 × 1.005 — zlib より縮む約束は廃止）
 //      → 2026-11-01 ユーザー裁定（lv6 の中身を json-comp の採点式 rps / Bpr² で掃引 — 実戦形の率は zlib の +3% まで）: lv6 の実戦形の線は
 //      1.031〔json50 1.0255 × 1.005〕・人工形は 1.118 のまま〔noisy 1.1161〕
+//      → 2026-12-07 ユーザー裁定（lv6 は長い一致の中も末尾も鎖に足さない — json-comp の命令 −3.4%・本文 +0.16%）: lv6 の人工形の線は
+//      1.183〔rnd2 1.1768 × 1.005〕。実戦形の線 1.031 は変えない
 //   ⑦ 記録つき（History）の列: 「hist 名前 level …」の行ごとに往復・gzip の往復・大きさ ≤ 記録なし × 1.03 + 1・json-comp の巡回の lv6 は zlib × 1.031。黄金にも並べる
 //   ⑥ 復号の双子（report-1021）: 「twin <i> 長さ CRC-32」の行ごとに、index（twin.ts — node:zlib と Go の符号化）の i 番目の列を node:zlib で解いた結果と
 //      <dir>/twin<i>.out（Sober の flate.Decode / gzip.Decode）がバイト一致・index の全部の列に twin の行がある（Sober の自分の符号化の往復と maxSize の境目は main.sober が FAIL の行で出す）
@@ -95,7 +97,7 @@ for (const l of lines) {
     // ⑤ 率の線（level 0 の stored は ① の bound が見る）
     if (lv > 0) {
         const real = /^(json(25|40|50)|dataset)$/.test(name);
-        const lim = lv === 4 ? (real ? 1.039 : 1.115) : lv === 5 ? (real ? 1.012 : 1.115) : lv === 6 ? (real ? 1.031 : 1.118) : real ? 1.004 : 1.026;
+        const lim = lv === 4 ? (real ? 1.039 : 1.115) : lv === 5 ? (real ? 1.012 : 1.115) : lv === 6 ? (real ? 1.031 : 1.183) : real ? 1.004 : 1.026;
         if (z.length > zlen * lim) bad(`${name} ${lv}: size ${z.length} > zlib ${zlen} × ${lim}（率の線 — check.ts ⑤）`);
     }
 }

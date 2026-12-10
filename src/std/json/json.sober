@@ -100,11 +100,8 @@ func At(d Doc, n int) View {
     a := d.a[n]
     b := d.b[n]
     k := d.kind[n]
-    // 文のif + returnで書く（値の位置のswitchだと、[]stringを持つvariantの分岐の合流をcheckが拒否する）
-    if k == kObj {
-        return ViewObject{names: keysOf(d, a, b), vals: d.kids[a + b:a + b + b]}
-    }
     return switch k {
+    case kObj: ViewObject{names: keysOf(d, a, b), vals: d.kids[a + b:a + b + b]}
     case kNull: ViewNull{}
     case kFalse: ViewBool{v: false}
     case kTrue: ViewBool{v: true}

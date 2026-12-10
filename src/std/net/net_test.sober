@@ -4,6 +4,7 @@ package net
 
 import "std/internal/conn"
 import "std/internal/ip"
+import "std/internal/sys"
 import "std/io"
 import "std/os"
 import "std/strings"
@@ -139,18 +140,18 @@ func TestDualStack() {
 // 黒穴の listener（backlog 0 で accept しない。2 本の接続で受け入れの列を埋めると、後の SYN はカーネルが捨てて応答しない）。
 // 返すのは [listener の fd, 埋めた接続の fd…, port]
 func blackHole() []int {
-    fd := sysCall(41, 2, 526337, 0, 0, 0, 0)
+    fd := internal.sys.Socket(internal.sys.AF_INET, internal.sys.SOCK_STREAM | internal.sys.SOCK_NONBLOCK | internal.sys.SOCK_CLOEXEC, 0)
     sa := sa4([]byte{127, 0, 0, 1}, 0)
-    _ = sysCall(49, fd, sysAddr(sa), 16, 0, 0, 0)
-    _ = sysCall(50, fd, 0, 0, 0, 0, 0)
+    _ = internal.sys.Bind(fd, sa)
+    _ = internal.sys.Listen(fd, 0)
     p := int(internal.conn.BoundAddr(fd)[2]) * 256 + int(internal.conn.BoundAddr(fd)[3])
     mut o := mut []int{}
     o = append(o, fd)
     mut i := 0
     while i < 3 {
         i += 1
-        c := sysCall(41, 2, 526337, 0, 0, 0, 0)
-        _ = sysCall(42, c, sysAddr(sa4([]byte{127, 0, 0, 1}, p)), 16, 0, 0, 0)
+        c := internal.sys.Socket(internal.sys.AF_INET, internal.sys.SOCK_STREAM | internal.sys.SOCK_NONBLOCK | internal.sys.SOCK_CLOEXEC, 0)
+        _ = internal.sys.Connect(c, sa4([]byte{127, 0, 0, 1}, p))
         o = append(o, c)
     }
     o = append(o, p)
@@ -160,7 +161,7 @@ func blackHole() []int {
 func closeAll(fs []int) {
     mut i := 0
     while i < len(fs) - 1 {
-        _ = sysCall(3, fs[i], 0, 0, 0, 0, 0)
+        _ = internal.sys.Close(fs[i])
         i += 1
     }
 }

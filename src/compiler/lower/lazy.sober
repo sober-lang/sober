@@ -101,7 +101,7 @@ func lazyUndo(st mut St, p int, c int) {
     lazySwap(mut st, p, c)
     // Pの期限の区画: 子が走る間の走査（子のチャンクの読みの提出がringの完了を取り込む）は、子の期限でPを入れ直しうる。
     // 戻したPの期限が区画より前なら付け替える（ミュータント179: 付け替えない）
-    if st.rdlOn && st.rtMut != 179 {
+    if st.rdlOn && !mutIs(st.rtMut, "179") {
         rdlFix(mut st, p, load(mut st, p, TC_RDL))
     }
     store(mut st, p, TC_WSP, load(mut st, c, TC_LRUN))
@@ -146,7 +146,7 @@ func buildTaskLazy(st mut St) {
     ownP := load(mut st, sg, SLOT_OWN)
     store(mut st, c, TC_OWN, ownP)
     // ミュータント176（予約ページの隠す経路）: Pの(d0, ownP]を隠さない
-    if st.rtMut != 176 {
+    if !mutIs(st.rtMut, "176") {
         slotRange(mut st, c, d0, ownP, true)
         store(mut st, sg, SLOT_OWN, d0)
     }
@@ -179,7 +179,7 @@ func buildTaskLazy(st mut St) {
     lazySwap(mut st, p, c)
     // 子の間は子のスロットの大きさ（子が取るのはd0より深い深度だけ — taskの切り替えと同じくmetaへ）
     store(mut st, meta, W_SLOT_SIZE, load(mut st, p, TC_SLOTSZ))
-    if st.rtMut != 176 {
+    if !mutIs(st.rtMut, "176") {
         slotCarryTake(mut st, meta, sg, d0)
     }
     store(mut st, p, TC_LAZYC, ptoi(mut st, c))
@@ -196,9 +196,15 @@ func buildTaskLazy(st mut St) {
 
 // 子の自前の範囲を、控えSLOT_CY（task.sober）のd0 + 1から続く項目で埋める（その深度で子はslot_newを呼ばない）。今の表のownはd0。
 // 採るのは既定の大きさの子だけで、予備（SLOT_SPLO, SLOT_SPHI]のフィールドに重なる深度の手前で止める（予備は今の表のフィールドのまま）。
-// 項目の上限は返した子のもの（上げ幅はmin(WM_ADOPT_MAX, W_MADV)以下。slot_newが別のtaskの予備を採るときの持ち越しと同じ）
+// 項目の上限は返した子のもの（上げ幅はmin(WM_ADOPT_MAX, W_MADV)以下。slot_newが別のtaskの予備を採るときの持ち越しと同じ）。
+// 採った深度のbumpは空のregionの先頭に置く。表のbumpにはPの隠した深度の値が残っていて、子がその深度に入らずに返ると、
+// 返しの使用量（bump − 先頭）がPのスロットまでの距離になり、間にある他のスロットのページを手放す
 func slotCarryTake(st mut St, meta int, sg int, d0 int) {
-    isDef := cmp(mut st, CEq, load(mut st, meta, W_SLOT_SIZE), load(mut st, meta, W_SLOT_DEF))
+    // ループの中で変わらない語は前で1回読む（ループが書くのは表のk番目・控え・metaのk番目のbumpだけ）
+    sz := load(mut st, meta, W_SLOT_SIZE)
+    isDef := cmp(mut st, CEq, sz, load(mut st, meta, W_SLOT_DEF))
+    lo := load(mut st, sg, SLOT_SPLO)
+    notSpAll := cmp(mut st, CGe, lo, load(mut st, sg, SLOT_SPHI))
     loop := newBlock(mut st)
     k := param(mut st, loop, TyI64)
     body := newBlock(mut st)
@@ -208,12 +214,16 @@ func slotCarryTake(st mut St, meta int, sg int, d0 int) {
     setCur(mut st, loop)
     ep := gepWord(mut st, sg, bin(mut st, BAdd, bin(mut st, BAnd, k, iconst(mut st, CY_N - 1)), iconst(mut st, SLOT_CY)))
     e := load(mut st, ep, 0)
-    lo := load(mut st, sg, SLOT_SPLO)
-    notSp := bin(mut st, BOr, cmp(mut st, CLe, k, lo), cmp(mut st, CGe, lo, load(mut st, sg, SLOT_SPHI)))
+    notSp := bin(mut st, BOr, cmp(mut st, CLe, k, lo), notSpAll)
     hit := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CEq, bin(mut st, BAnd, e, iconst(mut st, CY_DM)), k), notSp), isDef)
     condbr(mut st, hit, body, -1, done, list1(mut st, k))
     setCur(mut st, body)
-    store(mut st, gepWord(mut st, sg, k), 0, bin(mut st, BSub, e, k))
+    f := bin(mut st, BSub, e, k)
+    store(mut st, gepWord(mut st, sg, k), 0, f)
+    // ミュータント241（TestLazyCarryShallow — 照合のbuild 167の返しの照合が止める）: bumpを置かない
+    if !mutIs(st.rtMut, "241") {
+        store(mut st, gepWord(mut st, meta, k), W_BUMP, alignUp(mut st, f, sz))
+    }
     store(mut st, ep, 0, iconst(mut st, 0))
     br(mut st, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
     setCur(mut st, done)
@@ -243,8 +253,8 @@ func buildTaskLazyRun(st mut St) {
     setCur(mut st, bChk)
     gen := load(mut st, globaladdr(mut st, st.cutGenG), 0)
     // ミュータント170（子の死の道）: 死んだ子を速いパスへ・172: fd / ストリーム / leaseの連なりが残る子を速いパスへ
-    rd := if st.rtMut == 170 { zero } else { r }
-    held := if st.rtMut == 172 { zero } else { bin(mut st, BOr, load(mut st, p, TC_FDS), bin(mut st, BOr, load(mut st, p, TC_CHS), load(mut st, p, TC_LEASE))) }
+    rd := if mutIs(st.rtMut, "170") { zero } else { r }
+    held := if mutIs(st.rtMut, "172") { zero } else { bin(mut st, BOr, load(mut st, p, TC_FDS), bin(mut st, BOr, load(mut st, p, TC_CHS), load(mut st, p, TC_LEASE))) }
     slow := bin(mut st, BOr, bin(mut st, BOr, rd, gen), held)
     condbr(mut st, cmp(mut st, CNe, slow, zero), bForce, -1, bRet, -1)
     setCur(mut st, bForce)
@@ -270,7 +280,7 @@ func buildTaskLazyRun(st mut St) {
     d0 := load(mut st, c, TC_DEPTH)
     ownP := load(mut st, c, TC_OWN)
     // ミュータント177（戻す経路）: 隠したPの(d0, ownP]を戻さない
-    if st.rtMut != 177 {
+    if !mutIs(st.rtMut, "177") {
         slotRange(mut st, c, d0, ownP, false)
         store(mut st, sg, SLOT_OWN, ownP)
     }
@@ -284,7 +294,7 @@ func buildTaskLazyRun(st mut St) {
     tswitch(mut st, c, p)
     ret(mut st, -1)
     setCur(mut st, bProm)
-    taskEndMn(mut st, frame, r)
+    taskEndMn(mut st, 0, frame, r)
 }
 
 // rt.task_promote() → c（waitSelf・返った点の遅いパスから — 今のtask PのTC_LAZYC ≠ 0）: 子をtask cにして今のtaskにする。Pは切り替えずに
@@ -305,7 +315,7 @@ func buildTaskPromote(st mut St) {
     body := newBlock(mut st)
     done := newBlock(mut st)
     // ミュータント174（移す経路 — I1の破れ）: 隠した分の移しを1深度ずらす
-    br(mut st, loop, list1(mut st, bin(mut st, BAdd, d0, iconst(mut st, if st.rtMut == 174 { 2 } else { 1 }))))
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, d0, iconst(mut st, if mutIs(st.rtMut, "174") { 2 } else { 1 }))))
     setCur(mut st, loop)
     condbr(mut st, cmp(mut st, CLe, k, ownP), body, -1, done, -1)
     setCur(mut st, body)
@@ -331,7 +341,7 @@ func buildTaskPromote(st mut St) {
     bOf := newBlock(mut st)
     bOf2 := newBlock(mut st)
     // ミュータント175（O1の破れ — TestLazyOut）: 子の区間を切り出さない
-    noSeg := if st.rtMut == 175 { iconst(mut st, 1) } else { outNoSeg(mut st, p, c) }
+    noSeg := if mutIs(st.rtMut, "175") { iconst(mut st, 1) } else { outNoSeg(mut st, p, c) }
     condbr(mut st, noSeg, bOf2, -1, bOf, -1)
     setCur(mut st, bOf)
     spinLock(mut st, mn, MN_OLOCK)
@@ -343,7 +353,7 @@ func buildTaskPromote(st mut St) {
     // 生きている子の数（昇格した子だけが数えられる — 昇格前に親がscopeの出口へ着くことは無い）
     frame := itop(mut st, load(mut st, c, TC_FRAME))
     // ミュータント171（検査の自己検査 — TestLazyScopeWait）: 足さない（scopeの出口が昇格した子を待たずに抜ける）
-    if st.rtMut != 171 {
+    if !mutIs(st.rtMut, "171") {
         atomicXadd(mut st, itop(mut st, load(mut st, frame, FR_SREC)), SR_LIVE, iconst(mut st, 2))
     }
     // Pはディープスリープと同じ形で止まる（接続のtaskならエリアを持って止まる — rt.task_switchの頭と同じ）
@@ -382,7 +392,7 @@ func waitSelfRaw(st mut St) int {
 // 照合のbuild（ミュータント167・168）: rt.task_wait / task_wait_kの入口で、今のtaskの上に昇格前の子が居れば印字して終了コード103
 // （登録の前の昇格を忘れた経路は、待つ所で必ず捕まる）
 func lazyChkWait(st mut St, me int) {
-    if st.rtTaskPromote == -1 || (st.rtMut != 167 && st.rtMut != 168) {
+    if st.rtTaskPromote == -1 || (!mutIs(st.rtMut, "167") && !mutIs(st.rtMut, "168")) {
         return
     }
     blobChkFail(mut st, cmp(mut st, CNe, load(mut st, me, TC_LAZYC), iconst(mut st, 0)), "lazycheck: a lazy child waited before promotion\n")

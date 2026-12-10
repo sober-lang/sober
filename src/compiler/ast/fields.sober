@@ -7,7 +7,8 @@ import "std/iter"
 // 7 = 節の列（0 = 無し）。3 桁ずつ a から f へ（FieldOf で引く）。EFor の c は b で変わる（b = 1 なら文の列・でなければ式）
 func FieldDesc(k int) int {
     return switch k {
-    case EIdent | EStrlit | TName: fd6(2, 0, 0, 0, 0, 0)
+    case EIdent | TName: fd6(2, 0, 0, 0, 0, 0)
+    case EStrlit: fd6(2, 6, 0, 0, 0, 0)
     case EMutArg: fd6(2, 0, 0, 0, 0, 0)
     case EEmbed: fd6(2, 0, 2, 0, 0, 0)
     case EFloat: fd6(0, 2, 0, 0, 0, 0)
@@ -18,7 +19,7 @@ func FieldDesc(k int) int {
     case EIndex | ETry | SWhile | KEntry | ECatch: fd6(1, 1, 0, 0, 0, 0)
     case TMap: fd6(1, 1, 0, 0, 0, 0)
     case ESlice3 | EIf: fd6(1, 1, 1, 0, 0, 0)
-    case EInterp: fd6(4, 3, 0, 0, 0, 0)
+    case EInterp: fd6(4, 3, 0, 6, 0, 0)
     case ESlicelit: fd6(1, 3, 0, 0, 0, 0)
     case EMaplit: fd6(1, 1, 3, 0, 0, 0)
     case EComposite: fd6(2, 3, 3, 0, 0, 0)

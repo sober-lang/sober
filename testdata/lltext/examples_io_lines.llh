@@ -1,5 +1,5 @@
-@@full	9e417d2ead05d2d3	18185	571131
-@globals	57542bcd172f7caa	89	1578
+@@full	6127e786ca9826ab	18210	571969
+@globals	9c99b18701db7577	90	1579
 main.allx	9fca62a68a57c28a	150	4736
 main.main	274d442431651bab	977	32847
 main.removeAll	dc161da8994b91a4	303	10323
@@ -51,6 +51,7 @@ sober_entry	94b53f76c1158d26	1878	52357
 std/convert.FormatInt	85e74a469462b98a	119	3724
 std/convert.decWord	e30a055678204a0d	184	5523
 std/convert.formatUint	e1e7a8d5ffec6123	642	20856
+std/internal/sys.ClockGetTime	f7f6af72a51d7995	26	966
 std/internal/utf8.Parse	8d0c1dda0783bbb0	432	13961
 std/io.Close	819a29fec997d1bd	20	666
 std/io.Open	a5e4091ff2b97200	332	10711
@@ -61,7 +62,7 @@ std/io.dropCR	bf47a223571a13cd	182	5548
 std/io.errOf	2d11e1af5df4e064	242	7243
 std/io.joined	1447b595a0c1de35	400	12823
 std/os.Mkdir	65278efbc6e6bf03	178	5734
-std/os.Monotonic	838e2b0f417acc51	188	6430
+std/os.Monotonic	af58f1a076a6674a	186	6301
 std/os.Run	50306d067d9a68ab	560	18530
 std/os.argz	b96be6b4fee7c815	340	11149
 std/os.errOf	066b632958ca0ed6	194	5777

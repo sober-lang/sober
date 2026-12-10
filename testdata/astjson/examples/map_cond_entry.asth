@@ -1,0 +1,6 @@
+@@full	fa4be5fce7a35da9	911	22347
+@head	7aaa9b710c68c96c	0	72
+func addOrInit	7e8b60787d620ac1	33	1163
+func get	fbd30751a5f3d396	20	721
+func main	8b2a283485056790	70	2231
+func setIfAbsent	085e7e8591d219c9	22	843

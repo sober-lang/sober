@@ -1,0 +1,79 @@
+package main
+
+// xparの題材: SOBER_RAW_EXPAND=1（--no-opt）では、mut引数を受ける関数は呼び出し点ごとに展開される。
+// 段ごとに8回呼ぶ形を4段重ねると、mainの1つの関数に葉が8^4 = 4096回展開され、大きさが決まる（stdの大きさに依らない）。
+// 既定のビルドでは葉も段も小さい関数のまま
+
+type Acc struct {
+    a int
+    b int
+    c int
+    d int
+}
+
+func leaf(s mut Acc, x int) {
+    mut t := s.a * 31 + x
+    if t & 1 == 1 {
+        t = t ^ (s.b >> 3)
+    } else {
+        t = t + s.c
+    }
+    s.a = t
+    s.b = s.b + (t & 255)
+    s.c = s.c ^ (t >> 5)
+    s.d = s.d + 1
+    if s.d & 7 == 0 {
+        s.b = s.b * 3 + s.a
+    }
+    s.c = s.c + (s.b & 15)
+}
+
+func step1(s mut Acc, x int) {
+    leaf(mut s, x)
+    leaf(mut s, x + 1)
+    leaf(mut s, x + 2)
+    leaf(mut s, x + 3)
+    leaf(mut s, x + 4)
+    leaf(mut s, x + 5)
+    leaf(mut s, x + 6)
+    leaf(mut s, x + 7)
+}
+
+func step2(s mut Acc, x int) {
+    step1(mut s, x)
+    step1(mut s, x + 8)
+    step1(mut s, x + 16)
+    step1(mut s, x + 24)
+    step1(mut s, x + 32)
+    step1(mut s, x + 40)
+    step1(mut s, x + 48)
+    step1(mut s, x + 56)
+}
+
+func step3(s mut Acc, x int) {
+    step2(mut s, x)
+    step2(mut s, x + 64)
+    step2(mut s, x + 128)
+    step2(mut s, x + 192)
+    step2(mut s, x + 256)
+    step2(mut s, x + 320)
+    step2(mut s, x + 384)
+    step2(mut s, x + 448)
+}
+
+func step4(s mut Acc, x int) {
+    step3(mut s, x)
+    step3(mut s, x + 512)
+    step3(mut s, x + 1024)
+    step3(mut s, x + 1536)
+    step3(mut s, x + 2048)
+    step3(mut s, x + 2560)
+    step3(mut s, x + 3072)
+    step3(mut s, x + 3584)
+}
+
+func main() {
+    mut s := Acc{a: 1, b: 2, c: 3, d: 0}
+    step4(mut s, 0)
+    println(s.a, s.b, s.c, s.d)
+}

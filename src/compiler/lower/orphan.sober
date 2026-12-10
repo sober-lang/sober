@@ -189,9 +189,9 @@ func buildOrphRt(st mut St) {
         sibT = bin(mut st, BAnd, cmp(mut st, CGe, c, iconst(mut st, 2)), cmp(mut st, CEq, load(mut st, rec, SR_EXIT), iconst(mut st, 1)))
         sib = sibT
     } else {
-        sib = if st.rtMut == 128 { cmp(mut st, CGe, c, iconst(mut st, 2)) } else { bin(mut st, BAnd, cmp(mut st, CGe, c, iconst(mut st, 2)), cmp(mut st, CEq, load(mut st, rec, SR_EXIT), iconst(mut st, 1))) }
+        sib = if mutIs(st.rtMut, "128") { cmp(mut st, CGe, c, iconst(mut st, 2)) } else { bin(mut st, BAnd, cmp(mut st, CGe, c, iconst(mut st, 2)), cmp(mut st, CEq, load(mut st, rec, SR_EXIT), iconst(mut st, 1))) }
     }
-    hitc := if st.rtMut == 126 || st.rtMut == 147 { cmp(mut st, CEq, c, iconst(mut st, 1)) } else { bin(mut st, BOr, cmp(mut st, CEq, c, iconst(mut st, 1)), sib) }
+    hitc := if mutIs(st.rtMut, "126") || mutIs(st.rtMut, "147") { cmp(mut st, CEq, c, iconst(mut st, 1)) } else { bin(mut st, BOr, cmp(mut st, CEq, c, iconst(mut st, 1)), sib) }
     if ioChk(mut st) {
         chkFail(mut st, bin(mut st, BAnd, sibT, cmp(mut st, CEq, hitc, iconst(mut st, 0))), "io-check: the orphan walk passed a scope ", ptoi(mut st, rec), " whose child died after its body reached the exit\n")
     }

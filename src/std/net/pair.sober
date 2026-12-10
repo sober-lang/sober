@@ -2,6 +2,7 @@ package net
 
 import "std/internal/conn"
 import "std/internal/sec"
+import "std/internal/sys"
 import "std/io"
 import "std/task"
 
@@ -18,7 +19,7 @@ func Pair(server func(c Conn) error?, client func(c Conn)) error? {
         return io.Expired{}
     }
     mut sv := mut []byte{0, 0, 0, 0, 0, 0, 0, 0}
-    r := sysCall(53, 1, 526337, 0, sysAddr(sv), 0, 0)
+    r := internal.sys.SocketPair(internal.sys.AF_UNIX, internal.sys.SOCK_STREAM | internal.sys.SOCK_NONBLOCK | internal.sys.SOCK_CLOEXEC, 0, mut sv)
     if r < 0 {
         return internal.conn.ErrOf(0 - r)
     }

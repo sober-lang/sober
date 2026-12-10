@@ -522,7 +522,7 @@ func asmProgram(vals []PkgVal, md Mod, out mut Program) string {
         freeze(ff), freeze(fnd), freeze(fe), freeze(fm), freeze(fc), freeze(ftr), freeze(fclo), freeze(fchi), freeze(cal),
         freeze(cf), freeze(cn), freeze(cv), freeze(ch), freeze(cd), freeze(en), freeze(ep), freeze(paths), freeze(stds), map[string]string{},
         freeze(kf), freeze(kn), freeze(klo), freeze(khi), freeze(knm), freeze(kb),
-        fvPendPack(freeze(pk), freeze(fl), freeze(pl3), freeze(ph3), freeze(pr3)), freeze(zd), []int{}, "", []string{}, []int{}, logs, []int{}}
+        fvPendPack(freeze(pk), freeze(fl), freeze(pl3), freeze(ph3), freeze(pr3)), freeze(zd), []int{}, "", []string{}, []int{}, logs, []int{}, ""}
     cx := ProgCx(p)
     if cycleAt(cx).file >= 0 {
         return "import cycle"

@@ -94,12 +94,12 @@ func cellLeave(st mut St, tb int, me int) {
 }
 
 // 開発用 --rt-mutant: taskの終わりで格納場所の鍵を返さない（検査 doubles の celldie が止まることを確かめる）
-const CELL_MUT_KEEP = 106
+const CELL_MUT_KEEP = "106"
 
 // taskの終わり（罠から戻った後）: 格納場所の鍵を持ったまま死んだ（TC_CELL ≠ 0）なら鍵を返す。毒は立てない: 値を書くのは鍵を返す直前の
 // 1回だけなので、鍵の中で死んでも表は前の値のまま（domainは本体がその場で状態を書くので毒にする）
 func cellDiedIn(st mut St, tcb int) {
-    if !st.cellUse || st.rtMut == CELL_MUT_KEEP {
+    if !st.cellUse || mutIs(st.rtMut, CELL_MUT_KEEP) {
         return
     }
     c := load(mut st, tcb, TC_CELL)

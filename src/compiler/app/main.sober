@@ -107,6 +107,18 @@ const EIrTags = cli.Env{name: "SOBER_IR_TAGS", help: "1 tags the IR text and the
 const ENoRflow = cli.Env{name: "SOBER_NO_RFLOW", help: "skip the region elision of returned values", dev: true}
 const ERflowMeter = cli.Env{name: "SOBER_RFLOW_METER", help: "count the garbage of the region elision", dev: true}
 const ERflowWhy = cli.Env{name: "SOBER_RFLOW_WHY", help: "print why each function is or is not taken by the region elision", dev: true}
+const EDvfy = cli.Env{name: "SOBER_DVFY", help: "run the dest verifier and print its violations instead of failing", dev: true}
+const EDvfyFn = cli.Env{name: "SOBER_DVFY_FN", help: "with SOBER_DVFY, print the IR of the functions whose name contains this", dev: true}
+const EDvfyMeter = cli.Env{name: "SOBER_DVFY_METER", help: "count the bytes built for the caller that the result does not reach", dev: true}
+const EDvmTrace = cli.Env{name: "SOBER_DVM_TRACE", help: "with SOBER_DVFY_METER, print each exit check and each mark", dev: true}
+const EDest = cli.Env{name: "SOBER_DEST", help: "new: run the dest analysis on the typed tree and print its verdict for each allocation point next to the current one; x: the slower IR-level analysis instead; xy: both, the IR verdict added to each line (output unchanged)", dev: true}
+const EDestConv = cli.Env{name: "SOBER_DEST_CONV", help: "build: =1 makes every call to a callee that may read the dest depth register write it (0 = no dest) and the callees keep it (turns the build cache off)", dev: true}
+const EDestCheck = cli.Env{name: "SOBER_DEST_CHECK", help: "with SOBER_DEST_CONV=1, =1 makes each reading callee write a sentinel after the read and panic when it reads the sentinel (a call that did not write)", dev: true}
+const EDestSum = cli.Env{name: "SOBER_DEST_SUM", help: "with SOBER_DEST=new, print the function summaries and the points-to sets", dev: true}
+const EDestProf = cli.Env{name: "SOBER_DEST_PROF", help: "with SOBER_DEST, print the time and the round count of the dest analysis", dev: true}
+const EYdWhy = cli.Env{name: "SOBER_YD_WHY", help: "with SOBER_DEST=new, print the bits of each node, parameter and return value of the named function", dev: true}
+const EYdGrow = cli.Env{name: "SOBER_YD_GROW", help: "with SOBER_DEST=new, =1 lets the dest analysis also place mut slice and map literals (values grown by append) — for comparison only", dev: true}
+const EYdInl = cli.Env{name: "SOBER_YD_INL", help: "with SOBER_DEST=new, =0 makes the dest analysis treat calls to inlined functions and their values as unknown (no summary)", dev: true}
 const ERsinkStat = cli.Env{name: "SOBER_RSINK_STAT", help: "print how many loop region enters stay at the loop body head or move to a later point", dev: true}
 const ERsinkMut = cli.Env{name: "SOBER_RSINK_MUT", help: "mutant for the gate check: move loop region enters past an allocation point (1 = verified, 2 = unverified)", dev: true}
 const ERawExpand = cli.Env{name: "SOBER_RAW_EXPAND", help: "1 expands at every call site without the passes (optdiff, regionbound)", dev: true}
@@ -115,7 +127,7 @@ const ERuleordOff = cli.Env{name: "SOBER_RULEORD_OFF", help: "1 keeps the discov
 const ERuleordNorenum = cli.Env{name: "SOBER_RULEORD_NORENUM", help: "1 sorts the chains without renumbering", dev: true}
 const ERuleordStats = cli.Env{name: "SOBER_RULEORD_STATS", help: "1 prints the rule order statistics", dev: true}
 const ECover = cli.Env{name: "SOBER_COVER", help: "the file a coverage-instrumented executable (build --cover) writes its marks to", dev: true}
-const ETestRtMutant = cli.Env{name: "SOBER_TEST_RT_MUTANT", help: "test builds with rt mutant <n> (self-tests of the std nets — scripts/schedfuzz.sh)", dev: true}
+const ETestRtMutant = cli.Env{name: "SOBER_TEST_RT_MUTANT", help: "test builds with the rt mutant <name> (self-tests of the std nets — scripts/schedfuzz.sh)", dev: true}
 const EMutateOne = cli.Env{name: "SOBER_MUTATE_ONE", help: "test --mutate builds only mutant <n> without the switches and runs every test (the schemata net)", dev: true}
 const ENumOff = cli.Env{name: "SOBER_NUMOFF", help: "offset the late numbers (the numpert net)", dev: true}
 const EXdbg = cli.Env{name: "SOBER_XDBG", help: "name[,name…] dumps the register allocation of the matching functions (with SOBER_WORKERS=1 SOBER_CHECK_REPLAY=0 SOBER_BUILD_CACHE=0)", dev: true}
@@ -124,6 +136,7 @@ const EMemrepMut = cli.Env{name: "SOBER_MEMREP_MUT", help: "n (1..4) builds --me
 const ERaCheck = cli.Env{name: "SOBER_RACHECK", help: "check the register allocation of every function before emitting it and print a racheck line for each function it rejects (scripts/racheck.sh); the value 2 also keeps the unused block params after the post-inline mem2reg, so that the allocation of unused params is checked", dev: true}
 const ERaDump = cli.Env{name: "SOBER_RADUMP", help: "write the inputs of the register allocation of every function the optimizing backend emits into this directory (development tool; lower/radump.sober)", dev: true}
 const ESlotPoison = cli.Env{name: "SOBER_SLOT_POISON", help: "poison the slots of the generated code", dev: true}
+const ERegionPoison = cli.Env{name: "SOBER_REGION_POISON", help: "build: poison the regions a lowered depth leaves (development check of reads after a region is left; turns the build cache off)", dev: true}
 const EStrix = cli.Env{name: "SOBER_STRIX", help: "the mode of the string index of the lowering", dev: true}
 const ESymsMn = cli.Env{name: "SOBER_SYMS_MN", help: "1 appends the address of rt.mn to the symbol list (the areacheck net)", dev: true}
 
@@ -155,8 +168,7 @@ const TrapProbe = cli.BoolFlag{name: "trap-probe", help: "the task trap probe in
 const TraceErrors = cli.BoolFlag{name: "trace-errors", help: "instrument the error exits", dev: true}
 const TraceEffects = cli.BoolFlag{name: "trace-effects", help: "instrument the function effects", dev: true}
 const VecCheck = cli.BoolFlag{name: "vec-check", help: "check the window of every SIMD block read (rt mutant 56 — exit 103)", dev: true}
-const Mutant = cli.IntFlag{name: "rt-mutant", help: "build with an rt mutant (self-tests of the nets)", opt: true, dev: true,
-    allow: []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 131, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 217, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 235, 236, 239}}
+const Mutant = cli.StrFlag{name: "rt-mutant", arg: "<name>", help: "build with the rt mutant <name> (self-tests of the nets; the names are listed in src/compiler/lower/mutants.sober)", opt: true, dev: true}
 const Layout = cli.IntFlag{name: "layout", arg: "<seed>", help: "permute the code layout (v2)", min: 1, max: 999, opt: true, dev: true}
 const LayoutV1 = cli.IntFlag{name: "layout-v1", arg: "<seed>", help: "permute the code layout (v1)", min: 1, max: 999, opt: true, dev: true}
 const LayoutV3 = cli.IntFlag{name: "layout-v3", arg: "<seed>", help: "permute the code layout (v2 with the function start shifted by 0 to 63 bytes)", min: 1, max: 999, opt: true, dev: true}
@@ -177,8 +189,8 @@ const Build = cli.Command{
     summary: "build an executable",
     bools: []cli.BoolFlag{NoOpt, Passes, DumpIr, NoVec, NoRflow, NoSpec, NoVerify, Typer, TyperDiff, CutStat, UbfStat, FrameStat, FrameSpills, MemRep, MapStat,
         DeathTrace, TrapProbe, TraceErrors, TraceEffects, FitCheck, FitOff, BuildTest, Cover, MutateB, VecCheck, ColdEmit, BlkMap},
-    strs: []cli.StrFlag{Out, StopAfter, LayoutSave, LayoutPin, Profile},
-    ints: []cli.IntFlag{Mutant, Layout, LayoutV1, LayoutV3, LayoutGap},
+    strs: []cli.StrFlag{Out, StopAfter, LayoutSave, LayoutPin, Profile, Mutant},
+    ints: []cli.IntFlag{Layout, LayoutV1, LayoutV3, LayoutGap},
     choices: []cli.ChoiceFlag{Emit, Backend, CallStat},
     pos: []cli.Positional{Entry},
     env: []cli.Env{EBuildCache, ECache, ELowerSplit, ETaskRegion, EVerify, EStages},
@@ -303,8 +315,8 @@ const Sober = cli.App{
     commands: []cli.Command{Build, Run, Check, Test, Fuzz, Watch, Fmt, Iface, Fix, Doc, Outline, CacheInfo, CacheGc, Lex, Parse},
     env: []cli.Env{EBuildCache, ECache, ECacheMax, ECacheGens, EWatchMs, EWatchQuiet, EWatchBuild, EWatchTest, ELowerSplit, ETaskRegion, ECheckCache, ECheckReplay, EVerify, EStages,
         EBuildPar, EDesugarPar, ECheckStop, EL0, ESelfKey, ECacheStat, ECacheFsck, EPkgCache, ESumCheck, ESumConst, EK0Log, EDkAudit, EDsMemo, ETyAudit, ETyOrder, ETyPadA, ETyPadB, EPkgFin, EPkgFinStat, EPkgFinVerify, EPkgDecl, EPkgDeclStat, EPkgDeclCheck, EFinishDie, EParcheckDie, EJsonwMut,
-        EEmbedSkew, EBakeStd, ECacheMerge, ELowerDie, ELowerRev, EXparDie, EXparCeil, ECheckDie, ESpawncheckDie, ESpawncheckAll, EParStats, EBuildRoute, EIrinlOrder, ENoretOrder, ESpecOrder, ERflowOrder, EIrTags, ENoRflow, ERflowMeter, ERflowWhy, ERsinkStat, ERsinkMut, ERawExpand, EChainRev, ERuleordOff, ERuleordNorenum,
-        ERuleordStats, ENumOff, EXdbg, ENumNoPatch, ERaCheck, ERaDump, ESlotPoison, EMemrepMut, EStrix, ESymsMn, ECover, EMutateOne, ETestRtMutant},
+        EEmbedSkew, EBakeStd, ECacheMerge, ELowerDie, ELowerRev, EXparDie, EXparCeil, ECheckDie, ESpawncheckDie, ESpawncheckAll, EParStats, EBuildRoute, EIrinlOrder, ENoretOrder, ESpecOrder, ERflowOrder, EIrTags, ENoRflow, ERflowMeter, ERflowWhy, EDvfy, EDvfyFn, EDvfyMeter, EDvmTrace, EDest, EDestConv, EDestCheck, EDestSum, EDestProf, EYdWhy, EYdInl, EYdGrow, ERsinkStat, ERsinkMut, ERawExpand, EChainRev, ERuleordOff, ERuleordNorenum,
+        ERuleordStats, ENumOff, EXdbg, ENumNoPatch, ERaCheck, ERaDump, ESlotPoison, ERegionPoison, EMemrepMut, EStrix, ESymsMn, ECover, EMutateOne, ETestRtMutant},
 }
 
 func fail(msg string) int {
@@ -403,7 +415,7 @@ func frozenLines(p loader.Program, std map[string]string) int {
 
 // load の拒否の診断（diag.Format — `load error: <理由>`、位置があれば `load error at <path>:<行>:<列>: <理由>`）
 func loadDiag(p loader.Program, std map[string]string, err error?) string {
-    return diag.Format(err, where(p, std, diag.At(err)))
+    return diag.Format(err, whereOff(p, std, diag.At(err), diag.AtOff(err)))
 }
 
 // 脱糖 / lower の拒否の診断（diag.Format — `desugar error at <path>:<行>:<列> (<種類>)` / `lower error at … (<種類>)`。
@@ -428,6 +440,17 @@ func errDiag(p loader.Program, std map[string]string, err error?) string {
 // ファイル file の字句の位置 tok の `<path>:<行>:<列>`（ファイルが引けなければ `token <tok>`）
 func srcPos(p loader.Program, std map[string]string, file int, tok int) string {
     return where(p, std, diag.Pos{file: file, tok: tok})
+}
+
+// 位置 at の字句の先頭から off バイト先の `<path>:<行>:<列>`（エスケープの拒否のバックスラッシュ）
+func whereOff(p loader.Program, std map[string]string, at diag.Pos, off int) string {
+    if at.file >= 0 {
+        src, ok := loader.SourceFs(p, at.file, std)
+        if ok {
+            return diag.WhereOff(p.file_path[at.file], src, at.tok, off)
+        }
+    }
+    return "token ${at.tok}"
 }
 
 // 位置 at の `<path>:<行>:<列>`（diag.Where — ファイルが引けなければ `token <tok>`）

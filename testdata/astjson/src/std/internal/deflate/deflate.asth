@@ -1,4 +1,4 @@
-@@full	7f9311496b6cbfd1	45552	1429462
+@@full	1950542bbface35a	45616	1431510
 @head	0e72b5fd131e27fb	0	213
 const dcOff	8fc2f1f7687e3d27	1	47
 const dfOff	3f85ee3858cef755	1	47
@@ -53,7 +53,7 @@ func hashBits	112cc3b6725b4557	21	776
 func hput	bb0cf998bf70c0e1	57	1927
 func insert	3bd579c779932ce3	117	3944
 func keep	72c126b73a11c3eb	119	3863
-func lazy	e397bce043deac81	516	16581
+func lazy	fd7358674bc8f2c5	528	16957
 func lengths	808ecabb03d5488e	728	22718
 func lg16	e4d020efb1966258	81	2617
 func longest	bdb28c34ab957d73	224	7468

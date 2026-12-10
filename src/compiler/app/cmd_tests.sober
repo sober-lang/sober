@@ -21,6 +21,10 @@ import "lower"
 // 全部通ったpackageの印字は格納場所に覚え、次の同じ問い合わせはビルドせずに走らせずに同じ印字を返す（結果の再生 — --fresh で走らせ直す）。
 // --cover（--cover-out / --cover-pkg も同じ）: テストのビルドにカバレッジの計装を掛け、子ごとのフラグをORで合わせてpackageごとに表の下へ報告する
 func cmdTest(cl cli.Parsed) int {
+    mb := testMutantBad()
+    if mb != 0 {
+        return mb
+    }
     pkgs := cli.PosList(cl, Pkgs)
     if cli.Bool(cl, TWiring) {
         return testWiring(pkgs)
@@ -141,6 +145,24 @@ func testMutate(pkgs []string, work string, prefix string, fresh bool, outPath s
 // 環境変数SOBER_MUTATE_ONE（照合の検査 — ミュータントnだけのbuild。無ければ -1）
 func mutateOne() int {
     return envNat("SOBER_MUTATE_ONE")
+}
+
+// 環境変数SOBER_TEST_RT_MUTANT（テストのbuildに入れるrtのミュータントの名前 — 無ければ空）
+func testMutant() string {
+    v, err := os.Getenv("SOBER_TEST_RT_MUTANT")
+    if err != nil || v == nil {
+        return ""
+    }
+    return v
+}
+
+// SOBER_TEST_RT_MUTANTが一覧に無い名前なら拒否する（終了コード2）。無いか一覧にあれば0
+func testMutantBad() int {
+    m := testMutant()
+    if m == "" || lower.MutantKnown(m) {
+        return 0
+    }
+    return badMutant("SOBER_TEST_RT_MUTANT", m)
 }
 
 // 環境変数 name の 10 進の自然数（無い・空・数字でなければ -1）
@@ -296,10 +318,10 @@ func failTally() TestTally {
 // テストのビルドのELF（格納場所bdがあれば後段の関数キャッシュのパス）
 func testExe(p0 loader.Program, bd string, bv lower.BcView, pcs []loader.PcPut) ([]byte, error?) {
     p := buildKinds(p0)?
-    // SOBER_TEST_RT_MUTANT = n: rtのミュータントnを入れたテストのビルド（stdの検査一式が壊れたrtを捕まえるかの自己検査 — 関数キャッシュは通さない。
+    // SOBER_TEST_RT_MUTANT = <名前>: rtのミュータントを入れたテストのビルド（stdの検査一式が壊れたrtを捕まえるかの自己検査 — 関数キャッシュは通さない。
     // 環境変数は結果の再生の鍵に入るので、ミュータントの結果が素の結果として再生されることはない）
-    m := envNat("SOBER_TEST_RT_MUTANT")
-    if m > 0 {
+    m := testMutant()
+    if m != "" {
         return lower.RtMutantLay(p, m, 0, false, lower.VfyLast)
     }
     if bd != "" {

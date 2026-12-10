@@ -1,0 +1,30 @@
+package main
+
+// 着かないバイトの計量（SOBER_DVFY_METER）の自己検査の題材: mutの仮引数（anchor）へ作る確保。
+// pushはその場の伸長（8 B）を20回（全部がaへ着く）。resetは16 Bの列を作ってから24 Bの列で置き換える（16 Bが着かなかった）
+
+import "std/iter"
+
+func push(xs mut []int, v int) {
+    xs = append(xs, v)
+}
+
+func fill(xs mut []int, n int) {
+    for i <- iter.Range(0, n) {
+        push(mut xs, i)
+    }
+}
+
+func reset(xs mut []int) {
+    xs = mut []int{1, 2}
+    xs = mut []int{3, 4, 5}
+}
+
+func main() {
+    mut a := mut []int{}
+    fill(mut a, 20)
+    println(len(a))
+    mut b := mut []int{}
+    reset(mut b)
+    println(len(b))
+}

@@ -16,14 +16,14 @@ func xMemK(e mut xF, c mut XCode, k int) {
     }
     if k == 2 {
         e.putAt = -1
-        if e.rtMut != MUT_MEMOKEEP {
+        if !mutIs(e.rtMut, MUT_MEMOKEEP) {
             xMemoClear(mut e)
         }
     } else if k == 3 {
         e.memOn = false
     } else {
         e.memOn = k == 1
-        if !e.memOn && e.rtMut != MUT_MEMOKEEP {
+        if !e.memOn && !mutIs(e.rtMut, MUT_MEMOKEEP) {
             xMemoClear(mut e)
         }
     }

@@ -109,7 +109,7 @@ func hdrRoot(st mut St, f FnRef, v0 int, p int, def mut []int, ext bool) int {
                 return HDR_SAFE
             }
             return HDR_UNK
-        } else if op == OpSlotaddr || op == OpGlobal || op == OpFsAddr {
+        } else if op == OpSlotaddr || opGlobalAddr(op) {
             return HDR_SAFE
         } else {
             return HDR_UNK

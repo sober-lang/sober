@@ -1,4 +1,4 @@
-@@full	81d3f0cf3e5004c5	35591	1249054
+@@full	733599f4a667d41e	36002	1261584
 @head	332b7278e26887b7	0	515
 func TestH2BodyBig	9815f2acb9778216	117	3664
 func TestH2BodyGrow	2ddd7d81a9bf17ba	97	3030
@@ -9,7 +9,7 @@ func TestH2CtlFlood	7a98e858db8912d7	75	2377
 func TestH2EmptyFlood	0a35bfe6469bd0e4	57	1848
 func TestH2GzipHeadDelay	309e2102ae80a01d	138	4137
 func TestH2HeadReuse	7e9f968b394add29	301	9494
-func TestH2HostileConn	4459faef86a05589	360	11644
+func TestH2HostileConn	5950c3e46610b39b	432	13944
 func TestH2HostileStreams	29f7bcf6f81a287c	165	4988
 func TestH2Malformed	7d939f7604b090dc	228	7489
 func TestH2One	9f3cf2b2b8111eba	41	1343
@@ -28,11 +28,11 @@ func h2dRun	71bfc7c648016560	10	393
 func h2dRun2	3aef4562b330671e	82	2712
 func h2dServe	648f705c697ca6ff	35	1161
 func h2eReq	256e0d1f6f26ddd6	108	3694
-func h2fClient	0a4e459fd795f5bf	220	7607
+func h2fClient	f2a631fb2506dc36	220	7631
 func h2fReq	9d3f580796a0c619	82	2917
 func h2fRun	4a6ceb5aef46bc0f	13	519
 func h2fRun2	49a78fc0e8cb16d4	82	2756
-func h2gClient	034886b12895db5f	151	5107
+func h2gClient	c8c77143848d0959	151	5131
 func h2gRun	8e09a2403fc2908b	10	411
 func h2gRun2	63cf5a8ce92a5387	70	2353
 func h2hBlock	f589d2bc4ca052ed	50	1789

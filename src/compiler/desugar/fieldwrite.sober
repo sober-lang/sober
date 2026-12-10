@@ -274,3 +274,68 @@ func FieldViolation(st mut S, j int) (int, NodeRef, StrRef, NodeRef, int) {
     }
     return 0 - 1, NodeRef(-1), StrRef(-1), NodeRef(-1), 0 - 1
 }
+
+// 表層型 y の値が mut のコンテナ（mut の slice / map）を含みうるか。保守側: 型が分からない・型変数・深さ fuel を使い切ったら含みうる。
+// 関数値（クロージャ）は imm の値だけを捕捉する（spec F-9）ので含まない。宛先構築の解析が mut の束縛の別名（逆向きの辺）を足すかを決めるのに使う
+func YMayHoldMut(st mut S, y int, fuel int) bool {
+    if y < 0 || fuel <= 0 {
+        return true
+    }
+    x := YAt(mut st, y)
+    k := x.k
+    if k == YInt || k == YBool || k == YString || k == YNone || k == YNever || k == YNil || k == YFloat || k == YByte || k == YFn {
+        return false
+    }
+    if k == YSlice {
+        return x.b == 1 || YMayHoldMut(mut st, x.a, fuel - 1)
+    }
+    if k == YMap {
+        return x.c == 1 || YMayHoldMut(mut st, x.a, fuel - 1) || YMayHoldMut(mut st, x.b, fuel - 1)
+    }
+    if k == YOpt {
+        return YMayHoldMut(mut st, x.a, fuel - 1)
+    }
+    if k == YTuple {
+        for i <- iter.Range(0, lenL(mut st, yLa(x))) {
+            if YMayHoldMut(mut st, latI(mut st, yLa(x), i), fuel - 1) {
+                return true
+            }
+        }
+        return false
+    }
+    if k != YDecl {
+        return true
+    }
+    body := nC(nodeOf(mut st, yNa(x)))
+    bk := kindN(mut st, body)
+    if bk == ast.BFunc {
+        return false
+    }
+    if bk == ast.BStruct || bk == ast.BError {
+        return yFieldsMayHoldMut(mut st, x, lA(nodeOf(mut st, body)), fuel)
+    }
+    if bk == ast.BUnion {
+        vs := lA(nodeOf(mut st, body))
+        for v <- iter.Range(0, lenL(mut st, vs)) {
+            if yFieldsMayHoldMut(mut st, x, lB(nodeOf(mut st, latN(mut st, vs, v))), fuel) {
+                return true
+            }
+        }
+        return false
+    }
+    if bk == ast.BDefined {
+        // named scalar は下地の型
+        return YMayHoldMut(mut st, yTe(mut st, x.b, lB(nodeOf(mut st, yNa(x))), nA(nodeOf(mut st, body))), fuel - 1)
+    }
+    return true
+}
+
+func yFieldsMayHoldMut(st mut S, x YT, fs ListRef, fuel int) bool {
+    for i <- iter.Range(0, lenL(mut st, fs)) {
+        ft := ySubst(mut st, yTe(mut st, x.b, lB(nodeOf(mut st, yNa(x))), nB(nodeOf(mut st, latN(mut st, fs, i)))), yLc(x))
+        if YMayHoldMut(mut st, ft, fuel - 1) {
+            return true
+        }
+    }
+    return false
+}

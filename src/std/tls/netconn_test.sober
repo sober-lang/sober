@@ -108,21 +108,44 @@ func ncPeer(port int) string {
     return res
 }
 
-func ncAccept(l net.Listener, cfg Config) (string, error?) {
+// viaOpenなら、状態をServeの握手（openConn）で作る。openConnは自分のregionに入るので、記録する深度は呼び手より深い
+func ncAccept(l net.Listener, cfg Config, viaOpen bool) (string, error?) {
     mut v := "none"
     for nc <- net.Accept(l)? {
         // acceptNetの本体と同じ（handshake → 状態 → internal.conn.Give → 積み残しとclose_notify）
-        blk := handshake(nc, cfg)?
-        s := stateOf(blk, workNew())
-        _ = leaseOp(5, s.st.blk, fSeat + 1, leaseOp(11, []int{}, 0, 0))
-        internal.conn.Give(nc.fd, []internal.sec.State{s}, (c) => {
-            v = ncServe(c)
-        })
-        _ = flushMode(s.st, nc.fd, 0)
-        _ = net.Send(nc, closeRecord(s.st))
+        so := if viaOpen { openConn(nc, []serveCtx{serveCtx{cfg: cfg, hu: waitUnits(10000 * 1000000) * 65536, hiv: 0, wk: workNew()}}) } else { ncState(nc, cfg) }
+        if so == nil {
+            v = "hs"
+        } else if viaOpen {
+            // 2回目の後でkを返し、openConnの深度（記録した深度）を書き潰してから、次のkで続きを読む
+            // 席が格納場所の深度でなく記録した深度にあれば、ここで壊れる（ミュータント240）
+            mut head := ""
+            internal.conn.Give(nc.fd, []internal.sec.State{so}, (c) => {
+                head = ncHead(c)
+            })
+            ncScribble(24)
+            internal.conn.Give(nc.fd, []internal.sec.State{so}, (c) => {
+                v = "${head}/${ncShow(c, false)}"
+            })
+            _ = flushMode(so.st, nc.fd, 0)
+            _ = net.Send(nc, closeRecord(so.st))
+        } else {
+            internal.conn.Give(nc.fd, []internal.sec.State{so}, (c) => {
+                v = ncServe(c)
+            })
+            _ = flushMode(so.st, nc.fd, 0)
+            _ = net.Send(nc, closeRecord(so.st))
+        }
         break
     }
     return v, nil
+}
+
+func ncState(nc net.Conn, cfg Config) internal.sec.State? {
+    blk := handshake(nc, cfg) catch return nil
+    s := stateOf(blk, workNew())
+    _ = leaseOp(5, s.st.blk, fSeat + 1, leaseOp(11, []int{}, 0, 0))
+    return s
 }
 
 // 1回の受け: 平文の切片を "," で繋ぎ、Putで返す。stopなら最初の切片でbreak
@@ -159,30 +182,43 @@ func ncScribble(n int) int {
     return if n == 0 { len(b) } else { ncScribble(n - 1) + int(b[0]) }
 }
 
-// 1回目（"hello"でbreak）・2回目（最初の切片でbreak — 次のrecordの前半が持ち越しに残る）・3回目（相手のclose_notifyまで）
-func ncServe(c net.Conn) string {
+// 1回目（"hello"でbreak）と2回目（最初の切片でbreak。次のrecordの前半が持ち越しに残る）
+func ncHead(c net.Conn) string {
     a := ncShow(c, true)
     b := ncShow(c, true)
-    // 2回目の後: 持ち越し（3000バイトのrecordの前半）は席にある。受けの関数が使った深度のregionを書き潰してから続きを読む
-    // （席が格納場所の深度でなく受けの深度にあれば、ここで壊れる — ミュータント112）
+    // 2回目の後: 持ち越し（3000バイトのrecordの前半）は席にある
     seated := leaseOp(4, c.sec[0].st.blk, fSeat, 0) != 0
-    ncScribble(24)
-    d := ncShow(c, false)
-    return "${Protocol(c)}/${a}/${b}/${if seated { "seat" } else { "noseat" }}/${d}"
+    return "${Protocol(c)}/${a}/${b}/${if seated { "seat" } else { "noseat" }}"
 }
 
-func TestNetConn() {
+// ncHeadの後、3回目（相手のclose_notifyまで）
+func ncServe(c net.Conn) string {
+    h := ncHead(c)
+    // 受けの関数が使った深度のregionを書き潰してから続きを読む。席が格納場所の深度でなく受けの深度にあれば、ここで壊れる（ミュータント112）
+    ncScribble(24)
+    return "${h}/${ncShow(c, false)}"
+}
+
+func ncRun(viaOpen bool) string {
     mut peer := ""
     e := net.Listen("127.0.0.1:0", (l) => {
         port := net.Port(l)
         cfg := Alpn(rmCfg(), []string{"h2", "http/1.1"})
         r, _ := task.Run((s task.Scope) => {
             h := task.Spawn(s, () => ncPeer(port))
-            v := ncAccept(l, cfg) catch "acc"
+            v := ncAccept(l, cfg, viaOpen) catch "acc"
             "${v}//${task.Join(h)}"
         }, deadline: 10000 * task.MS)
         peer = r
     })
-    assert(e == nil)
-    assert(peer == "http/1.1/hello/abc/seat/#3000,xyz,k//hello|abc|#3000|xyz|k")
+    return if e == nil { peer } else { "listen" }
+}
+
+func TestNetConn() {
+    assert(ncRun(false) == "http/1.1/hello/abc/seat/#3000,xyz,k//hello|abc|#3000|xyz|k")
+}
+
+// Serveの握手（openConn）で作った状態: 持ち越しの席は格納場所の深度にあり、kを返した後にopenConnの深度を書き潰しても続きが読める（ミュータント240）
+func TestNetConnOpen() {
+    assert(ncRun(true) == "http/1.1/hello/abc/seat/#3000,xyz,k//hello|abc|#3000|xyz|k")
 }

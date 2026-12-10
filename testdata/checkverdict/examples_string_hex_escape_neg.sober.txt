@@ -1,0 +1,2 @@
+sober: load error at examples/string_hex_escape_neg.sober:6:18: invalid escape \xff in a string literal: the string is not valid UTF-8 from here — a string holds UTF-8 text; write other bytes as a []byte
+exit=1

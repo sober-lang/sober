@@ -1,0 +1,6 @@
+dvm3 @main.grow b7 %27 anchor sz=8 128 0 0 16
+dvm3 @main.swap b0 %10 anchor sz=8 8 8 0 1
+dvm3 @main.swap b0 %17 anchor sz=16 16 0 0 1
+dvm3 fn @main.grow 128 0 0 16
+dvm3 fn @main.swap 24 8 0 2
+dvm3-total 152 18 8 1 0 0 0 0 144 5 0

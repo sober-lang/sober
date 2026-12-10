@@ -1,0 +1,24 @@
+package main
+
+// regionの毒（SOBER_REGION_POISON）の自己検査の題材: catの結果の文字列は自分の深度で作られ、出口のrelocateが呼び手の深度へ写す。
+// ミュータント242（出口のrelocateを飛ばす）では結果が出た深度に残り、毒なしでは古い読みでも正しい値が読めて、毒ありでは化ける
+
+import "std/iter"
+
+func cat(n int) string {
+    mut s := ""
+    for i <- iter.Range(0, n) {
+        s = s + "ab${i}"
+    }
+    return s
+}
+
+func main() {
+    mut t := 0
+    for i <- iter.Range(3, 6) {
+        x := cat(i)
+        t += len(bytes(x))
+    }
+    println(t)
+    println(cat(4))
+}

@@ -411,8 +411,5 @@ func catB(a []byte, b []byte) []byte {
 }
 
 func boolByte(v bool) []byte {
-    if v {
-        return []byte{1}
-    }
-    return []byte{0}
+    return []byte{if v { 1 } else { 0 }}
 }

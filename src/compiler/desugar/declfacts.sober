@@ -323,3 +323,8 @@ func SetPkgSrcKey(st mut S, k int, a int, b int) {
         ksSet(mut st, KSKS, k * 2 + 1, b)
     }
 }
+
+// ヒープの文字列 r の中身（lowerの開発用の印字）
+func StrOf(st mut S, r StrRef) string {
+    return dfStrOf(mut st, r)
+}

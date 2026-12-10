@@ -369,11 +369,14 @@ func buildDepthReport(st mut St) {
     begin(mut st, st.rtDrep)
     meta := globaladdr(mut st, st.meta)
     // 変異116（logcheck）: 正常終了でログのバッファを書き出さない
-    if st.logUse && st.rtMut != 116 {
+    if st.logUse && !mutIs(st.rtMut, "116") {
         call(mut st, st.rtLogDrain, list0(mut st))
     }
     if st.callStat {
         callStatDump(mut st, meta)
+    }
+    if st.dvMeter {
+        dvMeterDump(mut st, meta)
     }
     if st.covG != -1 {
         coverDump(mut st)
@@ -382,7 +385,7 @@ func buildDepthReport(st mut St) {
         memHwDump(mut st, meta)
         store(mut st, meta, W_FD, iconst(mut st, 1))
     }
-    if st.rtMut == 13 {
+    if mutIs(st.rtMut, "13") {
         // map の成長の計数（--map-stat）を stderr へ（印字の fd を 1 に戻す）
         toStderr(mut st, meta)
         for k <- iter.Range(0, MS_N) {
@@ -443,6 +446,9 @@ func buildDepthReport(st mut St) {
 func buildPanic(st mut St, p loader.Program) {
     buildPanicMem(mut st)
     buildDepthReport(mut st)
+    if st.rtRPoison != -1 {
+        buildRegionPoison(mut st)
+    }
     if st.rtMemHw != -1 {
         buildMemSample(mut st)
         if st.rtStackPaint != -1 {

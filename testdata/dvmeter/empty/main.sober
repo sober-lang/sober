@@ -1,0 +1,31 @@
+package main
+
+import "std/iter"
+
+// 着かないバイトの計量（SOBER_DVFY_METER）の自己検査の題材: 長さ0のヘッダ。
+// 空のスライスの番地は確保の境界（regionの先端）で、後で同じ番地に作った無関係の確保の先頭と重なる。
+// scanのls（4要素・32 B）は整数だけを返し、hitsへ届かない。3回とも着かない（96 B）。
+// 計量が長さ0のヘッダの番地に印を付けると、hitsの番地から始まるlsを着いたと誤って数える。
+// addの列（[]int{n}・8 B）は呼び手のxsへ着く（ミュータント dvmeter-mark-none を見分ける点）
+
+func scan(hits mut []int, n int) int {
+    ls := []int{n, n + 1, n + 2, n + 3}
+    return ls[0] + ls[3]
+}
+
+func add(xs mut [][]int, n int) {
+    xs[0] = []int{n}
+}
+
+func main() {
+    mut hits := mut []int{}
+    mut t := 0
+    for i <- iter.Range(1, 4) {
+        t += scan(mut hits, i)
+    }
+    mut a := mut [][]int{[]int{}}
+    add(mut a, 5)
+    println(t)
+    println(len(hits))
+    println(a[0][0])
+}

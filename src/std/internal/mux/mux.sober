@@ -10,8 +10,12 @@ import "std/io"
 import "std/net"
 import "std/internal/sec"
 
-// 記録の大きさ（int の数 — 頭8 + ストリームの枠 Slots × 2 + 死んだ枠のビット2 + 直の列の頭と尾・持ち主 + 枠ごとの参照の世代 Slots）
-const Words = 397
+// 記録の大きさ（int の数 — 頭8 + ストリームの枠 Slots × 2 + 死んだ枠のビット2 + 直の列の頭と尾・持ち主 + 枠ごとの参照の世代 Slots
+// + 枠ごとの渡した席 Slots + 接続の錨 1）。最後の2つはstdだけが読み書きする（rtは触らない — Word・SetWord）
+const Words = 526
+// 枠ごとの渡した席の語（std/internal/fcacheの席の番号 + 1・0 = 無し）と、接続の錨の語（fcache.Anchorの値・0 = 無し）
+const WSeat = 397
+const WAnchor = 525
 
 // ストリームの枠の数。応答のバイト列（Resp・RespEnd）は枠ごとにチャンク1つまで積め、前の応答がFreeされるまで次のPostが待つ
 const Slots = 128
@@ -37,6 +41,9 @@ const Whole = 8
 
 // 1回のPostで積めるバイト数の上限（溜めのチャンク1つ）
 const Max = 16352
+// 参照の合図1つで積める範囲の上限（合図の長さの欄は16ビット）。写さないのでチャンクの大きさに縛られない。
+// 子の応答の本文がこれ以下なら、子は参照の合図1つで積んで終わり、本文の途中で枠の待ちに眠らない
+const RefMax = 65535
 
 // Postの結果
 const Ok = 0
@@ -59,6 +66,9 @@ func sysAddr(b []byte) int
 @intrinsic("addrn")
 func addrn(b []int) int
 
+@intrinsic("lease_op")
+func leaseOp(op int, blk []int, off int, v int) int
+
 // ゼロで初期化しないバッファの拡張（意味はゼロで初期化する拡張と同じ。呼び手は拡張した所を読む前に全部書く — AppendAt）
 @intrinsic("grow_nozero")
 func sysGrowNoZero(b []byte, n int) mut []byte
@@ -79,6 +89,24 @@ func sysWaitFd(fd int, ev int) int
 type Mux struct {
     at int
     seal muxSeal
+}
+
+// 記録のi番の語（WSeat・WAnchorの範囲 — rtの語は読まない）。blkは呼び手のregionの任意の[]int（番地の足場 — 確保しない）
+func Word(m Mux, blk []int, i int) int {
+    return leaseOp(4, blk, (m.at + 8 * i - addrn(blk)) / 8, 0)
+}
+
+func SetWord(m Mux, blk []int, i int, v int) {
+    _ = leaseOp(5, blk, (m.at + 8 * i - addrn(blk)) / 8, v)
+}
+
+// 記録rec（Ofに渡した列）のi番の語（接続の側 — 足場が要らない）
+func RecWord(rec []int, i int) int {
+    return leaseOp(4, rec, i, 0)
+}
+
+func SetRecWord(rec []int, i int, v int) {
+    _ = leaseOp(5, rec, i, v)
 }
 
 // 取り出した合図（Freeで溜めへ返すまで有効）
@@ -122,14 +150,22 @@ func RefGen(m Mux, slot int, gen int) {
     }
 }
 
-// 番地atからnバイト（n ≤ Max）の範囲を、写さずにResp（子の終わりを兼ねない）の合図で枠slotに積む（世代は先にRefGenで枠に置く）。結果はPostと同じ。
+// 番地atからnバイト（n ≤ RefMax）の範囲を、写さずにResp（子の終わりを兼ねない）の合図で枠slotに積む（世代は先にRefGenで枠に置く）。結果はPostと同じ。
 // 範囲は、その合図がFreeされるまで書き換えない（積み手が範囲の持ち主の席を持ち続ける。次のPostの枠の待ちで消費が分かる）。
-// 溜めの予算にはnバイトを写す合図と同じ量を数える。記述を確保しない（待って眠る子が深度を余分に持たない）
+// 溜めの予算にはnバイトを写す合図と同じ量を数える（Maxを越える範囲は、写せば要る最大の組のチャンクの数ぶん）。記述を確保しない（待って眠る子が深度を余分に持たない）
 func PostRef(m Mux, sid int, at int, n int, slot int) int {
-    if n > Max || slot < 0 || slot >= Slots {
+    if n > RefMax || slot < 0 || slot >= Slots {
         return TooLong
     }
     return sysNetOp(76, m.at, Resp + n * 256 + sid * 16777216, at + (slot + 1) * 281474976710656)
+}
+
+// PostRefと同じで、種類をRespEnd（子の終わりを兼ねる）にして積む。積み手は範囲の持ち主の席を先に接続へ渡しておく（積んだ後は消費を待たない）
+func PostRefEnd(m Mux, sid int, at int, n int, slot int) int {
+    if n > RefMax || slot < 0 || slot >= Slots {
+        return TooLong
+    }
+    return sysNetOp(76, m.at, RespEnd + n * 256 + sid * 16777216, at + (slot + 1) * 281474976710656)
 }
 
 // PostRefで積んだ合図の範囲の世代が変わったか（範囲を写した後に確かめる。参照でない合図は偽）

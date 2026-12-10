@@ -1,4 +1,4 @@
-@@full	ab7c734681cb9790	21418	664932
+@@full	8ab4f69cf2ae4623	23354	726587
 @head	e5c840b59e4ab612	0	100
 const Bad	19a1b1699607556e	1	43
 const CkName	15ab57279032199d	1	46
@@ -10,6 +10,12 @@ const Skip	4592c95b8b477310	1	44
 const TableMax	6e90577daa9e6c64	1	51
 const ckShift	a4e921e1045041da	1	48
 const entMax	70e02ab7c37d2bec	1	48
+const hmB	21f9e336aeae9aee	1	53
+const hmDec	217ff63ca5769de5	1	46
+const hmE	d684ddbb665b0466	1	43
+const hmEnc	524ededfd2e079cc	1	46
+const hmL	43c0323aa58b193c	3	109
+const hmW	a1b76f4f8272a54a	1	44
 const huffCodes	529d359ed8b06b3e	1	2613
 const huffCounts	41369787adfb6050	1	116
 const huffFast	bed05b5de27557ca	1	16804
@@ -21,13 +27,15 @@ func Begin	a10f1c8cf2495166	18	768
 func Decode	4bda791678459b5f	124	4084
 func Field	24fc37be30a29903	67	2231
 func Fields	0b71bf6b9d1f1e66	11	481
-func Init	52f7c5d0ffca8c15	57	1974
+func Init	cbcc87d241a90a16	95	3178
 func Mark	91f8990e4e40497d	23	889
-func Next	137e70b862e78a4b	187	5953
+func Next	e7156b104c9e95fb	191	6086
 func Over	a5043bbca313d2d1	5	268
 func Status	3d6169d80cbe6a35	107	3480
 func Str	da7849136f975e33	18	664
-func add	87a01fa2720986af	95	3234
+func TableLen	7eaf834a939d089a	5	267
+func TableSize	251770e6fd8db3e1	5	271
+func add	c14c7838af3e115a	99	3367
 func appendAll	9ce12e2a66473e51	23	888
 func emitIndexed	e72fe49bf3b4d59b	287	9266
 func evict	e81d9c1f415e0807	53	1864
@@ -35,6 +43,8 @@ func fast4	ee8917e3eadc5340	48	1539
 func fits	1b641e965bbadd10	31	1134
 func hex2	6dbe75ad6e27ccd0	20	726
 func hexv	26269a2ec8793f08	22	793
+func hmGet	37a81d0e71a05228	123	4066
+func hmPut	2ff12cdedda64370	118	3985
 func hput	c35b3e1e70d598c2	31	1149
 func huffCode	930db8054294cbe0	42	1439
 func huffDecode	38e185bf84e32978	269	8744
@@ -50,7 +60,7 @@ func putInt	da305a8fd4e732da	70	2449
 func putStr	5b62b0a7b1dee3d9	46	1539
 func rCat	dcc12b7162322789	71	2469
 func readInt	3a7697e05350eede	84	2771
-func readStr	9b71b919a97b9f33	160	5184
+func readStr	90a65d978476ab70	181	5780
 func ringWrite	0b567f3c6af39718	71	2532
 func span	378e8bb971fd8b87	71	2528
 func staticCk	dfe5df449e4a5b9f	12	451
@@ -58,4 +68,4 @@ func staticName	01de565f5ec1e268	251	8641
 func staticValue	f492390abc96adad	251	8082
 func wCat	9cfc9d98b4f60e2f	71	2477
 func wRing	9a8073a534369085	42	1506
-type Dec	a44c9d564ae256ae	30	1451
+type Dec	d394a42fc8bf064c	31	1499

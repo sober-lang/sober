@@ -1,8 +1,9 @@
-@@full	7032cc10802036e3	84635	2917609
-@head	040c6dc7b86a32fd	19	1993
+@@full	5066a404e350e428	88757	3027823
+@head	8c1533472cce2696	19	2034
 const ceilMin	242b0693da82d323	1	51
 const chunkHole	df5153f8b8d5ed97	1	73
 const continueLine	74d854abcb9cde37	1	85
+const dateMax	9c8b964fd8e41102	1	58
 const gzMin	2873ddb62c606102	1	48
 const hrA1	3777bae7728a16ec	1	73
 const hrA2	9afc25a4c6283293	1	73
@@ -19,6 +20,7 @@ const swHigh	503252289f8219bd	2	97
 const swIdx	7cdfc298a63323f2	1	70
 const swOne	346a0c5f276dcfc5	1	72
 const swSP	916cd02d8a5a688a	1	73
+const swStar	7dac0e47cef5057c	1	75
 const tcHi	de94ae83cd80f556	1	62
 const tcLo	bfcfe7835ded8d29	1	61
 const teChunked	f1990f97bc7725b9	1	50
@@ -63,7 +65,8 @@ func chunkExt	c1891b81b7871823	138	4412
 func chunkOf	8878efa6dce09ad7	95	3129
 func chunkedEnd	1e520a717c072a39	247	7774
 func civilOf	eb620c9e5c89b79a	110	3525
-func compressible	2f6144b55f826181	65	2061
+func closeTail	2544681d5f97825c	65	2171
+func compressible	202ededab4a49021	76	2422
 func condOf	f974b6e6855363bb	255	8345
 func contentEnd	0d56c3805821361a	25	922
 func cookieIn	57e94c1f7e811063	134	4414
@@ -71,12 +74,13 @@ func cookieLine	685cd1ca27125c46	98	3732
 func cookieLineIn	49b374070190e085	18	772
 func cookieOk	963f80d2e2511f7e	167	5634
 func credName	62a4a99aa8e22bb9	32	1146
+func dateInto	960b48ba9ac6948c	243	7608
 func dateOf	3817afc6787ac4b8	166	5163
 func daysOf	de9a4c659c4cc838	82	2680
 func digits	f64804f53bd88fb4	61	2046
 func drain	02f8eae21bd61008	29	1019
 func eqFold	0c96bcdf37f6cfba	48	1679
-func etagOf	4cfc4048f58c3e65	30	1123
+func etagOf	1a2f78833d85f41c	85	2835
 func eventBad	93ca75069ea19dc5	25	902
 func fieldByte	ce811ad8a625da57	18	708
 func fieldLine	edd8ffffe2ea4fd0	195	6415
@@ -92,12 +96,13 @@ func gzSize	34fbf0451f1a2250	24	873
 func gzWants	a7156653a1192e5d	20	862
 func hasToken	1b6abc2052980dee	59	2011
 func headerOf	ac9b6e2ae08650e4	74	2413
+func hexInto	22bc76c3b11cc5b4	88	2860
 func hexOf	80865847aa8637b4	101	3253
 func hexVal	3602de4f6e50f0ff	49	1616
 func hi32	94e4f6a715e120ef	6	287
 func hostCheck	8db48991f2137b74	239	7789
 func hostFull	8b731cdc7d1df736	171	5385
-func httpDate	3a60b129051110b4	67	2222
+func httpDate	4d74592b34cf37a4	19	710
 func imax	69fefa89bfe3f326	13	508
 func imin	d0874cd7d69e38dc	13	508
 func indexIn	2290e275db70355b	27	1039
@@ -108,10 +113,11 @@ func isSeg	2930ee3a5f5210d3	44	1558
 func joined	6d26a2fb75d5e3bb	41	1514
 func lineEnd	efec9ded8d0fc59b	86	2889
 func linger	cff66af7f5fc414d	33	1138
+func lingerHalf	ad820641c15b0313	32	1174
 func lo32	09b7ef1749bcedee	6	305
 func lower	0520f64af691887a	22	770
 func lowerName	c984c7d0b7fcd94a	66	2308
-func matchKind	8298e7a1d225f17a	182	5740
+func matchKind	83388649ac5356ca	217	6818
 func mimeOf	d354f2daf9d4e0ca	290	9180
 func monthNames	131884896f82b380	17	609
 func monthOf	5494ccb51e26a916	28	1003
@@ -123,12 +129,14 @@ func pairOf	be57855c90df6b39	96	3110
 func parseDate	b383b2b1ae3a0002	355	10719
 func pendLim	4958cfc982e70530	9	416
 func policed	b4d3185c2bcc352b	41	1430
+func put2	4b4f9a03813bf323	27	971
 func putAt	d0d0d336a0b66d47	54	1847
-func putHead	3ab3d4cd01c49ed3	450	14641
+func putHead	8b42563b2701a518	500	16041
 func qOf	b67b387dad5e2627	96	3071
 func quotedEnd	eba7359be257727a	83	2743
 func rdlOff	b3eb9af819ebd9d5	8	319
 func recInfo	5902c51cae33c4e7	19	922
+func recTag	268f01faef0f1886	121	3948
 func regChar	3ebceb3e74a135ff	12	467
 func request	ed48320b152ed4b3	153	5438
 func respHead	807b792c1078dc0f	75	2604
@@ -138,21 +146,22 @@ func sendArmed	90c22d0e6a5ec405	23	886
 func sendCounted	dd03f498700d8e19	46	1606
 func sendFused	19c8ae8c3e6c6802	32	1086
 func sendGather	24248e7b42273c0e	60	2006
-func sendRec	0e7764eb885d5566	139	4694
+func sendRec	2df1407079b665ee	133	4501
 func sendTimed	5a37d832406ddda7	34	1179
 func sendUnder	60a0a6a1d772209b	114	3936
 func serveBuf	11856165a685fe42	783	25006
-func serveCore	37e559e86ed087b1	571	18396
+func serveCore	60c84f42d65a4b52	534	17423
 func sharedValue	21a976707c73f749	36	1255
 func singleField	12e365b788b4d6c0	36	1332
 func skipOWS	45b22e7ba5dafd85	28	1061
 func statUnder	25561439cd4dff18	65	2359
 func staticCode	717368094ba36815	41	1646
-func staticGet	9285f8ce86984b02	254	8308
-func staticOf	e54a0d147a8fe171	192	8016
-func staticOpen	db2823f4fe00b4ba	112	3587
+func staticGet	3e894ca23a3748fa	275	8980
+func staticOf	7fab11a4a3ef81a7	201	8308
+func staticOpen	ff2b116a20cc7216	116	3691
 func statusLine	06c1a54326bdc781	100	4276
 func storedPolicy	bb592a1ed67ee23f	31	1488
+func swAny2	c2c05ddfe5bef1a8	36	1320
 func tagIn	531036e0bbf6c6b1	196	6298
 func tchar	b99be5556453fa77	36	1185
 func teAdd	4f755d13fd4884f5	286	8928
@@ -193,5 +202,6 @@ type WorkNoCompress	51895128025f1159	1	75
 type badHost	b7c40183d02e1f10	1	68
 type badTarget	952bcf487817baf7	1	70
 type carry	4a6adf1ddc091e98	15	740
+type closeAt	a144aaaaad28bb6c	3	164
 type frame	35ab14c9262521a6	10	502
 type validSeal	de736f69014fe2f7	1	71

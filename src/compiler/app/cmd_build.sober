@@ -78,10 +78,18 @@ func emitExe(p loader.Program, std map[string]string, path string, out []byte, e
     return writeExe(path, out)
 }
 
+// 一覧に無いrtのミュータントの名前の拒否（近い名前があれば添える。使い方の誤りと同じ終了コード2）
+func badMutant(src string, name string) int {
+    guess := lower.MutantNear(name)
+    hint := if guess == nil { "" } else { "\n  did you mean " + guess + "?" }
+    _ = io.WriteStderr(bytes("sober: " + src + ": unknown rt mutant " + name + hint + "\n  the names are listed in src/compiler/lower/mutants.sober\n"))
+    return 2
+}
+
 // 配置の計測のオプションつきのbuild（save / pin = 番地の表のファイル・空 = 使わない・gap = パディングの系列の番号・0 = なし）。
 // 熱さのプロファイル（lower/profile.sober）: prof = プロファイルのファイルのパス（空 = 使わない）・pt = その中身（loadProfileが検査した）・
 // coldEmit・blkMap = 検証と取りのオプション
-func buildPlaced(p loader.Program, std map[string]string, op string, mutant int, lay int, syms bool, save string, pin string, gap int, prof string, pt []byte, coldEmit bool, blkMap bool) int {
+func buildPlaced(p loader.Program, std map[string]string, op string, mutant string, lay int, syms bool, save string, pin string, gap int, prof string, pt []byte, coldEmit bool, blkMap bool) int {
     mut pb := []byte{}
     if pin != "" {
         pb = io.ReadFile(pin) catch return fail("cannot read ${pin}")
@@ -184,11 +192,14 @@ func cmdBuild(cl cli.Parsed) int {
     cover := cover0 || mutB
     // task の罠の単体の例（lower.TrapProbe。入口が main の代わりに trap.probe を呼ぶ — scripts/trapprobe.sh）
     probe := cli.Bool(cl, TrapProbe)
-    // M:Nのrtのミュータント（番号の意味はcompiler/lowerのrtのミュータントの表 — schedfuzz・parbudget・cutstat・maprepr・jcleancheck・starve・httpprobe・flightcheckの自己検査）。
+    // M:Nのrtのミュータント（名前の一覧はcompiler/lower/mutants.sober — schedfuzz・parbudget・cutstat・maprepr・jcleancheck・starve・httpprobe・flightcheckの自己検査）。
     // --map-stat = 13（map の成長の計数 — `mapstat <番号> <バイト>` を stderr へ・SOBER_WORKERS=1 で）・--death-trace = 14（task の死を吸収せず印字して終了）・
     // --vec-check = 56（手書きのSIMDのチャンクのウィンドウの検査 — 外はexit 103。57〜59は検査 + ウィンドウのミュータント〔自己検査〕）
-    mi := cli.IntOpt(cl, Mutant)
-    mutant := if mi == nil { if cli.Bool(cl, MapStat) { 13 } else if cli.Bool(cl, DeathTrace) { 14 } else if cli.Bool(cl, VecCheck) { 56 } else { 0 } } else { mi }
+    mi := cli.StrOpt(cl, Mutant)
+    mutant := if mi == nil { if cli.Bool(cl, MapStat) { "13" } else if cli.Bool(cl, DeathTrace) { "14" } else if cli.Bool(cl, VecCheck) { "56" } else { "" } } else { mi }
+    if mutant != "" && !lower.MutantKnown(mutant) {
+        return badMutant("build: --rt-mutant", mutant)
+    }
     cutStat := cli.Bool(cl, CutStat)
     // 関数ごと（`callstat <関数名> <回数>` を stderr へ）/ 呼び出し点ごと（`callsite <呼び手> <番号> <callee> <ループの深さ> <回数>`）
     cs := cli.ChoiceOpt(cl, CallStat)
@@ -226,7 +237,7 @@ func cmdBuild(cl cli.Parsed) int {
     }
     o := cli.StrOpt(cl, Out)
     mut op := if o == nil { "" } else { o }
-    devFlag := typer > 0 || trace || traceEff || probe || cutStat || callStat || ubfStat || frStat || memRep || mutant > 0 || lay != 0 || place || coldEmit || blkMap || stopAt > 0 || dumpIr || copyBe || noVec || noSpec || noRflow || noVfy
+    devFlag := typer > 0 || trace || traceEff || probe || cutStat || callStat || ubfStat || frStat || memRep || mutant != "" || lay != 0 || place || coldEmit || blkMap || stopAt > 0 || dumpIr || copyBe || noVec || noSpec || noRflow || noVfy
     if !emitSet && !devFlag {
         // 既定 = bin/sober の既定と同じ形（--emit=elf + --no-opt でなければ --passes）。-o が無ければ a.out へ（ELF を標準出力へ流さない）
         if op == "" {
@@ -243,7 +254,7 @@ func cmdBuild(cl cli.Parsed) int {
     loader.Stage("start")
     // 後段の関数キャッシュ（既定on・切るオプション = SOBER_BUILD_CACHE=0）の格納場所はparseの前に1回読む: parseのキャッシュと
     // lower（ElfPassesCache）が同じ表を使う。下の分岐が格納場所のパスへ行かなければ表は使われないだけ（parseの当たりの木はparseと同じ）
-    bd := if elfOut && passes && !copyBe && !noOpt && !cover { buildCacheDir() } else { "" }
+    bd := if elfOut && passes && !copyBe && !noOpt && !cover && !lower.RegionPoisonEnv() && !lower.DestConvEnv() { buildCacheDir() } else { "" }
     bv := lower.BcOpen(bd)
     // 答えの再生（既定のbuildのELFを丸ごと覚える — 照合はcheckの再生と同じ）。検証モードと開発のパスは通さない
     entry := cli.Pos(cl, Entry)
@@ -298,7 +309,7 @@ func cmdBuild(cl cli.Parsed) int {
     }
     // プロファイルだけのビルドは、既定のビルドと同じ後段の関数キャッシュを使う（プロファイルの切片はβ2の鍵へ — lower/profile.sober の pfKey）
     // 答えの再生は、プロファイルのファイルも読んだ入力として覚える（中身が変われば外れる）。合う関数の無い警告のビルドは覚えない（再生で警告が消える）
-    if pfUse != "" && !coldEmit && !blkMap && !place && lay == 0 && mutant == 0 && !syms && elfOut && passes && bd != "" {
+    if pfUse != "" && !coldEmit && !blkMap && !place && lay == 0 && mutant == "" && !syms && elfOut && passes && bd != "" {
         o2, berr := lower.ElfProfileCache(p, bd, bv, pcs, lower.ProfOf(pt, false, false))
         loader.Stage("lowered")
         if berr == nil {
@@ -312,7 +323,7 @@ func cmdBuild(cl cli.Parsed) int {
     if place || prof {
         return buildPlaced(p, std, op, mutant, lay, syms, if lsv == nil { "" } else { lsv }, if lpn == nil { "" } else { lpn }, if lgp == nil { 0 } else { lgp }, pfUse, pt, coldEmit, blkMap)
     }
-    if mutant > 0 || lay != 0 {
+    if mutant != "" || lay != 0 {
         // --emit=syms と組めば、ミュータント / 配置つきの関数の先頭番地の表（配置ごとのプロファイルのAPI）
         out, berr := lower.RtMutantLay(p, mutant, lay, syms, if verifyEach() { lower.VfyEach } else { lower.VfyLast })
         return if syms { emit(p, std, op, out, berr) } else { emitExe(p, std, op, out, berr) }

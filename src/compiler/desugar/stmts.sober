@@ -698,14 +698,14 @@ func aliasRegion(st mut S, mutable bool, ve NodeRef, ty TyRef, eb int) int {
 
 // `mut x := <mut のリテラル>`（文 s）の x が同じ関数の後ろで外の mut 束縛へ出ていくなら、その行き先の region（無ければ -1）
 // （宛先構築レーンM4 — mutはcopyToでコピーできないので、宣言の時点で行き先に作る）。拾う形は2つ:
-// ①`y = x`（局所で組んだ mut を外の y へ移す）②展開しない mut 関数（再帰する・callM に上げた関数）へ外の mut 束縛 y と一緒に `mut x` で渡す
+// ①`y = x`（局所で組んだ mut を外の y へ移す）②展開しない mut 関数（再帰する・callM に上げた関数）か、本体がそれへ渡す展開する関数へ、外の mut 束縛 y と一緒に `mut x` で渡す
 // （callM の 1 slot — mut の実引数は全部同じ anchor の region。この形だけ x は反復を越えて外の region に積もる — language.md のループのスコープの但し書き）。
 // 名前の遮蔽は見ない（保守側 — 余分に外へ作っても寿命が延びるだけ）。候補が複数なら最も外（region が最小）
 func mutDestAhead(st mut S, s NodeRef, x StrRef, eb int) int {
     return mutDestScan(mut st, s, x, eb, false, -1, false)
 }
 
-// `mut x := …`（文 s）の x を、同じ関数の後ろで展開しない mut 関数へ外の mut 束縛と一緒に `mut x` で渡すなら、その外の束縛の region
+// `mut x := …`（文 s）の x を、同じ関数の後ろで展開しない mut 関数（か、本体がそれへ渡す展開する関数 — mutCallForwards）へ外の mut 束縛と一緒に `mut x` で渡すなら、その外の束縛の region
 // （無ければ -1）。x のセルをその region に作る（allocAt）— mut の実引数のセルの region は anchor と正確一致なので、
 // セルが内側にあると anchor 1 つに揃わない。初期値の種類に依らない（スカラーも同じ）。
 // 初期値が外の mut 束縛から来る（ir = initOuterRoot ≥ 0）なら、`mut x` を 1 本だけ渡す呼び出しでもセルを ir に作る —
@@ -829,8 +829,32 @@ func pathOuterRoot(st mut S, e NodeRef, eb int, whole bool) int {
     return if bnd(mut st, b).mutable { bnd(mut st, b).region } else { -1 }
 }
 
-// ファイル f の関数 g の本体の、展開しない mut 関数へ mut 実引数を nmin 個以上渡す呼び出しの最後の字句の位置（無ければ -1）
+// 展開する呼び先の本体を辿る深さの上限（越えた先は渡さないとみなす — 今までの判定に戻るだけ）
+const MUTFWD_DEPTH = 8
+
+// ファイル f の関数 g の本体の、展開しない mut 関数へ mut 実引数を nmin 個以上渡す呼び出しの最後の字句の位置（無ければ -1）。
+// 展開する関数への呼び出しは、その本体が展開しない mut 関数へ mut 実引数を nmin 個以上渡すなら数える
 func fnMultiMutCallLast(st mut S, f int, g int, nmin int) int {
+    return fnMultiMutCallLastD(mut st, f, g, nmin, MUTFWD_DEPTH)
+}
+
+// 呼び先 ci へ渡した mut 実引数が、展開しない mut 関数の呼び出しに一緒に届きうるか。展開する呼び先は、本体が展開しない mut 関数へ
+// mut 実引数を nmin 個以上渡すかを見る（展開した本体の呼び出しは呼び手の region のまま型付くので、呼び手のセルを揃える必要がある）。d は辿る深さの残り
+func mutCallForwards(st mut S, ci int, nmin int, d int) bool {
+    if !fnExpands(mut st, ci) {
+        return true
+    }
+    if d <= 0 {
+        return false
+    }
+    gn := fnNode(mut st, ci)
+    if !isTreeNode(int(gn)) || nodeOf(mut st, gn).f < 0 {
+        return false
+    }
+    return fnMultiMutCallLastD(mut st, fileOf(mut st, gn), ci, nmin, d - 1) >= 0
+}
+
+func fnMultiMutCallLastD(st mut S, f int, g int, nmin int, d int) int {
     t := st.trees[f]
     hi := latI(mut st, ListRef(nodeOf(mut st, fnNode(mut st, g)).f), 2)
     di := declIdx(mut st, g, f, t)
@@ -857,7 +881,7 @@ func fnMultiMutCallLast(st mut S, f int, g int, nmin int) int {
             }
             if nm >= nmin {
                 ci := e2sCallee(mut st, pk, NodeRef(nd.a))
-                if ci >= 0 && !fnExpands(mut st, ci) {
+                if ci >= 0 && mutCallForwards(mut st, ci, nmin, d) {
                     last = nt
                 }
             }
@@ -950,7 +974,7 @@ func mutDestScan(st mut S, s NodeRef, x StrRef, eb int, callOnly bool, ir int, m
                         y = sA(nodeOf(mut st, r))
                     }
                 }
-                if ci >= 0 && !fnExpands(mut st, ci) {
+                if ci >= 0 && mutCallForwards(mut st, ci, if ir >= 0 { 1 } else { 2 }, MUTFWD_DEPTH) {
                     mut hasX := false
                     for q <- iter.Range(0, lenL(mut st, args)) {
                         a := latN(mut st, args, q)

@@ -21,7 +21,7 @@ const TW_SITE = 2
 func trapDie(st mut St, code int, site int) {
     // 開発用 `sober build --death-trace`（rt のミュータント14）: taskの死を罠で吸収せず、罠の外の死と同じく印字して終了する
     // （死因の種・panic のラベル・位置が stderr に 1 行。吸収された死が観測に何も残さない形の切り分け用）
-    if !st.trapUse || st.rtMut == 14 {
+    if !st.trapUse || mutIs(st.rtMut, "14") {
         return
     }
     tg := globaladdr(mut st, st.trapG)

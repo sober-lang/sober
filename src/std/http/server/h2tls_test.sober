@@ -4,6 +4,7 @@ package server
 // 相手の役はALPNでh2を申し出て、平文の場合と同じ要求の列（h2tRequests）を暗号化して送り、応答を復号して読む
 
 import "std/http"
+import "std/convert"
 import "std/http/client"
 import "std/net"
 import "std/os"
@@ -80,7 +81,8 @@ func h2lStep(c net.Conn, ch mut internal.hsc.Ch, p internal.hsc.CParams, l mut h
 }
 
 // 相手の役: handshake（ALPN h2）→ 要求の列 → want本のストリームが終わるまで読む。結果 = "alpn|sid:status:本文の長さ,…"（終わった順）
-func h2lTalk(c net.Conn, p internal.hsc.CParams, req []byte, want int) string {
+// mark = 最初に終わったストリームの後に「m<ほかのストリームが受けたDATAの和>~」を足す（公平さの検査）
+func h2lTalk(c net.Conn, p internal.hsc.CParams, req []byte, want int, mark bool?) string {
     h0, first := internal.hsc.StartClient(p)
     mut ch := h0
     mut l := h2lLink{rec: []byte{}, app: []byte{}}
@@ -132,6 +134,17 @@ func h2lTalk(c net.Conn, p internal.hsc.CParams, req []byte, want int) string {
             }
             if ((typ == internal.h2frame.Headers || typ == internal.h2frame.Data) && internal.h2frame.Has(f, internal.h2frame.EndStream)) || typ == internal.h2frame.RstStream {
                 res = "${res}${sid}:${st[k]}:${bl[k]},"
+                if done == 0 && mark != nil && mark {
+                    mut o := 0
+                    mut j := 0
+                    while j < len(ids) {
+                        if j != k {
+                            o += bl[j]
+                        }
+                        j += 1
+                    }
+                    res = "${res}m${o}~"
+                }
                 done += 1
             }
             l.app = h2lCat([]byte{}, b[9 + n:len(b)])
@@ -143,7 +156,7 @@ func h2lTalk(c net.Conn, p internal.hsc.CParams, req []byte, want int) string {
     return res
 }
 
-func h2lPeer(port int, req []byte, want int) string {
+func h2lPeer(port int, req []byte, want int, mark bool?) string {
     roots, re := internal.x509.RootsFromPEM(h2lFile("testdata/crypto/httparena-server.crt"))
     if re != nil {
         return "roots"
@@ -154,7 +167,7 @@ func h2lPeer(port int, req []byte, want int) string {
     mut tries := 0
     while res == "dial" && tries < 200 {
         _ = net.Dial("127.0.0.1:${port}", (c) => {
-            res = h2lTalk(c, p, req, want)
+            res = h2lTalk(c, p, req, want, mark: mark != nil && mark)
         })
         if res == "dial" {
             os.Sleep(20)
@@ -307,6 +320,23 @@ func TestH2TlsStaticRef() {
     r := h2lServe(true, (port) => {
         got := h2lPeer(port, h2lWide([]string{"/s/big.bin", "/s/odd.bin", "/s/big.bin", "/s/zero.bin"}), 4)
         if strings.Count(got, ":200:${big},") == 2 && strings.Count(got, ":200:${internal.mux.Max + 1},") == 1 && strings.Count(got, ":200:0,") == 1 { 1 } else { 0 }
+    })
+    assert(r == 1)
+}
+
+// 1つの接続の中で、枠の応答がどれもTLSの毎周を埋めるとき、周の上限で止めた枠から次の周を始める（前の枠ばかりが送らない）:
+// 1 MiBの応答3本のうち最初の1本が終わった時点で、ほかの2本も合わせて1 MiB以上を受けている
+func TestH2TlsFair() {
+    r := h2lServe(true, (port) => {
+        got := h2lPeer(port, h2lWide([]string{"/huge", "/huge", "/huge"}), 3, mark: true)
+        at := strings.Index(got, "m")
+        end := strings.Index(got, "~")
+        gb := bytes(got)
+        mut o := -1
+        if at > 0 && end > at {
+            o = convert.ParseInt(string(gb[at + 1:end]) catch "") catch -1
+        }
+        if strings.Count(got, ":200:1048576,") == 3 && o >= 1048576 { 1 } else { 0 }
     })
     assert(r == 1)
 }

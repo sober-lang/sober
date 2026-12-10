@@ -18,10 +18,10 @@ const R1_CAP = -1 // 窓ごとの手の数の上限（全部regの値の手は�
 const R1_LOOP = false // 輪のある窓だけを探す（輪の無い窓は初期解のまま）
 const R1_BIG = 4611686018427387904
 const R1_CP = 64 // 生きている候補の写しを置くブロックの間隔（xR1At は写しから高々 R1_CP − 1 ブロックの差分を足す）
-const MUT_R1WHOLE = 224 // ミュータント: 手の形を旧い形（値を窓の全部のブロックで丸ごと動かす）に戻す（ragapのR1の照合が鳴る）
-const MUT_R1NOEDGE = 225 // ミュータント: 窓の中の辺の移しの費用を数えない（ragapのR1の照合が鳴る）
-const MUT_R1NOPROF = 228 // ミュータント: プロファイルの比を読まず、静的な重みで数える（ragapのr1p.expectの照合が鳴る）
-const MUT_RAWNOPROF = 232 // ミュータント: 彩色の段の重み（xWeigh）でプロファイルの比を読まず、静的な重みで数える（ragapのr1p.expectの照合が鳴る）
+const MUT_R1WHOLE = "224" // ミュータント: 手の形を旧い形（値を窓の全部のブロックで丸ごと動かす）に戻す（ragapのR1の照合が鳴る）
+const MUT_R1NOEDGE = "225" // ミュータント: 窓の中の辺の移しの費用を数えない（ragapのR1の照合が鳴る）
+const MUT_R1NOPROF = "228" // ミュータント: プロファイルの比を読まず、静的な重みで数える（ragapのr1p.expectの照合が鳴る）
+const MUT_RAWNOPROF = "232" // ミュータント: 彩色の段の重み（xWeigh）でプロファイルの比を読まず、静的な重みで数える（ragapのr1p.expectの照合が鳴る）
 
 type Ra2P struct {
     pdS mut []int        // 局所探索の手の中の点の数の増減の印（mst）と値（pd）・追い出した区間の印（evS）
@@ -140,7 +140,7 @@ type Ra2P struct {
     old mut []int
     init int
     ls int
-    rtMut int
+    rtMut string
     cq mut []int
     cqs mut []int
     cqt int
@@ -289,7 +289,7 @@ func xRa2Place(st mut St, e mut xF, fi int, p mut Ra2P) {
     xR1Need(mut p.bend, nk)
     xR1Need(mut p.fq, nk)
     // プロファイルの比（ブロックの番号 → 比・無い = -1）。比の行が当たった関数は、行にあるブロックを比で、ほかのブロックを静的な重みで数える
-    wq := if e.rtMut == MUT_R1NOPROF { []int{} } else { pfBlkW(st.xPf, fi, e.nb) }
+    wq := if mutIs(e.rtMut, MUT_R1NOPROF) { []int{} } else { pfBlkW(st.xPf, fi, e.nb) }
     xR1Need(mut p.sOff, nk + 1)
     for k <- iter.Range(0, nk) {
         bi := e.order[k]
@@ -420,7 +420,7 @@ func xRa2Place(st mut St, e mut xF, fi int, p mut Ra2P) {
 }
 
 // 関数ごとのスカラーを戻す（押印の数え cst・wst・vst・lst・mst・cqt は単調に増やし、押印の配列を0に戻さない）
-func xR1Reset(p mut Ra2P, nk int, nv int, mutant int) {
+func xR1Reset(p mut Ra2P, nk int, nv int, mutant string) {
     p.nk = nk
     p.nv = nv
     p.nc = 0
@@ -1356,7 +1356,7 @@ func xR1CostFull(p mut Ra2P, v int) int {
         t := p.viI[j]
         kd := p.itK[t]
         if kd == 0 {
-            if p.sgX[p.itS[t]] == 0 && p.sgX[p.itT[t]] == 1 && p.rtMut != MUT_R1NOEDGE {
+            if p.sgX[p.itS[t]] == 0 && p.sgX[p.itT[t]] == 1 && !mutIs(p.rtMut, MUT_R1NOEDGE) {
                 c += p.itF[t]
             }
         } else if kd == 1 {
@@ -1385,7 +1385,7 @@ func xR1Flip(p mut Ra2P, q int, x int) {
         kd := p.itK[t]
         f := p.itF[t]
         if kd == 0 {
-            if p.rtMut != MUT_R1NOEDGE {
+            if !mutIs(p.rtMut, MUT_R1NOEDGE) {
                 a := p.itS[t]
                 b := p.itT[t]
                 xa := p.sgX[a]
@@ -1450,7 +1450,7 @@ func xR1Delta(p mut Ra2P, u int, lo int, hi int, x int) int {
             kd := p.itK[t]
             f := p.itF[t]
             if kd == 0 {
-                if p.rtMut != MUT_R1NOEDGE {
+                if !mutIs(p.rtMut, MUT_R1NOEDGE) {
                     a := p.itS[t]
                     b := p.itT[t]
                     if a == q || p.sgIn[a] != s {
@@ -1789,7 +1789,7 @@ func xR1Search(p mut Ra2P) {
         }
     }
     xR1Put(mut p.lpOff, p.nlp, nl)
-    if p.rtMut == MUT_R1WHOLE {
+    if mutIs(p.rtMut, MUT_R1WHOLE) {
         for i <- iter.Range(0, p.nks) {
             xR1Put(mut p.lpK, i, p.ks[i])
         }
@@ -1828,7 +1828,7 @@ func xR1Search(p mut Ra2P) {
             }
         }
     }
-    if p.rtMut == MUT_R1WHOLE {
+    if mutIs(p.rtMut, MUT_R1WHOLE) {
         return
     }
     for v <- iter.Range(0, p.nvl) {

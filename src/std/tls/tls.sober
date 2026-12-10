@@ -101,6 +101,7 @@ const bH2 = 32      // ALPNでh2に決まった（handshakeが置く・以後変
 const bH11 = 64     // ALPNでhttp/1.1に決まった（同上）
 const bEof = 128    // 相手のclose_notifyかFINを受けた（net.Recvの以後の読みは列の終わり）
 const bBad = 256    // 壊れたrecordでalertを送った（net.Recvの結果をまだ返していない）
+const bNoResv = 512 // この接続はrtの送信バッファのチャンクの予約へ積めない（ringの経路でない・送信バッファリングが切られている — net_op 12が −1）。以後の送りは封じる前に直の送りへ
 
 // ── 設定 ──
 
@@ -209,7 +210,8 @@ func openConn(nc net.Conn, cx []serveCtx) internal.sec.State? {
         return nil
     }
     s := stateOf(blk, cx[0].wk)
-    // 持ち越しの席を置く深度 = 格納場所の深度（接続の本体の深度 — kの間ずっと生きている）
+    // 持ち越しの席はrtが格納場所（blk）の住む深度に置く（lease_op 12）。ここで記録する今の深度は、格納場所がtaskのregionの外のときの予備
+    // （この関数は自分のregionに入るので、記録は呼び手より深い — 席の深度には使わない）
     _ = leaseOp(5, s.st.blk, fSeat + 1, leaseOp(11, []int{}, 0, 0))
     return s
 }
@@ -710,11 +712,16 @@ func putNet(s internal.sec.Store, fd int, b []byte) int {
     if len(b) == 0 {
         return 0
     }
-    if (fl & (bUpdate | bRekey)) == 0 {
+    if (fl & (bUpdate | bRekey | bNoResv)) == 0 {
         seq := leaseOp(4, s.blk, fWr + 1, 0)
-        if sealPut(s, fd, b, seq) == 1 {
+        k := sealPut(s, fd, b, seq)
+        if k == 1 {
             setSeq(s, seq + 1)
             return 0
+        }
+        // 予約へずっと積めない接続: 封じた分を捨てて直の送りで封じ直すことを、次の送りから繰り返さない
+        if k < 0 {
+            setFlags(s, flags(s) | bNoResv)
         }
     }
     if flushMode(s, fd, 0) < 0 {
@@ -769,7 +776,7 @@ func sendNow(s internal.sec.Store, fd int, b []byte, fl int) int {
 // sendNowが1回に封じて送る平文の大きさ（record 4つ）
 const nowPiece = 4 * internal.record.MaxPlain
 
-// bのrecord（番号seq）をワーカーの作業の列へSealし、rtに予約のチャンクの続きへコピーさせる（net_op 12）。1 = 積んだ。0以下 = 積めない。積めないのは、
+// bのrecord（番号seq）をワーカーの作業の列へSealし、rtに予約のチャンクの続きへコピーさせる（net_op 12）。1 = 積んだ。0以下 = 積めない（−1 = この接続ではずっと積めない）。積めないのは、
 // recordがチャンクを越える・鍵の使用上限の手前・予約のチャンクに入らない・予約できないとき。積めなければ呼び手はseqを進めない。作業の列（頭・nonce・AEADのrecordの状態）は
 // この関数のregionに積もって戻れば捨てられる（ループでない式ブロックで包む形は、最適化のパスでregionが消えて呼び手に合流するので使わない）
 func sealPut(s internal.sec.Store, fd int, b []byte, seq int) int {

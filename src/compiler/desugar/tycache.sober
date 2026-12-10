@@ -509,6 +509,8 @@ func tyRead(st mut S, k int, w []int, tf int, td int) {
         nd := trNode(mut st, mut r)
         if tag == 0 {
             yPut(mut st, nd, trRec(mut st, mut r))
+        } else if tag == 5 {
+            yPut(mut st, 0 - LAMKEY - nd, trRec(mut st, mut r))
         } else if tag == 4 {
             yPut(mut st, 0 - FORSRCKEY - nd, trGet(mut r))
         } else if tag == 3 {

@@ -1,5 +1,5 @@
-@@full	c5cdc05209b49c9b	10082	303290
-@head	81a111fa72a40581	28	1951
+@@full	da6aaca3743e4660	10897	323384
+@head	6851576555428807	34	2325
 const End	a5c6b588d5e194c5	1	43
 const Expired	75edc5f0e1f4a600	3	107
 const Full	a475dff16b6195f8	3	103
@@ -8,14 +8,17 @@ const HeadEnd	65119f7bdf86a458	1	47
 const Max	ee9551543f06c576	1	47
 const Ok	36f36ef5e93ff6b1	1	42
 const Orphaned	9b2c5bb41e746694	3	108
+const RefMax	cbcc0c219adccf18	1	50
 const Reject	7bd8582bcd3266f1	1	46
 const Resp	b02c1db0f38d2461	1	44
 const RespEnd	36d8b225fd400e42	1	47
 const Room	f75475770f720068	1	44
 const Slots	e19c6f034392b121	1	47
 const TooLong	576b18ff11c7dda7	3	106
+const WAnchor	05fcac569fb064db	1	49
+const WSeat	84d4591801334965	1	47
 const Whole	2563d43c0a1ccdbb	1	45
-const Words	8cb2701bdd73cfb3	1	47
+const Words	0165a8f633cf6011	1	47
 func AdmitRoom	ab80c8196a139075	11	428
 func AppendAt	364ef18beb1c5203	39	1486
 func Bytes	b9f533bd4273a428	40	1404
@@ -34,10 +37,12 @@ func PoolCap	33bd6cac8c297e5a	8	296
 func PoolPeak	2df0347dc225b132	8	297
 func PoolUse	f5aece898f471544	8	296
 func Post	4c2a98a52b34e3f4	56	1956
-func PostRef	34c88fdaacf88e7f	43	1569
+func PostRef	7032b8b19792da95	43	1572
+func PostRefEnd	fdd4b0f99fd631f1	43	1578
 func PostWhole	9e36203cffc48f1d	70	2388
 func PutBlob	077b8dca053f58bc	14	520
 func PutBlobFrom	f72d85d74a604dba	16	649
+func RecWord	53412ec52bbf7167	11	463
 func RecvAfter	fef1a8f7db5d62c8	186	5922
 func RecvFrom	e794fd28d9aaa27c	227	7291
 func RecvMux	b9f9b119416a2aa9	129	4106
@@ -49,6 +54,8 @@ func SendBytes	9f32aa50bc6ef054	23	872
 func SendFd	7cb6a11bb0909273	28	1068
 func SendRange	99c5044f0a6b3b17	25	1001
 func SetPoolCap	9ee0eec3077c20a2	9	387
+func SetRecWord	624f879fe5c5b5c7	12	555
+func SetWord	c065e4756e4cc310	24	951
 func Sid	11cd0f2aaf05d9cc	10	393
 func Slot	6cad347874b0c86a	10	394
 func Stale	d793df8dcf7eb24b	12	455
@@ -59,6 +66,7 @@ func TakeRoom	b188b79a5a136e3d	12	458
 func UnregRoom	8b3a8582749618b1	10	423
 func ViewBlob	38c889f0e8caf51d	21	725
 func WaitSig	01db43fee8b6216e	10	397
+func Word	6833cf28de6ece7e	23	859
 func errOf	944d5a4b4ea4dfcb	54	1974
 func secAfter	b14a893727c221ba	65	2250
 func secErr	a6080bd810141602	24	938

@@ -17,7 +17,24 @@ function check(name: string, ok: boolean, detail: string) {
 const tmp = mkdtempSync(`${tmpdir()}/logcheck-`);
 
 type Run = { out: string; err: string; code: number | null; signal: string | null; ms: number };
-// 標準エラー（ログ）の読み方: file = ファイルへ（読み手が詰まらない）・pipe = パイプをすぐ読む・stall = 1.5秒読まない・slow = 塊ごとに2 ms止まる
+// 標準エラー（ログ）の読み方: file = ファイルへ（読み手が詰まらない）・pipe = パイプをすぐ読む・stall = 書き手が終わるまで読まない・slow = 塊ごとに2 ms止まる
+// kill: 題材が "sleeping" を出し（記録を出し終えた）、PID 1 ならハンドラを張った（/proc の SigCgt）後にシグナルを送る（経過時間で決めない — 30秒はハングの保険）
+const SIGBIT: Record<string, number> = { SIGTERM: 15, SIGINT: 2 };
+function caught(pid: number, sig: string): boolean {
+    try {
+        const m = /^SigCgt:\s*([0-9a-f]+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+        return m !== null && ((BigInt("0x" + m[1]) >> BigInt(SIGBIT[sig] - 1)) & 1n) === 1n;
+    } catch {
+        return false;
+    }
+}
+function kidOf(pid: number): number {
+    try {
+        return Number(readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(/\s+/)[0]) || 0;
+    } catch {
+        return 0;
+    }
+}
 function run(bin: string, args: string[], env: Record<string, string>, mode: "file" | "pipe" | "stall" | "slow" = "pipe", kill?: { sig: NodeJS.Signals; after: number; pid1: boolean }): Promise<Run> {
     return new Promise((resolve) => {
         const t0 = Date.now();
@@ -40,8 +57,9 @@ function run(bin: string, args: string[], env: Record<string, string>, mode: "fi
         if (p.stderr) {
             p.stderr.setEncoding("utf8");
             if (mode === "stall") {
+                // 書き手が終わるまで読まない: 書き手が塞がる形は終わらず、下の guard（30秒）で殺される
                 p.stderr.pause();
-                setTimeout(() => p.stderr!.resume(), 1500);
+                p.on("exit", () => p.stderr!.resume());
             }
             p.stderr.on("data", (d) => {
                 err += d;
@@ -53,14 +71,17 @@ function run(bin: string, args: string[], env: Record<string, string>, mode: "fi
             p.stderr.on("end", () => fin(st.code, st.signal));
         }
         if (kill) {
-            setTimeout(() => {
-                if (kill.pid1) {
-                    const kids = readFileSync(`/proc/${p.pid}/task/${p.pid}/children`, "utf8").trim().split(/\s+/);
-                    process.kill(Number(kids[0]), kill.sig);
-                } else p.kill(kill.sig);
-            }, kill.after);
+            const k0 = Date.now();
+            const poll = setInterval(() => {
+                const target = kill.pid1 ? kidOf(p.pid!) : p.pid!;
+                const ready = out.includes("sleeping") && target > 0 && (!kill.pid1 || caught(target, kill.sig));
+                if (!ready && Date.now() - k0 < 30000) return;
+                clearInterval(poll);
+                if (target > 0) process.kill(target, kill.sig);
+            }, 20);
+            p.on("exit", () => clearInterval(poll));
         }
-        const guard = setTimeout(() => p.kill("SIGKILL"), 10000);
+        const guard = setTimeout(() => p.kill("SIGKILL"), 30000);
         p.on("exit", (code, signal) => {
             ms = Date.now() - t0;
             clearTimeout(guard);
@@ -101,7 +122,7 @@ for (const w of ["1", "2", "8"]) {
 {
     const r = await run(`${dir}/many`, [], { SOBER_WORKERS: "8" }, "stall");
     const p = parse(r.err);
-    check("stall not blocked", r.ms < 1400, `exit after ${r.ms} ms (the reader starts at 1500 ms)`);
+    check("stall not blocked", r.signal !== "SIGKILL", `exit after ${r.ms} ms code=${r.code} signal=${r.signal} (the reader starts only after the writer exits)`);
     check("stall json", p.bad === 0, `bad=${p.bad}`);
     const [wr, dr] = r.out.trim().split(" ").map(Number);
     check("stall dropped", dr > 0 && wr + dr <= 24000 && p.recs <= 24000, `ledger=${r.out.trim()} recs=${p.recs}`);

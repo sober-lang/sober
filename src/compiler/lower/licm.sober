@@ -172,7 +172,7 @@ func licmMovable(st mut St, ins InsRef) bool {
         return k != BDiv && k != BRem
     }
     // const は巻き上げない（使う点で作り直すのが安い — 生存区間を延ばすとレジスタを食う）
-    return op == OpCmp || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSlotaddr || op == OpGlobal || op == OpFsAddr || op == OpFuncaddr
+    return op == OpCmp || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSlotaddr || opGlobalAddr(op) || op == OpFuncaddr
 }
 
 func licmOperandsOutside(st mut St, ins InsRef, dblk mut []int, inl mut []int, mark int) bool {

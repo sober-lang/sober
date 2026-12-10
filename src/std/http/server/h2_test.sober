@@ -1357,7 +1357,7 @@ func TestH2CkTwice() {
     assert(ms3[0] < 0 && ms3[1] < 0)
 }
 
-// 相手のSETTINGS_HEADER_TABLE_SIZEが4096より下がったら、次のヘッダのブロックの頭に表の大きさの更新（0）を1回だけ付ける（RFC 7541 4.2）
+// 最初のヘッダのブロックの頭に、表の大きさの更新（min(相手のSETTINGS_HEADER_TABLE_SIZE, h2EncMax)）を1回だけ付ける（RFC 7541 4.2・6.3）
 func TestH2TableUpdate() {
     vs := []int{0, 100, 4096, 65536}
     for v <- vs {
@@ -1377,7 +1377,16 @@ func TestH2TableUpdate() {
             oo := freeze(o)
             blk := oo[internal.h2frame.HeadLen:len(oo)]
             assert(internal.h2frame.Len(internal.h2frame.Head(oo, 0)) == len(blk))
-            assert((blk[0] == byte(0x20)) == (v < 4096 && k == 0))
+            isUpd := (int(blk[0]) & 0xe0) == 0x20
+            assert(isUpd == (k == 0))
+            if isUpd {
+                mut c := mut []byte{}
+                for x <- blk {
+                    c = append(c, x)
+                }
+                uv, _ := h2RdInt(mut c, 0, len(c), 5)
+                assert(uv == imin(v, h2EncMax))
+            }
             assert(sameStrs(h2Decode(blk), want))
             k += 1
         }
@@ -1428,4 +1437,406 @@ func TestH2OwnerOverflow() {
     assert(e == nil)
     assert(r == 4 * 100 + 4 * 10 + 1)
     assert(internal.mux.PoolUse() == 0)
+}
+
+// ヘッダのブロックの記憶（h2Fuse）: 記憶のある接続と無い接続（h2Initを呼ばない — 記憶の列が空）で同じブロックの列を解き、頭のテキストと印が
+// 毎回同じこと。表を変えるブロック（足す形の字句）の後と、表の大きさの更新の後は、同じバイト列でも記憶を使わない（動的表の添字62の中身が変わる）
+func TestFuseMemo() {
+    // :method GET・:scheme http・:path /a（足さない字句）
+    pre := []byte{0x82, 0x86, 0x04, 0x02, '/', 'a'}
+    // 動的表の62番（いちばん新しい項目）を引く
+    ref := h2Cat2(pre, []byte{0xbe})
+    // x-k: v を足す・x-k: w を足す
+    addV := h2Cat2(pre, []byte{0x40, 0x03, 'x', '-', 'k', 0x01, 'v'})
+    addW := h2Cat2(pre, []byte{0x40, 0x03, 'x', '-', 'k', 0x01, 'w'})
+    // 表の大きさの更新（4096のまま）を頭に置いた ref
+    upd := h2Cat2([]byte{0x3f, 0xe1, 0x1f}, ref)
+    seq := [][]byte{addV, ref, ref, ref, addW, ref, ref, ref, upd, ref, ref, addV, addV, ref, ref, ref}
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    mut hits := 0
+    for b <- seq {
+        hits += if h2MemoHit(mut cm, dm, b) == 1 { 1 } else { 0 }
+        cm.pv = mut []byte{}
+        cm.ab = mut []byte{}
+        cp.pv = mut []byte{}
+        cp.ab = mut []byte{}
+        wm, mm := h2Fuse(mut cm, mut dm, b, 0)
+        wp, mp := h2Fuse(mut cp, mut dp, b, 0)
+        assert(wm == wp && mm == mp && wm > 0)
+        mut i := 0
+        while i < wm {
+            assert(cm.ab[i] == cp.ab[i])
+            i += 1
+        }
+    }
+    // 当たるのは、表が変わらずに3つ続いたrefの3つ目だけ（3回。2つ目で頭のテキストを記憶する）
+    assert(hits == 3)
+    // 当たりの道は記憶を写す: 記憶の頭のテキストを書き換えると、次の同じブロックはその中身になる
+    cm.hm[h2MemoText] = 'X'
+    cm.ab = mut []byte{}
+    w, _ := h2Fuse(mut cm, mut dm, ref, 0)
+    assert(w > 0 && cm.ab[0] == 'X')
+}
+
+func h2Cat2(a []byte, b []byte) []byte {
+    mut o := mut []byte{}
+    for c <- a {
+        o = append(o, c)
+    }
+    for c <- b {
+        o = append(o, c)
+    }
+    return freeze(o)
+}
+
+// 応答の符号器（h2TblUpd・h2RwBuf・h2EncPeer）: 子の形のブロック（:status 200 + 表に足さない字句）の列を書き直し、自前の復号器で順に解いて
+// 元の欄の列に戻ること。値の変わる欄・許可の一覧に無い欄（set-cookie・字句の名前）・相手の上限の途中の変更（0・縮小・拡大）を混ぜる
+func TestH2Enc() {
+    mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cs, 0, 0, 0)
+    mut d := internal.hpack.Dec{}
+    internal.hpack.Init(mut d)
+    mut seed := 4242
+    mut nShrink := 0
+    mut nUpd := 0
+    mut nZero := 0
+    mut k := 0
+    while k < 3000 {
+        seed = h2Rnd(seed)
+        if seed % 29 == 0 {
+            sz := seed / 29 % 8
+            v := if sz == 0 { 0 } else if sz == 1 { 90 } else if sz == 2 { 130 } else if sz == 3 { 170 } else if sz == 4 { 200 } else if sz == 5 { 260 } else if sz == 6 { 384 } else { 4096 }
+            nZero += if v == 0 { 1 } else { 0 }
+            h2EncPeer(mut cs, v)
+        }
+        mut b := mut []byte{}
+        b = append(b, byte(0x88))
+        mut want := ":status: 200\n"
+        ct := if seed % 7 == 0 { "application/json" } else if seed % 7 == 1 { "text/html; charset=utf-8" } else { "text/plain" }
+        internal.hpack.Field(mut b, bytes("content-type"), bytes(ct), false)
+        want = "${want}content-type: ${ct}\n"
+        cl := if seed % 4 == 0 { "${seed % 1000}" } else { "1" }
+        internal.hpack.Field(mut b, bytes("content-length"), bytes(cl), false)
+        want = "${want}content-length: ${cl}\n"
+        if seed % 5 == 0 {
+            cc := if seed % 2 == 0 { "private" } else { "no-cache, no-store" }
+            internal.hpack.Field(mut b, bytes("cache-control"), bytes(cc), false)
+            want = "${want}cache-control: ${cc}\n"
+        }
+        if seed % 3 == 0 {
+            internal.hpack.Field(mut b, bytes("vary"), bytes("Accept-Encoding"), false)
+            want = "${want}vary: Accept-Encoding\n"
+        }
+        if seed % 11 == 0 {
+            internal.hpack.Field(mut b, bytes("set-cookie"), bytes("a=b"), false)
+            want = "${want}set-cookie: a=b\n"
+        }
+        if seed % 13 == 0 {
+            internal.hpack.Field(mut b, bytes("x-own"), bytes("v${k % 3}"), false)
+            want = "${want}x-own: v${k % 3}\n"
+        }
+        dt := "Sun, 06 Nov 1994 08:49:${10 + k / 7 % 50} GMT"
+        internal.hpack.Field(mut b, bytes("date"), bytes(dt), false)
+        want = "${want}date: ${dt}\n"
+        n := len(b)
+        cs.pv = mut []byte{}
+        mut i := 0
+        while i < 2 * n {
+            cs.pv = append(cs.pv, if i < n { b[i] } else { byte(0) })
+            i += 1
+        }
+        u := h2TblUpd(mut cs)
+        mut out := mut []byte{}
+        i = 0
+        while i < u {
+            out = append(out, byte(0))
+            i += 1
+        }
+        if u > 0 {
+            nUpd += 1
+            _ = h2UpdWrite(mut cs.hm, mut out, 0)
+        }
+        r := h2RwBuf(mut cs, n)
+        assert(r >= 0 && r <= n)
+        nShrink += if r < n { 1 } else { 0 }
+        i = 0
+        while i < r {
+            out = append(out, cs.pv[n + i])
+            i += 1
+        }
+        mut o := mut []byte{}
+        mut fs := mut []int{}
+        assert(internal.hpack.Decode(mut d, freeze(out), mut o, mut fs, 1 << 20) == internal.hpack.Ok)
+        assert(h2EncShow(freeze(o), internal.hpack.Fields(d, freeze(fs))) == want)
+        // 符号器の表と復号器の表が同じ（大きさの和・項目の数）
+        assert(h2Ld(mut cs.hm, h2EncSize) == internal.hpack.TableSize(d) && h2Ld(mut cs.hm, h2EncIns) - h2Ld(mut cs.hm, h2EncEv) == internal.hpack.TableLen(d))
+        k += 1
+    }
+    assert(nShrink > 1500 && nUpd >= 5 && nZero >= 1)
+}
+
+func h2EncShow(o []byte, fs []int) string {
+    mut s := ""
+    mut j := 0
+    while j < len(fs) {
+        s = "${s}${string(o[fs[j]:fs[j] + fs[j + 1]]) catch "?"}: ${string(o[fs[j + 2]:fs[j + 2] + fs[j + 3]]) catch "?"}\n"
+        j += 4
+    }
+    return s
+}
+
+// 飾りの無い応答の記述（h2PlainD → h2EncPlain）: 乱数の応答の列（content-type・長さ・Cache-Control・Varyの旗）と相手の上限の途中の変更で、
+// 符号化した列を自前の復号器で解いた欄が、h2Plainのブロックを解いた欄と同じこと。符号器の表と復号器の表の大きさの和・項目の数が毎回一致すること
+func TestH2EncPlain() {
+    mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cs, 0, 0, 0)
+    mut d := internal.hpack.Dec{}
+    internal.hpack.Init(mut d)
+    mut seed := 777
+    mut nIdx := 0
+    mut k := 0
+    while k < 2000 {
+        seed = h2Rnd(seed)
+        if seed % 31 == 0 {
+            sz := seed / 31 % 6
+            h2EncPeer(mut cs, if sz == 0 { 0 } else if sz == 1 { 100 } else if sz == 2 { 160 } else if sz == 3 { 250 } else if sz == 4 { 384 } else { 4096 })
+        }
+        ct := if seed % 5 == 0 { "application/json" } else if seed % 5 == 1 { "text/html; charset=utf-8" } else { "text/plain" }
+        n := if seed % 3 == 0 { seed % 100000 } else { 1 }
+        cc := seed % 7 != 0
+        vary := seed % 4 == 0
+        want := h2Decode(h2Plain(ct, n, cc, vary))
+        dsc := h2PlainD(ct, n, cc, vary)
+        m := len(dsc)
+        cs.pv = mut []byte{}
+        mut i := 0
+        while i < 2 * m + h2PlainRoom {
+            cs.pv = append(cs.pv, if i < m { dsc[i] } else { byte(0) })
+            i += 1
+        }
+        u := h2TblUpd(mut cs)
+        mut out := mut []byte{}
+        i = 0
+        while i < u {
+            out = append(out, byte(0))
+            i += 1
+        }
+        if u > 0 {
+            _ = h2UpdWrite(mut cs.hm, mut out, 0)
+        }
+        r := h2RwBuf(mut cs, m)
+        assert(r > 0)
+        i = 0
+        while i < r {
+            nIdx += if int(cs.pv[m + i]) >= 0xbe { 1 } else { 0 }
+            out = append(out, cs.pv[m + i])
+            i += 1
+        }
+        mut o := mut []byte{}
+        mut fs := mut []int{}
+        assert(internal.hpack.Decode(mut d, freeze(out), mut o, mut fs, 1 << 20) == internal.hpack.Ok)
+        mut got := mut []string{}
+        fv := internal.hpack.Fields(d, freeze(fs))
+        oo := freeze(o)
+        mut j := 0
+        while j < len(fv) {
+            got = append(got, string(oo[fv[j]:fv[j] + fv[j + 1]]) catch "?")
+            got = append(got, string(oo[fv[j + 2]:fv[j + 2] + fv[j + 3]]) catch "?")
+            j += 4
+        }
+        assert(sameStrs(freeze(got), want))
+        assert(h2Ld(mut cs.hm, h2EncSize) == internal.hpack.TableSize(d) && h2Ld(mut cs.hm, h2EncIns) - h2Ld(mut cs.hm, h2EncEv) == internal.hpack.TableLen(d))
+        k += 1
+    }
+    assert(nIdx > 1000)
+}
+
+// 応答の符号器のゴールデン: 3つの形（同じ応答の繰り返し・json-h2cの形〔content-lengthが巡る〕・static-h2の形〔content-typeとetagが巡る〕）の欄の列を
+// 最初の接続から符号化した出力のバイト列（16進）と、応答のヘッダのバイト数/応答の上限（応答の頭が太ったら落ちる）
+func TestH2EncGolden() {
+    // 応答のヘッダのバイト数/応答 × 100 の上限（同じ応答の繰り返し・json-h2cの形・static-h2の形 — いまの値に約5%の余り）
+    lims := []int{1100, 2000, 10400}
+    ms := []int{20, 21, 20}
+    gold := []string{
+        "3fe102880f100a746578742f706c61696e0f0907707269766174650f0d01310f121d53756e2c203036204e6f7620313939342030383a34393a333720474d54885f0a746578742f706c61696e5807707269766174655c0131611d53756e2c203036204e6f7620313939342030383a34393a333720474d5488c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe88c1c0bfbe",
+        "3fe102880f10106170706c69636174696f6e2f6a736f6e0f0907707269766174650f2c0f4163636570742d456e636f64696e670f0d033231320f121d53756e2c203036204e6f7620313939342030383a34393a333720474d54885f106170706c69636174696f6e2f6a736f6e5807707269766174657b0f4163636570742d456e636f64696e670f0d0431303331611d53756e2c203036204e6f7620313939342030383a34393a333720474d5488c1c0bf0f0d0432303530be88c1c0bf0f0d0433303737be88c1c0bf0f0d0435313230be88c1c0bf0f0d0438313935be88c1c0bf0f0d053130323434be88c1c0bf0f0d03323132be88c1c0bf0f0d0431303331be88c1c0bf0f0d0432303530be88c1c0bf0f0d0433303737be88c1c0bf0f0d0435313230be88c1c0bf0f0d0438313935be88c1c0bf0f0d053130323434be88c1c0bf0f0d03323132be88c1c0bf0f0d0431303331be88c1c0bf0f0d0432303530be88c1c0bf0f0d0433303737be88c1c0bf0f0d0435313230be88c1c0bf0f0d0438313935be88c1c0bf0f0d053130323434be",
+        "3fe102880f101e746578742f6a6176617363726970743b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d30303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d540f09086e6f2d63616368650f2c0f4163636570742d456e636f64696e670f0d0531323238380f121d53756e2c203036204e6f7620313939342030383a34393a333720474d54880f1017746578742f6373733b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d31303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d5458086e6f2d63616368657b0f4163636570742d456e636f64696e670f0d053132323839611d53756e2c203036204e6f7620313939342030383a34393a333720474d54880f100a666f6e742f776f6666320f1319572f22313865303231643239336364323030302d32303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323930be880f1009696d6167652f706e670f1319572f22313865303231643239336364323030302d33303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323931be880f101e746578742f6a6176617363726970743b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d34303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323932be880f1017746578742f6373733b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d30303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323838be880f100a666f6e742f776f6666320f1319572f22313865303231643239336364323030302d31303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323839be880f1009696d6167652f706e670f1319572f22313865303231643239336364323030302d32303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323930be880f101e746578742f6a6176617363726970743b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d33303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323931be880f1017746578742f6373733b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d34303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323932be880f100a666f6e742f776f6666320f1319572f22313865303231643239336364323030302d30303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323838be880f1009696d6167652f706e670f1319572f22313865303231643239336364323030302d31303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323839be880f101e746578742f6a6176617363726970743b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d32303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323930be880f1017746578742f6373733b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d33303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323931be880f100a666f6e742f776f6666320f1319572f22313865303231643239336364323030302d34303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323932be880f1009696d6167652f706e670f1319572f22313865303231643239336364323030302d30303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323838be880f101e746578742f6a6176617363726970743b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d31303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323839be880f1017746578742f6373733b20636861727365743d7574662d380f1319572f22313865303231643239336364323030302d32303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323930be880f100a666f6e742f776f6666320f1319572f22313865303231643239336364323030302d33303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323931be880f1009696d6167652f706e670f1319572f22313865303231643239336364323030302d34303030220f1d1d53756e2c203036204e6f7620313939342030383a34393a333720474d54c0bf0f0d053132323932be",
+    }
+    mut k := 0
+    while k < 3 {
+        bpr, hx := h2EncGold(k, ms[k])
+        assert(bpr > 0 && bpr <= lims[k])
+        assert(hx == gold[k])
+        k += 1
+    }
+}
+
+// 形kの欄の列をm応答ぶん符号化し、(バイト数/応答 × 100, 出力の16進) を返す
+func h2EncGold(k int, m int) (int, string) {
+    mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cs, 0, 0, 0)
+    mut all := mut []byte{}
+    mut i := 0
+    while i < m {
+        mut b := mut []byte{}
+        b = append(b, byte(0x88))
+        if k == 0 {
+            internal.hpack.Field(mut b, bytes("content-type"), bytes("text/plain"), false)
+            internal.hpack.Field(mut b, bytes("cache-control"), bytes("private"), false)
+            internal.hpack.Field(mut b, bytes("content-length"), bytes("1"), false)
+        } else if k == 1 {
+            internal.hpack.Field(mut b, bytes("content-type"), bytes("application/json"), false)
+            internal.hpack.Field(mut b, bytes("cache-control"), bytes("private"), false)
+            internal.hpack.Field(mut b, bytes("vary"), bytes("Accept-Encoding"), false)
+            ns := []string{"212", "1031", "2050", "3077", "5120", "8195", "10244"}
+            internal.hpack.Field(mut b, bytes("content-length"), bytes(ns[i % 7]), false)
+        } else {
+            cts := []string{"text/javascript; charset=utf-8", "text/css; charset=utf-8", "font/woff2", "image/png"}
+            internal.hpack.Field(mut b, bytes("content-type"), bytes(cts[i % 4]), false)
+            internal.hpack.Field(mut b, bytes("etag"), bytes("W/\"18e021d293cd2000-${i % 5}000\""), false)
+            internal.hpack.Field(mut b, bytes("last-modified"), bytes("Sun, 06 Nov 1994 08:49:37 GMT"), false)
+            internal.hpack.Field(mut b, bytes("cache-control"), bytes("no-cache"), false)
+            internal.hpack.Field(mut b, bytes("vary"), bytes("Accept-Encoding"), false)
+            internal.hpack.Field(mut b, bytes("content-length"), bytes("${12288 + i % 5}"), false)
+        }
+        internal.hpack.Field(mut b, bytes("date"), bytes("Sun, 06 Nov 1994 08:49:37 GMT"), false)
+        n := len(b)
+        cs.pv = mut []byte{}
+        mut j := 0
+        while j < 2 * n {
+            cs.pv = append(cs.pv, if j < n { b[j] } else { byte(0) })
+            j += 1
+        }
+        u := h2TblUpd(mut cs)
+        mut out := mut []byte{}
+        j = 0
+        while j < u {
+            out = append(out, byte(0))
+            j += 1
+        }
+        if u > 0 {
+            _ = h2UpdWrite(mut cs.hm, mut out, 0)
+        }
+        r := h2RwBuf(mut cs, n)
+        j = 0
+        while j < r {
+            out = append(out, cs.pv[n + j])
+            j += 1
+        }
+        for x <- out {
+            all = append(all, x)
+        }
+        i += 1
+    }
+    a := freeze(all)
+    hx := "0123456789abcdef"
+    mut s := mut []byte{}
+    for x <- a {
+        s = append(s, bytes(hx)[int(x) >> 4])
+        s = append(s, bytes(hx)[int(x) & 15])
+    }
+    return len(a) * 100 / m, string(freeze(s)) catch "?"
+}
+
+// 検証子つきの200 / 304のブロック（h2Valid）が、HTTP/1.1の頭のテキストを解き直す形（h2ViaText）とバイト単位で同じ。
+// 保存の方針・符号化（enc 0〜3・Codedの有無）・長さ（不定を含む）・content-typeの有無を並べる
+func TestH2ValidSame() {
+    cts := []string{"", "text/javascript; charset=utf-8"}
+    caches := []Cache?{nil, Revalidate{}, Fresh{maxAge: 31536000, immutable: true}, Unstated{}, NoStore{}, Private{maxAge: 5}, Shared{maxAge: 60, sMaxAge: 600}}
+    ns := []int{0, 9, 47275, -1}
+    codes := []http.StatusCode{http.OK, http.NotModified}
+    mods := []int{0, 1700000000}
+    mut seen := 0
+    for ct <- cts {
+        for k <- iter.Range(0, len(caches) * len(ns) * len(codes) * len(mods)) {
+            c := caches[k % len(caches)]
+            n := ns[k / len(caches) % len(ns)]
+            st := codes[k / (len(caches) * len(ns)) % len(codes)]
+            md := mods[k / (len(caches) * len(ns) * len(codes))]
+            vs := Validators{etag: "W/\"18e021d293cd2000-b8ab-br\"", modified: md, seal: validSeal{}}
+            for enc <- iter.Range(0, 4) {
+                for cd <- iter.Range(0, 3) {
+                    r := if cd == 0 { Response{status: st, contentType: ct, body: []byte{}, cache: c, validators: vs} } else { Response{status: st, contentType: ct, body: []byte{}, cache: c, validators: vs, coded: Coded{encoding: if cd == 1 { "br" } else { "" }}} }
+                    old := h2ViaText(r, enc, n)
+                    got := h2Valid(r, enc, n)
+                    assert(len(got) == len(old))
+                    for i <- iter.Range(0, len(old)) {
+                        assert(got[i] == old[i])
+                    }
+                    seen += 1
+                }
+            }
+        }
+    }
+    assert(seen > 1000)
+}
+
+// ブロックか記述 blk を接続の符号器で書き直した列（h2RwBufの出力の写し）
+func h2RwOf(cs mut h2C, blk []byte) []byte {
+    m := len(blk)
+    cs.pv = mut []byte{}
+    mut i := 0
+    while i < 2 * m + h2PlainRoom {
+        cs.pv = append(cs.pv, if i < m { blk[i] } else { byte(0) })
+        i += 1
+    }
+    r := h2RwBuf(mut cs, m)
+    mut out := mut []byte{}
+    i = 0
+    while i < r {
+        out = append(out, cs.pv[m + i])
+        i += 1
+    }
+    return freeze(out)
+}
+
+// 検証子つきの応答の記述（h2ValidD → h2EncValid）: 乱数の応答の列と相手の上限の途中の変更で、記述を符号化した列が、同じ応答の
+// h2Validのブロックをh2RwBufが書き直した列とバイト単位で同じで、2つの符号器の表の大きさと項目の数が毎回一致すること
+func TestH2EncValid() {
+    mut a := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    mut b := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut a, 0, 0, 0)
+    h2Init(mut b, 0, 0, 0)
+    cts := []string{"text/javascript; charset=utf-8", "text/css; charset=utf-8", "image/webp", ""}
+    caches := []Cache?{nil, Revalidate{}, Fresh{maxAge: 60}, Unstated{}}
+    mut seed := 4242
+    mut nIdx := 0
+    mut k := 0
+    while k < 2000 {
+        seed = h2Rnd(seed)
+        if seed % 29 == 0 {
+            sz := seed / 29 % 6
+            v := if sz == 0 { 0 } else if sz == 1 { 100 } else if sz == 2 { 160 } else if sz == 3 { 250 } else if sz == 4 { 384 } else { 4096 }
+            h2EncPeer(mut a, v)
+            h2EncPeer(mut b, v)
+            _ = h2TblUpd(mut a)
+            _ = h2TblUpd(mut b)
+        }
+        st := if seed % 9 == 0 { http.NotModified } else { http.OK }
+        ct := cts[seed / 3 % len(cts)]
+        c := caches[seed / 7 % len(caches)]
+        f := seed / 11 % 20
+        vs := Validators{etag: "W/\"18e021d293cd${f}-b8ab\"", modified: if seed % 13 == 0 { 0 } else { 1700000000 + f }, seal: validSeal{}}
+        enc := seed / 17 % 4
+        n := if seed % 23 == 0 { -1 } else { seed / 5 % 70000 }
+        r := if seed % 2 == 0 { Response{status: st, contentType: ct, body: []byte{}, cache: c, validators: vs, coded: Coded{encoding: "br"}} } else { Response{status: st, contentType: ct, body: []byte{}, cache: c, validators: vs} }
+        oa := h2RwOf(mut a, h2ValidD(r, enc, n))
+        ob := h2RwOf(mut b, h2Valid(r, enc, n))
+        assert(len(oa) == len(ob) && len(oa) > 0)
+        for i <- iter.Range(0, len(oa)) {
+            assert(oa[i] == ob[i])
+            nIdx += if int(oa[i]) >= 0xbe { 1 } else { 0 }
+        }
+        assert(h2Ld(mut a.hm, h2EncSize) == h2Ld(mut b.hm, h2EncSize) && h2Ld(mut a.hm, h2EncIns) - h2Ld(mut a.hm, h2EncEv) == h2Ld(mut b.hm, h2EncIns) - h2Ld(mut b.hm, h2EncEv))
+        k += 1
+    }
+    assert(nIdx > 1000)
 }

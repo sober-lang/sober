@@ -104,7 +104,7 @@ type St struct {
     sigG int
     kids int
     nkid int
-    rtMut int // M:Nのrtのミューテーション（段階6 P4-4 — RtMutant・0 = 無し）
+    rtMut string // rtのミュータントの名前（mutants.sober・空 = 無し）
     scopeKeep bool // 下ろしているscopeの本体に結果がregionを持つ子がいる（出口で預かりのスロットを返す — 段階6 P4-4 (B1)）
     rtSlotGive FnRef
     rtSlotTrim FnRef
@@ -258,6 +258,64 @@ type St struct {
     callStat bool
     csSite bool
     csCnt int
+    // 着かないバイトの計量（開発用 SOBER_DVFY_METER — dvfy.sober・dvmark.sober）: 点の数・名前の表・名前のバイト列・全確保の合計
+    dvMeter bool
+    dvmN int
+    dvmTbl int
+    // 宛先構築の新しい解析（開発用 SOBER_DEST=new — dnew.sober）: dvfyが記録したいまの判定（命令 → 深度の種類）
+    dnOn bool
+    dnCurI table.Table[int]
+    dnCurC table.Table[int]
+    // 新しい判定の点（5語ずつ: 関数・番号・命令・判定・ループの中か）と要約の固定点の周回数
+    dnRes table.Table[int]
+    dnRounds int
+    // 木の形（Y — ydest.sober）: 解析の口・IRの形（X — dnew.sober）を走らせるか・下ろし中の最も内の式・確保と呼び出しの命令 → 式の対・式 → 着く先のビット
+    ydOn bool
+    // 呼び出しの規約を一様にする口（SOBER_DEST_CONV=1 — 宛先を読みうる呼び先への呼び出しは全部 W_DEST を書き、呼び先は0に戻さない）と、
+    // 書き漏れの検査（SOBER_DEST_CHECK=1 — 読んだ後に番兵を書き、番兵を読んだら panic）
+    destConv bool
+    destCheck bool
+    dnX bool
+    ydCur int
+    ydCallN int   // 関数の呼び出しの命令の持ち主（ydest.soberのydCallOwner・-1 = 判定なし）
+    ydIns table.Table[int]
+    ydV map[int]int
+    // Yの判定でlowerする口（SOBER_DEST=new — 工程4）。関数の入口の宛先の深度（M5bの差し替えの前）・関数の自分のregionの深度（IRの値）。
+    // 判定を使った点の数（種類別: 内へ・宛先へ・anchorへ・minへ・判定なし・ループの中・内を使わなかった点）
+    ydLow bool
+    destDepth0 int
+    fnRegDepth int
+    ydcIn int
+    ydcW int
+    ydcA int
+    ydcMin int
+    ydcNone int
+    ydcLoop int
+    ydcInKeep int
+    ydcGuard int
+    // 開発用の口（ydModule が周回の前に読む）: SOBER_YD_INL=0・SOBER_YD_WHY=<関数名>
+    ydInlOff bool
+    // 開発用の口 SOBER_YD_GROW=1: mutの列・mapのリテラル（伸ばす値）の置き場にもYの判定を使う（比べるときだけ）
+    ydGrowOn bool
+    ydWhyOn bool
+    ydWhy string
+    dvmBlob int
+    dvmTot int
+    // 計量（SOBER_DVFY_METER）: 伸ばしの全コピーで残した古い本体の [今の深度と同じ深度のバイト, 回数, 外の深度のバイト, 回数]
+    dvmGrow int
+    dvmBytes table.Table[int]
+    dvmEnts table.Table[int]
+    // 着かないバイトの計量（dvmark.sober）: 大域・点ごとのカウンタ・rt・歩きの補助の通し番号・印だけの歩きの間
+    dvm3G int
+    dvm3Cnt int
+    rtDvmRec FnRef
+    rtDvmEnter FnRef
+    rtDvmBegin FnRef
+    rtDvmMark FnRef
+    rtDvmUnc FnRef
+    rtDvmExit FnRef
+    dvmWalkN int
+    relocMark bool
     csTbl int
     csBlob int
     // カバレッジの計装（cover.sober — std/internal/coverのintrinsicが使うときだけ）: 点のバイト列の大域（covG — 大きさはbuildPanicが
@@ -282,6 +340,9 @@ type St struct {
     pfRows int
     // 毒のオプション（環境変数SOBER_SLOT_POISON — 開発用・最適化のバックエンドの入口で零初期化しないワードを0x5a… で埋める — zeroinit.sober）
     slotPoison bool
+    // regionの毒のオプション（環境変数SOBER_REGION_POISON — 開発用・深度を下ろす点で出る深度の中身を塗る — rpoison.sober）
+    regionPoison bool
+    rtRPoison FnRef // rt.region_poison（-1 = 無し）
     rtKidKeep FnRef
     rtFrameNew FnRef   // rt.frame_new（handle を捨てた子の枠 — 使うプログラムだけ・-1 = 無し）
     plabs int  // 罠を使うモジュールの `panic(L{…})` の点 → ラベルの名前（[次, 点の番号, 名前]・-1 = 無し — panic.sober の taskDiedText）
@@ -595,6 +656,9 @@ type St struct {
     rtPqstr FnRef     // rt.print_qstr（stringを二重引用符 + エスケープで — panicラベルのフィールドの印字）
     lastConstV int    // 最後に iconst で作った値の番号と定数（ir.sober — 定数で 0 でない除数のゼロ除算の検査を省く）
     lastConstN int
+    // 入口で自分の region を開く関数（funcBody が入口の enter を置いた関数・spec の複製を含む。rflow と葉の省略が入口の enter を消したら外す — -1）。
+    // 検査器 entVerify が「記録した関数は入口のブロックに enter を持つ」を見る（entvfy.sober）
+    entOpen table.Table[int]
     rflowFns table.Table[int] // 戻り値へ流れる関数の region の省略（C1 — rflow.sober）で入口の enter を消した関数（検証器が照合する — rfVerify）
     rsRecs table.Table[int]   // 反復のenterを動かした記録 [関数, 元のブロック, 元の位置の前の命令（-1 = 先頭）, enter]…（検証器rsVerifyが照合する）
     rsMa table.Table[int]     // 呼び出し側の深度で確保しうる関数（loopLightModuleの要約ma。rsVerifyが引く）
@@ -627,6 +691,7 @@ type St struct {
     mvRound bool // バッチの前ごとに全関数の本体を詰めて積み直す（move.soberの検査 — SOBER_BUILD_PAR=roundtrip）
     ls LSplit    // 席 A（split.sober）: lower の頭の関数単位化 — 子の事象の記録
     bx Bx        // 工程Bの束（bundle.sober）
+    sysv []int   // sysNames の各名前の syscall の番号（sysabi.sober の sysTabInit）
 }
 
 // 状態のスカラーを「無し」（-1）にする（build が必要なものを上書きする）
@@ -647,6 +712,7 @@ func initScalars(st mut St) {
     st.rtRenterLL = -1
     st.rtMemHw = -1
     st.rtStackPaint = -1
+    st.rtRPoison = -1
     st.ubCheck = -1
     st.ubBound = -1
     st.ubPendSeq = -2

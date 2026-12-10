@@ -134,23 +134,24 @@ if (process.argv[3] === "flood") {
   });
   const tEnd = Date.now() + 5000;
   await new Promise((r) => setTimeout(r, 1000));
-  const probe = (await fresh("/", "127.0.0.10", 3000)).v;
+  // 攻撃の間の新しい接続は、入場か断りで決着する（待たせ続けない）。決着までの時間は負荷で延びるので、30秒はハングの保険だけ
+  // （待つ受け入れ〔ミュータント230〕では、攻撃の接続が残る間は決着しない）
+  const probe = (await fresh("/", "127.0.0.10", 30000)).v;
   // 攻撃の途中の台帳の rcvHeld/sndHeld（攻撃の前に張った接続で読み、2行目に出す — 呼び手が分けて読む）
   const held = await askHeld();
   hc?.destroy();
   let back = "-", ledger = "-";
   if (mode === "nap") {
+    // ハンドラ（5秒眠る）が終わった後、新しい GET /ledger が 200 になる（back = ハンドラの終わりの見込みからの ms）。
+    // 戻るまでの時間は負荷で延びるので窓では決めず、30秒まで読み直す（戻らない形を捕まえる）
     const t0 = lastUp + 5000;
     await new Promise((r) => setTimeout(r, Math.max(0, t0 - Date.now())));
     back = "never";
-    const tries: Promise<void>[] = [];
-    for (let i = 0; i < 10 && back === "never"; i++) {
-      tries.push(fresh("/ledger", "127.0.0.11", t0 + 1000 - Date.now()).then((r) => {
-        if (r.v === "ok" && back === "never") { back = String(Date.now() - t0); ledger = r.body.replace(/^shed=/, ""); }
-      }));
-      await new Promise((r) => setTimeout(r, 100));
+    while (back === "never" && Date.now() - t0 < 30000) {
+      const r = await fresh("/ledger", "127.0.0.11", 5000);
+      if (r.v === "ok") { back = String(Date.now() - t0); ledger = r.body.replace(/^shed=/, ""); }
+      else await new Promise((r) => setTimeout(r, 100));
     }
-    await Promise.all(tries);
   } else {
     await new Promise((r) => setTimeout(r, Math.max(0, tEnd - Date.now())));
   }

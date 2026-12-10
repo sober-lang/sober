@@ -1,0 +1,3 @@
+ctl: 0 1 27 127
+utf8: 日 3 bytes, same as raw: true
+interp: 65 55 66

@@ -1,6 +1,8 @@
-@@full	af1dbe0b13a64fb7	1118	37445
-@head	d212792bfab87d9c	0	218
+@@full	46a0953ec2e2124d	1561	51123
+@head	94379746b2a680a8	0	249
+func echoNote	b131fcb5d88adb43	19	720
 func echoOne	809712c03354079d	44	1447
 func echoed	b2e8b6a99dcc4864	10	472
+func errText	05125b3d43c5621a	26	1308
 func main	4d50eb5eebf4acc8	32	1153
-func run	2b23ce4cf267b9b5	93	3103
+func run	8bd80f1d306e7f2f	107	3539

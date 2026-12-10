@@ -1,0 +1,5 @@
+dvm3 @main.put b0 %10 D sz=16 16 0 0 1
+dvm3 @main.put b2 %19 D sz=8 8 8 0 1
+dvm3 @main.put b4 %29 D sz=24 24 0 0 1
+dvm3 fn @main.put 48 8 0 3
+dvm3-total 48 3 8 1 0 0 0 0 40 1 0

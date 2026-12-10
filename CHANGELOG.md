@@ -2,6 +2,40 @@
 
 This file records user-facing changes per public release. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/) (no backward-compatibility promise while on 0.x).
 
+## v0.7.11 (2026-12-10)
+
+A performance and fix release, mostly for HTTP/2. One language change rejects string literals that were accepted before: a string literal must now decode to valid UTF-8. Linux 4.11 or later is now required.
+
+### Language
+
+- String literals accept the hex escape `\xHH` (exactly two hex digits, either case), for control characters, 0x7f, and UTF-8 sequences written byte by byte
+- A string literal must decode to valid UTF-8, each constant part of an interpolated literal on its own. A literal that does not, such as one holding a raw byte 0xff or `"\xff"`, is now rejected with a diagnostic at the offending position; v0.7.10 accepted it. Write arbitrary bytes as a `[]byte`. A malformed escape (`\x` with fewer than two hex digits, or an unknown escape) is also rejected at its position
+- `sober fmt` keeps a literal that contains `\x` as written
+
+### Platform
+
+- Linux 4.11 or later is required. `io.Stat` now uses `statx` and returns `io.Other` on kernels without it (the static file cache of `http.server.Static` already used `statx`). Only kernels used in development and CI are tested; 4.11 itself has not been tried
+
+### Performance
+
+Numbers are requests per second on HttpArena profiles run on our own machine, compared with v0.7.10 (median of 8 runs with different code layouts).
+
+- HTTP/2 response headers are encoded with the HPACK dynamic table, and an undecorated response is encoded once by the connection instead of by each stream. A request header block identical to the previous one on the connection, and a Huffman-coded string decoded before, are not decoded again. Plaintext HTTP/2 (h2c) serves about 8% to 29% more requests per second on baseline-h2c, and HTTP/2 over TLS about 51% to 92% more on baseline-h2. With 4,096 connections the per-connection encoder table no longer fits in cache, and json-h2c is about 1.4% slower than v0.7.10 there (no change at 1,024 connections)
+- HTTP/2 static files: a stream hands its last body range to the connection and ends without waiting for the peer to read it, and a stream can queue a whole cached body in one step. Over TLS, a connection whose send round is full leaves the remaining streams to the next round. Static files over HTTP/2 + TLS serve about 38% to 43% more requests per second (static-h2)
+- JSON: formatting floats no longer grows two lists in the same region in turn, and integers take a shorter path. json-comp serves about 4% to 5% more requests per second, and async-db runs about 9.6% fewer instructions per request
+- `compress/flate` and `compress/gzip` at level 6 (the default, also used by `http.server.Gzip{}`) no longer insert the last two positions of a long match into the hash chains. Compression runs about 3.4% fewer instructions on json-comp. The output differs from v0.7.10: 1 to 3 bytes larger on the JSON responses measured, and up to about 6% larger on synthetic inputs with short random repeats
+- Smaller reductions in per-request work: routing compares the static part of a route pattern 8 bytes at a time, HTTP/2 checks the space in its send buffer once per frame, TLS on the epoll path no longer seals the same plaintext twice, and copies of 33 to 64 bytes use two 32-byte moves
+- Building a function with a very large body uses much less memory (2.67 GB less on a function of 1.26 million instructions); the generated code is unchanged
+
+### Fixed
+
+- `http.server.ServeConn` now shuts down the sending side and reads the rest of the request stream before closing a plaintext connection on every path that decides to close it (`Connection: close`, the HTTP/1.0 default, and error responses). Data that arrived after the decision could turn the close into a reset, and the client then lost the response it had already been sent. Before, only error responses did this. `ServeConn` now returns after the peer's FIN, 64 KiB, or about 2 seconds; a loop that calls `net.Accept` and `ServeConn` in turn does not accept the next connection during that time. A program that runs the client in the same task as the server, and closes the client only after `ServeConn` returns, now waits about 2 seconds
+- TLS connections could corrupt memory of another task and crash the server (`invalid memory access`) under load. A connection whose received data ended in the middle of a TLS record kept the rest in a buffer allocated at a region that was released when the handshake returned; later copies into it overwrote whatever reused that memory. Seen with fast TLS POST requests. Present in v0.7.10
+- A response on an HTTP/2 over TLS connection could stall until the peer closed the connection (seen as one timeout per h2spec run, present since v0.7.8 at least). A child task started lazily that returned without allocating made the runtime release memory pages that belonged to other tasks, and the connection lost the child's signal
+- `sober check` rejected a program that passes a local `mut` value created inside a block or loop, together with an outer `mut`, to a function that is expanded inline and passes them on to a function that is not (for example a recursive one); `build` was correct. Such programs are now accepted
+- The build stopped with an internal error (`lower.InvalidIR`) on a function that reads a map at its start and writes the same key in a later block, such as `q := m[k]` followed by `if q == nil { m[k] = x }` on a `mut` map parameter (present since v0.7.8 at least). The map-lookup fusion merged the first lookup into the later one, which cannot dominate the function's first block. `check` and `--no-opt` were not affected; the workaround was to build that program with `--no-opt`. The fusion now only merges a later lookup into an earlier one that dominates it
+- A child task that failed admission (its estimate did not fit the ceiling) runs on its parent instead. Such a child could die with `RegionExceeded{cause: budget}` while it stayed inside the ceiling: its estimate stayed reserved in the pool's accounting while its allocations were also counted in the parent's, so the ceiling check counted it twice. The check now uses what is actually allocated. When such a child does die, it is now also counted in `died` of the pool in `task.Ledger()` (it was already counted in `cut`)
+
 ## v0.7.10 (2026-12-06)
 
 A fix release. A server again holds more than about 65,536 connections. No language or API changes.

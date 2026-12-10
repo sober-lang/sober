@@ -69,20 +69,20 @@ func setScope(st mut St, s int, names int, defers int) {
 
 // Program p の IR テキスト（Zig 版 `sober build --emit=ir` と同じバイト列 — スロットの宣言と番号を除く）。拒否なら diag のラベル
 // （差分オラクルは拒否の有無だけを比べる）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func Ir(p loader.Program) ([]byte, error?) {
     return irText(p, false)
 }
 
 // 設計整合パス（opt.sober）を掛けた IR テキスト（`sober build --passes`）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func IrPasses(p loader.Program) ([]byte, error?) {
     return irText(p, true)
 }
 
 // 開発用の計装つき IR テキスト（`sober build --emit=ir --trace-errors` — error 網羅 analyzer の動的オラクル）:
 // error を返して出る関数の出口ごとに `#errtrace <関数の表の添字> <ラベルのタグ>` を標準出力へ（traceErr）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func IrTraceErrors(p loader.Program, passes bool) ([]byte, error?) {
     mut k := knob(KIr, passes, passes, false, false, 0, VfyLast)
     k.traceErrs = true
@@ -91,7 +91,7 @@ func IrTraceErrors(p loader.Program, passes bool) ([]byte, error?) {
 
 // IrTraceErrors と同じ計装の実行ファイル（`sober build --emit=elf --trace-errors` — errtrace の自己適用。
 // stage1のIRの語彙を越えるcompiler/ をstage1を通さずにビルドする）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfTraceErrors(p loader.Program, passes bool) ([]byte, error?) {
     mut k := knob(KElf, passes, true, false, false, 0, VfyLast)
     k.traceErrs = true
@@ -101,7 +101,7 @@ func ElfTraceErrors(p loader.Program, passes bool) ([]byte, error?) {
 // 関数のエフェクトの動的オラクルの計装つき実行ファイル（`sober build --emit=elf --trace-effects` — scripts/efftrace.sh）:
 // 関数の入口と出口に `#effin <関数の表の添字>` / `#effout <添字>`・葉（エフェクトの鍵の @intrinsic・println・panic・std/taskの待つインターフェース）に `#effleaf <ビット>` を標準出力へ
 // （traceEff — 持ち上げたラムダ・インスタンス〔fn = -1〕と展開した関数は入口 / 出口を出さない: 葉は呼び手の枠に数える）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfTraceEffects(p loader.Program, passes bool) ([]byte, error?) {
     mut k := knob(KElf, passes, true, false, false, 0, VfyLast)
     k.traceEffs = true
@@ -124,32 +124,32 @@ func irBody(st mut St, passes bool) ([]byte, error?) {
 }
 
 // Program p の LLVM テキスト（Zig 版 `sober build --emit=ll` と同じバイト列 — rtlower → .ll の印字。IR パスは掛けない）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func Ll(p loader.Program) ([]byte, error?) {
     return llText(p, false)
 }
 
 // 設計整合パスを掛けてから rtlower → .ll（`sober build --passes`）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func LlPasses(p loader.Program) ([]byte, error?) {
     return llText(p, true)
 }
 
 // Program p の実行ファイル（mem2reg → rtlower → 正規バックエンド x86.sober。設計整合パスは掛けない —
 // stage1 の既定の `build x.ir`（IR パス = mem2reg）とバイト一致: elfeq）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func Elf(p loader.Program) ([]byte, error?) {
     return elfOut(p, false, true, false, false)
 }
 
 // 設計整合パスを掛けてから mem2reg → rtlower → 正規バックエンド（`sober build --emit=elf --passes` — bin/sober の既定の形）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfPasses(p loader.Program) ([]byte, error?) {
     return elfOut(p, true, true, false, false)
 }
 
 // ElfPasses のバックエンドの関数の並列（x86.sober の xParEmit）を外した形（1 本の経路 — 照合用: SOBER_BUILD_PAR=0）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfPassesSeq(p loader.Program, vmode int) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, vmode)
     k.xseq = true
@@ -158,7 +158,7 @@ func ElfPassesSeq(p loader.Program, vmode int) ([]byte, error?) {
 
 // ElfPassesのバッチ（optimizeSsa・展開の後のcfgClean〜cmpDup）の前ごとに全関数の本体を詰めて積み直す形
 // （move.soberの移し器の検査: SOBER_BUILD_PAR=roundtrip。ELF ≡ ElfPasses）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfPassesRoundtrip(p loader.Program, vmode int) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, vmode)
     k.mvRound = true
@@ -166,7 +166,7 @@ func ElfPassesRoundtrip(p loader.Program, vmode int) ([]byte, error?) {
 }
 
 // ElfPassesからベクトル化（vec.sober）だけを外した形（`--no-vec` — 検査のvectorized ≟ scalar）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfPassesNoVec(p loader.Program) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.noVec = true
@@ -174,7 +174,7 @@ func ElfPassesNoVec(p loader.Program) ([]byte, error?) {
 }
 
 // ElfPassesから戻り値へ流れる関数のregionの省略（C1 — rflow.sober）だけを外した形（`--no-rflow` — 検査の 省略 ≟ なし）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfPassesNoRflow(p loader.Program) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.noRflow = true
@@ -182,7 +182,7 @@ func ElfPassesNoRflow(p loader.Program) ([]byte, error?) {
 }
 
 // ElfPassesから定数引数の特化（spec.sober）だけを外した形（`--no-spec` — 検査の 特化 ≟ なし）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfPassesNoSpec(p loader.Program) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.noSpec = true
@@ -191,7 +191,7 @@ func ElfPassesNoSpec(p loader.Program) ([]byte, error?) {
 
 // ElfPassesを1本の経路でビルドし、UTF-8の境界の畳み（ubf.sober）が畳めた判定の数を関数ごとに `ubf <関数> <数>` でstdoutへ印字する
 // （`--ubf-stat` — 開発用のオプション。scripts/ubfstat.shが題材の畳めた数が0でないことを照合する — catchの脱糖の形が変わったときの黙った退行の検査）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func UbfStat(p loader.Program) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.xseq = true
@@ -200,9 +200,9 @@ func UbfStat(p loader.Program) ([]byte, error?) {
 }
 
 // ElfPassesと同じ形の実行ファイル（1本の経路）をビルドし、関数ごとのフレームの内訳を `frame …` でstdoutへ印字する
-// （開発用のオプション `sober build --frame-stat` — x86.sober xFrameStat・scripts/framestat.sh）。mutant > 0ならミュータントつき（検査の自己点検）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
-func FrameStat(p loader.Program, mutant int, spills bool) ([]byte, error?) {
+// （開発用のオプション `sober build --frame-stat` — x86.sober xFrameStat・scripts/framestat.sh）。mutantが空でなければミュータントつき（検査の自己点検）
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
+func FrameStat(p loader.Program, mutant string, spills bool) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.xseq = true
     k.frStat = if spills { 2 } else { 1 }
@@ -212,7 +212,7 @@ func FrameStat(p loader.Program, mutant int, spills bool) ([]byte, error?) {
 
 // ElfPasses と同じ最適化の後（rtlower の手前）の IR から、関数ごとのメモリの上界を `mem …` で stdout へ印字する（出力は空）
 // （開発用のオプション `sober build --mem-report` — memrep.sober）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func MemReport(p loader.Program, dump bool) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.xseq = true
@@ -222,20 +222,20 @@ func MemReport(p loader.Program, dump bool) ([]byte, error?) {
 }
 
 // IR パスを何も掛けない実行ファイル（`--emit=elf --no-opt` — stage1 の `build x.ir --no-opt` とバイト一致）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfRaw(p loader.Program) ([]byte, error?) {
     return elfOut(p, false, false, false, false)
 }
 
 // ElfPassesと同じ形でビルドした実行ファイルの関数の先頭番地の表（`sober build --emit=syms` — プロファイル用のインターフェース。x86.soberのxModule）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfSyms(p loader.Program) ([]byte, error?) {
     return elfOut(p, true, true, true, false)
 }
 
 // ElfPassesと同じ形でビルドした実行ファイルの関数ごとの成果物のハッシュ（`sober build --emit=fnhash` — fnhashの検査。x86.soberのxFnHash:
 // 1行 `<安定な鍵> <ハッシュ>` — 機械語〔後埋めのフィールド = 0〕‖ 後埋めの列〔位置, 種類, 相手の安定な鍵〕。scripts/rebuildbench.shのstrayの判定が読む）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfFnHash(p loader.Program) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.fnHash = true
@@ -244,7 +244,7 @@ func ElfFnHash(p loader.Program) ([]byte, error?) {
 
 // ElfPassesと同じ形で、後段の関数キャッシュの格納場所（世代のディレクトリdir — bcache.sober）を引いて書くbuild。
 // v = appがparseの前に読んだ格納場所の表（BcOpen — parseのキャッシュと同じ表）・ps = parseのキャッシュの読みの結果（外れの値を書きのバッチへ）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfPassesCache(p loader.Program, dir string, v BcView, ps []loader.PcPut) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.bcDir = dir
@@ -253,7 +253,7 @@ func ElfPassesCache(p loader.Program, dir string, v BcView, ps []loader.PcPut) (
 }
 
 // ElfPassesCacheに熱さのプロファイル（profile.sober — プロファイルのファイルだけ。切片はβ2の鍵へ）を足したELF
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfProfileCache(p loader.Program, dir string, v BcView, ps []loader.PcPut, pf Prof) (Placed, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.bcDir = dir
@@ -264,7 +264,7 @@ func ElfProfileCache(p loader.Program, dir string, v BcView, ps []loader.PcPut, 
 
 // ElfPassesと同じ形でビルドしたときの関数ごとの後段のキャッシュの鍵（`sober build --emit=cachekeys` — ckey.sober:
 // 1 行 `<安定な鍵> a=<α の鍵> b=<β の鍵>`）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfCacheKeys(p loader.Program) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, 0, VfyLast)
     k.ckEmit = true
@@ -273,7 +273,7 @@ func ElfCacheKeys(p loader.Program) ([]byte, error?) {
 
 // コピーのバックエンド（`--backend=copy` — x86.soberの命令選択・配置をsrc/stage1のコピーのまま）でビルドした実行ファイル（passes / m2rはElfPasses / Elf / ElfRawと同じ組）。
 // stage1が同じIRテキストからビルドしたELFとのバイト一致（elfeq・stagesのcross）はこの形で見る（決定済みの両持ち）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfCopy(p loader.Program, passes bool, m2r bool) ([]byte, error?) {
     return elfOut(p, passes, m2r, false, true)
 }
@@ -297,7 +297,7 @@ const VfyNone = 2
 
 // ElfPassesの計測と検証の形（`--stop-after=<段>` でフェーズstopの後に止めて空の出力・vmode = VfyEach〔SOBER_VERIFY=each〕/ VfyNone〔--no-verify〕・
 // noSpec / noRflow = `--no-spec` / `--no-rflow` — フェーズの区間の切り分けに効かせる）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfStats(p loader.Program, stop int, vmode int, noSpec bool, noRflow bool) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, stop, vmode)
     k.noSpec = noSpec
@@ -307,7 +307,7 @@ func ElfStats(p loader.Program, stop int, vmode int, noSpec bool, noRflow bool) 
 
 // ElfStatsの止めたフェーズのIRテキスト（`--stop-after=<段> --dump-ir` — rtlowerの後のフェーズ〔inline = cfgclean込み〕のIRを見る開発用のオプション。
 // rtlower の後の IR は stage1 の IR パーサの語彙を越えうる〔ベクトルの op〕ので照合には使わない）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func ElfStatsIr(p loader.Program, stop int, vmode int, noSpec bool, noRflow bool) ([]byte, error?) {
     mut k := knob(KElf, true, true, false, false, stop, vmode)
     k.dumpIr = true
@@ -318,35 +318,35 @@ func ElfStatsIr(p loader.Program, stop int, vmode int, noSpec bool, noRflow bool
 
 // 罠の単体の例（trap.sober の buildTrapProbe: 入口が main の代わりに trap.probe を呼ぶ）。ir = IR テキスト（lower 直後）・
 // でなければELF（passes = 既定の最適化の経路 / 掛けない経路 — optdiffの流儀で両方を検査が回す・vmode = 検証器の掛け方）。開発用（`sober build --trap-probe`）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func TrapProbe(p loader.Program, passes bool, ir bool, vmode int) ([]byte, error?) {
     mut k := knob(if ir { KTrapIr } else { KElf }, passes, passes, false, false, 0, vmode)
     k.trapProbe = true
     return lowerWith(p, k)
 }
 
-// M:Nのrtのミュータントを入れたELF（schedfuzzの自己検査: 検査が割れを捕まえることの確認。開発用 `sober build --rt-mutant=N`）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
-func RtMutant(p loader.Program, n int, vmode int) ([]byte, error?) {
+// M:Nのrtのミュータントを入れたELF（schedfuzzの自己検査: 検査が割れを捕まえることの確認。開発用 `sober build --rt-mutant=<名前>`）
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
+func RtMutant(p loader.Program, n string, vmode int) ([]byte, error?) {
     return RtMutantLay(p, n, 0, false, vmode)
 }
 
 // RtMutantに配置のずらしSを足したELF（開発用 `sober build --layout=S` — 同じ形を複数の配置でビルドしてcyclesの分布を取る計測ツール）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
-func RtMutantLay(p loader.Program, n int, lay int, syms bool, vmode int) ([]byte, error?) {
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
+func RtMutantLay(p loader.Program, n string, lay int, syms bool, vmode int) ([]byte, error?) {
     o := RtMutantPlace(p, n, lay, syms, vmode, PlaceOff())?
     return o.exe, nil
 }
 
 // RtMutantLayに配置の計測のオプション（place.sober）を足したELFと、保存する番地の表（pl.saveでなければ空）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
-func RtMutantPlace(p loader.Program, n int, lay int, syms bool, vmode int, pl Place) (Placed, error?) {
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
+func RtMutantPlace(p loader.Program, n string, lay int, syms bool, vmode int, pl Place) (Placed, error?) {
     return RtMutantProf(p, n, lay, syms, vmode, pl, ProfOff())
 }
 
 // RtMutantPlaceに熱さのプロファイル（profile.sober）を足したELF
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
-func RtMutantProf(p loader.Program, n int, lay int, syms bool, vmode int, pl Place, pf Prof) (Placed, error?) {
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
+func RtMutantProf(p loader.Program, n string, lay int, syms bool, vmode int, pl Place, pf Prof) (Placed, error?) {
     mut k := knob(KElf, true, true, syms, false, 0, vmode)
     k.rtMut = n
     k.xLay = lay
@@ -409,7 +409,7 @@ type Knob struct {
     memRep bool
     dumpIr bool
     trapProbe bool
-    rtMut int
+    rtMut string
     xLay int
     pl Place
     pf Prof
@@ -423,7 +423,7 @@ type Knob struct {
 
 func knob(out int, passes bool, m2r bool, syms bool, copy bool, stop int, vmode int) Knob {
     return Knob{out: out, passes: passes, m2r: m2r, syms: syms, copy: copy, stop: stop, vmode: vmode, ymode: 0, traceErrs: false, traceEffs: false, xseq: false,
-        mvRound: false, noVec: false, noSpec: false, noRflow: false, ubStat: false, frStat: 0, memRep: false, dumpIr: false, trapProbe: false, rtMut: 0, xLay: 0, pl: PlaceOff(), pf: ProfOff(), callStat: false, csSite: false, cutStat: false, fnHash: false, ckEmit: false, bcDir: ""}
+        mvRound: false, noVec: false, noSpec: false, noRflow: false, ubStat: false, frStat: 0, memRep: false, dumpIr: false, trapProbe: false, rtMut: "", xLay: 0, pl: PlaceOff(), pf: ProfOff(), callStat: false, csSite: false, cutStat: false, fnHash: false, ckEmit: false, bcDir: ""}
 }
 
 // p を k の形で下ろす
@@ -498,6 +498,7 @@ type LowRound struct {
 // 展開するので、build の呼び出し点が増えるたびに raw の自己 build の IR が build 1 本分ずつ伸びる）
 func lowerRound(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int, ms []int, pr [][]byte, nd bool) (LowRound, error?) {
     mut st := St{}
+    sysTabInit(mut st, p)?
     st.bx.nodecl = nd
     st.traceErrs = k.traceErrs
     st.traceEffs = k.traceEffs
@@ -507,6 +508,18 @@ func lowerRound(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int,
     st.noSpec = k.noSpec
     st.noRflow = k.noRflow || rflowOffEnv()
     st.rfWhyOn = rflowWhyEnv()
+    st.dvMeter = dvMeterEnv()
+    dm := ydMode()
+    st.dnOn = dm != 0
+    st.dnX = dm >= 2
+    st.ydOn = dm == 1 || dm == 3
+    // SOBER_DEST=new はYの判定でlowerする（工程4）。呼び出しの規約を一様にする口（工程3）を含む
+    st.ydLow = dm == 1
+    st.ydGrowOn = ydGrowKeep()
+    st.destConv = lsEnvInt("SOBER_DEST_CONV") == 1 || st.ydLow
+    st.destCheck = st.destConv && lsEnvInt("SOBER_DEST_CHECK") == 1
+    st.ydCur = -1
+    st.ydCallN = -1
     st.ubStat = k.ubStat
     st.frStat = k.frStat
     st.memRep = k.memRep
@@ -524,6 +537,7 @@ func lowerRound(p loader.Program, k Knob, bv BcView, ps []loader.PcPut, rnd int,
     st.xProf = k.pf
     if k.out != KTyper {
         st.slotPoison = slotPoisonEnv()
+        st.regionPoison = RegionPoisonEnv()
     }
     st.callStat = k.callStat
     st.csSite = k.csSite
@@ -708,7 +722,16 @@ func elfOutSt(st mut St, passes bool, m2r bool, syms bool, copy bool) ([]byte, e
         // 初めて条件 ① に掛かる葉（fnv・atoi 等）がある。入口の enter が軽い enter（呼び出し）に置き換わった関数は enter を数えないので外れる
         regionElideModule(mut st, 1)
         relocNoopModule(mut st)
+        // 宛先構築の検査器（dvfy.sober）: SOBER_VERIFY=eachのときだけ・SOBER_DVFY=1なら一覧をstderrへ（出力は変えない）。
+        // SOBER_DVFY_METER=1（開発用）は(a)の値の確保に計量を足す（出力が変わる）
+        if (!st.noVfy && !st.vfyLast) || dvEnvList() || st.dvMeter || st.dnOn {
+            dvModule(mut st)
+        }
         vfyModule(mut st, "region light")
+        // 入口の enter の前提（entvfy.sober）: 前提を読む解析（rflow・葉の省略・rlight・llight）が済んだ点で、既定の build でも掛ける
+        if !st.noVfy {
+            entVerify(mut st, "region light")
+        }
         loader.Stage("llight")
         if st.memRep {
             // --dump-ir と組めば解析したIRそのもの（計測ツールとの照合用）
@@ -733,7 +756,7 @@ func elfOutSt(st mut St, passes bool, m2r bool, syms bool, copy bool) ([]byte, e
         // 戻らない呼び出しの終端化（noret.sober。バッチの前に親で: 呼び先の本体が要る）。検証はcfgCleanの後（届かないブロックを外してから）
         noretModule(mut st)
         // ミュータント107（開発用）: B2の前にIRを壊す（最後の検証がB2の子の中でも逐次と同じ1件で落ちることの検査 — scripts/selfpar.sh）
-        if st.rtMut == 107 {
+        if mutIs(st.rtMut, "107") {
             vfyMutant(mut st)
         }
         // 死んだ仮引数の除去と直列のブロックの併合（cfgclean.sober）
@@ -798,7 +821,7 @@ func elfOutSt(st mut St, passes bool, m2r bool, syms bool, copy bool) ([]byte, e
 
     // キャンセルの検査点（cancel.sober。最適化の後に置く: 検査点の遅いパスの呼び出しが最適化を妨げない・どの経路でも同じ点）
     // ミュータント3（開発用）: 検査点を置かない（検査点の税率の計測 — scripts/parbench.sh。切れないので打ち切りは起きない）
-    if st.taskUse && st.cutKids > 0 && st.rtMut != 3 {
+    if st.taskUse && st.cutKids > 0 && !mutIs(st.rtMut, "3") {
         cutInsert(mut st)
         vfyModule(mut st, "cancel")
     }
@@ -896,13 +919,13 @@ func llText(p loader.Program, passes bool) ([]byte, error?) {
 }
 
 // LlPasses に表層型検査器を影で足したもの（`sober build --passes --typer` — 費用の計測。出力は LlPasses と同じ）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func LlTyper(p loader.Program) ([]byte, error?) {
     return llTextY(p, true, 1)
 }
 
 // 表層型検査器の表と lower の式の型の突き合わせの報告（`sober build --typer-diff`）
-@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap)
+@errors(diag.Unsupported, diag.UndefinedName, diag.UndefinedFunction, diag.UndefinedType, diag.UndefinedField, diag.Mismatch, diag.KindArg, diag.Missing, diag.NonExhaustive, diag.ImmWrite, diag.Par, diag.FileUse, diag.CatchLhs, diag.MultiBind, diag.Frozen, diag.Cell, diag.FnArg, diag.TypeMismatch, diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.FieldType, diag.FnCap, diag.SysConst)
 func TyperDiff(p loader.Program) ([]int, error?) {
     mut k := knob(KTyper, false, false, false, false, 0, VfyLast)
     k.ymode = 2
@@ -942,12 +965,17 @@ func build(st mut St, p00 loader.Program) error? {
     loader.Stage("buildpre")
     p := typedKinds(mut st, p0)?
     loader.Stage("kinds")
+    if st.ydOn {
+        ydModule(mut st)
+    }
     // spawnの捕獲の寿命の検査（kindarg.soberのspawnCheck — checkと同じ判定）は下ろしの結果に依らないので、子のtaskで下ろしと並行に走らせる。
     // 検査の要らないプログラム（spawnの点に届く関数が無い）は子を生まない
     sk := desugar.SpawnSkip(mut st.d, lsEnvInt("SOBER_SPAWNCHECK_ALL") == 1)
     if len(sk) == 0 {
         scStat(0, "none")
-        return buildBody(mut st, p)
+        e0 := buildBody(mut st, p)
+        ydLowStat(mut st, "main")
+        return e0
     }
     fz := desugar.TyFreeze(mut st.d)
     die := lsEnvInt("SOBER_SPAWNCHECK_DIE") == 1
@@ -955,6 +983,7 @@ func build(st mut St, p00 loader.Program) error? {
     kc, kerr := task.Run((s task.Scope) => {
         h := task.Spawn(s, () => spawnKid(p, sk, fz, die))
         berr = buildBody(mut st, p)
+        ydLowStat(mut st, "main")
         switch task.Try(h) {
         case task.Ok{v}: v
         case task.Failed{}: 0
@@ -1196,7 +1225,7 @@ func buildInit(st mut St) {
             if !st.winOn && strIs(mut st, desugar.PkgPath(mut st.d, fnPkg(mut st, i)), "std/internal/conn") && strIs(mut st, sA(nodeOf(mut st, fnNode(mut st, i))), "servePlan") {
                 st.winOn = true
                 // ミュータント66 = エリアを使わない（フェーズ1の前のスタックの形 — areacheckの遠いパスの行の基準）
-                st.areaOn = st.rtMut != 66
+                st.areaOn = !mutIs(st.rtMut, "66")
             }
         }
     }
@@ -1675,7 +1704,7 @@ func relocFree(st mut St, tgt desugar.NodeRef, v desugar.NodeRef, t int) bool {
         return false
     }
     k := kindN(mut st, v)
-    if k == ast.ECall && kindN(mut st, nA(nodeOf(mut st, v))) == ast.EIdent && st.rtMut != DM_CHK_NOFIX && st.rtMut != DM_NOFIX {
+    if k == ast.ECall && kindN(mut st, nA(nodeOf(mut st, v))) == ast.EIdent && !mutIs(st.rtMut, DM_CHK_NOFIX) && !mutIs(st.rtMut, DM_NOFIX) {
         fi := desugar.ResolveFn(mut st.d, st.curPkg, sA(nodeOf(mut st, nA(nodeOf(mut st, v)))))
         if fi >= 0 && desugar.ParKey(mut st.d, fi) == desugar.PAR_DLOAD {
             return true
@@ -1931,12 +1960,20 @@ func funcBody(st mut St, fi int) error? {
     st.lamDest = strIs(mut st, sA(nodeOf(mut st, decl)), "lambda") && resultsHoldSlice(mut st, desugar.ListRef(infoAt(mut st, fi).results))
     body := nE(nodeOf(mut st, decl))
     mut retFloor := st.entryDepth
+    mut chkBad := -1
     bodyMark := if int(body) >= 0 { nodeOf(mut st, body).e } else { 0 }
-    if st.transparent && st.destOk && (bodyMark == 1 || bodyMark == 4) && resultsHoldSlice(mut st, desugar.ListRef(infoAt(mut st, fi).results)) {
-        // 宛先の深度のレジスタ: 呼び手が書いた深度 dd（0 = 無し）が 1 以上・入口の深度以下なら使い、レジスタを 0 に戻す
+    convRd := st.destConv && st.transparent && st.destOk && !isKid(mut st, fi) && resultsHoldSlice(mut st, desugar.ListRef(infoAt(mut st, fi).results))
+    if convRd || !st.destConv && st.transparent && st.destOk && (bodyMark == 1 || bodyMark == 4) && resultsHoldSlice(mut st, desugar.ListRef(infoAt(mut st, fi).results)) {
+        // 宛先の深度のレジスタ: 呼び手が書いた深度 dd（0 = 無し）が 1 以上・入口の深度以下なら使い、レジスタを 0 に戻す。
+        // 一様な規約（destConv）では、読みうる呼び先への呼び出しは全部書くので0に戻さない（検査の口では番兵を書き、番兵を読んだら panic）
         meta := globaladdr(mut st, st.meta)
         dd0 := load(mut st, meta, W_DEST)
-        store(mut st, meta, W_DEST, iconst(mut st, 0))
+        if st.destCheck {
+            // 検査の分岐と番兵の書きは入口の enter の後に置く（入口のブロックを割らない — 入口の enter は入口のブロックにある前提の解析がある）
+            chkBad = cmp(mut st, CEq, dd0, iconst(mut st, DEST_SENTINEL))
+        } else if !st.destConv {
+            store(mut st, meta, W_DEST, iconst(mut st, 0))
+        }
         if bodyMark == 4 {
             // 返る列へ追記する呼び出し（フラグ3）の呼び先になりうる関数: 旗DEST_RETが立っていれば戻りのコピーの床も宛先に —
             // 子の部分木が深さの数だけコピーされるのを1回に（旗の無い関数は旗つきの値を「範囲外」として宛先を使わない — 今の形に倒れる）
@@ -1966,6 +2003,14 @@ func funcBody(st mut St, fi int) error? {
     closDestFix(mut st, cl0)
     if !infoAt(mut st, fi).transp {
         regionEnter(mut st)
+        table.Push(mut st.entOpen, int(irf))
+    }
+    st.destDepth0 = st.destDepth
+    // 判定で下ろすとき（SOBER_DEST=new）だけ読む。口なしの IR に使わない region.depth を残さない
+    st.fnRegDepth = if st.ydLow { regionDepth(mut st) } else { -1 }
+    if chkBad >= 0 {
+        panicIf(mut st, chkBad, PK_UNREACH, decl)
+        store(mut st, globaladdr(mut st, st.meta), W_DEST, iconst(mut st, DEST_SENTINEL))
     }
     if st.traceEffs {
         if isKid(mut st, fi) {
@@ -2058,6 +2103,19 @@ func slotBound(st mut St, v int, names0 int) bool {
 }
 
 func stmtBody(st mut St, s desugar.NodeRef) error? {
+    yc := st.ydCur
+    yn := st.ydCallN
+    if st.ydOn {
+        st.ydCur = ydStmtNode(mut st, s)
+        st.ydCallN = -1
+    }
+    stmtBody0(mut st, s)?
+    st.ydCur = yc
+    st.ydCallN = yn
+    return nil
+}
+
+func stmtBody0(st mut St, s desugar.NodeRef) error? {
     k := kindN(mut st, s)
     at := s
     switch k {
@@ -2102,8 +2160,8 @@ func stmtBody(st mut St, s desugar.NodeRef) error? {
 }
 
 // `a := e` / `a, b := e1, e2` / `q, r := f()`
-const IDX_MUT_A = 197
-const IDX_MUT_B = 198
+const IDX_MUT_A = "197"
+const IDX_MUT_B = "198"
 
 func bindStmt(st mut St, s desugar.NodeRef) error? {
     names := lA(nodeOf(mut st, s))
@@ -2147,13 +2205,13 @@ func bindStmt(st mut St, s desugar.NodeRef) error? {
     // immの列の集成値の要素の束縛（右辺が直接の添字式）: 要素を写さず番地で使う。immの列のセルは構築の後に書かれず、
     // 列は今のregionか外側のregionにある（束縛のスコープの間に解放されない）。式ブロック・if式を経た番地は、ブロックのregionの番地のまま返りうるので共有しない。
     // ミュータント197 = 共有しない（framestatの枠が赤）・198 = 右辺の形を見ない（式ブロックを経た番地も共有 — 答えが変わる）
-    if nn == 1 && nv == 1 && !mutable && (kindN(mut st, latN(mut st, values, 0)) == ast.EIndex || st.rtMut == IDX_MUT_B) {
+    if nn == 1 && nv == 1 && !mutable && (kindN(mut st, latN(mut st, values, 0)) == ast.EIndex || mutIs(st.rtMut, IDX_MUT_B)) {
         st.idxElem = -1
         x := expr(mut st, latN(mut st, values, 0))?
         if isTag(mut st, x.t, TNever) {
             return nil
         }
-        if x.v == st.idxElem && st.rtMut != IDX_MUT_A && refParamTy(mut st, x.t) && !strIs(mut st, latS(mut st, names, 0), "_") {
+        if x.v == st.idxElem && !mutIs(st.rtMut, IDX_MUT_A) && refParamTy(mut st, x.t) && !strIs(mut st, latS(mut st, names, 0), "_") {
             privMarkLong(mut st, x.v)
             return declareNew(mut st, latS(mut st, names, 0), LVal, x.t, x.v, at)
         }
@@ -2702,7 +2760,10 @@ func funcExit(st mut St, v int, at desugar.NodeRef) error? {
         mut off := 0
         for i <- iter.Range(0, lenL(mut st, rs)) {
             t := latI(mut st, rs, i)
-            relocateTo(mut st, st.sret, off, t, st.retFloor)
+            // ミュータント（regionの毒の自己検査）: 出口のrelocateを飛ばす。結果は出る深度に残る
+            if !mutIs(st.rtMut, "skip-result-relocate") {
+                relocateTo(mut st, st.sret, off, t, st.retFloor)
+            }
             off += tWords(mut st, t)
         }
         if kid {
@@ -2743,6 +2804,12 @@ func funcExit(st mut St, v int, at desugar.NodeRef) error? {
 func destReads(st mut St, decl desugar.NodeRef, rs desugar.ListRef) bool {
     body := nE(nodeOf(mut st, decl))
     return st.transparent && int(body) >= 0 && (nodeOf(mut st, body).e == 1 || nodeOf(mut st, body).e == 4) && !strIs(mut st, sA(nodeOf(mut st, decl)), "main") && resultsHoldSlice(mut st, rs)
+}
+
+// 一様な規約（destConv）で、呼び先（結果 rs）が入口で W_DEST を読みうるか。funcBody の入口の convRd より広い（mainとtaskの子の本体は
+// 読まないが、直の呼び出しの先にならないので、書いても読まれずに次の書きで上書きされるだけ）
+func convReads(st mut St, rs desugar.ListRef) bool {
+    return st.transparent && resultsHoldSlice(mut st, rs)
 }
 
 // 結果の列 rs のどれかが slice / map / string を持つか（宛先の深度のレジスタを読むのはこの関数だけ — 結果がスカラーの関数に

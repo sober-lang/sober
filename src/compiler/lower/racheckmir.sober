@@ -16,8 +16,8 @@ const MP_CKB = 8   // [CKB, 宣言した書き先の集合, 種類]: 種類 0 = 
 const MP_CKU = 18   // [CKU, トークン, v, r, pos]: 展開の後、rがvを持つ（トークンでない所は -1・r = -1 は確かめない）
 const MP_CKD = 19   // [CKD, トークン, v, r, pos]: vの定義。前のvの写しを消し、rがvを持つ（r = -1 は消すだけ）
 
-const MUT_CKDROP = 213   // ミュータント: 関数ごとに最初のトークンつきのCKUを積まない（抜けの検査が鳴る）
-const MUT_MEMOKEEP = 214 // ミュータント: 覚え書きを白名簿の外でも保ち、消さない（使用の検査が鳴る）
+const MUT_CKDROP = "213"   // ミュータント: 関数ごとに最初のトークンつきのCKUを積まない（抜けの検査が鳴る）
+const MUT_MEMOKEEP = "214" // ミュータント: 覚え書きを白名簿の外でも保ち、消さない（使用の検査が鳴る）
 
 // 誤りの種類（e.ckBad[0]）
 const CKE_USE = 1
@@ -45,7 +45,7 @@ func xCk(e mut xF, c mut XCode, op int, t int, v int, r int) {
 
 // ミュータント213: 関数ごとに最初のトークンつきのCKUを落とす
 func xCkDrop(e mut xF, op int, t int) bool {
-    if op == MP_CKU && t >= 0 && e.rtMut == MUT_CKDROP && !e.ckDrop {
+    if op == MP_CKU && t >= 0 && mutIs(e.rtMut, MUT_CKDROP) && !e.ckDrop {
         e.ckDrop = true
         return true
     }

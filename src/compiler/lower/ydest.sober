@@ -1,0 +1,1780 @@
+package lower
+
+// 宛先構築の解析の木の形（Y — 開発用 SOBER_DEST=new。docs: design-dest-1 3.1〜3.2節）。判定だけを出し、出力は変えない。
+// lowerの入口の木（脱糖と表層型の後・checkを通った後）で、束縛と式ごとに「値が着く先」のビットの集合を解く:
+//   YD_RES = 結果へ着く・YD_TOP = 知らない先へ着く・YD_MUT + i = mutの仮引数iの先へ着く。空 = 関数の中で終わる（自分のregion）。
+// 制約は「値の流れ x → y なら 着く先(x) ⊇ 着く先(y)」だけで、後ろ向きに1つの語のビットを流す。関数の間は仮引数ごとの要約（同じビット）。
+// 判定: RESとmut → min・RES → 宛先・mut → anchor・TOP → 判定できない・空 → 自分のregion。
+//
+// 頼る言語の事実と、それを保証している検査:
+//   F1 値の流れは木の構文に全部現れる（暗黙の別名は下のF4だけ）: 型の検査（check）・脱糖の後の木（lowerが下ろす木と同じ）
+//   F2 トップレベルはconstだけで、関数の中から書ける大域は無い: parser（宣言の種類）・desugarの名前の解決
+//   F3 mutでない仮引数と束縛の中身へは書けない: analyzer.Freeze（U1〜U3）・desugar.FieldViolations・ImmWrite
+//   F4 mutのコンテナを別の名前・欄・コンテナへ置くと別名になる（no-mut-aliasの決定は未だ無い）。
+//      規則: 流れの元がmutの束縛から来る値なら、逆向きの辺も足す（両方の着く先が同じになる）。
+//      mutの印は、束縛の値の型がmutのコンテナを含みうるときだけ付ける（desugar.YMayHoldMut — 分からなければ含みうる）。
+//      含まない値は、欄の書きも差し替えの代入（spec V-10）で、immの列のappendは長さの外にしか書かない（V-9）ので、別の名前と共有した記憶を書き換えない
+//   F5 mutの仮引数は呼び出しの間だけの許可で、逃げない（26節のU3）: analyzer.Freeze
+//   F6 型がスカラー（int・bool・float・byte・none）の値は番地を運ばない: 表層型（desugar/typer）。型が不明・型変数なら運ぶとみなす
+//   F7 ラムダが捕捉した束縛は、知らない先へ着くとみなす（ラムダの本体は別の関数として下ろされる — 中の点は判定しない）
+//   F9 関数値の呼び出しは、同じ関数型（構造の一致 — 代入できる関数型どうしは構造が同じ: spec T-34）の、値として使われた関数・ラムダ・
+//      文の形のforの継続の要約の合併で解く。値になる関数は、木のラムダ・関数の名前・forの継続だけ（本体の無い関数は関数値を返さない）。
+//      型の分からない要素は仮引数の数・結果の数の組に入れ、関数型の組の呼び出しはそれも合わせる
+//   F8 本体の無い組み込み（@intrinsic）とrtの関数は、表（ydIntrRow・ydRtRow）の行の分だけを信じる。表に無いものは知らない先へ着く。
+//      行の正しさの検査は無い。dnjoinのUNSOUNDで見張る
+// 扱わない構文の種類は TOP に倒して数える（ydUnk）。taskとチャネルとcellは呼び先の要約で（本体の無い関数は F8）。
+
+import "ast"
+import "desugar"
+import "loader"
+import "std/io"
+import "std/iter"
+import "std/os"
+import "std/table"
+
+const YD_RES = 1
+const YD_TOP = 2
+const YD_MUT = 2
+const YD_MAXMUT = 60
+// 式の判定の表の「判定しない」（ラムダの本体の節 — 別の関数として下ろされる）
+const YD_NONE = -2
+
+type Yd struct {
+    bits mut []int
+    mr mut []bool
+    head mut []int
+    nxt mut []int
+    src mut []int
+    // 束縛のスコープ: 名前・節の番号（グラフ）・ラムダの深さ
+    names mut []int
+    ids mut []int
+    hs mut []int
+    // 式 → グラフの節（YD_NONE = 判定しない）の対
+    gk mut []int
+    gv mut []int
+    nn int
+    // forのyieldの行き先の積み
+    ytgt mut []int
+    ny int
+    lamDepth int
+    lamBase int
+    pk int
+    mutIx mut []int
+    allocs mut []int
+    dbg bool
+    unk int
+    // 解いている関数の番号と、要約を読んだ呼び先への辺を sums に記録するか（最初に解くときだけ）
+    me int
+    rec bool
+    // 節ごとの束縛の型（関数の仮引数・ラムダの仮引数・型の分かる値の束縛 — 識別子の節に型の記録の無い局所の式の型を引く。-1 = 分からない）
+    nty mut []int
+}
+
+// SOBER_DEST: new = 木の形（Y）・x = IRの形（X — 遅い独立の照合）・xy = 両方（Yの行にXの判定を並べる）
+func ydMode() int {
+    vv, err := os.Getenv("SOBER_DEST")
+    if err != nil || vv == nil {
+        return 0
+    }
+    return if vv == "new" { 1 } else if vv == "x" { 2 } else if vv == "xy" { 3 } else { 0 }
+}
+
+func ydNode(w mut Yd) int {
+    w.bits = append(w.bits, 0)
+    w.mr = append(w.mr, false)
+    w.head = append(w.head, -1)
+    w.nty = append(w.nty, -1)
+    return len(w.bits) - 1
+}
+
+// 値の流れ a → b（着く先(a) ⊇ 着く先(b)）
+func ydEdge(w mut Yd, a int, b int) {
+    if a < 0 || b < 0 || a == b {
+        return
+    }
+    w.src = append(w.src, a)
+    w.nxt = append(w.nxt, w.head[b])
+    w.head[b] = len(w.src) - 1
+}
+
+// 流れ a → b と、aがmutの束縛から来るときの逆向き（F4）
+func ydFlow(w mut Yd, a int, b int) {
+    ydEdge(mut w, a, b)
+    if a >= 0 && b >= 0 && w.mr[a] {
+        ydEdge(mut w, b, a)
+    }
+}
+
+func ydSeed(w mut Yd, n int, b int) {
+    if w.dbg && b & YD_TOP != 0 {
+        _ = io.WriteStderr(bytes("ydtop n=${n} unk=${w.unk} lam=${w.lamDepth}\n"))
+    }
+    if n >= 0 {
+        w.bits[n] = w.bits[n] | b
+    }
+}
+
+func ydSolve(w mut Yd) {
+    mut wl := mut []int{}
+    mut sp := 0
+    for n <- iter.Range(0, len(w.bits)) {
+        if w.bits[n] != 0 {
+            wl = append(wl, n)
+            sp += 1
+        }
+    }
+    while sp > 0 {
+        sp -= 1
+        y := wl[sp]
+        mut e := w.head[y]
+        while e != -1 {
+            x := w.src[e]
+            nb := w.bits[x] | w.bits[y]
+            if nb != w.bits[x] {
+                w.bits[x] = nb
+                if sp < len(wl) {
+                    wl[sp] = x
+                } else {
+                    wl = append(wl, x)
+                }
+                sp += 1
+            }
+            e = w.nxt[e]
+        }
+    }
+}
+
+// 式の型が番地を運びうるか（F6）
+func ydCarries(st mut St, e desugar.NodeRef) bool {
+    if int(e) >= desugar.SBASE {
+        return true
+    }
+    y := desugar.YTypeOf(mut st.d, e)
+    if y < 0 {
+        return true
+    }
+    k := desugar.YAt(mut st.d, y).k
+    return !(k == desugar.YInt || k == desugar.YBool || k == desugar.YNone || k == desugar.YNever || k == desugar.YFloat || k == desugar.YByte || k == desugar.YNil)
+}
+
+// 名前の指紋（長さと先頭・末尾のバイト — 探索で文字列の比較の前にふるう）
+func ydHash(st mut St, name int) int {
+    n := slen(mut st, desugar.StrRef(name))
+    return if n == 0 { 0 } else { n * 65536 + sat(mut st, desugar.StrRef(name), 0) * 256 + sat(mut st, desugar.StrRef(name), n - 1) }
+}
+
+func ydBind(st mut St, w mut Yd, name int, mutable bool) int {
+    n := ydNode(mut w)
+    w.mr[n] = mutable
+    h := ydHash(mut st, name)
+    if w.nn < len(w.names) {
+        w.names[w.nn] = name
+        w.ids[w.nn] = n
+        w.hs[w.nn] = h
+    } else {
+        w.names = append(w.names, name)
+        w.ids = append(w.ids, n)
+        w.hs = append(w.hs, h)
+    }
+    w.nn += 1
+    return n
+}
+
+// 名前の束縛（無ければ -1）。ラムダの中から外の束縛を引いたら、その束縛は知らない先へ着く（F7）
+func ydLookup(st mut St, w mut Yd, name int) int {
+    return ydLookupN(mut st, mut w, name, slen(mut st, desugar.StrRef(name)))
+}
+
+// パスの文字列の根の名前の長さ（最初の '.' か '[' まで）
+func ydRootLen(st mut St, name int) int {
+    n := slen(mut st, desugar.StrRef(name))
+    mut i := 0
+    while i < n {
+        c := sat(mut st, desugar.StrRef(name), i)
+        if c == '.' || c == '[' {
+            return i
+        }
+        i += 1
+    }
+    return n
+}
+
+// 名前の先頭 n バイトで束縛を引く
+func ydLookupN(st mut St, w mut Yd, name int, n int) int {
+    h := if n == 0 { 0 } else { n * 65536 + sat(mut st, desugar.StrRef(name), 0) * 256 + sat(mut st, desugar.StrRef(name), n - 1) }
+    mut i := w.nn - 1
+    while i >= 0 {
+        if ydNameAt(mut st, mut w, i, h, name, n) {
+            if w.lamDepth > 0 && i < w.lamBase {
+                ydSeed(mut w, w.ids[i], YD_TOP)
+            }
+            // 言語は見えている名前の再束縛を拒否する（lower の declareNew・"_" は除く）ので、見えている同じ名前の束縛は1つだけ。
+            // 2つ見えたら、スコープの戻し方が死んだ束縛を見せている（引いた先が下ろし方の名前の解決と食い違う）
+            mut j := if n == 1 && sat(mut st, desugar.StrRef(name), 0) == '_' { -1 } else { i - 1 }
+            while j >= 0 {
+                if ydNameAt(mut st, mut w, j, h, name, n) {
+                    _ = io.WriteStderr(bytes("ydest: 同じ名前の束縛が2つ見える（スコープの戻し方の誤り）: ${desugar.StrOf(mut st.d, fnName(mut st, w.me))} の ${desugar.StrOf(mut st.d, desugar.StrRef(name))}\n"))
+                    panic(InvariantBroken{})
+                }
+                j -= 1
+            }
+            return w.ids[i]
+        }
+        i -= 1
+    }
+    return -1
+}
+
+// 束縛の表の i 番目が、名前（先頭 n バイト・指紋 h）か
+func ydNameAt(st mut St, w mut Yd, i int, h int, name int, n int) bool {
+    return w.hs[i] == h && slen(mut st, desugar.StrRef(w.names[i])) == n && strEqPart(mut st, desugar.StrRef(w.names[i]), desugar.StrRef(name), 0, n)
+}
+
+// スコープの入口の束縛の数（スコープの終わりに ydScopeEnd へ渡す）。表の枠は使い回すので、len(w.names) ではない
+func ydScopeMark(st mut St, w mut Yd) int {
+    return if mutIs(st.rtMut, "ydest-scope-len") { len(w.names) } else { w.nn }
+}
+
+func ydScopeEnd(w mut Yd, m int) {
+    w.nn = m
+}
+
+func ydMark(w mut Yd, e desugar.NodeRef, n int) {
+    if int(e) < desugar.SBASE {
+        w.gk = append(w.gk, int(e))
+        w.gv = append(w.gv, if w.lamDepth > 0 || n == YD_NONE { YD_NONE } else { n })
+    }
+}
+
+// 新しい式の節（流れの元がmutの束縛ならその印を継ぐ）
+func ydDerived(w mut Yd, from int) int {
+    n := ydNode(mut w)
+    if from >= 0 && w.mr[from] {
+        w.mr[n] = true
+    }
+    return n
+}
+
+func ydBlock(st mut St, w mut Yd, l desugar.ListRef, sums mut map[int]int) int {
+    m := ydScopeMark(mut st, mut w)
+    mut v := -1
+    nl := lenL(mut st, l)
+    for i <- iter.Range(0, nl) {
+        s := latN(mut st, l, i)
+        if i == nl - 1 && kindN(mut st, s) == ast.SExpr {
+            v = ydExpr(mut st, mut w, nA(nodeOf(mut st, s)), mut sums)
+        } else {
+            ydStmt(mut st, mut w, s, mut sums)
+        }
+    }
+    ydScopeEnd(mut w, m)
+    return v
+}
+
+// 節（KBlock か EBlock か式）の値
+func ydBody(st mut St, w mut Yd, b desugar.NodeRef, sums mut map[int]int) int {
+    if int(b) < 0 {
+        return -1
+    }
+    k := kindN(mut st, b)
+    if k == ast.KBlock || k == ast.EBlock {
+        v := ydBlock(mut st, mut w, lA(nodeOf(mut st, b)), mut sums)
+        if k == ast.EBlock {
+            n := ydNode(mut w)
+            ydFlow(mut w, v, n)
+            ydMark(mut w, b, n)
+            return n
+        }
+        return v
+    }
+    return ydExpr(mut st, mut w, b, mut sums)
+}
+
+// 代入の左辺の根の束縛（無ければ -1。添字の式は歩く）
+func ydLval(st mut St, w mut Yd, t desugar.NodeRef, sums mut map[int]int) int {
+    k := kindN(mut st, t)
+    if k == ast.EIdent {
+        return ydLookup(mut st, mut w, nodeOf(mut st, t).a)
+    }
+    if k == ast.EParen {
+        return ydLval(mut st, mut w, nA(nodeOf(mut st, t)), mut sums)
+    }
+    if k == ast.ESelector {
+        r := ydLval(mut st, mut w, nA(nodeOf(mut st, t)), mut sums)
+        ydMark(mut w, t, r)
+        return r
+    }
+    if k == ast.EIndex {
+        x := nodeOf(mut st, t)
+        r := ydLval(mut st, mut w, nA(x), mut sums)
+        // mapの鍵も中身として置かれる
+        kv := ydExpr(mut st, mut w, nB(x), mut sums)
+        ydFlow(mut w, kv, r)
+        ydMark(mut w, t, r)
+        return r
+    }
+    // 根が束縛でない左辺（呼び出しの結果など）: 知らない先
+    n := ydNode(mut w)
+    ydSeed(mut w, n, YD_TOP)
+    _ = ydExpr(mut st, mut w, t, mut sums)
+    return n
+}
+
+func ydStmt(st mut St, w mut Yd, s desugar.NodeRef, sums mut map[int]int) {
+    k := kindN(mut st, s)
+    x := nodeOf(mut st, s)
+    if k == ast.SBind {
+        names := desugar.ListRef(x.a)
+        vl := desugar.ListRef(x.c)
+        nn := lenL(mut st, names)
+        nv := lenL(mut st, vl)
+        mut vs := mut []int{}
+        for i <- iter.Range(0, nv) {
+            vs = append(vs, ydExpr(mut st, mut w, latN(mut st, vl, i), mut sums))
+        }
+        for i <- iter.Range(0, nn) {
+            // mut の束縛でも、値の型が mut のコンテナを含まなければ別名にならない（ydMutTy）
+            vty := if nv == nn { ydLocalTy(mut st, mut w, latN(mut st, vl, i)) } else { -1 }
+            b := ydBind(mut st, mut w, latI(mut st, names, i), x.b != 0 && ydMutTy(mut st, vty, mut sums))
+            if vty >= 0 {
+                w.nty[b] = vty
+            }
+            v := if nv == nn { vs[i] } else if nv > 0 { vs[0] } else { -1 }
+            ydFlow(mut w, v, b)
+        }
+        return
+    }
+    if k == ast.SAssign {
+        ts := desugar.ListRef(x.a)
+        vl := desugar.ListRef(x.c)
+        nt := lenL(mut st, ts)
+        nv := lenL(mut st, vl)
+        mut vs := mut []int{}
+        for i <- iter.Range(0, nv) {
+            vs = append(vs, ydExpr(mut st, mut w, latN(mut st, vl, i), mut sums))
+        }
+        for i <- iter.Range(0, nt) {
+            r := ydLval(mut st, mut w, latN(mut st, ts, i), mut sums)
+            v := if nv == nt { vs[i] } else if nv > 0 { vs[0] } else { -1 }
+            ydFlow(mut w, v, r)
+        }
+        return
+    }
+    if k == ast.SRet {
+        vl := desugar.ListRef(x.a)
+        for i <- iter.Range(0, lenL(mut st, vl)) {
+            v := ydExpr(mut st, mut w, latN(mut st, vl, i), mut sums)
+            if w.dbg {
+                ve := latN(mut st, vl, i)
+                _ = io.WriteStderr(bytes("ydret k=${kindN(mut st, ve)} syn=${int(ve) >= desugar.SBASE} v=${v} ty=${desugar.YTypeOf(mut st.d, ve)} k=${desugar.YAt(mut st.d, desugar.YTypeOf(mut st.d, ve)).k}\n"))
+            }
+            ydSeed(mut w, v, if w.lamDepth > 0 { YD_TOP } else { YD_RES })
+        }
+        return
+    }
+    if k == ast.SExpr || k == ast.SDefer {
+        _ = ydExpr(mut st, mut w, nA(x), mut sums)
+        return
+    }
+    if k == ast.SYield {
+        v := ydExpr(mut st, mut w, nA(x), mut sums)
+        if w.ny > 0 {
+            ydFlow(mut w, v, w.ytgt[w.ny - 1])
+        } else {
+            ydSeed(mut w, v, YD_TOP)
+        }
+        return
+    }
+    if k == ast.SWhile {
+        _ = ydExpr(mut st, mut w, nA(x), mut sums)
+        _ = ydBody(mut st, mut w, nB(x), mut sums)
+        return
+    }
+    if k == ast.SBreak || k == ast.SContinue {
+        return
+    }
+    if k == ast.KBlock {
+        _ = ydBody(mut st, mut w, s, mut sums)
+        return
+    }
+    w.unk += 1
+}
+
+func ydExprs(st mut St, w mut Yd, l desugar.ListRef, to int, sums mut map[int]int) {
+    for i <- iter.Range(0, lenL(mut st, l)) {
+        e := latN(mut st, l, i)
+        k := kindN(mut st, e)
+        mut v := -1
+        if k == ast.KElem || k == ast.KEntry {
+            y := nodeOf(mut st, e)
+            if k == ast.KEntry {
+                ydFlow(mut w, ydExpr(mut st, mut w, nA(y), mut sums), to)
+            }
+            v = ydExpr(mut st, mut w, nB(y), mut sums)
+        } else {
+            v = ydExpr(mut st, mut w, e, mut sums)
+        }
+        ydFlow(mut w, v, to)
+    }
+}
+
+func ydExpr(st mut St, w mut Yd, e desugar.NodeRef, sums mut map[int]int) int {
+    if int(e) < 0 {
+        return -1
+    }
+    k := kindN(mut st, e)
+    x := nodeOf(mut st, e)
+    if k == ast.EInt || k == ast.EFloat || k == ast.EStrlit || k == ast.ENil || k == ast.EEmbed || k == ast.EUtf8Ref || k == ast.EVal || k == ast.EFieldTy {
+        return -1
+    }
+    if k == ast.EParen {
+        return ydExpr(mut st, mut w, nA(x), mut sums)
+    }
+    if k == ast.EIdent {
+        b := ydLookup(mut st, mut w, x.a)
+        if b < 0 && !ydIsBuiltin(mut st, x.a) {
+            vf := desugar.ResolveFn(mut st.d, w.pk, desugar.StrRef(x.a))
+            if vf >= 0 {
+                if w.rec {
+                    ydDep(mut w, vf, mut sums)
+                }
+                ydClsFn(mut st, vf, desugar.YTypeOf(mut st.d, e), mut sums)
+            }
+        }
+        return b
+    }
+    if k == ast.EMutArg {
+        // 名前は書いたパスの文字列（`st.t`・`xs[i]`）。根の束縛を引く
+        return ydLookupN(mut st, mut w, x.a, ydRootLen(mut st, x.a))
+    }
+    n := ydNode(mut w)
+    mut mk := n
+    if k == ast.ESlicelit || k == ast.EMaplit || k == ast.EComposite || k == ast.EInterp || k == ast.EBinary || k == ast.ELambda {
+        ydAlloc(mut w, n)
+    }
+    if k == ast.ESlicelit {
+        ydExprs(mut st, mut w, desugar.ListRef(x.b), n, mut sums)
+    } else if k == ast.EMaplit {
+        ydExprs(mut st, mut w, desugar.ListRef(x.c), n, mut sums)
+    } else if k == ast.EComposite {
+        ydExprs(mut st, mut w, desugar.ListRef(x.b), n, mut sums)
+    } else if k == ast.EInterp {
+        // 穴の値は写されるが、穴が1つで文字の無い形を下ろし方が素通しにしうるので流れとして数える（保守的）
+        ydExprs(mut st, mut w, desugar.ListRef(x.b), n, mut sums)
+    } else if k == ast.EBinary {
+        a := ydExpr(mut st, mut w, nB(x), mut sums)
+        b := ydExpr(mut st, mut w, nC(x), mut sums)
+        if ydCarries(mut st, e) {
+            ydFlow(mut w, a, n)
+            ydFlow(mut w, b, n)
+        }
+    } else if k == ast.EUnary {
+        a := ydExpr(mut st, mut w, nB(x), mut sums)
+        if ydCarries(mut st, e) {
+            ydFlow(mut w, a, n)
+        }
+    } else if k == ast.EIndex || k == ast.ESlice3 || k == ast.ESelector {
+        if k == ast.ESelector && kindN(mut st, nA(x)) == ast.EIdent && ydLookup(mut st, mut w, nodeOf(mut st, nA(x)).a) < 0 {
+            // packageの名前の選択（constか関数）。関数なら値として使われる
+            vf := desugar.ResolveSelFn(mut st.d, w.pk, desugar.StrRef(nodeOf(mut st, nA(x)).a), desugar.StrRef(x.b))
+            if vf >= 0 {
+                if w.rec {
+                    ydDep(mut w, vf, mut sums)
+                }
+                ydClsFn(mut st, vf, desugar.YTypeOf(mut st.d, e), mut sums)
+            }
+            return n
+        }
+        a := ydExpr(mut st, mut w, nA(x), mut sums)
+        if k != ast.ESelector {
+            _ = ydExpr(mut st, mut w, nB(x), mut sums)
+        }
+        if k == ast.ESlice3 {
+            _ = ydExpr(mut st, mut w, nC(x), mut sums)
+        }
+        if ydCarries(mut st, e) {
+            ydEdge(mut w, a, n)
+            if a >= 0 && w.mr[a] {
+                w.mr[n] = true
+                ydEdge(mut w, n, a)
+            }
+        }
+    } else if k == ast.ETry {
+        a := ydExpr(mut st, mut w, nA(x), mut sums)
+        ydFlow(mut w, a, n)
+        // `?` は誤りの値を結果へ運ぶ（誤りの部分を分けない — 保守的）
+        ydSeed(mut w, a, if w.lamDepth > 0 { YD_TOP } else { YD_RES })
+        if int(nB(x)) >= 0 {
+            ydFlow(mut w, ydExpr(mut st, mut w, nB(x), mut sums), n)
+        }
+    } else if k == ast.EIf {
+        _ = ydExpr(mut st, mut w, nA(x), mut sums)
+        ydFlow(mut w, ydBody(mut st, mut w, nB(x), mut sums), n)
+        ydFlow(mut w, ydBody(mut st, mut w, nC(x), mut sums), n)
+    } else if k == ast.EBlock {
+        ydFlow(mut w, ydBlock(mut st, mut w, desugar.ListRef(x.a), mut sums), n)
+    } else if k == ast.ESwitch {
+        subs := desugar.ListRef(x.a)
+        mut sv := -1
+        for i <- iter.Range(0, lenL(mut st, subs)) {
+            v := ydExpr(mut st, mut w, latN(mut st, subs, i), mut sums)
+            if sv == -1 {
+                sv = v
+            }
+        }
+        cs := desugar.ListRef(x.b)
+        for i <- iter.Range(0, lenL(mut st, cs)) {
+            c := nodeOf(mut st, latN(mut st, cs, i))
+            m := ydScopeMark(mut st, mut w)
+            ps := desugar.ListRef(c.a)
+            for j <- iter.Range(0, lenL(mut st, ps)) {
+                ydPat(mut st, mut w, latN(mut st, ps, j), sv)
+            }
+            ydFlow(mut w, ydBody(mut st, mut w, nB(c), mut sums), n)
+            ydScopeEnd(mut w, m)
+        }
+        ydFlow(mut w, ydBody(mut st, mut w, nC(x), mut sums), n)
+    } else if k == ast.EFor {
+        m := ydScopeMark(mut st, mut w)
+        gs := desugar.ListRef(x.a)
+        for i <- iter.Range(0, lenL(mut st, gs)) {
+            g := nodeOf(mut st, latN(mut st, gs, i))
+            sv := ydExpr(mut st, mut w, nB(g), mut sums)
+            ns := desugar.ListRef(g.a)
+            if x.b != 0 {
+                // 文の形のforは本体を下ろし方が合成したクロージャ（木に無い）にして生成元へ渡しうる: 仮引数の数の組に、全部の実引数が知らない先へ着く要素を足す
+                ydForClosure(mut st, mut w, nB(g), lenL(mut st, ns), mut sums)
+            }
+            for j <- iter.Range(0, lenL(mut st, ns)) {
+                b := ydBind(mut st, mut w, latI(mut st, ns, j), false)
+                ydFlow(mut w, sv, b)
+            }
+            gd := desugar.ListRef(g.c)
+            for j <- iter.Range(0, lenL(mut st, gd)) {
+                _ = ydExpr(mut st, mut w, latN(mut st, gd, j), mut sums)
+            }
+        }
+        if w.ny < len(w.ytgt) {
+            w.ytgt[w.ny] = n
+        } else {
+            w.ytgt = append(w.ytgt, n)
+        }
+        w.ny += 1
+        if x.b == 0 {
+            ydFlow(mut w, ydExpr(mut st, mut w, nC(x), mut sums), n)
+        } else {
+            _ = ydBlock(mut st, mut w, desugar.ListRef(x.c), mut sums)
+        }
+        w.ny -= 1
+        ydScopeEnd(mut w, m)
+    } else if k == ast.ELambda {
+        ydLambda(mut st, mut w, x, int(e), mut sums)
+    } else if k == ast.ECall {
+        mk = ydCall(mut st, mut w, n, nA(x), desugar.ListRef(x.b), -1, false, mut sums)
+    } else if k == ast.EPipe {
+        lv := ydExpr(mut st, mut w, nA(x), mut sums)
+        mk = ydCall(mut st, mut w, n, nB(x), desugar.ListRef(x.c), lv, true, mut sums)
+    } else {
+        w.unk += 1
+        ydSeed(mut w, n, YD_TOP)
+    }
+    // 文の形のfor: 下ろし方が生成元の展開と本体のクロージャで確保を足す（木に無い）— 継がずに判定なしへ
+    if k == ast.EFor && x.b != 0 {
+        mk = YD_NONE
+    }
+    ydMark(mut w, e, mk)
+    // 番地を運ばない値は流れに入れない（F6）
+    return if ydCarries(mut st, e) { n } else { -1 }
+}
+
+// 確保の節（関数の要約の「新しい確保」のポートに数える — ラムダの本体の中は別の関数）
+func ydAlloc(w mut Yd, n int) {
+    if w.lamDepth == 0 {
+        w.allocs = append(w.allocs, n)
+    }
+}
+
+func ydPat(st mut St, w mut Yd, p desugar.NodeRef, sv int) {
+    if int(p) < 0 {
+        return
+    }
+    k := kindN(mut st, p)
+    if k == ast.KPType {
+        y := nodeOf(mut st, p)
+        if y.a >= 0 {
+            b := ydBind(mut st, mut w, y.a, false)
+            ydFlow(mut w, sv, b)
+        }
+        fs := desugar.ListRef(y.c)
+        for i <- iter.Range(0, lenL(mut st, fs)) {
+            f := nodeOf(mut st, latN(mut st, fs, i))
+            if int(nB(f)) >= 0 {
+                ydPat(mut st, mut w, nB(f), sv)
+            } else {
+                b := ydBind(mut st, mut w, f.a, false)
+                ydFlow(mut w, sv, b)
+            }
+        }
+    } else if k == ast.EIdent {
+        // 束縛の名前のパターン（`case x:` の形）: 主題の値が流れる
+        b := ydBind(mut st, mut w, nodeOf(mut st, p).a, false)
+        ydFlow(mut w, sv, b)
+    }
+}
+
+// ラムダ: 本体の節は判定しない（別の関数）。本体が外の束縛を引くと、その束縛は知らない先へ着く（F7）
+func ydLambda(st mut St, w mut Yd, x ast.Node, lty int, sums mut map[int]int) {
+    m := ydScopeMark(mut st, mut w)
+    ob := w.lamBase
+    if w.lamDepth == 0 {
+        w.lamBase = m
+    }
+    w.lamDepth += 1
+    ps := desugar.ListRef(x.a)
+    lft := desugar.LamFnType(mut st.d, desugar.NodeRef(lty))
+    for i <- iter.Range(0, lenL(mut st, ps)) {
+        pty := ydFnParam(mut st, lft, i, mut sums)
+        b := ydBind(mut st, mut w, nodeOf(mut st, latN(mut st, ps, i)).a, nodeOf(mut st, latN(mut st, ps, i)).c != 0 || ydMutTy(mut st, pty, mut sums))
+        w.nty[b] = pty
+    }
+    v := ydBody(mut st, mut w, nB(x), mut sums)
+    ydSeed(mut w, v, YD_TOP)
+    w.lamDepth -= 1
+    ydLamSum(mut st, mut w, x, lty, m, mut sums)
+    w.lamBase = ob
+    ydScopeEnd(mut w, m)
+}
+
+func ydSumKey(fi int, j int) int {
+    return fi * 256 + j
+}
+
+// 型 ty の束縛に mut の印（F4 の逆向きの辺）が要るか。mut のコンテナを含まない値は、欄の書きも差し替えの代入（spec V-10）で、
+// 別の名前と記憶を共有して書き換えられることが無い。型が分からなければ要るとする
+func ydMutTy(st mut St, ty int, sums mut map[int]int) bool {
+    if ty < 0 {
+        return true
+    }
+    // memo（読むたびに欄の型の記録を積むので、周回ごとに読み直さない）
+    q := sums[YD_MTMEMO - ty]
+    if q != nil {
+        return q == 2
+    }
+    r := desugar.YMayHoldMut(mut st.d, ty, 16)
+    sums[YD_MTMEMO - ty] = if r { 2 } else { 1 }
+    return r
+}
+
+const YD_MTMEMO = -4503599627370496
+
+// 局所の式 e の型: 表層型の記録か、識別子なら束縛の型（仮引数の宣言の型・型の分かる値の束縛 — 分からなければ -1）
+func ydLocalTy(st mut St, w mut Yd, e desugar.NodeRef) int {
+    t := desugar.YTypeOf(mut st.d, e)
+    if t >= 0 || kindN(mut st, e) != ast.EIdent {
+        return t
+    }
+    b := ydLookup(mut st, mut w, nodeOf(mut st, e).a)
+    if b < 0 {
+        return -1
+    }
+    return w.nty[b]
+}
+
+// 呼び出し: 呼び先の要約を実引数へ写す。呼び先が静的に決まらないときは実引数が知らない先へ着く
+func ydCall(st mut St, w mut Yd, n int, callee0 desugar.NodeRef, args desugar.ListRef, lv int, isPipe bool, sums mut map[int]int) int {
+    mut callee := callee0
+    if kindN(mut st, callee) == ast.EIndex {
+        callee = nA(nodeOf(mut st, callee))
+    }
+    mut fi := -1
+    mut local := false
+    mut bname := -1
+    ck := kindN(mut st, callee)
+    if ck == ast.EIdent {
+        nm := nodeOf(mut st, callee).a
+        if ydLookup(mut st, mut w, nm) >= 0 {
+            local = true
+        } else if ydIsBuiltin(mut st, nm) {
+            bname = nm
+        } else {
+            fi = desugar.ResolveFn(mut st.d, w.pk, desugar.StrRef(nm))
+            if fi < 0 {
+                bname = nm
+            }
+        }
+    } else if ck == ast.ESelector {
+        y := nodeOf(mut st, callee)
+        if kindN(mut st, nA(y)) == ast.EIdent && ydLookup(mut st, mut w, nodeOf(mut st, nA(y)).a) < 0 {
+            fi = desugar.ResolveSelFn(mut st.d, w.pk, desugar.StrRef(nodeOf(mut st, nA(y)).a), desugar.StrRef(y.b))
+            if fi < 0 {
+                // 型の変換
+                bname = -2
+            }
+        } else {
+            local = true
+            _ = ydExpr(mut st, mut w, nA(y), mut sums)
+        }
+    } else {
+        local = true
+        _ = ydExpr(mut st, mut w, callee, mut sums)
+    }
+    // 実引数の節（パイプの穴は左辺）
+    mut av := mut []int{}
+    na := lenL(mut st, args)
+    mut hole := false
+    for i <- iter.Range(0, na) {
+        if latI(mut st, args, i) == -1 {
+            av = append(av, lv)
+            hole = true
+        } else {
+            av = append(av, ydExpr(mut st, mut w, latN(mut st, args, i), mut sums))
+        }
+    }
+    if isPipe && !hole {
+        mut av2 := mut []int{lv}
+        for vi <- iter.Range(0, len(av)) {
+            v := av[vi]
+            av2 = append(av2, v)
+        }
+        av = av2
+    }
+    // 呼び出しの点: 呼び先の中の確保が着く先（結果・mutの実引数）
+    cp := ydNode(mut w)
+    ydAlloc(mut w, cp)
+    if local && w.dbg {
+        ct := ydLocalTy(mut st, mut w, callee0)
+        cc := ydCallCls(mut st, ct, len(av), mut sums)
+        _ = io.WriteStderr(bytes("ydlocal tid=${ydTyId(mut st, ct, mut sums)} ty=${ct} nr=${ydFnNr(mut st, ct, mut sums)} st=${ydClsSt(mut sums, cc)} s0=${ydSumGet(mut sums, cc, 0)} f=${ydSumGet(mut sums, cc, 255)}\n"))
+    }
+    if local && w.rec {
+        ydRdr(mut w, mut sums)
+    }
+    lty := if local { ydLocalTy(mut st, mut w, callee0) } else { -1 }
+    if local && ydCallKnown(mut st, lty, len(av), mut sums) {
+        // 関数値の呼び出し: 同じ関数型の、値として使われた関数とラムダ全部の要約の合併（型の分からない要素の組も合わせる）
+        ydApply(mut w, ydCallCls(mut st, lty, len(av), mut sums), n, cp, mut av, mut sums)
+        return cp
+    }
+    if local || (fi >= 0 && ydInlined(mut st, fi) && !ydInlOn(mut st)) {
+        if w.dbg {
+            _ = io.WriteStderr(bytes("ydcall unknown tok=${tokN(mut st, callee0)} local=${local} fi=${fi}\n"))
+        }
+        for vi <- iter.Range(0, len(av)) {
+            v := av[vi]
+            ydSeed(mut w, v, YD_TOP)
+        }
+        ydSeed(mut w, cp, YD_TOP)
+        return cp
+    }
+    if fi < 0 {
+        ydBuiltin(mut st, mut w, n, bname, mut av)
+        // 組み込み（appendの伸長・変換の写し）は結果の値そのものに確保する
+        ydEdge(mut w, cp, n)
+        return cp
+    }
+    if fnBody(mut st, fi) == -1 {
+        // F8: 本体の無い組み込みは表（ydIntrRow）の行だけを信じる。表に無いものは実引数も確保も知らない先へ着く
+        row := ydIntrRow(desugar.SysKey(mut st.d, desugar.FnPkgOf(mut st.d, fi), fnName(mut st, fi)))
+        if row == YI_UNKNOWN {
+            for vi <- iter.Range(0, len(av)) {
+                v := av[vi]
+                ydSeed(mut w, v, YD_TOP)
+            }
+            ydSeed(mut w, cp, YD_TOP)
+            return cp
+        }
+        if row == YI_FLOW && len(av) > 0 {
+            ydFlow(mut w, av[0], n)
+        }
+        ydEdge(mut w, cp, n)
+        return cp
+    }
+    ydApply(mut w, fi, n, cp, mut av, mut sums)
+    return cp
+}
+
+// 要約（sumsの鍵 fi）で呼び出しを解く: 確保のポート（255）は呼び出しの点 cp から、仮引数 j の要約は実引数 av[j] から
+func ydApply(w mut Yd, fi int, n int, cp int, av mut []int, sums mut map[int]int) {
+    if w.rec && fi < YD_CLS_FI {
+        ydDep(mut w, fi, mut sums)
+    }
+    fq := sums[ydSumKey(fi, 255)]
+    fr := if fq == nil { 0 } else { fq }
+    if fr & YD_RES != 0 {
+        ydEdge(mut w, cp, n)
+    }
+    if fr & YD_TOP != 0 {
+        ydSeed(mut w, cp, YD_TOP)
+    }
+    for m <- iter.Range(0, len(av)) {
+        if m < YD_MAXMUT && fr & (1 << (YD_MUT + m)) != 0 {
+            ydEdge(mut w, cp, av[m])
+        }
+    }
+    for j <- iter.Range(0, len(av)) {
+        q := sums[ydSumKey(fi, j)]
+        s := if q == nil { 0 } else { q }
+        if s == 0 {
+            continue
+        }
+        if s & YD_TOP != 0 {
+            ydSeed(mut w, av[j], YD_TOP)
+        }
+        if s & YD_RES != 0 {
+            ydFlow(mut w, av[j], n)
+        }
+        for m <- iter.Range(0, len(av)) {
+            if m < YD_MAXMUT && s & (1 << (YD_MUT + m)) != 0 {
+                ydFlow(mut w, av[j], av[m])
+            }
+        }
+    }
+}
+
+// 本体の無い組み込みの行（ydIntrRow）
+const YI_UNKNOWN = 0
+// 実引数を保持しない。番地を運ぶ結果は新しい確保（呼び出しの点）
+const YI_COPY = 1
+// 実引数0が結果へ流れる（同じ台を伸ばすか、中を指す見方を返す）。新しい確保も結果へ
+const YI_FLOW = 2
+
+// 鍵の番号（loader.I*）の行。表に無い鍵は YI_UNKNOWN（実引数も確保も知らない先へ着く）。
+// 署名（loader.IntrinsicSig）が int と float だけの鍵は番地を運ばない（F6）ので、表に書かずに YI_COPY
+func ydIntrRow(code int) int {
+    if code == 0 {
+        return YI_UNKNOWN
+    }
+    mut scalar := true
+    for c <- bytes(loader.IntrinsicSig(code)) {
+        if c != 'i' && c != 'f' && c != '>' {
+            scalar = false
+        }
+    }
+    if scalar {
+        return YI_COPY
+    }
+    return switch code {
+    // addr・addrn（結果の整数が実引数の番地を運ぶ — F6の外）と lease_op（生の書きが整数で番地を置きうる）は表に書かない
+    // 読むだけ（中身を読む・書き出す）
+    case loader.ILoad64 | loader.ILoad16 | loader.ILoad32 | loader.IBLoad32 | loader.IMatchLen | loader.IJClean | loader.ICrcFold | loader.ILogBytes: YI_COPY
+    // 読むだけ（パスと引数の列をsyscallへ渡す）
+    case loader.IWriteFile | loader.IWriteFd | loader.IWriteMode | loader.IRun | loader.IRunFd | loader.IRunFdEnv | loader.IMkdir | loader.IStat | loader.IRename | loader.IOpen: YI_COPY
+    // 整数を書くだけ（列の中へ整数を置く）
+    case loader.IStore16 | loader.IStore32 | loader.IBStore64: YI_COPY
+    // 新しい列を返す（実引数はパスか整数だけ）
+    case loader.IArgs | loader.IEnviron | loader.IReadFile | loader.IReadDir | loader.IReadFd | loader.IChunkNext | loader.IBlobView: YI_COPY
+    // 実引数の列を伸ばして返す
+    case loader.IGrowNoZero | loader.IAppendWord | loader.IAppendDate: YI_FLOW
+    // 実引数の台の中を指す見方を返す
+    case loader.ILeaseView | loader.ILeaseBytes | loader.ILeaseAt: YI_FLOW
+    default: YI_UNKNOWN
+    }
+}
+
+// rtの関数の行（ydRtRow）。表に無いrtの呼び出しの点は判定できない（TOP）
+const YR_NOTRT = -1
+const YR_UNKNOWN = -2
+
+// 呼び先gがrtの関数なら、表の行の番号（YR_NAMESの何語目か）。rtの点の確保は、ydOwner・ydStmtNodeが選んだ節の判定を継ぐ。
+// 継いでよいのは、確保が持ち主の値そのものか、持ち主のコンテナの台になるrtの関数だけ:
+//   region_alloc・region_alloc8 = 確保そのもの・cat8 = 結果へ写す・slice_grow・slice_grow8・tip8 = 列の伸長（新しい台は列の先）・
+//   map_find = mapの索引（コンテナの先）・map_grow = mapの伸長（コンテナの先）
+const YR_NAMES = "region_alloc region_alloc8 cat8 slice_grow slice_grow8 tip8 map_find map_grow"
+
+func ydRtRow(st mut St, g FnRef) int {
+    s := irFnName(mut st, g)
+    n := dat(mut st, s)
+    if n < 3 || dat(mut st, s + 1) != 'r' || dat(mut st, s + 2) != 't' || dat(mut st, s + 3) != '.' {
+        return YR_NOTRT
+    }
+    // 名前の本体（"rt." の後ろ・特殊化の ".0.3.1" の前）
+    mut e := 3
+    while e < n && dat(mut st, s + 1 + e) != '.' {
+        e += 1
+    }
+    bs := bytes(YR_NAMES)
+    mut i := 0
+    mut row := 0
+    while i < len(bs) {
+        mut j := i
+        while j < len(bs) && bs[j] != ' ' {
+            j += 1
+        }
+        if j - i == e - 3 {
+            mut eq := true
+            for q <- iter.Range(0, j - i) {
+                if dat(mut st, s + 4 + q) != int(bs[i + q]) {
+                    eq = false
+                }
+            }
+            if eq {
+                return row
+            }
+        }
+        row += 1
+        i = j + 1
+    }
+    return YR_UNKNOWN
+}
+
+const YD_BUILTINS = "append len cap copy clone freeze bytes string byte int float delete panic min max"
+
+func ydIsBuiltin(st mut St, nm int) bool {
+    n := slen(mut st, desugar.StrRef(nm))
+    bs := bytes(YD_BUILTINS)
+    mut i := 0
+    while i < len(bs) {
+        mut j := i
+        while j < len(bs) && bs[j] != ' ' {
+            j += 1
+        }
+        if j - i == n {
+            mut eq := true
+            for q <- iter.Range(0, n) {
+                if sat(mut st, desugar.StrRef(nm), q) != int(bs[i + q]) {
+                    eq = false
+                }
+            }
+            if eq {
+                return true
+            }
+        }
+        i = j + 1
+    }
+    return false
+}
+
+// 組み込みと型の変換（名前で引く。知らない名前は実引数が結果へ流れるとみなす）
+func ydBuiltin(st mut St, w mut Yd, n int, bname int, av mut []int) {
+    if bname >= 0 && strIs(mut st, desugar.StrRef(bname), "copy") {
+        if len(av) == 2 {
+            ydFlow(mut w, av[1], av[0])
+        }
+        return
+    }
+    if bname >= 0 && strIs(mut st, desugar.StrRef(bname), "panic") {
+        for vi <- iter.Range(0, len(av)) {
+            v := av[vi]
+            ydSeed(mut w, v, YD_TOP)
+        }
+        return
+    }
+    for vi <- iter.Range(0, len(av)) {
+        v := av[vi]
+        ydFlow(mut w, v, n)
+    }
+}
+
+// 関数1つを解き、要約が変わったか
+// rec: 要約を読んだ呼び先ごとに、呼び手 fi への辺を sums に記録する（ydEdgeBase）
+func ydFunc(st mut St, fi int, sums mut map[int]int, vm mut map[int]int, last bool, rec bool) (bool, int) {
+    mut w := Yd{bits: mut []int{}, mr: mut []bool{}, head: mut []int{}, nxt: mut []int{}, src: mut []int{}, names: mut []int{}, ids: mut []int{}, hs: mut []int{}, gk: mut []int{}, gv: mut []int{}, nn: 0, ytgt: mut []int{}, ny: 0, lamDepth: 0, lamBase: 0, pk: fnPkg(mut st, fi), mutIx: mut []int{}, allocs: mut []int{}, dbg: false, unk: 0, nty: mut []int{}, me: fi, rec: rec}
+    w.dbg = st.ydWhyOn && strIs(mut st, fnName(mut st, fi), st.ydWhy)
+    ps := desugar.ListRef(fnParams(mut st, fi))
+    np := lenL(mut st, ps)
+    mut pn := mut []int{}
+    for j <- iter.Range(0, np) {
+        p := nodeOf(mut st, latN(mut st, ps, j))
+        isMut := p.c != 0
+        b := ydBind(mut st, mut w, p.a, isMut)
+        w.nty[b] = ydParamTy(mut st, fi, j, -1, mut sums)
+        if isMut {
+            ydSeed(mut w, b, if j < YD_MAXMUT { 1 << (YD_MUT + j) } else { YD_TOP })
+        }
+        pn = append(pn, b)
+    }
+    v := ydBody(mut st, mut w, desugar.NodeRef(fnBody(mut st, fi)), mut sums)
+    if fnResults(mut st, fi) >= 0 && lenL(mut st, desugar.ListRef(fnResults(mut st, fi))) > 0 {
+        ydSeed(mut w, v, YD_RES)
+    }
+    ydSolve(mut w)
+    mut ch := false
+    for j <- iter.Range(0, np) {
+        own := if j < YD_MAXMUT { 1 << (YD_MUT + j) } else { 0 }
+        s := w.bits[pn[j]] & (0 - 1 - own)
+        q := sums[ydSumKey(fi, j)]
+        prev := if q == nil { 0 } else { q }
+        if prev != s {
+            sums[ydSumKey(fi, j)] = s
+            ch = true
+        }
+    }
+    // 新しい確保のポート: 関数の中の確保が着く先（結果とmutの仮引数だけ）
+    mut fr := 0
+    for i <- iter.Range(0, len(w.allocs)) {
+        fr = fr | (w.bits[w.allocs[i]] & (0 - 1 - YD_TOP))
+    }
+    fq := sums[ydSumKey(fi, 255)]
+    fp := if fq == nil { 0 } else { fq }
+    if fp != fr {
+        sums[ydSumKey(fi, 255)] = fr
+        ch = true
+    }
+    if w.dbg {
+        for i <- iter.Range(0, len(w.gk)) {
+            g := w.gv[i]
+            bb := if g == YD_NONE { -2 } else { w.bits[g] }
+            _ = io.WriteStderr(bytes("ydnode id=${w.gk[i]} f=${desugar.FileOf(mut st.d, desugar.NodeRef(w.gk[i]))} tok=${tokN(mut st, desugar.NodeRef(w.gk[i]))} k=${kindN(mut st, desugar.NodeRef(w.gk[i]))} g=${g} bits=${bb}\n"))
+        }
+        for j <- iter.Range(0, np) {
+            _ = io.WriteStderr(bytes("ydparam ${j} g=${pn[j]} bits=${w.bits[pn[j]]}\n"))
+        }
+    }
+    if last {
+        for i <- iter.Range(0, len(w.gk)) {
+            g := w.gv[i]
+            vm[w.gk[i]] = if g == YD_NONE { YD_NONE } else { w.bits[g] }
+        }
+    }
+    return ch, w.unk
+}
+
+// sums の中の、呼び先 callee の呼び手の列の位置（負の鍵 — 要約の鍵 ydSumKey は 0 以上）。鍵 b = 呼び手の数・b - 1 - i = i 番目の呼び手
+func ydEdgeBase(callee int) int {
+    return -(callee + 1) * (1 << 24)
+}
+
+// 呼び先 callee → 呼び手 w.me の辺。続けて同じ呼び手なら足さない
+// FIXME(F-escape1): 作業域 Yd から外の表へ値を渡すと、Yd 全体が外のregionに置かれて最大RSSが倍になるので、整数だけを sums に書く。
+// 外へ渡す値だけを写す形で下ろせるようになったら、辺の列を Yd の欄に持って ydModule へ返す形に戻す。
+func ydDep(w mut Yd, callee int, sums mut map[int]int) {
+    ydPush(mut sums, ydEdgeBase(callee), w.me)
+}
+
+// 関数値の組を読む関数（w.me）の列。組はどの関数を解いても増えうるので、組が変わった周の後は、この列の全部を解き直す
+func ydRdr(w mut Yd, sums mut map[int]int) {
+    ydPush(mut sums, YD_RDR, w.me)
+}
+
+// sums の鍵 b に、b - 1 - i の形で並べた列に v を足す（最後と同じなら足さない）
+func ydPush(sums mut map[int]int, b int, v int) {
+    nq := sums[b]
+    ne := if nq == nil { 0 } else { nq }
+    lq := if ne > 0 { sums[b - ne] } else { nil }
+    lc := if lq == nil { -1 } else { lq }
+    // FIXME(F-mapcond1): ブートストラップの最後のステージは、mapの引きと条件つきの書きの組で不正なIRを出すので、同じときも最後の要素を書き直す。
+    // 直しの入ったステージを chain.txt に足したら、`if lc != v { … }` の条件つきの書きに戻す。
+    same := lc == v
+    sums[if same { b - ne } else { b - 1 - ne }] = v
+    sums[b] = if same { ne } else { ne + 1 }
+}
+
+// 組を読む関数の列の鍵（ydEdgeBase と型の memo の鍵より下）
+const YD_RDR = -72057594037927936
+
+// 鍵 b の列の要素ごとに inNxt を立てる
+func ydMarkList(sums mut map[int]int, b int, inNxt mut []bool) {
+    nq := sums[b]
+    ne := if nq == nil { 0 } else { nq }
+    for ei <- iter.Range(0, ne) {
+        gq := sums[b - 1 - ei]
+        if gq != nil {
+            inNxt[gq] = true
+        }
+    }
+}
+
+// 木の全部の関数を解く（要約の固定点）。最初は全部を1回ずつ解き、その後は要約が変わった関数の呼び手だけを作業リストで解き直す。
+// 式 → 着く先のビット（YD_NONE = 判定しない）の表を st.ydV に置く
+func ydModule(st mut St) {
+    t0 := os.Monotonic()
+    mut sums := mut map[int]int{}
+    mut vm := mut map[int]int{}
+    // 開発用の口は周回の外で1回読む
+    iv, ie := os.Getenv("SOBER_YD_INL")
+    st.ydInlOff = ie == nil && iv != nil && iv == "0"
+    wv, we := os.Getenv("SOBER_YD_WHY")
+    st.ydWhyOn = we == nil && wv != nil
+    st.ydWhy = if wv != nil { wv } else { "" }
+    inl := ydInlOn(mut st)
+    nf := nfn(mut st)
+    mut inNxt := mut []bool{}
+    mut solved := mut []bool{}
+    mut todo := mut []int{}
+    for fi <- iter.Range(0, nf) {
+        inNxt = append(inNxt, false)
+        solved = append(solved, false)
+        if fnBody(mut st, fi) != -1 && (!ydInlined(mut st, fi) || inl) {
+            todo = append(todo, fi)
+        }
+    }
+    mut rounds := 0
+    mut unk := 0
+    mut nfun := 0
+    mut solves := 0
+    // 周ごとに、要約が変わった関数の呼び手（直の呼び出しと値としての使用）を次の周の列に積む。関数値の組が変わった周の後は、組を読む関数を全部積む
+    while len(todo) > 0 && rounds < 50 {
+        rounds += 1
+        vq0 := sums[ydSumKey(YD_CLS_FI - 1, 0)]
+        for i <- iter.Range(0, len(todo)) {
+            fi := todo[i]
+            rec := !solved[fi]
+            solved[fi] = true
+            c, _ := ydFunc(mut st, fi, mut sums, mut vm, false, rec)
+            solves += 1
+            if c {
+                ydMarkList(mut sums, ydEdgeBase(fi), mut inNxt)
+            }
+        }
+        vq1 := sums[ydSumKey(YD_CLS_FI - 1, 0)]
+        if (if vq1 == nil { 0 } else { vq1 }) != (if vq0 == nil { 0 } else { vq0 }) {
+            ydMarkList(mut sums, YD_RDR, mut inNxt)
+        }
+        mut nxt := mut []int{}
+        for fi <- iter.Range(0, nf) {
+            if inNxt[fi] {
+                inNxt[fi] = false
+                nxt = append(nxt, fi)
+            }
+        }
+        todo = nxt
+    }
+    conv := len(todo) == 0
+    for fi <- iter.Range(0, nf) {
+        if fnBody(mut st, fi) == -1 || ydInlined(mut st, fi) {
+            continue
+        }
+        nfun += 1
+        _, u := ydFunc(mut st, fi, mut sums, mut vm, true, false)
+        unk += u
+    }
+    if !conv {
+        // 周回の上限までに収束しなければ、要約が固定点でないので判定を使わない（今の規則のまま）
+        vm = mut map[int]int{}
+    }
+    st.ydV = freeze(vm)
+    t1 := os.Monotonic()
+    if dnProfEnv() {
+        _ = io.WriteStderr(bytes("ydprof ms=${(t1 - t0) / 1000000} rounds=${rounds} solves=${solves} conv=${conv} nf=${nfun} exprs=${len(st.ydV)} unk=${unk}\n"))
+    }
+}
+
+func ydCls(b int) int {
+    if b == YD_NONE {
+        return -1
+    }
+    if b & YD_TOP != 0 {
+        return DN_TOP
+    }
+    r := b & YD_RES != 0
+    m := b & (0 - 1 - YD_RES - YD_TOP) != 0
+    return if r && m { DN_MIN } else if r { DN_W } else if m { DN_A } else { DN_IN }
+}
+
+// 点ごとの行（dnewと同じ形 — dnjoin・dnlistが読む）。点 = 木の節へ対応の付いた確保の命令と、番地を運ぶ式の呼び出し
+// cnt: 0 点・1 一致・2 新=外/今=内・3 新=内/今=外・4 外どうしで種類が違う・5 新=判定できない・6 ループの中で新=外・7 今=分からない・8 判定しない
+func ydReport(st mut St) {
+    mut cm := mut map[int]int{}
+    for i <- iter.Range(0, table.Len(mut st.dnCurI)) {
+        cm[table.Get(mut st.dnCurI, i)] = table.Get(mut st.dnCurC, i)
+    }
+    // Xの判定（xyのとき）
+    mut xm := mut map[int]int{}
+    for r <- iter.Range(0, table.Len(mut st.dnRes) / 5) {
+        xm[table.Get(mut st.dnRes, 5 * r + 2)] = table.Get(mut st.dnRes, 5 * r + 3)
+    }
+    mut nmap := mut map[int]int{}
+    for i <- iter.Range(0, table.Len(mut st.ydIns) / 2) {
+        nmap[table.Get(mut st.ydIns, 2 * i)] = table.Get(mut st.ydIns, 2 * i + 1)
+    }
+    mut cnt := mut []int{}
+    xFill(mut cnt, 10, 0)
+    // rtの表の行ごとの、判定が内の点の数
+    mut rin := mut []int{}
+    xFill(mut rin, 8, 0)
+    mut f := st.fhead
+    while f != -1 {
+        nb := irFnNBlk(mut st, f)
+        mut bpos := mut map[int]int{}
+        mut bi := 0
+        mut bb := irFnBHead(mut st, f)
+        while bb != -1 {
+            bpos[irBlkId(mut st, bb)] = bi
+            bi += 1
+            bb = irBlkNext(mut st, bb)
+        }
+        mut k := 0
+        bb = irFnBHead(mut st, f)
+        while bb != -1 {
+            mut inLoop := -1
+            mut ins := irBlkIHead(mut st, bb)
+            while ins != -1 {
+                op := irInsOp(mut st, ins)
+                ndq := nmap[int(ins)]
+                nd := if ndq == nil { -1 } else { ndq }
+                isPt := if st.dnX { xm[int(ins)] != nil } else { op == OpRAlloc || ((op == OpCall || op == OpCallI) && irInsRes(mut st, ins) != -1 && nd >= 0 && (op == OpCallI || !dnIsReloc(mut st, irInsFn(mut st, ins))) && ydCarries(mut st, desugar.NodeRef(nd))) }
+                if isPt {
+                    if inLoop == -1 {
+                        inLoop = if rfReaches(mut st, bb, mut bpos, nb) { 1 } else { 0 }
+                    }
+                    vq := if nd < 0 { nil } else { st.ydV[nd] }
+                    mut nc := if vq == nil { -1 } else { ydCls(vq) }
+                    rr := if op == OpCall { ydRtRow(mut st, irInsFn(mut st, ins)) } else { YR_NOTRT }
+                    if rr == YR_UNKNOWN && nc != -1 {
+                        nc = DN_TOP
+                    }
+                    if rr >= 0 && nc == DN_IN {
+                        rin[rr] += 1
+                    }
+                    cq := cm[int(ins)]
+                    cc := if cq == nil { DC_TOP } else { cq }
+                    cv := dnCur(cc)
+                    cnt[0] += 1
+                    mut cat := ""
+                    if nc == -1 {
+                        cnt[8] += 1
+                        cat = if nd < 0 { "nomap" } else { "none" }
+                    } else if cv == DN_TOP {
+                        cnt[7] += 1
+                        cat = "cur-top"
+                    } else if nc == DN_TOP {
+                        cnt[5] += 1
+                        cat = "top"
+                    } else if nc != DN_IN && inLoop == 1 {
+                        cnt[6] += 1
+                        cat = if cv == DN_IN { "" } else { "loop" }
+                    } else if nc == DN_IN && cv == DN_IN {
+                        cnt[1] += 1
+                    } else if nc == DN_IN {
+                        cnt[3] += 1
+                        cat = "in-out"
+                    } else if cv == DN_IN {
+                        cnt[2] += 1
+                        cat = "out-in"
+                    } else if nc == cv || cv == DN_MIN {
+                        cnt[1] += 1
+                    } else {
+                        cnt[4] += 1
+                        cat = "kind"
+                    }
+                    xq := xm[int(ins)]
+                    if xq != nil && nc != -1 && xq != DN_TOP && nc != DN_TOP && (nc == DN_IN) != (xq == DN_IN) {
+                        cnt[9] += 1
+                    }
+                    ydLine(mut st, f, k, ins, if cat == "" { "agree" } else { cat }, nc, cc, inLoop == 1, if xq == nil { -9 } else { xq }, nd)
+                    k += 1
+                }
+                ins = irInsNext(mut st, ins)
+            }
+            bb = irBlkNext(mut st, bb)
+        }
+        f = irFnNext(mut st, f)
+    }
+    _ = io.WriteStderr(bytes("dnew: rt-in region_alloc=${rin[0]} region_alloc8=${rin[1]} cat8=${rin[2]} slice_grow=${rin[3]} slice_grow8=${rin[4]} tip8=${rin[5]} map_find=${rin[6]} map_grow=${rin[7]}\n"))
+    _ = io.WriteStderr(bytes("dnew: sum sites=${cnt[0]} agree=${cnt[1]} out-in=${cnt[2]} in-out=${cnt[3]} kind=${cnt[4]} top=${cnt[5]} loop=${cnt[6]} cur-top=${cnt[7]} none=${cnt[8]} yx-diff=${cnt[9]}\n"))
+}
+
+func ydLine(st mut St, f FnRef, k int, ins InsRef, cat string, nc int, cc int, loop bool, xc int, nd int) {
+    mut out := mut []byte{}
+    for x <- bytes("dnew ${cat} ") {
+        out = append(out, x)
+    }
+    printName(mut st, mut out, irFnName(mut st, f))
+    op := irInsOp(mut st, ins)
+    what := if op == OpRAlloc { "alloc" } else if op == OpCallI { "calli" } else { "call" }
+    for x <- bytes(" s${k} %${irInsRes(mut st, ins)} ${what}") {
+        out = append(out, x)
+    }
+    if op == OpCall {
+        out = append(out, ' ')
+        printName(mut st, mut out, irFnName(mut st, irInsFn(mut st, ins)))
+    }
+    lp := if loop { " loop" } else { "" }
+    ys := if nc == -1 { "none" } else { dnName(nc) }
+    xs := if xc == -9 { "" } else { " x=${dnName(xc)}" }
+    nk := if nd < 0 { "" } else { " node=${desugar.FileOf(mut st.d, desugar.NodeRef(nd))}:${tokN(mut st, desugar.NodeRef(nd))}" }
+    for x <- bytes(" new=${ys} cur=${dvClsName(cc)}${lp}${xs}${nk}\n") {
+        out = append(out, x)
+    }
+    _ = io.WriteStderr(freeze(out))
+}
+
+// 呼び出し点に展開される関数か（region透過の実体関数として下ろす展開関数は、ふつうの関数として解く）
+func ydInlined(st mut St, fi int) bool {
+    return fnExpands(mut st, fi) && !fnTransparent(mut st, fi)
+}
+
+// 文を下ろす間の最も内の式: 値が1つの文はその値の式（下ろし方が式の口を通らずに確保する形 — 自己のappendなど — を継ぐ）
+// 文で積む確保の持ち主の節（-1 = 判定なし）。持ち主の決まり:
+//   添字・欄への代入（m[k] = v・s.f = v・複合代入）: 左辺の節（ydLvalが根の束縛の判定を付ける）。mapのセル列の伸長と値の写しはコンテナへ着く
+//   束縛・return・式文・名前への代入の値が1つ: 値の節（文の段で積む確保は値の写しで、値と同じ先へ流れる。値の式の中の確保は値の式が持ち主を付け直す）
+//   ほか: 判定なし（囲む式の節を継がない）
+func ydStmtNode(st mut St, s desugar.NodeRef) int {
+    k := kindN(mut st, s)
+    x := nodeOf(mut st, s)
+    if k == ast.SAssign && lenL(mut st, desugar.ListRef(x.a)) == 1 {
+        l := latN(mut st, desugar.ListRef(x.a), 0)
+        lk := kindN(mut st, l)
+        if lk == ast.EIndex || lk == ast.ESelector {
+            return if st.ydV[int(l)] != nil { int(l) } else { -1 }
+        }
+    }
+    mut e := desugar.NodeRef(-1)
+    if k == ast.SExpr {
+        e = nA(x)
+    } else if (k == ast.SAssign || k == ast.SBind) && lenL(mut st, desugar.ListRef(x.c)) == 1 {
+        e = latN(mut st, desugar.ListRef(x.c), 0)
+    } else if k == ast.SRet && lenL(mut st, desugar.ListRef(x.a)) == 1 {
+        e = latN(mut st, desugar.ListRef(x.a), 0)
+    }
+    return if int(e) >= 0 && st.ydV[int(e)] != nil { int(e) } else { -1 }
+}
+
+// 式eの下ろしで積む確保の持ち主の節（-1 = 判定なし）。結果を作る式の種類だけがeを持ち主にする（確保はeの結果か、その写し）。
+// 入れ子の式は自分の持ち主を付け直すので、ここに挙げない種類の中の確保は囲む式を継がない。
+// 挙げない種類: EIndex（mapの引きは索引をmapの深度に作る — コンテナの側の確保）・ETry（誤りの値は関数の結果へ着く）・関数の呼び出し（ydCallOwner）・ESelector・EIdent・字面の数・EFor（文の形のfor）・EMutArg・EUnary など
+func ydOwner(st mut St, e desugar.NodeRef) int {
+    if st.ydV[int(e)] == nil {
+        return -1
+    }
+    k := kindN(mut st, e)
+    if k == ast.ECall || k == ast.EPipe {
+        return if ydBuiltinCall(mut st, e) { int(e) } else { -1 }
+    }
+    ok := k == ast.ESlicelit || k == ast.EMaplit || k == ast.EComposite || k == ast.EInterp || k == ast.EBinary || k == ast.ELambda || k == ast.ESlice3 || k == ast.EStrlit || k == ast.EIf || k == ast.ESwitch || k == ast.EBlock || k == ast.EParen
+    return if ok { int(e) } else { -1 }
+}
+
+// 関数の呼び出しの式eの、呼び出しの命令（rtでない呼び先・関数値）の持ち主（-1 = 判定なし）。
+// 呼び出しの段で積むほかの確保（実引数の箱詰め・写し）は呼び出しの結果ではないので、ydOwnerは持ち主にしない
+func ydCallOwner(st mut St, e desugar.NodeRef) int {
+    if st.ydV[int(e)] == nil {
+        return -1
+    }
+    k := kindN(mut st, e)
+    return if (k == ast.ECall || k == ast.EPipe) && !ydBuiltinCall(mut st, e) { int(e) } else { -1 }
+}
+
+// 組み込みの関数（append・cloneなど — 確保は呼び出しの結果）の呼び出しか
+func ydBuiltinCall(st mut St, e desugar.NodeRef) bool {
+    x := nodeOf(mut st, e)
+    c := if kindN(mut st, e) == ast.EPipe { desugar.NodeRef(x.b) } else { desugar.NodeRef(x.a) }
+    return int(c) >= 0 && kindN(mut st, c) == ast.EIdent && ydIsBuiltin(mut st, nodeOf(mut st, c).a)
+}
+
+// Yの判定で選んだ深度（SOBER_DEST=new — design-dest-4 2節）。d0 = いまの規則が選んだ深度の値（呼び出しでは W_DEST へ書く値。0 = 宛先の指定なし）。
+// ok = 外へ動かしてよい点（要素が参照を持たない — 出口の付け替えは宛先より下の値の中を辿らない）。isCall = 呼び出しの命令の持ち主で引く。
+// 外へ（宛先・anchor・min）はいまの深度より浅くするだけで、誤ってもゴミが残るだけ。内へは、いまの規則が関数の宛先を選んだ点だけで、
+// 結果へ届いていても出口の付け替えが写す。ループの中の外への判定はいまの規則のまま（反復を越えて積もる）
+func ydPick(st mut St, d0 int, ok bool, isCall bool) int {
+    if !st.ydLow {
+        return d0
+    }
+    nd := if isCall { st.ydCallN } else { st.ydCur }
+    q := if nd < 0 { nil } else { st.ydV[nd] }
+    c := if q == nil { -1 } else { ydCls(q) }
+    if c == -1 || c == DN_TOP {
+        st.ydcNone += 1
+        return d0
+    }
+    if c == DN_IN {
+        if st.loop == -1 && (d0 == st.destDepth0 || d0 == st.fnDest) && d0 != st.fnRegDepth {
+            st.ydcIn += 1
+            return if isCall { iconst(mut st, 0) } else { st.fnRegDepth }
+        }
+        st.ydcInKeep += 1
+        return d0
+    }
+    if st.loop != -1 {
+        st.ydcLoop += 1
+        return d0
+    }
+    if !ok {
+        st.ydcGuard += 1
+        return d0
+    }
+    if c == DN_W {
+        st.ydcW += 1
+        return st.destDepth0
+    }
+    if st.anchorDepth < 0 {
+        st.ydcNone += 1
+        return d0
+    }
+    if c == DN_A {
+        st.ydcA += 1
+        return st.anchorDepth
+    }
+    st.ydcMin += 1
+    lt := cmp(mut st, CLt, st.anchorDepth, st.destDepth0)
+    return bin(mut st, BAdd, st.destDepth0, bin(mut st, BMul, lt, bin(mut st, BSub, st.anchorDepth, st.destDepth0)))
+}
+
+// 判定を使った点の数（SOBER_DEST_PROF のとき stderr へ）
+func ydLowStat(st mut St, who string) {
+    if st.ydLow && dnProfEnv() {
+        _ = io.WriteStderr(bytes("ydlow ${who} in=${st.ydcIn} dest=${st.ydcW} anchor=${st.ydcA} min=${st.ydcMin} none=${st.ydcNone} loop=${st.ydcLoop} guard=${st.ydcGuard} inkeep=${st.ydcInKeep}\n"))
+    }
+}
+
+// ── 関数値の呼び出しの要約（design-dest-1 3.2節） ──
+// 組 = 仮引数の数。組の要約 = 値として使われた関数（名前つきの関数の値・ラムダ・文の形のforが合成する本体のクロージャ）の要約の合併。
+// 関数型ごとの組より粗い（同じ数の別の型も混ざる）が、合併が大きくなるだけで健全さは変わらない。
+// 要約の分からない要素（本体の無い関数・解かない関数）が入った組は壊れた組（ydClsBad）で、その組の呼び出しは今までどおり知らない先へ倒す。
+// 要素の無い組（値の出どころを見ていない）も壊れた組と同じに扱う
+const YD_CLS_FI = 1073741824
+// 組の鍵の 254 = 状態（1 = 要素がある・2 = 壊れた）。変化の数は YD_CLS_FI - 1 の 0
+func ydClsFi(np int) int {
+    return YD_CLS_FI + np
+}
+
+func ydClsBad(sums mut map[int]int, np int) bool {
+    q := sums[ydSumKey(ydClsFi(np), 254)]
+    return q == nil || q & 2 != 0
+}
+
+// 組 np に要素を足す（s = 仮引数ごとの要約・allTop = 全部の仮引数が知らない先へ・fr = 確保のポート・bad = 要約が分からない）
+func ydClsAdd(sums mut map[int]int, np int, s mut []int, allTop bool, fr int, bad bool) {
+    ydClsAddK(mut sums, ydClsFi(np), np, mut s, allTop, fr, bad)
+}
+
+// 組の鍵 c に要素を足す
+func ydClsAddK(sums mut map[int]int, c int, np int, s mut []int, allTop bool, fr int, bad bool) {
+    mut nch := 0
+    nch += ydOr(mut sums, ydSumKey(c, 254), if bad { 3 } else { 1 })
+    nj := if np < 254 { np } else { 254 }
+    for j <- iter.Range(0, nj) {
+        add := if allTop { YD_TOP } else if j < len(s) { s[j] } else { 0 }
+        nch += ydOr(mut sums, ydSumKey(c, j), add)
+    }
+    nch += ydOr(mut sums, ydSumKey(c, 255), fr)
+    if nch > 0 {
+        vk := ydSumKey(YD_CLS_FI - 1, 0)
+        vq := sums[vk]
+        sums[vk] = if vq == nil { 1 } else { vq + 1 }
+    }
+}
+
+// sums[k] |= b。変わったら 1
+func ydOr(sums mut map[int]int, k int, b int) int {
+    // FIXME(F-mapcond1): ブートストラップの最後のステージは、mapの引きと条件つきの書きの組で不正なIRを出すので、常に書く。
+    // 直しの入ったステージを chain.txt に足したら、変わったときだけ書く形に戻す。
+    q := sums[k]
+    mut prev := 0
+    if q != nil {
+        prev = q
+    }
+    nv := prev | b
+    sums[k] = nv
+    return if nv != prev { 1 } else { 0 }
+}
+
+// 名前つきの関数 fi が値として使われた: その要約を組に足す
+func ydClsFn(st mut St, fi int, ty int, sums mut map[int]int) {
+    np := lenL(mut st, desugar.ListRef(fnParams(mut st, fi)))
+    bad := fnBody(mut st, fi) == -1 || (ydInlined(mut st, fi) && !ydInlOn(mut st))
+    mut s := mut []int{}
+    for j <- iter.Range(0, np) {
+        q := sums[ydSumKey(fi, if j < 254 { j } else { 253 })]
+        s = append(s, if q == nil { 0 } else { q })
+    }
+    fq := sums[ydSumKey(fi, 255)]
+    rl := fnResults(mut st, fi)
+    tid := ydTyId(mut st, ty, mut sums)
+    ydMember(mut st, if rl < 0 { 0 } else { lenL(mut st, desugar.ListRef(rl)) }, np, tid, mut s, false, if fq == nil { 0 } else { fq }, bad, mut sums)
+}
+
+// ラムダの要約: 本体を別のグラフで解く。外の束縛（m 個 — 捕捉しうる名前）は知らない先へ着く節に束ねる
+func ydLamSum(st mut St, w mut Yd, x ast.Node, lty int, m int, sums mut map[int]int) {
+    mut w2 := Yd{bits: mut []int{}, mr: mut []bool{}, head: mut []int{}, nxt: mut []int{}, src: mut []int{}, names: mut []int{}, ids: mut []int{}, hs: mut []int{}, gk: mut []int{}, gv: mut []int{}, nn: 0, ytgt: mut []int{}, ny: 0, lamDepth: 0, lamBase: 0, pk: w.pk, mutIx: mut []int{}, allocs: mut []int{}, dbg: false, unk: 0, nty: mut []int{}, me: w.me, rec: w.rec}
+    for i <- iter.Range(0, m) {
+        b := ydBind(mut st, mut w2, w.names[i], true)
+        ydSeed(mut w2, b, YD_TOP)
+    }
+    ps := desugar.ListRef(x.a)
+    np := lenL(mut st, ps)
+    mut pn := mut []int{}
+    for j <- iter.Range(0, np) {
+        p := nodeOf(mut st, latN(mut st, ps, j))
+        pty := ydFnParam(mut st, desugar.LamFnType(mut st.d, desugar.NodeRef(lty)), j, mut sums)
+        b := ydBind(mut st, mut w2, p.a, p.c != 0 || ydMutTy(mut st, pty, mut sums))
+        w2.nty[b] = pty
+        if p.c != 0 {
+            ydSeed(mut w2, b, if j < YD_MAXMUT { 1 << (YD_MUT + j) } else { YD_TOP })
+        }
+        pn = append(pn, b)
+    }
+    v := ydBody(mut st, mut w2, nB(x), mut sums)
+    ydSeed(mut w2, v, YD_RES)
+    ydSolve(mut w2)
+    mut s := mut []int{}
+    for j <- iter.Range(0, np) {
+        own := if j < YD_MAXMUT { 1 << (YD_MUT + j) } else { 0 }
+        s = append(s, w2.bits[pn[j]] & (0 - 1 - own))
+    }
+    mut fr := 0
+    for i <- iter.Range(0, len(w2.allocs)) {
+        fr = fr | (w2.bits[w2.allocs[i]] & (0 - 1 - YD_TOP))
+    }
+    w.unk += w2.unk
+    tid := ydTyId(mut st, desugar.LamFnType(mut st.d, desugar.NodeRef(lty)), mut sums)
+    ydMember(mut st, ydValNr(mut st, desugar.YTypeOf(mut st.d, nB(x))), np, tid, mut s, false, fr, false, mut sums)
+}
+
+// 展開される関数も要約を解き、直の呼び出しと値の要素に使う（SOBER_YD_INL=0 で切る — 切ると今までどおり知らない先）
+func ydInlOn(st mut St) bool {
+    return !st.ydInlOff
+}
+
+// 組の鍵: ydClsFi(np) = 仮引数の数 np の全部（型の分からない呼び出しが使う）・ydClsT(np, nr) = 仮引数 np 個・結果 nr 個の関数型
+// （関数型の全体ではなく数で分ける — ラムダの仮引数の型は記録が無い。合併が大きくなるだけで健全さは変わらない）
+func ydClsT(np int, nr int) int {
+    return YD_CLS_FI + 1000 + np * 8 + nr
+}
+
+const YD_NRMAX = 7
+
+// 要素（仮引数 np 個・結果 nr 個。nr < 0 = 分からない → 全部の結果の数の組）を組に足す。結果のある要素は結果を捨てる型の組（nr = 0）にも足す
+// 関数型の分かる要素（tid >= 0）は関数型の組 ydClsE(tid) にも、分からない要素は型の分からない要素の組 ydClsU にも足す
+func ydMember(st mut St, nr int, np int, tid int, s mut []int, allTop bool, fr int, bad bool, sums mut map[int]int) {
+    ydClsAddK(mut sums, ydClsFi(np), np, mut s, allTop, fr, bad)
+    if tid >= 0 {
+        ydClsAddK(mut sums, ydClsE(tid), np, mut s, allTop, fr, bad)
+    }
+    for r <- iter.Range(0, YD_NRMAX + 1) {
+        if nr < 0 || nr > YD_NRMAX || r == nr || r == 0 {
+            ydClsAddK(mut sums, ydClsT(np, r), np, mut s, allTop, fr, bad)
+            if tid < 0 {
+                ydClsAddK(mut sums, ydClsU(np, r), np, mut s, allTop, fr, bad)
+            }
+        }
+    }
+}
+
+// 組の鍵: ydClsE(tid) = 関数型 tid（ydTyId）の要素・ydClsU(np, nr) = 仮引数 np 個・結果 nr 個のうち関数型の分からない要素
+func ydClsE(tid int) int {
+    return YD_CLS_FI + 100000 + tid
+}
+
+func ydClsU(np int, nr int) int {
+    return YD_CLS_FI + 50000 + np * 8 + nr
+}
+
+// sums の負の鍵: 関数型の組の代表の型の数（YD_TYN）・代表（YD_TYREP - i）・型の記録 → 番号 + 1 の memo（YD_TYMEMO - ty）
+const YD_TYN = -1
+const YD_TYREP = -2
+const YD_TYMEMO = -17592186044416
+
+// 関数型 ty の組の番号。構造が同じ関数型（名前つき関数型は関数型として読む — 代入できる型どうしは構造が同じ: spec T-34）は同じ番号。
+// 型が分からない・型変数を含む・関数型でないは -1（その要素と呼び出しは型の分からない側の組を使う）
+func ydTyId(st mut St, ty int, sums mut map[int]int) int {
+    if ty < 0 {
+        return -1
+    }
+    mq := sums[YD_TYMEMO - ty]
+    if mq != nil {
+        return mq - 1
+    }
+    y0 := if desugar.YAt(mut st.d, ty).k == desugar.YOpt { desugar.YAt(mut st.d, ty).a } else { ty }
+    v := if y0 < 0 { -1 } else { ydView(mut st, y0, mut sums) }
+    mut id := -1
+    if v >= 0 && desugar.YAt(mut st.d, v).k == desugar.YFn && !desugar.YHasVar(mut st.d, v) {
+        nq := sums[YD_TYN]
+        n := if nq == nil { 0 } else { nq }
+        for i <- iter.Range(0, n) {
+            if id < 0 && desugar.YEq(mut st.d, ydSumGetK(mut sums, YD_TYREP - i), v) {
+                id = i
+            }
+        }
+        if id < 0 {
+            sums[YD_TYREP - n] = v
+            sums[YD_TYN] = n + 1
+            id = n
+        }
+    }
+    sums[YD_TYMEMO - ty] = id + 1
+    return id
+}
+
+// 型 ty を関数型として読んだ型（YFnViewAll）の memo。読むたびに型の記録を積むので、固定点の周回ごとに読み直さない
+const YD_VWMEMO = -70368744177664
+const YD_PTMEMO = -281474976710656
+const YD_PCMEMO = -1125899906842624
+
+func ydView(st mut St, ty int, sums mut map[int]int) int {
+    if ty < 0 {
+        return ty
+    }
+    q := sums[YD_VWMEMO - ty]
+    if q != nil {
+        return q - 1
+    }
+    v := desugar.YFnViewAll(mut st.d, ty)
+    sums[YD_VWMEMO - ty] = v + 1
+    return v
+}
+
+// 関数 fi の仮引数 j（負なら最後）の型（desugar.FnParamType）の memo。総称の呼び出しの型引数を代入するときは呼び先の節 cn ごと
+func ydParamTy(st mut St, fi int, j int, cn desugar.NodeRef, sums mut map[int]int) int {
+    k := if cn == -1 { YD_PTMEMO - fi * 256 - (if j < 0 { 255 } else if j < 255 { j } else { 254 }) } else { YD_PCMEMO - int(cn) }
+    q := sums[k]
+    if q != nil {
+        return q - 2
+    }
+    v := if j >= 254 { -1 } else { desugar.FnParamType(mut st.d, fi, j, cn) }
+    sums[k] = v + 2
+    return v
+}
+
+func ydSumGetK(sums mut map[int]int, k int) int {
+    q := sums[k]
+    return if q == nil { 0 } else { q }
+}
+
+// 関数型の組 E に、同じ仮引数の数・結果の数の型の分からない要素の組 U を合わせる（呼び出しの時点で毎回 — 固定点の周回で両方の増分が届く）
+func ydClsMerge(sums mut map[int]int, e int, u int, np int) {
+    mut nch := 0
+    nj := if np < 254 { np } else { 254 }
+    for j <- iter.Range(0, nj) {
+        nch += ydOr(mut sums, ydSumKey(e, j), ydSumGet(mut sums, u, j))
+    }
+    nch += ydOr(mut sums, ydSumKey(e, 254), ydSumGet(mut sums, u, 254))
+    nch += ydOr(mut sums, ydSumKey(e, 255), ydSumGet(mut sums, u, 255))
+    if nch > 0 {
+        vk := ydSumKey(YD_CLS_FI - 1, 0)
+        vq := sums[vk]
+        sums[vk] = if vq == nil { 1 } else { vq + 1 }
+    }
+}
+
+// 関数値の呼び出し（呼び先の関数型 ty・実引数 np 個）の組の鍵。型から結果の数が分からなければ仮引数の数の全部の組
+// 関数型が分かれば関数型の組（型の分からない要素の組を合わせる）
+func ydCallCls(st mut St, ty int, np int, sums mut map[int]int) int {
+    nr := ydFnNr(mut st, ty, mut sums)
+    tid := ydTyId(mut st, ty, mut sums)
+    if tid >= 0 && nr >= 0 && nr <= YD_NRMAX {
+        e := ydClsE(tid)
+        ydClsMerge(mut sums, e, ydClsU(np, nr), np)
+        return e
+    }
+    return if nr < 0 || nr > YD_NRMAX { ydClsFi(np) } else { ydClsT(np, nr) }
+}
+
+// 関数型 ty の結果の数（-1 = 分からない）
+func ydFnNr(st mut St, ty int, sums mut map[int]int) int {
+    if ty < 0 {
+        return -1
+    }
+    v := ydView(mut st, ty, mut sums)
+    if v < 0 || desugar.YAt(mut st.d, v).k != desugar.YFn {
+        return -1
+    }
+    rl := desugar.ListRef(desugar.YAt(mut st.d, v).b)
+    return if int(rl) < 0 { -1 } else { lenL(mut st, rl) }
+}
+
+// 関数型 ty の仮引数 i の型（-1 = 分からない）。i < 0 は最後の仮引数
+func ydFnParam(st mut St, ty int, i int, sums mut map[int]int) int {
+    if ty < 0 {
+        return -1
+    }
+    v := ydView(mut st, ty, mut sums)
+    if v < 0 || desugar.YAt(mut st.d, v).k != desugar.YFn {
+        return -1
+    }
+    pl := desugar.ListRef(desugar.YAt(mut st.d, v).a)
+    if int(pl) < 0 || lenL(mut st, pl) == 0 {
+        return -1
+    }
+    return latI(mut st, pl, if i < 0 { lenL(mut st, pl) - 1 } else { i })
+}
+
+// 式の型の値の数（ラムダの本体 — 0・1・多値。戻らない・不明は -1）
+func ydValNr(st mut St, y int) int {
+    if y < 0 {
+        return -1
+    }
+    k := desugar.YAt(mut st.d, y).k
+    if k == desugar.YNone {
+        return 0
+    }
+    if k == desugar.YNever {
+        return -1
+    }
+    if k == desugar.YTuple {
+        return lenL(mut st, desugar.ListRef(desugar.YAt(mut st.d, y).a))
+    }
+    return 1
+}
+
+// 型 ty の関数値の呼び出しを要約で解けるか（組に要素があり、壊れていない）
+func ydCallKnown(st mut St, ty int, np int, sums mut map[int]int) bool {
+    return ydClsSt(mut sums, ydCallCls(mut st, ty, np, mut sums)) == 1
+}
+
+// 組の状態: 0 = 要素なし・1 = 要素あり・2 = 壊れた
+func ydClsSt(sums mut map[int]int, c int) int {
+    q := sums[ydSumKey(c, 254)]
+    return if q == nil { 0 } else if q & 2 != 0 { 2 } else { 1 }
+}
+
+// 文の形のforの継続（下ろし方が合成するクロージャ — 木に無い）。呼び出し形の生成元は呼び先の最後の仮引数の型、値の生成元（Iter）は最初の仮引数の型が
+// 継続の型。全部の実引数が知らない先へ着き、確保のポートは無い（本体の確保は囲む関数の点として判定される）。生成元の型が関数型でなければ合成しない
+func ydForClosure(st mut St, w mut Yd, gen desugar.NodeRef, nv int, sums mut map[int]int) {
+    // 下ろし方（forKind）と同じ順に種類を決める: クロージャの名前（FClosure — 継続はその最初の仮引数）・クロージャの名前の呼び出し形
+    // （FCallV — 最後の仮引数）・呼び出し形（FCall — 継続の席の仮引数。総称なら呼び出しの型引数を代入）。ほかは合成のクロージャを作らない
+    g0 := if kindN(mut st, gen) == ast.ETry { nA(nodeOf(mut st, gen)) } else { gen }
+    mut ct := -1
+    mut known := false
+    if kindN(mut st, gen) == ast.EIdent && ydLookup(mut st, mut w, nodeOf(mut st, gen).a) >= 0 {
+        lt := ydLocalTy(mut st, mut w, gen)
+        lv := if lt < 0 { -1 } else { ydView(mut st, lt, mut sums) }
+        if lv >= 0 && desugar.YAt(mut st.d, lv).k != desugar.YFn {
+            // 型が分かり関数値でない（列・map の束縛）: クロージャの名前でない
+            return
+        }
+        ct = ydFnParam(mut st, lt, 0, mut sums)
+        known = true
+    } else if kindN(mut st, g0) == ast.ECall && kindN(mut st, nA(nodeOf(mut st, g0))) == ast.EIdent && ydLookup(mut st, mut w, nodeOf(mut st, nA(nodeOf(mut st, g0))).a) >= 0 {
+        lt := ydLocalTy(mut st, mut w, nA(nodeOf(mut st, g0)))
+        lv := if lt < 0 { -1 } else { ydView(mut st, lt, mut sums) }
+        if lv >= 0 && (desugar.YAt(mut st.d, lv).k != desugar.YFn || lenL(mut st, desugar.ListRef(desugar.YAt(mut st.d, lv).a)) != lenL(mut st, desugar.ListRef(nodeOf(mut st, g0).b)) + 1) {
+            // 型が分かり、関数値でないか仮引数が実引数より1つ多くない: 呼び出し形でない
+            return
+        }
+        ct = ydFnParam(mut st, lt, -1, mut sums)
+        known = true
+    } else {
+        gc := desugar.GenCallOf(mut st.d, gen, w.pk)
+        slot := desugar.CallGenSlot(mut st.d, gc, w.pk)
+        if slot < 0 {
+            return
+        }
+        ct = ydParamTy(mut st, desugar.CallGenFn(mut st.d, gc, w.pk), slot, nA(nodeOf(mut st, gc)), mut sums)
+        known = true
+    }
+    if !known {
+        return
+    }
+    mut none := mut []int{}
+    cv := if ct < 0 { -1 } else { ydView(mut st, ct, mut sums) }
+    if cv >= 0 && desugar.YAt(mut st.d, cv).k == desugar.YFn {
+        ydMember(mut st, ydFnNr(mut st, ct, mut sums), lenL(mut st, desugar.ListRef(desugar.YAt(mut st.d, cv).a)), ydTyId(mut st, ct, mut sums), mut none, true, 0, false, mut sums)
+    } else {
+        ydMember(mut st, -1, nv, -1, mut none, true, 0, false, mut sums)
+    }
+}
+
+func ydSumGet(sums mut map[int]int, c int, j int) int {
+    q := sums[ydSumKey(c, j)]
+    return if q == nil { 0 } else { q }
+}
+
+// SOBER_YD_GROW=1 なら、伸ばす値のリテラルにも ydPick の判定をそのまま使う（比べるときだけ）
+func ydGrowKeep() bool {
+    v, err := os.Getenv("SOBER_YD_GROW")
+    return err == nil && v != nil && v == "1"
+}
+
+// 伸ばす値（mutの列・mapのリテラル）の置き場（試行中）: Yが「結果にだけ着く」（W）と判定したら宛先、ほかは今のregion。
+// 伸ばす値を外の長く生きるregion（anchor）へ直に作ると、伸ばしの再確保で残る古い本体がそこに溜まる。内に作って出るときに境界で写す。
+// 伸ばす列を返す関数（呼ぶ側が W_DEST で外を渡す）も、この規則で呼ばれる側の今のregionに作る。ok = 要素が宛先に作れる型か。
+// SOBER_DEST=new でないときは d0（今の規則）
+func ydGrowDepth(st mut St, d0 int, ok bool) int {
+    if !st.ydLow {
+        return d0
+    }
+    q := if st.ydCur < 0 { nil } else { st.ydV[st.ydCur] }
+    c := if q == nil { -1 } else { ydCls(q) }
+    return if c == DN_W && ok { st.destDepth } else { regionDepth(mut st) }
+}

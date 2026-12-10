@@ -1,0 +1,9 @@
+@@full	583a7e0a18b3ba3c	1681	52982
+@head	ed130c3ef4ad9e01	0	308
+func client	b3e17cd87183a837	24	920
+func errText	05125b3d43c5621a	26	1308
+func fetch	12f74806355b52e9	51	1769
+func junk	fd7eb9e53796662c	24	885
+func main	caa9543f6d0a12fb	15	573
+func run	4a13943de415a394	80	2671
+func serveOne	f5e5e8ece1f18188	30	1182

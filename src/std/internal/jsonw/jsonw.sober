@@ -23,6 +23,14 @@ type Overflow panic {
 @intrinsic("bstore64")
 func sysStore64(b []byte, i int, v int) int
 
+// b[i:i+4] の4バイトを little-endian で読む組み込み（検査なし。読む位置は呼び手が表の中に収める）
+@intrinsic("bload32")
+func sysLoad32(b []byte, i int) int
+
+// 00〜99 の綴り（2バイトずつ・10の位が先）。末尾の2バイトは、98・99 の位置から4バイトを読むための余白。stringのリテラルなので組み立てず、bytes() も写さない
+// FIXME(const-slice-rebuild): constのスライスは参照するたびに組み立て直される。組み立て直しが消えたら、constのスライスの表を添字で引く形に戻す。
+const pairs = "0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849505152535455565758596061626364656667686970717273747576777879808182838485868788899091929394959697989900"
+
 // エスケープの要らない区間の長さ（std/json の sysClean と同じ組み込み）
 @intrinsic("jclean")
 func sysClean(b []byte) int
@@ -99,30 +107,65 @@ func overflow(p int, n int) {
 @effects(panic)
 func Int(b mut []byte, p int, n int) int {
     if n >= 0 && n < 100000000 {
-        // 下の桁から2桁ずつ1ワードに詰める（最上位の桁が最下位のバイト — std/jsonのPutIntと同じ詰め）
-        mut x := n
+        // 桁数で分けたまっすぐな形（ループのregionの出入りと、2桁ずつの詰めのループを持たない）。最上位の桁が最下位のバイト（std/jsonのPutIntと同じ詰め）。
+        // x / 100 = (x × ⌈2^37 / 100⌉) >> 37（x < 10^8 < 2^32 なので積は 2^63 未満）
+        // FIXME(const-slice-rebuild): constのスライスは参照するたびに組み立て直される。組み立て直しが消えたら、bytes(pairs)とsysLoad32をやめてconstのスライスの表を添字で引く形に戻す。
+        dt := bytes(pairs)
         mut acc := 0
         mut d := 0
-        while x >= 100 {
-            // x < 10^8 < 2^32 なので x / 100 = (x × ⌈2^37 / 100⌉) >> 37（積は 2^63 未満）
-            q := (x * 1374389535) >> 37
-            r := x - q * 100
-            t := (r * 103) >> 10
-            acc = (acc << 16) | ((48 + r - t * 10) << 8) | (48 + t)
-            x = q
-            d += 2
-        }
-        if x >= 10 {
-            t := (x * 103) >> 10
-            acc = (acc << 16) | ((48 + x - t * 10) << 8) | (48 + t)
-            d += 2
+        if n < 100 {
+            if n < 10 {
+                acc = 48 + n
+                d = 1
+            } else {
+                acc = sysLoad32(dt, 2 * n) & 65535
+                d = 2
+            }
         } else {
-            acc = (acc << 8) | (48 + x)
-            d += 1
+            q1 := (n * 1374389535) >> 37
+            lo := sysLoad32(dt, 2 * (n - q1 * 100)) & 65535
+            if q1 < 100 {
+                if q1 < 10 {
+                    acc = (48 + q1) | (lo << 8)
+                    d = 3
+                } else {
+                    acc = (sysLoad32(dt, 2 * q1) & 65535) | (lo << 16)
+                    d = 4
+                }
+            } else {
+                q2 := (q1 * 1374389535) >> 37
+                mid := (sysLoad32(dt, 2 * (q1 - q2 * 100)) & 65535) | (lo << 16)
+                if q2 < 10 {
+                    acc = (48 + q2) | (mid << 8)
+                    d = 5
+                } else if q2 < 100 {
+                    acc = (sysLoad32(dt, 2 * q2) & 65535) | (mid << 16)
+                    d = 6
+                } else {
+                    q3 := (q2 * 1374389535) >> 37
+                    hi := (sysLoad32(dt, 2 * (q2 - q3 * 100)) & 65535) | (mid << 16)
+                    if q3 < 10 {
+                        acc = (48 + q3) | (hi << 8)
+                        d = 7
+                    } else {
+                        acc = (sysLoad32(dt, 2 * q3) & 65535) | (hi << 16)
+                        d = 8
+                    }
+                }
+            }
         }
-        word(mut b, p, acc)
+        if p < 0 || p > len(b) - 8 {
+            overflow(p, len(b))
+        }
+        _ = sysStore64(b, p, acc)
         return p + d
     }
+    return intSlow(mut b, p, n)
+}
+
+// Int の遅い道（負と 10^8 以上）。別の関数にして、速い道に作業の列の深度の出し入れを持ち込まない
+@effects(panic)
+func intSlow(b mut []byte, p int, n int) int {
     return raw(mut b, p, bytes(convert.FormatInt(n)))
 }
 

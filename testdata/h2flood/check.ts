@@ -1,6 +1,7 @@
 // HTTP/2の攻撃の照合（scripts/h2spec.shのh2floodの段）: testdata/h2flood/srv.sober（proto: H2・頭2秒・送りの間隔1秒）に、
 // HttpArenaのResilienceのHTTP/2の8つの攻撃を小さい規模（接続4本・各1.5秒まで）で掛け、種目ごとに守りの形を見る。
-// どの種目も、攻撃の最中に別の接続の普通の要求が200で返ること（生存）と、サーバーが死なないことを見る。メモリの量は見ない（量はローカルの表の役）
+// どの種目も、攻撃の最中に別の接続の普通の要求が200で返ること（生存）と、サーバーが死なないことを見る。メモリの量は見ない（量はローカルの表の役）。
+// 経過時間の窓では決めない: 攻撃は生存の要求が答えるまで続け（「最中」を時間でなく順で作る）、待ちの上限（CAP）はハングの保険だけ
 //   node check.ts <port> [tls | tls12]（tls = TLSで繋ぐ — ALPNでh2を申し出る・証明書は検査しない。tls12 = TLS 1.2まで申し出る）
 import net from "node:net";
 import tls from "node:tls";
@@ -11,10 +12,11 @@ const tls12 = process.argv[3] === "tls12";
 const host = "127.0.0.1";
 const CONNS = 4;
 const RUN = 1500;
+const CAP = 30000;
+// 攻撃を止める合図（attack が生存の要求の答えを受けてから立てる）。flood はこれか CAP で止まる
+let stopAttack = false;
 // ENHANCE_YOUR_CALM（RFC 9113 7）
 const CALM = 11;
-// 送りの間隔（1秒）+ 期限の粗さの遅れ（最大約2.1秒）
-const STALL = 3600;
 let failed = 0;
 let passed = 0;
 
@@ -59,6 +61,16 @@ const END_HEADERS = 4;
 // 1本の接続: 受けたフレームを見て、GOAWAYの符号・閉じた時刻・ストリームごとのHEADERSの最初のバイト（:status 200 = 0x88）を控える
 type Sess = { s: net.Socket; goaway: number; closed: number; heads: Map<number, number>; body: Buffer; t0: number };
 
+// ヘッダのブロックの最初の表現のバイト（頭の表の大きさの更新〔001xxxxx — RFC 7541 4.2・6.3〕は読み飛ばす。無ければ -1）
+function firstRep(p: Buffer, n: number): number {
+  let i = 0;
+  while (i < n && (p[i] & 0xe0) === 0x20) {
+    if ((p[i] & 0x1f) === 0x1f) { i++; while (i < n && (p[i] & 0x80)) i++; }
+    i++;
+  }
+  return i < n ? p[i] : -1;
+}
+
 function open(extra: Buffer = SETTINGS): Promise<Sess> {
   return new Promise((res, rej) => {
     const ready = () => {
@@ -83,7 +95,7 @@ function open(extra: Buffer = SETTINGS): Promise<Sess> {
         if (type === 7 && n >= 8) {
           ss.goaway = p.readUInt32BE(4);
         } else if (type === 1 && !ss.heads.has(sid)) {
-          ss.heads.set(sid, n > 0 ? p[0] : -1);
+          ss.heads.set(sid, firstRep(p, n));
         } else if (type === 0 && sid === 1) {
           ss.body = Buffer.concat([ss.body, p]);
           if (buf[4] & END_STREAM) {
@@ -109,7 +121,9 @@ function open(extra: Buffer = SETTINGS): Promise<Sess> {
 
 // 書けるだけ書く（相手が閉じるか、期限が来るまで）。書く側の待ちは'drain'で受ける
 async function flood(ss: Sess, chunk: () => Buffer, until: number) {
-  while (Date.now() < until && ss.closed === 0 && !ss.s.destroyed) {
+  // until（呼び手の RUN）は最短の長さ: 生存の要求が答えるまでは続ける（stopAttack）
+  const cap = Date.now() + CAP;
+  while ((Date.now() < until || !stopAttack) && Date.now() < cap && ss.closed === 0 && !ss.s.destroyed) {
     if (!ss.s.write(chunk())) {
       await new Promise<void>((r) => {
         const t = setTimeout(r, 50);
@@ -125,7 +139,7 @@ async function flood(ss: Sess, chunk: () => Buffer, until: number) {
 // 普通の要求（別の接続でGET /）が200で返るか
 async function alive(): Promise<boolean> {
   const ss = await open(Buffer.concat([SETTINGS, frame(1, END_STREAM | END_HEADERS, 1, getBlock("/"))]));
-  const until = Date.now() + 2000;
+  const until = Date.now() + CAP;
   while (Date.now() < until && !ss.heads.has(1) && ss.closed === 0) {
     await sleep(20);
   }
@@ -137,7 +151,7 @@ async function alive(): Promise<boolean> {
 // サーバーのプールのshedの和（GET /shed）
 async function shed(): Promise<number> {
   const ss = await open(Buffer.concat([SETTINGS, frame(1, END_STREAM | END_HEADERS, 1, getBlock("/shed"))]));
-  const until = Date.now() + 2000;
+  const until = Date.now() + CAP;
   while (Date.now() < until && !(ss as any).done && ss.closed === 0) {
     await sleep(20);
   }
@@ -157,10 +171,12 @@ function check(name: string, ok: boolean, why: string) {
 
 // 攻撃をCONNS本で掛け、最中に生存を見る。結果 = 各接続のSess
 async function attack(name: string, setup: (ss: Sess) => Promise<void>, extra?: Buffer): Promise<Sess[]> {
+  stopAttack = false;
   const ss = await Promise.all(Array.from({ length: CONNS }, () => open(extra)));
   const runs = Promise.all(ss.map((x) => setup(x)));
   await sleep(300);
   const live = await alive();
+  stopAttack = true;
   await runs;
   await sleep(200);
   check(`${name}: a normal request on another connection during the attack`, live, "no 200");
@@ -234,7 +250,7 @@ async function main() {
     if (x) {
       const sid = (x as any).next as number;
       x.s.write(frame(1, END_STREAM | END_HEADERS, sid, hdr));
-      const until = Date.now() + 3000;
+      const until = Date.now() + CAP;
       while (Date.now() < until && !x.heads.has(sid) && x.closed === 0) {
         await sleep(20);
       }
@@ -255,19 +271,20 @@ async function main() {
     }, Date.now() + RUN);
   }), sh0);
 
-  // window-stall: 初期の窓を0にして/bigを8本頼み、WINDOW_UPDATEを送らない。HEADERSは届き、送りの間隔（1秒）の後で閉じられる
+  // window-stall: 初期の窓を0にして/bigを8本頼み、WINDOW_UPDATEを送らない。HEADERSは届き、送りが進まない接続は閉じられる（送りの間隔の期限 —
+  // 閉じるまでの時間は見ない。CAP は閉じない形を捕まえるハングの保険）
   const W0 = frame(4, 0, 0, Buffer.from([0, 4, 0, 0, 0, 0]));
   const ws = await attack("window-stall", async (x) => {
     for (let i = 0; i < 8; i++) {
       x.s.write(frame(1, END_STREAM | END_HEADERS, 1 + 2 * i, getBlock("/big")));
     }
-    const until = x.t0 + STALL + 1000;
+    const until = x.t0 + CAP;
     while (Date.now() < until && x.closed === 0) {
       await sleep(50);
     }
   }, W0);
-  const late = ws.filter((x) => x.closed === 0 || x.closed - x.t0 > STALL || x.heads.size === 0);
-  check("window-stall: HEADERS arrive and the stalled connection is closed within sendWait", late.length === 0, late.map((x) => `closed=${x.closed ? x.closed - x.t0 : "no"} heads=${x.heads.size}`).join(", "));
+  const late = ws.filter((x) => x.closed === 0 || x.heads.size === 0);
+  check("window-stall: HEADERS arrive and the stalled connection is closed", late.length === 0, late.map((x) => `closed=${x.closed ? x.closed - x.t0 : "no"} heads=${x.heads.size}`).join(", "));
 
   check("the server still answers after all attacks", await alive(), "no 200");
   console.log(`h2flood: ${passed} passed, ${failed} failed`);

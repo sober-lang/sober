@@ -86,18 +86,36 @@ chk() {
     shift 2
     env "$@" "$bin" > "$W/c.out" 2>&1 &
     local p=$! port="" h
-    for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/c.out"); [ -n "$port" ] && break; sleep 0.1; done
+    for _ in $(seq 600); do port=$(sed -n 's/^ready //p' "$W/c.out"); [ -n "$port" ] && break; sleep 0.1; done
     rm -f "$W/in"; mkfifo "$W/in"
     timeout 30 node --experimental-strip-types --no-warnings scripts/mapcap.ts "$port" hold "$n" < "$W/in" > "$W/c.hold" 2>&1 &
     h=$!
     exec 7> "$W/in"
     for _ in $(seq 300); do grep -q held "$W/c.hold" && break; kill -0 $p 2> /dev/null || break; sleep 0.1; done
     exec 7>&-
-    wait $h 2> /dev/null; sleep 1.5
+    wait $h 2> /dev/null
+    # 照合のビルドが外れを見つけて終わる（103）までの時間は負荷で延びるので、103 を求める段（PARKRES_WANT=exit）は終わるまで待つ（30秒はハングの保険）。
+    # 生きていることを求める段は 1.5 秒の後に見る（照合が遅れて鳴る形は、この段では緑に倒れるだけで、偽の赤にはならない）
+    if [ "${PARKRES_WANT:-}" = exit ]; then
+        for _ in $(seq 300); do kill -0 $p 2> /dev/null || break; sleep 0.1; done
+    else
+        sleep 1.5
+    fi
     if kill -0 $p 2> /dev/null; then kill $p 2> /dev/null; wait $p 2> /dev/null; echo alive; else wait $p 2> /dev/null; echo $?; fi
 }
 r134a=$(chk 64 "$W/m134" SOBER_WORKERS=4); r134b=$(chk 64 "$W/m134" SOBER_WORKERS=4 PARKRES_CONNS=8); r134c=$(chk 8 "$W/m134" SOBER_WORKERS=4)
-r135=$(chk 64 "$W/m135" SOBER_WORKERS=4 PARKRES_CONNS=8); r136=$(chk 8 "$W/m136" SOBER_WORKERS=4); r137=$(chk 64 "$W/m137" SOBER_WORKERS=4)
+r135=$(PARKRES_WANT=exit chk 64 "$W/m135" SOBER_WORKERS=4 PARKRES_CONNS=8); r136=$(PARKRES_WANT=exit chk 8 "$W/m136" SOBER_WORKERS=4)
+# 137 が鳴るのは、子の入場の打ち消しの点（同じワーカーに溜めた子の返しがあるうちに次の子が同じ節に入場する）に来たときだけで、来るかは負荷の下の
+# スケジューリングに依る。照合のbuildは打ち消しの点に来るたびに "led-check: at the netting point" を書くので、生きていてその行が無い回は「場面が
+# 起きなかった」として走らせ直す（3回まで。3回とも来なければ赤 — report-bld-207・210）。来ていて生きていれば捕まえ損ねた赤
+r137=; n137=0
+for k137 in 1 2 3; do
+    r137=$(PARKRES_WANT=exit chk 64 "$W/m137" SOBER_WORKERS=4)
+    n137=$(grep -c '^led-check: at the netting point' "$W/c.out")
+    [ "$r137" = alive ] && [ "$n137" = 0 ] || break
+    echo "parkres: mutant 137 run $k137 did not reach the netting point (alive) — run again"
+done
+[ "$r137" = alive ] && [ "$n137" = 0 ] && r137="alive without reaching the netting point in 3 runs"
 [ "$r134a" = alive ] && [ "$r134b" = alive ] && [ "$r134c" = alive ] || { echo "parkres: FAIL check build 134 broke an invariant (exit $r134a / $r134b / $r134c)"; fail=1; }
 [ "$r135" = 103 ] || { echo "parkres: FAIL mutant 135 (130 + check) not caught: $r135"; fail=1; }
 [ "$r136" = 103 ] || { echo "parkres: FAIL mutant 136 (132 + check) not caught: $r136"; fail=1; }

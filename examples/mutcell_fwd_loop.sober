@@ -1,0 +1,32 @@
+package main
+
+// ループの中で作った局所のmutを、外のmutと一緒に展開する関数へ渡し、その関数が展開しないmut関数（再帰）へ渡す（セルを外のregionに作る — language.md 26節）
+
+type St struct {
+    k int
+}
+
+func count(st mut St, seen mut map[int]int, e int) int {
+    seen[e] = st.k
+    st.k += 1
+    if e > 0 {
+        return count(mut st, mut seen, e - 1)
+    }
+    return len(seen)
+}
+
+func walk(st mut St, seen mut map[int]int, e int) int {
+    return count(mut st, mut seen, e)
+}
+
+func main() {
+    mut st := St{k: 0}
+    mut total := 0
+    mut i := 0
+    while i < 3 {
+        mut seen := mut map[int]int{}
+        total += walk(mut st, mut seen, i + 1)
+        i += 1
+    }
+    println("${total} ${st.k}")
+}

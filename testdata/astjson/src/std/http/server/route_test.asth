@@ -1,0 +1,7 @@
+@@full	5af0eb20ce75416e	3271	105114
+@head	2492b4e960d314f0	0	161
+const rtSegs	d0bbf3a7d6ddeedf	17	578
+func TestMatchKindWord	e7d5c35909886f3f	154	4975
+func matchKindByte	69f358278d5f4799	182	5744
+func rtNext	18a85176f9e3758e	21	766
+func rtPair	0a5f2a321bb8f024	196	6329

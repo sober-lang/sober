@@ -114,7 +114,7 @@ func rdlOp(st mut St, op int, a int, b int, az bool) int {
     if op == 15 {
         // ミュータント181: 粗い時刻を単位のまま返す（<< RDL_DSHの漏れ — stdの期限が全部過去になる）
         ep := load(mut st, globaladdr(mut st, st.wkG), WK_REPOCH)
-        return if st.rtMut == 181 { bin(mut st, BSar, ep, iconst(mut st, RDL_DSH)) } else { ep }
+        return if mutIs(st.rtMut, "181") { bin(mut st, BSar, ep, iconst(mut st, RDL_DSH)) } else { ep }
     }
     if op == 17 {
         arr := load(mut st, globaladdr(mut st, st.wkG), WK_RARR)
@@ -133,7 +133,7 @@ func rdlOp(st mut St, op int, a int, b int, az bool) int {
 // r = 0は期限なしで、区画が遅くてよいので移さない — 0 <u TC_RBKで呼んでも、rt.rdl_moveが何もしない）
 func rdlFix(st mut St, tp int, r int) {
     // ミュータント180: 検査しない（区画より前の期限が区画の処理まで効かない — slowcheckのearly-body）
-    if st.rtMut == 180 {
+    if mutIs(st.rtMut, "180") {
         return
     }
     b := load(mut st, tp, TC_RBK)
@@ -145,14 +145,14 @@ func rdlFix(st mut St, tp int, r int) {
 
 // 期限のワードrの期限（単位）と送りの間隔（単位の数）。ミュータント182: 2つを取り違える
 func rdlDl(st mut St, r int) int {
-    if st.rtMut == 182 {
+    if mutIs(st.rtMut, "182") {
         return bin(mut st, BAnd, r, iconst(mut st, RDL_IVM))
     }
     return bin(mut st, BSar, r, iconst(mut st, RDL_DSH))
 }
 
 func rdlIv(st mut St, r int) int {
-    if st.rtMut == 182 {
+    if mutIs(st.rtMut, "182") {
         return bin(mut st, BAnd, bin(mut st, BSar, r, iconst(mut st, RDL_DSH)), iconst(mut st, RDL_IVM))
     }
     return bin(mut st, BAnd, r, iconst(mut st, RDL_IVM))
@@ -222,7 +222,7 @@ func rdlEpReap(st mut St, ud int, en BlkRef) {
     }
     bR := branchIf(mut st, cmp(mut st, CEq, ud, iconst(mut st, UD_RDL)))
     ap := itop(mut st, load(mut st, globaladdr(mut st, st.wkG), WK_RARR))
-    urSys(mut st, 0, []int{urAdd(mut st, load(mut st, ap, RDL_TFD), -1), ptoi(mut st, gepWord(mut st, ap, iconst(mut st, RDL_TBUF))), iconst(mut st, 8)})
+    urSys(mut st, sysNr(mut st, "SYS_READ"), []int{urAdd(mut st, load(mut st, ap, RDL_TFD), -1), ptoi(mut st, gepWord(mut st, ap, iconst(mut st, RDL_TBUF))), iconst(mut st, 8)})
     call(mut st, st.rtRdlSweep, list0(mut st))
     br(mut st, en, -1)
     setCur(mut st, bR)
@@ -257,7 +257,7 @@ func rdlArm(st mut St, wk int, ap int, ts int) {
     condbr(mut st, cmp(mut st, CEq, t0, zero), bMk, -1, bSet, list1(mut st, urAdd(mut st, t0, -1)))
     setCur(mut st, bMk)
     // timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC)・epollへ（EPOLLIN・レベル。読んで空にする）
-    nf := urSys(mut st, 283, []int{iconst(mut st, 1), iconst(mut st, 526336)})
+    nf := urSys(mut st, sysNr(mut st, "SYS_TIMERFD_CREATE"), []int{iconst(mut st, 1), iconst(mut st, 526336)})
     epCtl(mut st, rec2, 1, nf, iconst(mut st, 1), iconst(mut st, UD_RDL))
     store(mut st, ap, RDL_TFD, urAdd(mut st, nf, 1))
     br(mut st, bSet, list1(mut st, nf))
@@ -267,7 +267,7 @@ func rdlArm(st mut St, wk int, ap int, ts int) {
     store(mut st, ap, RDL_IT + 1, zero)
     store(mut st, ap, RDL_IT + 2, zero)
     store(mut st, ap, RDL_IT + 3, load(mut st, ap, ts + 1))
-    urSys(mut st, 286, []int{tf, zero, ptoi(mut st, gepWord(mut st, ap, iconst(mut st, RDL_IT))), zero})
+    urSys(mut st, sysNr(mut st, "SYS_TIMERFD_SETTIME"), []int{tf, zero, ptoi(mut st, gepWord(mut st, ap, iconst(mut st, RDL_IT))), zero})
     br(mut st, bDone, -1)
     setCur(mut st, bDone)
 }
@@ -555,7 +555,7 @@ func buildRdlSweep(st mut St) {
     ps := cmp(mut st, CEq, ior, iconst(mut st, PEND_SEND))
     pp := cmp(mut st, CEq, ior, iconst(mut st, IO_PENDING))
     // 署名の列の待ち（sign.sober）も待ちに数える（ミュータント110: 数えない。期限の過ぎたtaskが列に残る）
-    sg := st.signOn && st.rtMut != 110
+    sg := st.signOn && !mutIs(st.rtMut, "110")
     pg := if sg { cmp(mut st, CEq, ior, iconst(mut st, PEND_SIGN)) } else { 0 }
     // muxの待ち手（mux.sober — HTTP/2の接続のtaskの受け）も期限で切る（積む側とCASで競う）
     w0 := bin(mut st, BOr, bin(mut st, BOr, pr, ps), pp)
@@ -587,7 +587,7 @@ func buildRdlSweep(st mut St) {
     condbr(mut st, bin(mut st, BAnd, cmp(mut st, CNe, iv, zero), cmp(mut st, CNe, fd1, zero)), bAck, -1, bFire, -1)
     setCur(mut st, bAck)
     store(mut st, lenp, 0, iconst(mut st, 128))
-    g := urSys(mut st, 55, []int{urAdd(mut st, fd1, -1), iconst(mut st, 6), iconst(mut st, 11), ptoi(mut st, info), ptoi(mut st, lenp)})
+    g := urSys(mut st, sysNr(mut st, "SYS_GETSOCKOPT"), []int{urAdd(mut st, fd1, -1), iconst(mut st, 6), iconst(mut st, 11), ptoi(mut st, info), ptoi(mut st, lenp)})
     ack := load(mut st, info, 15)
     moved := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CEq, g, zero), cmp(mut st, CGe, load(mut st, lenp, 0), iconst(mut st, 128))), cmp(mut st, CNe, ack, load(mut st, tp, TC_RACK)))
     bRe := newBlock(mut st)
@@ -695,7 +695,7 @@ func buildRdlSweep(st mut St) {
 
 // エリアの死んだページを返すか: 接続のtaskのスタックがシャロースリープの形のプログラム（rt.task_switchがareaParkで、ディープスリープのたびに印を消す形）
 func rdlTrimOn(st mut St) bool {
-    return st.areaOn && st.rtShLand != -1 && st.rtMut != 118
+    return st.areaOn && st.rtShLand != -1 && !mutIs(st.rtMut, "118")
 }
 
 // 期限の列のtask t（今のtask meでない）が、フラグつきの接続のtaskで、前の走査から一度も走らずにディープスリープしていて、この待ちでまだ返していなければ、
@@ -737,7 +737,7 @@ func rdlTrim(st mut St, ap int, t int, me int) {
     br(mut st, bR, -1)
     setCur(mut st, bR)
     // ミュータント199: 印を立てない（req_hwが0のまま — stackcheck）
-    if st.rtMut != 199 {
+    if !mutIs(st.rtMut, "199") {
         store(mut st, mk, 0, a)
         store(mut st, mk, 1, id)
     }
@@ -757,7 +757,7 @@ func rdlTrim(st mut St, ap int, t int, me int) {
     setCur(mut st, bS)
     bM := branchIf(mut st, cmp(mut st, CUlt, lo, hi))
     // madvise(lo, hi − lo, MADV_DONTNEED)。失敗は無視（返せなくても意味は変わらない）
-    syscall(mut st, list4(mut st, iconst(mut st, 28), lo, bin(mut st, BSub, hi, lo), iconst(mut st, 4)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), lo, bin(mut st, BSub, hi, lo), iconst(mut st, 4)))
     br(mut st, bM, -1)
     setCur(mut st, bM)
     br(mut st, bJ, -1)
@@ -846,7 +846,7 @@ func rdlEvict(st mut St, ap int, n int, e int, info int, lenp int) {
     // 前の走査からの受けのバイト数 d（tcpi_bytes_received の増え）。d = 0（待機中の keep-alive か、止まった相手）は期限の残りが短い = 古い順に
     // 段 0〜7。d > 0 は 8 + d の桁数（少ないほど先）。初めて見る接続（前の値が無い）は、それまでの受けの総数の桁数で置く
     store(mut st, lenp, 0, iconst(mut st, 136))
-    g := urSys(mut st, 55, []int{urAdd(mut st, fd1, -1), iconst(mut st, 6), iconst(mut st, 11), ptoi(mut st, info), ptoi(mut st, lenp)})
+    g := urSys(mut st, sysNr(mut st, "SYS_GETSOCKOPT"), []int{urAdd(mut st, fd1, -1), iconst(mut st, 6), iconst(mut st, 11), ptoi(mut st, info), ptoi(mut st, lenp)})
     rv := load(mut st, info, 16)
     gok := bin(mut st, BAnd, cmp(mut st, CEq, g, zero), cmp(mut st, CGe, load(mut st, lenp, 0), iconst(mut st, 136)))
     base := load(mut st, tp, TC_RACK)

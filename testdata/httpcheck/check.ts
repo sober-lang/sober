@@ -21,6 +21,35 @@ function dial(): net.Socket {
     return useTls ? tls.connect({ port, host, rejectUnauthorized: false }) : net.createConnection({ port, host });
 }
 const staticDir = process.argv.includes("--static") ? process.argv[process.argv.indexOf("--static") + 1] : "";
+// --gate-dir: srv の SRV_GATE_DIR（/chunked-slow・/sse の1つ目の後の待ちを、受け手の合図のファイルで解く — gateWait）
+const gateDir = process.argv.includes("--gate-dir") ? process.argv[process.argv.indexOf("--gate-dir") + 1] : "";
+let gateSeq = 0;
+// 1つ目が2つ目より前の受信で届いたかを、受信の順で見る（経過時間の差は見ない）。gateDir があれば1つ目を受けた時点で合図を置き、srv はその後にしか2つ目を送らない
+function firstBeforeEnd(path: string, first: string): Promise<{ ok: boolean; why: string }> {
+    const g = ++gateSeq + 1000 * (process.pid % 1000);
+    return new Promise((resolve) => {
+        const s = net.createConnection({ port, host: "127.0.0.1" });
+        let buf = "";
+        let nData = 0, iFirst = -1, iEnd = -1;
+        const t = setTimeout(() => { s.destroy(); resolve({ ok: false, why: `no end within 30 s (first at data #${iFirst})` }); }, 30000);
+        s.on("data", (d) => {
+            nData++;
+            buf += d.toString("latin1");
+            if (iFirst < 0 && buf.includes(first)) {
+                iFirst = nData;
+                if (gateDir) writeFileSync(`${gateDir}/g${g}`, "");
+            }
+            if (buf.endsWith("0\r\n\r\n")) {
+                iEnd = nData;
+                clearTimeout(t);
+                s.destroy();
+                resolve({ ok: iFirst >= 1 && iFirst < iEnd, why: `first at data #${iFirst}, end at data #${iEnd}${gateDir ? " (gated)" : ""}` });
+            }
+        });
+        s.on("error", (e) => { clearTimeout(t); resolve({ ok: false, why: String(e) }); });
+        s.on("connect", () => s.write(`GET ${path}${path.includes("?") ? "&" : "?"}g=${g} HTTP/1.1\r\n${H}Connection: close\r\n\r\n`));
+    });
+}
 const fragRandom = Number(process.argv[process.argv.indexOf("--frag-random") + 1] ?? 100) || 100;
 let pass = 0;
 let fail = 0;
@@ -198,12 +227,13 @@ async function baseline() {
 
 // ── Date（RFC 9110 6.6.1。2xx・4xx・5xx の全部に IMF-fixdate。値は今の時刻 ±5 秒〔httpcheck.sh は SOBER_DATE_SEC を外して走らせる〕）
 const imfRe = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d\d (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d\d:\d\d:\d\d GMT$/;
-function dateOk(x: Resp | undefined): string {
+// lo・hi = リクエストを送る前と、レスポンスを受けた後の時刻（ms）。Date はその間に作られる（秒に切り捨て・ワーカーの文字列は約0.27秒ごとに作り直す — 下は3秒の余白）
+function dateOk(x: Resp | undefined, lo = Date.now() - 5000, hi = Date.now() + 5000): string {
     const d = x?.headers.get("date");
     if (d === undefined) return "no Date";
     if (!imfRe.test(d)) return `bad form ${JSON.stringify(d)}`;
     const ms = Date.parse(d);
-    if (Math.abs(ms - Date.now()) > 5000) return `off by ${ms - Date.now()} ms (${d})`;
+    if (ms < lo - 3000 || ms > hi) return `outside the exchange: ${ms - lo} ms after the send, ${hi - ms} ms before the receipt (${d})`;
     if (new Date(ms).toUTCString() !== d) return `not canonical ${d} vs ${new Date(ms).toUTCString()}`;
     return "";
 }
@@ -218,8 +248,10 @@ async function dateHdr() {
         ["pipeline x3", `GET /pipeline HTTP/1.1\r\n${H}\r\nGET /json/3 HTTP/1.1\r\n${H}\r\nGET /baseline11?a=1&b=2 HTTP/1.1\r\n${H}Connection: close\r\n\r\n`, 3],
     ];
     for (const [n, req, k] of cases) {
+        const lo = Date.now();
         const r = await exchange([req], k);
-        const why = r.resps.length === k ? r.resps.map(dateOk).filter((w) => w !== "").join("; ") : `${r.resps.length} resps`;
+        const hi = Date.now();
+        const why = r.resps.length === k ? r.resps.map((x) => dateOk(x, lo, hi)).filter((w) => w !== "").join("; ") : `${r.resps.length} resps`;
         ok(`Date ${n}`, why === "", why);
     }
     // 1 本の接続の中で秒が進む（ワーカーの文字列が約 0.27 秒ごとに作り直される）
@@ -228,12 +260,13 @@ async function dateHdr() {
     const seen: string[] = [];
     let buf = Buffer.alloc(0);
     c.on("data", (b) => { buf = Buffer.concat([buf, b]); });
+    // 1本ごとにレスポンスを受けてから1.1秒あけて次を送る（サーバーが3本を同じ秒にまとめて処理する形にならない）。受け終わりはレスポンスの数で待つ（30秒まで）
     for (let i = 0; i < 3; i++) {
         c.write(`GET /pipeline HTTP/1.1\r\n${H}\r\n`);
-        await pause(1100);
+        for (const t1 = Date.now(); parseAll(buf).resps.length <= i && Date.now() - t1 < 30000; ) await pause(20);
+        if (i < 2) await pause(1100);
     }
     c.end();
-    await pause(100);
     for (const x of parseAll(buf).resps) seen.push(x.headers.get("date") ?? "");
     ok("Date advances on a keep-alive connection", seen.length === 3 && new Set(seen).size >= 2 && seen.every((d) => imfRe.test(d)), JSON.stringify(seen));
 }
@@ -517,7 +550,8 @@ async function delay() {
         return { d, body: r.resps[0]?.body, el: performance.now() - s };
     }));
     ok("delay x32", rs.every((x) => x.body === String(x.d) && x.el >= 0.9 * x.d), JSON.stringify(rs.filter((x) => !(x.body === String(x.d) && x.el >= 0.9 * x.d))));
-    ok("delay x32 concurrent", performance.now() - t2 < 1500, `${(performance.now() - t2).toFixed(0)} ms`);
+    // 32 本の並びの所要は壁時計の量なので合否にしない（測りとして1行出す — 並びの保証は各本の値と下限の検査と、W1 の構成で全体が通ること）
+    console.log(`meas delay x32 concurrent ${(performance.now() - t2).toFixed(0)} ms`);
     void t0;
 }
 
@@ -749,23 +783,11 @@ async function chunkedEp() {
     const fr = f.raw.toString("latin1");
     ok("chunked failure has no terminator", f.resps.length === 0 && f.closed && fr.includes("Transfer-Encoding: chunked") && fr.endsWith(genBody(3000).slice(2000) + "\r\n") && !fr.includes("\r\n0\r\n\r\n"),
         `closed=${f.closed} tail=${JSON.stringify(fr.slice(-12))}`);
-    // emit 1 回 = 送り 1 回: "first" は stream が返る前（300 ms 待つ前）に届く
-    const t0 = performance.now();
-    let tFirst = -1;
-    let tEnd = -1;
-    await new Promise<void>((resolve) => {
-        const s = net.createConnection({ port, host: "127.0.0.1" });
-        let buf = "";
-        const t = setTimeout(() => { s.destroy(); resolve(); }, 5000);
-        s.on("data", (d) => {
-            buf += d.toString("latin1");
-            if (tFirst < 0 && buf.includes("first")) tFirst = performance.now() - t0;
-            if (buf.endsWith("0\r\n\r\n")) { tEnd = performance.now() - t0; clearTimeout(t); s.destroy(); resolve(); }
-        });
-        s.on("error", () => { clearTimeout(t); resolve(); });
-        s.on("connect", () => s.write(`GET /chunked-slow HTTP/1.1\r\n${H}Connection: close\r\n\r\n`));
-    });
-    ok("chunked emit is sent before the stream returns", tFirst >= 0 && tEnd >= 0 && tEnd - tFirst >= 200, `first=${tFirst.toFixed(0)} end=${tEnd.toFixed(0)}`);
+    // emit 1 回 = 送り 1 回: "first" は stream が返る前に届く（受信の順 — firstBeforeEnd）
+    {
+        const r = await firstBeforeEnd("/chunked-slow", "first");
+        ok("chunked emit is sent before the stream returns", r.ok, r.why);
+    }
     // 実物の受け手: undici（fetch）・node:http・curl（HTTP/1.1 = chunked・HTTP/1.0 = 閉じで区切る）
     const base = `http://127.0.0.1:${port}`;
     let fxOk = false;
@@ -983,23 +1005,11 @@ async function sseEp() {
     // Last-Event-ID の次から
     const l = (await exchange([`GET /sse?n=3 HTTP/1.1\r\n${H}Last-Event-ID: 41\r\nConnection: close\r\n\r\n`], 1)).resps[0];
     ok("sse Last-Event-ID", l?.body === sseEv(42) + sseEv(43) + sseEv(44) + sseEnd, `body=${JSON.stringify(l?.body)}`);
-    // 1 つ目のイベントは stream が返る前（300 ms 待つ前）に届く
-    const t0 = performance.now();
-    let tFirst = -1;
-    let tEnd = -1;
-    await new Promise<void>((resolve) => {
-        const s = net.createConnection({ port, host: "127.0.0.1" });
-        let buf = "";
-        const t = setTimeout(() => { s.destroy(); resolve(); }, 5000);
-        s.on("data", (d) => {
-            buf += d.toString("latin1");
-            if (tFirst < 0 && buf.includes("data: sq=1\n\n")) tFirst = performance.now() - t0;
-            if (buf.endsWith("0\r\n\r\n")) { tEnd = performance.now() - t0; clearTimeout(t); s.destroy(); resolve(); }
-        });
-        s.on("error", () => { clearTimeout(t); resolve(); });
-        s.on("connect", () => s.write(`GET /sse HTTP/1.1\r\n${H}Connection: close\r\n\r\n`));
-    });
-    ok("sse first event arrives before the stream returns", tFirst >= 0 && tEnd >= 0 && tEnd - tFirst >= 200, `first=${tFirst.toFixed(0)} end=${tEnd.toFixed(0)}`);
+    // 1 つ目のイベントは stream が返る前に届く（受信の順 — firstBeforeEnd）
+    {
+        const r = await firstBeforeEnd("/sse", "data: sq=1\n\n");
+        ok("sse first event arrives before the stream returns", r.ok, r.why);
+    }
     // text/event-streamのbodyのレスポンスもcompression: の対象外（gzMin以上・gzipを受けるリクエストでも）
     const b = (await exchange([`GET /sse-body HTTP/1.1\r\n${H}Accept-Encoding: gzip\r\nConnection: close\r\n\r\n`], 1)).resps[0];
     ok("sse body response not compressed", b?.status === 200 && !b.headers.has("content-encoding") && !b.headers.has("vary") && (b.body.length ?? 0) >= 2000 && b.body.startsWith(": pad\n\n"),

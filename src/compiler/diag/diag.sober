@@ -119,6 +119,11 @@ type Missing error {
     at Pos
 }
 
+// ランタイムが番号を引く名前が、埋め込みのstdの std/internal/sys/sys.sober に整数の字面の const として無い
+type SysConst error {
+    name string
+}
+
 // ── loader の拒否（1 ラベル 1 文言 — 文言は Format）──
 
 type ReadFail error {
@@ -273,6 +278,15 @@ type LeadingZero error {
 // 値が型に収まらないリテラル（kind = 0 int の範囲外・1 float で ±Inf に丸まる — language.md 37 節）
 type LitRange error {
     at Pos
+    kind int
+}
+
+// 文字列のリテラルの不正なエスケープ（language.md 33 節）: off = 字句の先頭から `\` までのバイト数・seq = 不正なエスケープの綴り・
+// kind = 1 \x の後ろに16進の桁が2つ無い・2 知らないエスケープの字・3 デコードした定数部が正しい UTF-8 でない（seq は最初に壊れたバイトを作ったエスケープ）
+type Escape error {
+    at Pos
+    off int
+    seq string
     kind int
 }
 
@@ -480,6 +494,15 @@ func KindArgWords(err error?) KindArgW {
     }
 }
 
+// 拒否 err の位置の字句の中のずれ（バイト — Escape のバックスラッシュ。ほかは 0）
+func AtOff(err error?) int {
+    return switch err {
+    case nil: 0
+    case Escape{at, off}: off
+    default: 0
+    }
+}
+
 // 拒否 err の位置（ここのラベルでなければ None）
 func At(err error?) Pos {
     return switch err {
@@ -543,6 +566,7 @@ func At(err error?) Pos {
     case NamedArg{at}: at
     case LeadingZero{at}: at
     case LitRange{at}: at
+    case Escape{at}: at
     case AssertOutsideTest{at}: at
     case CatchLhs{at}: at
     case MultiBind{at}: at
@@ -593,6 +617,7 @@ func Format(err error?, where string) string {
     case ImmWrite{at}: "error at ${where} (ImmWrite): cannot write into an imm map / slice — create it writable (`mut m := mut map[K]V{}`, `mut xs := mut []T{}`)"
     case FieldType{at}: "desugar error at ${where} (FieldType): the value does not have the field's declared type"
     case Unsupported{at}: "lower error at ${where} (Unsupported)"
+    case SysConst{name}: "lower error: std/internal/sys/sys.sober has no const ${name} written as an integer literal — the runtime takes its system call numbers from that file"
     case UndefinedName{at}: "lower error at ${where} (UndefinedName)"
     case UndefinedFunction{at}: "lower error at ${where} (UndefinedFunction)"
     case UndefinedType{at}: "lower error at ${where} (UndefinedType)"
@@ -836,6 +861,7 @@ func Format(err error?, where string) string {
         default: "a panic label is only used as the argument of panic(L{…})"
     })
     case LeadingZero{at}: loadLine(err, where, "a decimal literal cannot start with 0 — write 0o for octal (0o755), or drop the leading zeros")
+    case Escape{at, off, seq, kind}: loadLine(err, where, if kind == 1 { "invalid escape ${seq} in a string literal: \\x takes exactly two hex digits (0-9, a-f, A-F)" } else if kind == 3 { "invalid escape ${seq} in a string literal: the string is not valid UTF-8 from here — a string holds UTF-8 text; write other bytes as a []byte" } else { "invalid escape ${seq} in a string literal: the escapes are \\n \\t \\r \\0 \\\\ \\\" \\$ and \\xHH (two hex digits)" })
     case LitRange{at, kind}: loadLine(err, where, if kind == 0 { "an integer literal must fit in int (at most 9223372036854775807)" } else { "a float literal must be finite — it rounds to Inf (the largest float is 1.7976931348623157e308)" })
     case NamedArg{at, kind}: loadLine(err, where, switch kind {
         case 1: "named arguments can only be passed to a func declaration or a value of a named function type with parameter names"
@@ -1003,11 +1029,16 @@ func Spell(src []byte, tok int) string {
 
 // ファイル path（ソース src）の字句 tok の `<path>:<行>:<列>`（tok が字句の範囲外なら `token <tok>`）
 func Where(path string, src []byte, tok int) string {
+    return WhereOff(path, src, tok, 0)
+}
+
+// Where の、字句の先頭から off バイト先の位置
+func WhereOff(path string, src []byte, tok int, off int) string {
     toks := lexer.Lex(src)
     if tok < 0 || tok >= len(toks) {
         return "token ${tok}"
     }
-    at := toks[tok].start
+    at := toks[tok].start + off
     mut line := 1
     mut col := 1
     for i <- iter.Range(0, at) {

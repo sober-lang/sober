@@ -639,8 +639,8 @@ func lengths(f []int, maxBits int) []int {
     n := len(f)
     // 使う記号を頻度の昇順（同じなら番号順 — 決定的）に: 鍵 ks = 頻度 × 512 + 番号（一意）の数え上げのソート（libdeflate の sort_symbols の形）。
     // 頻度 v の桶 min(v, nb − 1) で数え、番号の昇順に置く — 末尾の桶（頻度 nb − 1 以上 — 少数）だけ鍵の挿入ソートで後付け。
-    // 挿入ソート 1 本（m² / 4 回の移動 — json の文字・長さの側で m ≈ 70〜120）の置き換え。sort.Order は閉包を取る形の check が
-    // 通らないので使わない
+    // 挿入ソート 1 本（m² / 4 回の移動 — json の文字・長さの側で m ≈ 70〜120）の置き換え。比較の閉包を呼ぶsort.Orderより速いので、
+    // 数え上げのソートにする
     nb := (n >> 2) + 4
     mut pos := mut []int{}
     zero(mut pos, nb)
@@ -1013,6 +1013,9 @@ func lazy(w mut Work, data []byte, level int, p0 int, ct []byte) (int, int) {
     skipIns := level <= 6
     // 中の挿入を省く一致の長さの下限（lv6 は掃引で 6 — 他は 8）
     skipLong := if level == 6 { 6 } else { 8 }
+    // 省いた長い一致の末尾から足す位置の数（lv6 は 0 — 中も末尾も足さない。本文はわずかに大きくなるが、挿入の命令の減りの方が
+    // json-comp の採点式〔rps × (minBpr / bpr)²〕で大きい。lv4 / 5 は末尾の 2 位置）
+    tailIns := if level == 6 { 0 } else { 2 }
     n := len(data)
     // Work のスカラーは輪の前で局所へ写す（w 越しの欄は表への書きのたびに読み直しになる）。nsym は止める所で書き戻す
     hm := w.hmask
@@ -1059,12 +1062,12 @@ func lazy(w mut Work, data []byte, level int, p0 int, ct []byte) (int, int) {
                 maxIns := n - minMatch
                 mut q := p
                 mut k := prevLen - 2
-                // lv4〜6: 長い一致（> skipLong）で重ならない（距離 ≥ 長さ）ものは中の位置を鎖に足さず、末尾の 2 位置だけ足す（挿入は json の本文で
+                // lv4〜6: 長い一致（> skipLong）で重ならない（距離 ≥ 長さ）ものは中の位置を鎖に足さず、末尾の tailIns 位置だけ足す（挿入は json の本文で
                 // 全体の 8 割。率は zlib の同じ level より悪くなりうる〔線 = check.ts ⑤〕代わりに lv6 の符号化 −4 割級）。
                 // 重なる一致（距離 < 長さ — 0 の列・短い周期）は省かない（省くと距離が跳ねて率が崩れる）
                 if skipIns && prevLen > skipLong && p - 1 - prevMatch >= prevLen {
-                    q = p + prevLen - 4
-                    k = 2
+                    q = p + prevLen - 2 - tailIns
+                    k = tailIns
                 }
                 while k > 0 {
                     q += 1
@@ -1393,7 +1396,7 @@ func pick(h mut History, freq mut pool.Scratch, extra int) (int, int, int) {
     mut nl := 0
     mut sl := 0
     mut fix := 3 + extra
-    // 表は輪の前で 1 回束ねる（輪の中で lgTab を名指すと読みのたびに表を組み直す）
+    // FIXME(const-slice-rebuild): constのスライスは参照するたびに組み立て直される。組み立て直しが消えたら、ループの中でlgTabを直接引く形に戻す。
     lt := lgTab
     for i <- iter.Range(0, 286) {
         v := pool.LoadRaw32(mut freq, i)
@@ -1475,6 +1478,7 @@ func putHead(e mut enc, h mut History, b int) {
 // 記録 b の符号の長さ a〜a + n − 1（a は 0 か 286 — 文字・長さか距離の全部）から正準の符号の表（lengths の結果の形）を作り直す。
 // 長さごとの個数は記録の hCnt の欄から読み、長さの語は 1 回ずつ読む（記号の順に符号を割り当てる 1 周）
 func canon(h mut History, b int, a int, n int) []int {
+    // FIXME(const-slice-rebuild): constのスライスは参照するたびに組み立て直される。組み立て直しが消えたら、revTabを直接引く形に戻す。
     rt := revTab
     _ = rt[255]
     cb := b + hCnt + (if a == 0 { 0 } else { 4 })

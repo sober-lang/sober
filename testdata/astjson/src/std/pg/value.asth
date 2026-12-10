@@ -1,4 +1,4 @@
-@@full	453ace0c276d44f0	10997	348830
+@@full	ed8cf1c9b674214a	10987	348681
 @head	e367450650e6246d	0	413
 const oidBool	99e4513161497355	1	48
 const oidBpchar	ec242cd74b7fb7da	1	52
@@ -23,7 +23,7 @@ func be	e95b1a2d20c6fd68	30	1103
 func beBytes	e39a5443741085a2	17	673
 func binArg	e1ca20056ca93781	12	614
 func binaryOid	76f25c33bc1102f9	74	2575
-func boolByte	48d3995ad61118f4	14	551
+func boolByte	ca5047b27a47f268	13	494
 func catB	7e4a199648494999	33	1215
 func decode	847aa676b8e0743e	391	13391
 func encCivil	a1d5d2ee13fe82e3	75	2554

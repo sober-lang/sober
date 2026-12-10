@@ -1,0 +1,36 @@
+package main
+
+import "std/iter"
+
+// 着かないバイトの計量（SOBER_DVFY_METER）の自己検査の題材: 伸長した列の印の範囲。
+// growは空の列（長さ0のヘッダ）から1要素ずつ足す。最初の成長は先端でその場に、2度目からは余剰容量つきの確保になり、
+// 確保の範囲が長さより広い（容量の分）。印は長さの範囲から確保の全体へ付くので、成長の確保は全部着いたと数える。
+// bとcを交互に伸ばすと先端の伸長が効かず、余剰容量の水位で伸びる形と、写して伸びる形が混ざる。
+// 長さ0のヘッダに印を付けない直しで、着いたものを着かなかったと数える向きに変わらないことを見る。
+// swapの最初の列（mut []int{n}・8 B）は次の書きで置き換わり、着かない（ミュータント dvmeter-mark-all を見分ける点）
+
+func grow(xs mut []int, n int) {
+    for i <- iter.Range(0, n) {
+        xs = append(xs, i)
+    }
+}
+
+func swap(xs mut []int, n int) {
+    xs = mut []int{n}
+    xs = mut []int{n, n}
+}
+
+func main() {
+    mut a := mut []int{}
+    grow(mut a, 10)
+    mut b := mut []int{}
+    mut c := mut []int{1}
+    for k <- iter.Range(0, 5) {
+        grow(mut b, 3)
+        grow(mut c, k)
+    }
+    swap(mut a, 3)
+    println(len(a))
+    println(len(b))
+    println(len(c))
+}

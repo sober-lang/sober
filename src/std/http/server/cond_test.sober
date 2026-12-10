@@ -22,6 +22,8 @@ func TestHttpDate() {
     assert(httpDate(784111777) == "Sun, 06 Nov 1994 08:49:37 GMT")
     assert(httpDate(951782400) == "Tue, 29 Feb 2000 00:00:00 GMT")
     assert(httpDate(4107542400) == "Mon, 01 Mar 2100 00:00:00 GMT")
+    assert(httpDate(dateMax - 1) == "Fri, 31 Dec 9999 23:59:59 GMT")
+    assert(httpDate(dateMax) == "Sat, 01 Jan 10000 00:00:00 GMT")
     // 書いて読むの往復（1970〜2106 を素数の幅で掃く）
     mut s := 0
     mut bad := 0

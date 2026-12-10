@@ -1,13 +1,17 @@
-@@full	7f69ed416f081ddd	5389	199982
+@@full	8e6e85c951f3bfff	6222	232972
 @head	48f6e0f6e835d857	0	522
-func TestNetConn	ccec0a7dd56de38b	73	2612
-func ncAccept	fced18462511d874	85	2860
+func TestNetConn	3a3935b76abdf96e	8	391
+func TestNetConnOpen	f90447497774492d	8	394
+func ncAccept	0f33156baf8eec6c	156	5338
 func ncBig	558768dffd4acbb8	25	885
+func ncHead	1c2aab82707a1430	40	1387
 func ncPeer	c15fc30c037c9775	324	10715
 func ncRead	7e380f305e369509	188	6223
 func ncRound	02ae03863fde568a	46	1538
+func ncRun	9b21c24145c0133d	74	2613
 func ncScribble	305f84a050e53aa1	39	1303
 func ncSeal	0bf9f74b0bfb82dc	16	675
-func ncServe	18d8b747e2fb4def	50	1694
+func ncServe	320422d35877c860	17	654
 func ncShort	e37f5918fcd60ce9	23	803
 func ncShow	39726daaf6a0055b	31	1449
+func ncState	920e03226414c457	38	1320

@@ -1,0 +1,29 @@
+package main
+
+import "std/iter"
+
+// 着かないバイトの計量（SOBER_DVFY_METER）の自己検査の題材: mutの仮引数のmapへの書きの伸長。
+// markのqmへの書き（qm[g] = 2 / 3）はセル列を伸ばし、伸ばしたセル（24 B）は呼び手のqmへ着く。代入する値は整数で番地を運ばない。
+// 宛先構築の解析（SOBER_DEST=new）が伸長の確保を値の節の判定で継ぐと、着くセルを自分のregionに作れると誤る（dnjoinのUNSOUND）。
+// 伸ばした後に写して伸びたセル列の元（前の確保の分）は着かない（ミュータント dvmeter-mark-all を見分ける点）
+
+func mark(qm mut map[int]int, g int) bool {
+    if g % 2 == 0 {
+        qm[g] = 2
+        return false
+    }
+    qm[g] = 3
+    return true
+}
+
+func main() {
+    mut qm := mut map[int]int{}
+    mut n := 0
+    for i <- iter.Range(0, 40) {
+        if mark(mut qm, i) {
+            n += 1
+        }
+    }
+    println(n)
+    println(len(qm))
+}

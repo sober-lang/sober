@@ -1,0 +1,24 @@
+package main
+
+// stringのリテラルの16進のエスケープ \xHH（language.md 24 節）: 2桁固定で、大文字と小文字のどちらも書ける。制御文字・0x7f と、
+// UTF-8の多バイトの並びをバイトごとに書ける。stringはUTF-8のテキストなので、デコードした結果が正しいUTF-8でないリテラル（\xff の単独など）は
+// 拒否される（examples/string_hex_escape_neg.sober）。任意のバイトは []byte で書く
+
+// 制御文字の表
+const ctl = "\x00\x01\x1b\x7F"
+
+func show(s string) string {
+    mut out := ""
+    for c <- bytes(s) {
+        out = out + " ${int(c)}"
+    }
+    return out
+}
+
+func main() {
+    println("ctl:${show(ctl)}")
+    // 正しいUTF-8の並び（「日」= e6 97 a5）は、生の字と同じバイト列
+    println("utf8: \xe6\x97\xa5 ${len(bytes("\xe6\x97\xa5"))} bytes, same as raw: ${"\xe6\x97\xa5" == "日"}")
+    n := 7
+    println("interp:${show("\x41${n}\x42")}")
+}

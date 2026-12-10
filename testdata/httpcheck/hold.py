@@ -7,4 +7,6 @@ s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048); s.
 req = b"GET /json/50 HTTP/1.1\r\nHost: x\r\n\r\n"
 for i in range(n):
     s.sendall(req); time.sleep(gap)
+# 送り終えた印（fusecheck.sh はこの行が全部の相手から出るのを待ってから、ほかの接続の要求を始める — 経過時間で決めない）
+print("sent", flush=True)
 time.sleep(hold)

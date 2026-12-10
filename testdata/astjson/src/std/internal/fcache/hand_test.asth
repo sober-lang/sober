@@ -1,0 +1,7 @@
+@@full	f371dde63fa679e8	4308	129382
+@head	724ae005975c192c	0	225
+func TestAnchorCap	f7dbd214fa8b6bea	135	4219
+func TestDeadAnchor	b55d8b03ee3f7e20	198	6305
+func TestGiveTwiceAndLate	d2c7d6b93b483b91	203	6355
+func TestHandOffKeepsHeld	9dc6a8d3a17e248b	203	6249
+func handIn	919e83a1b16b4d91	55	1852

@@ -1,0 +1,5 @@
+dvm3 @main.lit b0 %17 dest sz=24 96 24 0 4
+dvm3 fn @main.lit 96 0 0 4
+dvm3 fn @main.pair 96 0 0 4
+dvm3 fn @main.drop 48 24 0 2
+dvm3-total 96 4 24 1 0 0 0 0 72 7 0

@@ -1,5 +1,5 @@
-@@full	4247581f0df78839	32459	1042048
-@globals	326730807d0a4e08	117	5334
+@@full	9905950d89182670	32355	1039311
+@globals	4e7dae1cad28f23c	117	5334
 main.main	b6e17614c9d70a98	760	27590
 main.walk	b26a364cf2fe9d3e	1319	48100
 rt.cat8	8e67ba05682822cf	32	783
@@ -56,7 +56,7 @@ std/convert.decWord	e30a055678204a0d	184	5523
 std/convert.formatUint	e1e7a8d5ffec6123	642	20856
 std/io.ReadStdin	ecacbb772caf210e	358	11817
 std/io.errOf	c8b9a0b48e4f8d07	242	7243
-std/json.At	c03835f02cbc0467	1261	40446
+std/json.At	990060c91cddd537	1157	37709
 std/json.Format	d7ef3d67d1886334	772	24902
 std/json.Get	9c5391ba8210fa8e	35	1271
 std/json.GetAt	7fc96b7a899b8e04	769	24209

@@ -87,9 +87,9 @@ Soberの唯一の中間表現。`sober build` はAST → IR → 正規バック�
   長い区間のsyscall（MN_OLOCKの中のwrite・munmap・mmap、MN_RLOCKの中のslot_trimのmadvise）は鍵の中に残す（2026-11-17・report-adb-5）。bench/lockseg（64ワーカーを4 CPU）で、
   MN_OLOCKの競合は4,900〜17,300回で、周ごとの揺れがstdoutの行き先（/dev/null・tmpfsのファイル・パイプ）の差より大きく、wallも行き先に依らない（1.35〜1.66秒）。writeの長さではなく、取る回数と持ち手の横取りで決まる。MN_RLOCKは共有の予備を使う形でも競合が16回以下。
   writeは出力の正準順を鍵で守っているので動かさない
-- `fsaddr @表` → 今のワーカーのそのrtの表の番地。ワーカーの記録 = 表の番地の列で、表kの番地は `fs:[8k]`（機械語は0x64のセグメント接頭辞つきのload 1つ — `globaladdr` の `mov r, imm32` と同じ1命令）。記録は入口（ワーカーのスレッドの最初）でarch_prctl(ARCH_SET_FS) が置く（ワーカー0 = mainのスレッド — `rt.worker_init` が各表の大域の番地を並べる。P4-4のワーカーは自分の表を確保して同じ形の記録を作る）。
-  std/taskを使うプログラムのrtの表（@rt.meta・@rt.trap・@rt.task・@rt.slots・@rt.sched・@rt.iobuf / iobuf2 / statbuf・@rt.rgen / gcache / btip）は `globaladdr` の代わりに `fsaddr` で引く。std/taskを使わないプログラムのIRは不変（taskUseの前例）。値はスレッドの中で変わらない（taskはワーカーに固定）ので、最適化器からは `globaladdr` と同じ純粋な値（CSE・巻き上げ可）。
-  棄てた案: `fsaddr off` = %fsの基底 + off（記録に表を連続で置く — 基底の読み込み + 加算の2命令。spawnのラチェットの余裕が3命令しか無く、表ごとに1命令増えると越える — P4-3の実測）
+- `wkaddr @表` → 今のワーカーのそのrtの表の番地（ワーカーの記録の番地 — 機械に依らない名前）。ワーカーの記録 = 表の番地の列で、x86では表kの番地は `fs:[8k]`（機械語は0x64のセグメント接頭辞つきのload 1つ — `globaladdr` の `mov r, imm32` と同じ1命令）。記録は入口（ワーカーのスレッドの最初）でarch_prctl(ARCH_SET_FS) が置く（ワーカー0 = mainのスレッド — `rt.worker_init` が各表の大域の番地を並べる。P4-4のワーカーは自分の表を確保して同じ形の記録を作る）。
+  std/taskを使うプログラムのrtの表（@rt.meta・@rt.trap・@rt.task・@rt.slots・@rt.sched・@rt.iobuf / iobuf2 / statbuf・@rt.rgen / gcache / btip）は `globaladdr` の代わりに `wkaddr` で引く。std/taskを使わないプログラムのIRは不変（taskUseの前例）。値はスレッドの中で変わらない（taskはワーカーに固定）ので、最適化器からは `globaladdr` と同じ純粋な値（CSE・巻き上げ可）。
+  棄てた案: `wkaddr off` = %fsの基底 + off（記録に表を連続で置く — 基底の読み込み + 加算の2命令。spawnのラチェットの余裕が3命令しか無く、表ごとに1命令増えると越える — P4-3の実測）
 - rtの中だけで使う（ユーザーの式からは生成しない — 表層に原子の型は入れない。DRFはimm / mut + chanの型規則で立つ）。最適化器・割り当て器からは任意のメモリに触れうる不透明な呼び出し（trap / tswitchと同じ行 — 棚卸しの表に足す。前後へload / storeを動かさない・CSEしない・消さない）
 - .llの経路は持たない（罠・切替と同じ — 原子のopを持つモジュールは .llの照合をしない）。stage1の語彙の外（beyond_stage1 — float・罠・tswitchに続く凍結以来4度目の語彙拡張）
 - 実装の形（P4-4）: 原子の4つは1つのop `OpAtomic`（種類とワードのオフセットをcに — IRテキストは `atomic.xadd %p[off](%v)` / `atomic.cas %p[off](%old, %new)` / `atomic.xchg %p[off](%v)` / `fence`）。
@@ -172,7 +172,7 @@ Soberの唯一の中間表現。`sober build` はAST → IR → 正規バック�
     lowerの分割（席A）の子は補助を組めない（型は子の外へ出ない）ので、補助が要る関数があれば拒否して直のパスで下ろす
 - 最適化が使う別名の事実（ヘッダのループ昇格 — src/compiler/lower/hloop.sober・2026-10-12決定）: mutのマークのあるptr仮引数P（呼び手のヘッダのセル）は、
   次の番地の書き込みと重ならない — ①確保した番地（region.allocの結果・rt.region_alloc / region_alloc8 / slice_grow / slice_grow8の結果とそのgep —
-  確保したばかりのセルは入口で既にあったPの指す先に属さない）②rtの大域・ワーカーの表（globaladdr / fsaddr）とこの関数のスロット ③P自身のデータ
+  確保したばかりのセルは入口で既にあったPの指す先に属さない）②rtの大域・ワーカーの表（globaladdr / wkaddr）とこの関数のスロット ③P自身のデータ
   （`itop(load P[0])` からgepした番地 — sliceは自分自身を要素に含められない）。rt.slice_grow / slice_grow8はPのセルを読み書きしない（ヘッダの値を
   引数で受け、古い列のデータを読んで新しい列とrtの表を書く）。regionのop（enter / depth / setdepth / bump / alloc）はrtの状態だけを触る。
   ループの中のPのメモリの読み書きが全部 `P[k]`（kは定数）で、ほかの書き込み・呼び出しが ①〜③ と上のrtの呼び出しだけなら、P[k] をループの間

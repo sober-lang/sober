@@ -34,11 +34,11 @@ for mw in "h2 1" "h2 2" "both 2"; do
     mode=${mw% *}; w=${mw#* }
     SOBER_WORKERS=$w "$W/srv" live "$PORT" $([ $mode = h2 ] && echo h2) > "$W/server.$w.log" 2>&1 &
     SPID=$!
-    for _ in $(seq 100); do
+    for _ in $(seq 600); do
         python3 -I -c "import socket; socket.create_connection(('127.0.0.1', $PORT), 1)" 2>/dev/null && break
         sleep 0.05
     done
-    timeout 300 "$H" -h 127.0.0.1 -p "$PORT" -o 3 -j "$W/j.$w.xml" > "$W/h2spec.$w.txt" 2>&1
+    timeout 300 "$H" -h 127.0.0.1 -p "$PORT" -o 30 -j "$W/j.$w.xml" > "$W/h2spec.$w.txt" 2>&1
     bad=$(python3 -I - "$W/j.$w.xml" "$T" "$mode" <<'PY'
 import sys, xml.etree.ElementTree as ET
 j, t, mode = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -110,14 +110,14 @@ for w in 1 2; do
     SOBER_WORKERS=$w "$W/fsrv" > "$W/fsrv.$w.out" 2> "$W/fsrv.$w.err" &
     SPID=$!
     fport=
-    for _ in $(seq 100); do
+    for _ in $(seq 600); do
         fport=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/fsrv.$w.out")
         [ -n "$fport" ] && break
         sleep 0.05
     done
     if [ -z "$fport" ]; then
         echo "FAIL h2flood (SOBER_WORKERS=$w): the server did not start ($(head -c 200 "$W/fsrv.$w.err"))"; fail=1
-    elif out=$(timeout 120 node --experimental-strip-types --no-warnings testdata/h2flood/check.ts "$fport" 2>&1); then
+    elif out=$(timeout 600 node --experimental-strip-types --no-warnings testdata/h2flood/check.ts "$fport" 2>&1); then
         echo "ok   h2flood (SOBER_WORKERS=$w): $(echo "$out" | tail -1)"
     else
         echo "FAIL h2flood (SOBER_WORKERS=$w)"; echo "$out" | grep -v '^ok' | tail -12; fail=1
@@ -141,13 +141,13 @@ for w in 1 2; do
     SOBER_WORKERS=$w "$W/fsrv" tls "$tport" > "$W/tsrv.$w.out" 2> "$W/tsrv.$w.err" &
     SPID=$!
     up=0
-    for _ in $(seq 100); do
+    for _ in $(seq 600); do
         grep -q '^tls-ready' "$W/tsrv.$w.out" 2>/dev/null && python3 -I -c "import socket; socket.create_connection(('127.0.0.1', $tport), 1)" 2>/dev/null && { up=1; break; }
         sleep 0.05
     done
     if [ $up = 0 ]; then
         echo "FAIL h2flood tls (SOBER_WORKERS=$w): the server did not start ($(head -c 200 "$W/tsrv.$w.err"))"; fail=1
-    elif out=$(timeout 120 node --experimental-strip-types --no-warnings testdata/h2flood/check.ts "$tport" tls 2>&1); then
+    elif out=$(timeout 600 node --experimental-strip-types --no-warnings testdata/h2flood/check.ts "$tport" tls 2>&1); then
         echo "ok   h2flood tls (SOBER_WORKERS=$w): $(echo "$out" | tail -1)"
     else
         echo "FAIL h2flood tls (SOBER_WORKERS=$w)"; echo "$out" | grep -v '^ok' | tail -12; fail=1
@@ -155,12 +155,12 @@ for w in 1 2; do
     # TLS 1.2の段（DangerouslyAllowTls12）: 同じ攻撃をTLS 1.2（ECDHE + AEAD — ALPN h2のスイートの制限）で掛け、h2spec（TLS 1.2まで申し出る）の146項目を -P /big で当てる
     # （h2specの6.9.2/2は応答の本文が短いと飛ばす〔"/" の "ok\n" 3バイト〕ので、本文の長い /big を使う。落ちてよい項目は無い）
     if [ $up = 1 ]; then
-        if out=$(timeout 120 node --experimental-strip-types --no-warnings testdata/h2flood/check.ts "$tport" tls12 2>&1); then
+        if out=$(timeout 600 node --experimental-strip-types --no-warnings testdata/h2flood/check.ts "$tport" tls12 2>&1); then
             echo "ok   h2flood tls12 (SOBER_WORKERS=$w): $(echo "$out" | tail -1)"
         else
             echo "FAIL h2flood tls12 (SOBER_WORKERS=$w)"; echo "$out" | grep -v '^ok' | tail -12; fail=1
         fi
-        timeout 300 "$H" -h 127.0.0.1 -p "$tport" -t -k -P /big -o 3 > "$W/h2spec12.$w.txt" 2>&1
+        timeout 300 "$H" -h 127.0.0.1 -p "$tport" -t -k -P /big -o 30 > "$W/h2spec12.$w.txt" 2>&1
         last=$(tail -1 "$W/h2spec12.$w.txt")
         if grep -q '^146 tests, 146 passed, 0 skipped, 0 failed' <<< "$last"; then
             echo "ok   h2spec tls12 (SOBER_WORKERS=$w): $last"

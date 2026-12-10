@@ -67,20 +67,21 @@ bad=0
 raw=$(awk '/^func /{f=$2} /NR_QS/ && !/^const NR_QS/ && f !~ /^(qoffGet|qoffSet|sstGet|sstSet|lqGet|lqSet)\(/' src/compiler/lower/netring.sober | grep -v '^ *//')
 [ -n "$raw" ] && { echo "fusecheck: FAIL — raw NR_QS access outside qoff*/sst*/lq*: $raw"; bad=1; }
 judge base "$W/srv" || { echo "fusecheck: FAIL — the posted send is not taken or loses responses"; bad=1; }
-# slow <名前> <srv> → 0 = 遅い読み手の接続で全レスポンスを30秒以内に読み切る
+# slow <名前> <srv> → 0 = 遅い読み手の接続で全レスポンスを読み切る（120秒はハングの保険）
 slow() {
     local name=$1 srv=$2 port= r rc
     # SOBER_CONN_DUMP（開発用）: task.Ledger()の読みのたびに、rtが期限の列の接続のtaskの状態（#conn の行）を標準エラーへ出す。止まったときの /ledger の読みが合図
     env SOBER_CONN_DUMP=1 SOBER_WORKERS=2 DATASET_PATH=testdata/httpcheck/dataset.json "$srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
-    for _ in $(seq 100); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.05; done
-    SINGLES=1200 READ=4096 timeout 30 python3 -I testdata/httpcheck/slowread.py "$port" 1 2 > "$W/slow.out" 2>&1 &
+    for _ in $(seq 600); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.05; done
+    # 上限（120秒）はハングの保険: 読み切るまでの時間は見ない（止まる形 — ミュータント40 — は上限まで読み切れない）
+    SINGLES=1200 READ=4096 timeout 120 python3 -I testdata/httpcheck/slowread.py "$port" 1 2 > "$W/slow.out" 2>&1 &
     local pp=$!
-    for _ in $(seq 280); do kill -0 $pp 2>/dev/null || break; sleep 0.1; done
-    # 28秒で読み切れなければ、止まった時点の状態を出す（ソケットの送り・受けの列・台帳〔別の接続で /ledger〕・接続のtaskの状態〔#conn — ワーカー・
+    for _ in $(seq 1180); do kill -0 $pp 2>/dev/null || break; sleep 0.1; done
+    # 118秒で読み切れなければ、止まった時点の状態を出す（ソケットの送り・受けの列・台帳〔別の接続で /ledger〕・接続のtaskの状態〔#conn — ワーカー・
     # io_uringかepollか・期限・待ちの種類〕・スレッドの状態・io_uringの列）
     if kill -0 $pp 2>/dev/null; then
-        echo "fusecheck: $name — slow reader stalled at 28 s; state:"
+        echo "fusecheck: $name — slow reader stalled at 118 s; state:"
         ss -tnioe "( sport = :$port or dport = :$port )" 2>&1 | sed 's/^/  ss: /'
         local nd; nd=$(grep -c '^#conn now' "$W/srv.err")
         curl -s -m 3 "http://127.0.0.1:$port/ledger" 2>&1 | sed 's/^/  ledger: /'
@@ -102,11 +103,14 @@ held() {
     rm -f "$W/fl"
     env SOBER_WORKERS=2 SOBER_FLIGHT="$W/fl" DATASET_PATH=testdata/httpcheck/dataset.json "$srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
-    for _ in $(seq 100); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.05; done
-    for k in 1 2 3 4; do timeout 20 python3 -I testdata/httpcheck/hold.py "$port" 900 3 12 > /dev/null 2>&1 & done
-    sleep 3.5
-    for k in 1 2; do for _ in $(seq 10); do timeout 20 curl -s -m 15 "${urls[@]//PORT/$port}" > /dev/null; done & done
-    wait $(jobs -p | grep -vx "$SP") 2>/dev/null
+    for _ in $(seq 600); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.05; done
+    # 留める相手4本が送り終えた（hold.py の "sent" の行）後に、ほかの接続の要求を始める。相手は30秒保ち、要求が終わったら止める（順で重ねる — 経過時間で決めない）
+    local hps=() cps=()
+    for k in 1 2 3 4; do timeout 60 python3 -I testdata/httpcheck/hold.py "$port" 900 3 30 > "$W/hold.$k" 2>&1 & hps+=($!); done
+    for _ in $(seq 600); do [ "$(cat "$W"/hold.[1-4] 2> /dev/null | grep -c '^sent')" -ge 4 ] && break; sleep 0.05; done
+    for k in 1 2; do for _ in $(seq 10); do timeout 60 curl -s -m 30 "${urls[@]//PORT/$port}" > /dev/null; done & cps+=($!); done
+    wait "${cps[@]}" 2>/dev/null
+    kill "${hps[@]}" 2> /dev/null; wait "${hps[@]}" 2> /dev/null
     kill $SP 2>/dev/null; wait $SP 2>/dev/null; SP=
     ov=$(node --experimental-strip-types --no-warnings scripts/flight.ts "$W/fl" | awk '/ POST / { split($6, w, "="); t++; if ($NF == "res=0" && w[2] + 0 <= 16384) o++ } END { printf "%d %d", t, o }')
     echo "fusecheck: $name — held readers: posts/overflow ${ov}"

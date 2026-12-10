@@ -179,33 +179,55 @@ func genChunks(n int, k int, em bool, fl int, out mut http.server.Out, emit func
     return nil
 }
 
-// slowは /chunked-slowのレスポンス（"first" をemitしてから300 ms待って "second" — emit 1回 = 送り1回の検査: 受け手はstreamが返る前に1つ目を受ける）
+// slowは /chunked-slow?g= のレスポンス（"first" をemitしてから待って "second" — emit 1回 = 送り1回の検査: 受け手はstreamが返る前に1つ目を受ける）
 func slow(r http.server.Request) http.server.Response {
-    return http.server.Response{status: 200, contentType: "text/plain", stream: (out, emit) => slowBody(mut out, emit)}
+    g := num(http.server.Query(r, "g"))
+    return http.server.Response{status: 200, contentType: "text/plain", stream: (out, emit) => slowBody(g, mut out, emit)}
 }
 
-func slowBody(out mut http.server.Out, emit func(out mut http.server.Out, b []byte) error?) error? {
+func slowBody(g int, out mut http.server.Out, emit func(out mut http.server.Out, b []byte) error?) error? {
     emit(mut out, bytes("first"))?
-    os.Sleep(300)
+    gateWait(g)
     emit(mut out, bytes("second"))?
     return nil
 }
 
+// 1つ目の後の待ち: SRV_GATE_DIR があり g > 0 なら、受け手が1つ目を受けた合図（<SRV_GATE_DIR>/g<g> のファイル）を待つ（10秒まで — ハングの保険）。
+// 合図は1つ目を受けてから置かれるので、2つ目は1つ目が届いた後にしか送られない（経過時間の差でなく順で見る — check.ts）。無ければ300 ms
+func gateWait(g int) {
+    dir := os.Getenv("SRV_GATE_DIR") catch nil
+    if dir == nil || g <= 0 {
+        os.Sleep(300)
+        return
+    }
+    p := "${dir}/g${convert.FormatInt(g)}"
+    mut t := 0
+    while t < 1000 {
+        _, e := os.ModTime(p)
+        if e == nil {
+            return
+        }
+        os.Sleep(10)
+        t += 1
+    }
+}
+
 // sseは /sse?n= のレスポンス（Server-Sent Events — タスク8の段階8-3）: Last-Event-IDの次の番号からn個（既定2）のイベント（event: tick・dataは2行・id = 番号）。
-// 1つ目の後に300 ms待つ（到着の検査: 1つ目はstreamが返る前に届く）・最後にretry: 100の終わりのイベント。保存させない（NoStore）
+// 1つ目の後に待つ（gateWait — 到着の検査: 1つ目はstreamが返る前に届く）・最後にretry: 100の終わりのイベント。保存させない（NoStore）
 func sse(r http.server.Request) http.server.Response {
     n0 := num(http.server.Query(r, "n"))
     n := if n0 <= 0 { 2 } else { n0 }
     from := num(http.server.Header(r, "Last-Event-ID"))
-    return http.server.Response{status: 200, contentType: "text/event-stream", cache: http.server.NoStore{}, stream: (out, emit) => sseBody(from, n, mut out, emit)}
+    g := num(http.server.Query(r, "g"))
+    return http.server.Response{status: 200, contentType: "text/event-stream", cache: http.server.NoStore{}, stream: (out, emit) => sseBody(from, n, g, mut out, emit)}
 }
 
-func sseBody(from int, n int, out mut http.server.Out, emit func(out mut http.server.Out, b []byte) error?) error? {
+func sseBody(from int, n int, g int, out mut http.server.Out, emit func(out mut http.server.Out, b []byte) error?) error? {
     mut i := from + 1
     while i <= from + n {
         emit(mut out, bytes(http.server.FormatEvent(http.server.Event{event: "tick", data: "n=${i}\r\nsq=${i * i}", id: convert.FormatInt(i)})))?
         if i == from + 1 {
-            os.Sleep(300)
+            gateWait(g)
         }
         i += 1
     }

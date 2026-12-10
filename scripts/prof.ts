@@ -40,7 +40,9 @@ try {
   const ips = execFileSync(perf, ["script", "-i", data, "-F", "ip"], { encoding: "utf8", maxBuffer: 1 << 30 })
     .split("\n").map((l) => l.trim()).filter((l) => l !== "").map((l) => BigInt("0x" + l));
   const syms = readFileSync(symf, "utf8").split("\n").filter((l) => l !== "")
-    .map((l) => { const s = l.indexOf(" "); return { at: BigInt("0x" + l.slice(0, s)), name: l.slice(s + 1) }; });
+    .map((l) => { const s = l.indexOf(" "); return { at: BigInt("0x" + l.slice(0, s)), name: l.slice(s + 1) }; })
+    // --emit=syms の表は番地の順とは限らない（先頭はrtの関数）。二分探索の前に並べる
+    .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
   const fnOf = (ip: bigint) => {
     let lo = 0, hi = syms.length - 1, r = -1;
     while (lo <= hi) {

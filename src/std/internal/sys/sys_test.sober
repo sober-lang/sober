@@ -1,0 +1,62 @@
+package sys
+
+// cwd = 木のルート（unittest.sh が std の white-box テストを回す位置）。
+// assert は std/testing を暗に import し、std/testing → std/io → std/internal/sys と循環するので、ここでは must で確かめる
+
+type Failed panic {}
+
+func must(c bool) {
+    if !c {
+        panic(Failed{})
+    }
+}
+
+func zeros(b mut []byte, n int) {
+    while len(b) < n {
+        b = append(b, byte(0))
+    }
+}
+
+func cstr(s string) []byte {
+    mut b := mut []byte{}
+    for c <- bytes(s) {
+        b = append(b, c)
+    }
+    b = append(b, byte(0))
+    return freeze(b)
+}
+
+func TestOpenStatPRead() {
+    fd := Open(cstr("src/std/internal/sys/sys.sober"), O_RDONLY | O_CLOEXEC, 0)
+    must(fd >= 0)
+    mut st := mut []byte{}
+    zeros(mut st, STATX_SIZE)
+    must(Stat(fd, mut st) == 0)
+    // stx_mode（28バイト目の2バイト）は通常のファイル・stx_size（40バイト目）は0より大きい
+    must((int(st[29]) * 256 + int(st[28])) & 61440 == 32768)
+    must(int(st[40]) + int(st[41]) > 0)
+    mut b := mut []byte{}
+    zeros(mut b, 11)
+    must(PRead(fd, mut b, 0, 0) == 11)
+    must((string(freeze(b)) catch "") == "package sys")
+    must(Close(fd) == 0)
+}
+
+func TestMissingPath() {
+    p := cstr("src/std/internal/sys/no-such-file")
+    must(Open(p, O_RDONLY | O_CLOEXEC, 0) == 0 - ENOENT)
+    must(Unlink(p) == 0 - ENOENT)
+    must(Rmdir(p) == 0 - ENOENT)
+}
+
+func TestSocketAndClock() {
+    fd := Socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)
+    must(fd >= 0)
+    must(Close(fd) == 0)
+    mut ts := mut []byte{}
+    zeros(mut ts, 16)
+    must(ClockGetTime(CLOCK_MONOTONIC, mut ts) == 0)
+    mut r := mut []byte{}
+    zeros(mut r, 8)
+    must(GetRandom(mut r, 0, 0) == 8)
+}

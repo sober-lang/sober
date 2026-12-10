@@ -14,6 +14,7 @@ examples/secret_neg_empty.sober	sober: parse error
 examples/secret_neg_func_bare.sober	sober: parse error
 examples/secret_neg_type.sober	sober: parse error
 examples/secret_neg_variant.sober	sober: parse error
+examples/string_hex_escape_neg.sober	sober: parse error
 examples/struct.sober	error: Unsupported at tok 44 (rule type): type other than struct, union, error, or a function type
 testdata/loader_neg/embed_func/app/main.sober	error: Unsupported at tok 3 (rule annotation): @embed on a declaration other than a const
 testdata/loader_neg/noinline_args/app/main.sober	error: Unsupported at tok 3 (rule annotation): annotation

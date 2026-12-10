@@ -260,10 +260,10 @@ func waitWhileZero(st mut St, p int, off int, slot int) {
     setCur(mut st, body)
     // 遅延注入のインターフェース（待ちの点 — schedfuzz: 見て から 置く までのウィンドウを広げる）
     mnDelayPoint(mut st)
-    if st.rtMut == 139 || st.rtMut == 140 {
+    if mutIs(st.rtMut, "139") || mutIs(st.rtMut, "140") {
         winOpen(mut st, p, off)
     }
-    if st.rtMut == 2 || st.rtMut == 140 {
+    if mutIs(st.rtMut, "2") || mutIs(st.rtMut, "140") {
         // ミュータント2: 待ち手を素のstoreで置き、見直さずにスリープする（見てから置くまでに子が終わるとウェイクアップし損ねる — デッドロックの死で鳴る）
         store(mut st, p, slot, waitSelf(mut st))
         call(mut st, st.rtTaskWait, list0(mut st))
@@ -318,7 +318,7 @@ func winOpen(st mut St, p int, off int) {
 // 出口が死の数を読むのは生きている子の数が0になった後で、足すのは子がSR_LIVEを減らす前なので、順序は無条件に足す形と同じ。
 // ミュータント173（計測の比較用 — IBSのロックつき命令の数でだけ見える）: dead = 0でも足す
 func deadAdd(st mut St, rec int, dead int) {
-    if st.rtMut == 173 {
+    if mutIs(st.rtMut, "173") {
         atomicXadd(mut st, rec, SR_DEAD, dead)
         return
     }
@@ -414,8 +414,8 @@ func parScope(st mut St, fi int, pk int, args desugar.ListRef, at desugar.NodeRe
         st.chanDepth = sd
     }
     // ミュータント1（段階6 P4-4の自己検査 — RtMutant）: 到着順で最初の失敗の枠を記録の後ろの1ワードに
-    rec := regionAlloc(mut st, sd, iconst(mut st, SRSZ + (if st.rtMut == 1 { 1 } else { 0 })))
-    if st.rtMut == 1 {
+    rec := regionAlloc(mut st, sd, iconst(mut st, SRSZ + (if mutIs(st.rtMut, "1") { 1 } else { 0 })))
+    if mutIs(st.rtMut, "1") {
         store(mut st, rec, SRSZ, iconst(mut st, 0))
     }
     zero := iconst(mut st, 0)
@@ -586,7 +586,7 @@ func parScope(st mut St, fi int, pk int, args desugar.ListRef, at desugar.NodeRe
         store(mut st, fe, w, zero)
     }
     cursor := newSlotAddr(mut st, 1)
-    if st.rtMut == 1 {
+    if mutIs(st.rtMut, "1") {
         // ミュータント1: 到着順で最初の失敗の枠から探す（正準順 = 生んだ順を壊す — schedfuzzが割れを捕まえること）
         f1 := load(mut st, rec, SRSZ)
         store(mut st, cursor, 0, bin(mut st, BAdd, f1, bin(mut st, BMul, cmp(mut st, CEq, f1, zero), load(mut st, rec, SR_FHEAD))))
@@ -985,7 +985,7 @@ func parSpawn(st mut St, pk int, tt SpawnTy, args desugar.ListRef, at desugar.No
     if tt.e >= 0 {
         store(mut st, frame, FR_NEXT, iconst(mut st, 0))
         store(mut st, frame, FR_EOFF, iconst(mut st, tWords(mut st, t)))
-    } else if st.rtMut == 1 {
+    } else if mutIs(st.rtMut, "1") {
         store(mut st, frame, FR_EOFF, iconst(mut st, 0))
     }
     if keepKid {

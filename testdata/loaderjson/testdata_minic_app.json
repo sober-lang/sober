@@ -129,6 +129,10 @@
           "path": "std/internal/utf8"
         },
         {
+          "ref": "internal.sys",
+          "path": "std/internal/sys"
+        },
+        {
           "ref": "iter",
           "path": "std/iter"
         },
@@ -177,10 +181,9 @@
           "callees": [
             "cstr",
             "errOf",
+            "internal.sys.Open",
             "len",
             "owned",
-            "sysAddr",
-            "sysCall",
             "sysDeadline"
           ]
         },
@@ -201,10 +204,9 @@
           "callees": [
             "cstr",
             "errOf",
+            "internal.sys.OpenAt2",
             "len",
             "owned",
-            "sysAddr",
-            "sysCall",
             "sysDeadline"
           ]
         },
@@ -215,14 +217,12 @@
           "has_try": false,
           "callees": [
             "append",
-            "byte",
             "errOf",
             "int",
+            "internal.sys.Stat",
+            "iter.Range",
             "kindOf",
             "le64",
-            "len",
-            "sysAddr",
-            "sysCall",
             "sysDeadline"
           ]
         },
@@ -253,7 +253,7 @@
           "mut_def": false,
           "has_try": false,
           "callees": [
-            "sysCall",
+            "internal.sys.Close",
             "sysFdOwn"
           ]
         },
@@ -303,9 +303,8 @@
             "append",
             "errOf",
             "freeze",
+            "internal.sys.PRead",
             "iter.Range",
-            "sysAddr",
-            "sysCall",
             "sysDeadline"
           ]
         },
@@ -1686,6 +1685,987 @@
         {
           "name": "ASCII_FAST_MAX",
           "value": 256,
+          "dict": false
+        }
+      ]
+    },
+    {
+      "path": "std/internal/sys",
+      "name": "sys",
+      "imports": [],
+      "funcs": [
+        {
+          "name": "Close",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Write",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "PRead",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "PReadAddr",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Open",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "OpenAt",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "OpenAt2",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Stat",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "StatxAddr",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddrN",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Unlink",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Rmdir",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Mmap",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Munmap",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Socket",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
+        {
+          "name": "SetSockOpt",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "GetSockOpt",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Bind",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Listen",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
+        {
+          "name": "GetSockName",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Connect",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Send",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Recv",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "SendTo",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "RecvFrom",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Shutdown",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
+        {
+          "name": "SocketPair",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Ioctl",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "Fcntl",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
+        {
+          "name": "SetITimer",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "ClockGetTime",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "GetRandom",
+          "expands": true,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len",
+            "sysAddr",
+            "sysCall"
+          ]
+        },
+        {
+          "name": "ExitGroup",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        }
+      ],
+      "consts": [
+        {
+          "name": "SYS_READ",
+          "value": 0,
+          "dict": false
+        },
+        {
+          "name": "SYS_WRITE",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "SYS_OPEN",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "SYS_CLOSE",
+          "value": 3,
+          "dict": false
+        },
+        {
+          "name": "SYS_STAT",
+          "value": 4,
+          "dict": false
+        },
+        {
+          "name": "SYS_FSTAT",
+          "value": 5,
+          "dict": false
+        },
+        {
+          "name": "SYS_POLL",
+          "value": 7,
+          "dict": false
+        },
+        {
+          "name": "SYS_LSEEK",
+          "value": 8,
+          "dict": false
+        },
+        {
+          "name": "SYS_MMAP",
+          "value": 9,
+          "dict": false
+        },
+        {
+          "name": "SYS_MPROTECT",
+          "value": 10,
+          "dict": false
+        },
+        {
+          "name": "SYS_MUNMAP",
+          "value": 11,
+          "dict": false
+        },
+        {
+          "name": "SYS_RT_SIGACTION",
+          "value": 13,
+          "dict": false
+        },
+        {
+          "name": "SYS_RT_SIGPROCMASK",
+          "value": 14,
+          "dict": false
+        },
+        {
+          "name": "SYS_IOCTL",
+          "value": 16,
+          "dict": false
+        },
+        {
+          "name": "SYS_PREAD64",
+          "value": 17,
+          "dict": false
+        },
+        {
+          "name": "SYS_SCHED_YIELD",
+          "value": 24,
+          "dict": false
+        },
+        {
+          "name": "SYS_MINCORE",
+          "value": 27,
+          "dict": false
+        },
+        {
+          "name": "SYS_MADVISE",
+          "value": 28,
+          "dict": false
+        },
+        {
+          "name": "SYS_DUP2",
+          "value": 33,
+          "dict": false
+        },
+        {
+          "name": "SYS_NANOSLEEP",
+          "value": 35,
+          "dict": false
+        },
+        {
+          "name": "SYS_SETITIMER",
+          "value": 38,
+          "dict": false
+        },
+        {
+          "name": "SYS_GETPID",
+          "value": 39,
+          "dict": false
+        },
+        {
+          "name": "SYS_SOCKET",
+          "value": 41,
+          "dict": false
+        },
+        {
+          "name": "SYS_CONNECT",
+          "value": 42,
+          "dict": false
+        },
+        {
+          "name": "SYS_SENDTO",
+          "value": 44,
+          "dict": false
+        },
+        {
+          "name": "SYS_RECVFROM",
+          "value": 45,
+          "dict": false
+        },
+        {
+          "name": "SYS_SHUTDOWN",
+          "value": 48,
+          "dict": false
+        },
+        {
+          "name": "SYS_BIND",
+          "value": 49,
+          "dict": false
+        },
+        {
+          "name": "SYS_LISTEN",
+          "value": 50,
+          "dict": false
+        },
+        {
+          "name": "SYS_GETSOCKNAME",
+          "value": 51,
+          "dict": false
+        },
+        {
+          "name": "SYS_GETPEERNAME",
+          "value": 52,
+          "dict": false
+        },
+        {
+          "name": "SYS_SOCKETPAIR",
+          "value": 53,
+          "dict": false
+        },
+        {
+          "name": "SYS_SETSOCKOPT",
+          "value": 54,
+          "dict": false
+        },
+        {
+          "name": "SYS_GETSOCKOPT",
+          "value": 55,
+          "dict": false
+        },
+        {
+          "name": "SYS_FORK",
+          "value": 57,
+          "dict": false
+        },
+        {
+          "name": "SYS_EXECVE",
+          "value": 59,
+          "dict": false
+        },
+        {
+          "name": "SYS_WAIT4",
+          "value": 61,
+          "dict": false
+        },
+        {
+          "name": "SYS_KILL",
+          "value": 62,
+          "dict": false
+        },
+        {
+          "name": "SYS_FCNTL",
+          "value": 72,
+          "dict": false
+        },
+        {
+          "name": "SYS_FTRUNCATE",
+          "value": 77,
+          "dict": false
+        },
+        {
+          "name": "SYS_RENAME",
+          "value": 82,
+          "dict": false
+        },
+        {
+          "name": "SYS_MKDIR",
+          "value": 83,
+          "dict": false
+        },
+        {
+          "name": "SYS_RMDIR",
+          "value": 84,
+          "dict": false
+        },
+        {
+          "name": "SYS_UNLINK",
+          "value": 87,
+          "dict": false
+        },
+        {
+          "name": "SYS_CHMOD",
+          "value": 90,
+          "dict": false
+        },
+        {
+          "name": "SYS_SIGALTSTACK",
+          "value": 131,
+          "dict": false
+        },
+        {
+          "name": "SYS_PRCTL",
+          "value": 157,
+          "dict": false
+        },
+        {
+          "name": "SYS_ARCH_PRCTL",
+          "value": 158,
+          "dict": false
+        },
+        {
+          "name": "SYS_GETTID",
+          "value": 186,
+          "dict": false
+        },
+        {
+          "name": "SYS_FUTEX",
+          "value": 202,
+          "dict": false
+        },
+        {
+          "name": "SYS_SCHED_SETAFFINITY",
+          "value": 203,
+          "dict": false
+        },
+        {
+          "name": "SYS_SCHED_GETAFFINITY",
+          "value": 204,
+          "dict": false
+        },
+        {
+          "name": "SYS_GETDENTS64",
+          "value": 217,
+          "dict": false
+        },
+        {
+          "name": "SYS_CLOCK_GETTIME",
+          "value": 228,
+          "dict": false
+        },
+        {
+          "name": "SYS_EXIT_GROUP",
+          "value": 231,
+          "dict": false
+        },
+        {
+          "name": "SYS_EPOLL_WAIT",
+          "value": 232,
+          "dict": false
+        },
+        {
+          "name": "SYS_EPOLL_CTL",
+          "value": 233,
+          "dict": false
+        },
+        {
+          "name": "SYS_TGKILL",
+          "value": 234,
+          "dict": false
+        },
+        {
+          "name": "SYS_OPENAT",
+          "value": 257,
+          "dict": false
+        },
+        {
+          "name": "SYS_UNLINKAT",
+          "value": 263,
+          "dict": false
+        },
+        {
+          "name": "SYS_TIMERFD_CREATE",
+          "value": 283,
+          "dict": false
+        },
+        {
+          "name": "SYS_TIMERFD_SETTIME",
+          "value": 286,
+          "dict": false
+        },
+        {
+          "name": "SYS_ACCEPT4",
+          "value": 288,
+          "dict": false
+        },
+        {
+          "name": "SYS_EVENTFD2",
+          "value": 290,
+          "dict": false
+        },
+        {
+          "name": "SYS_EPOLL_CREATE1",
+          "value": 291,
+          "dict": false
+        },
+        {
+          "name": "SYS_PRLIMIT64",
+          "value": 302,
+          "dict": false
+        },
+        {
+          "name": "SYS_SCHED_SETATTR",
+          "value": 314,
+          "dict": false
+        },
+        {
+          "name": "SYS_GETRANDOM",
+          "value": 318,
+          "dict": false
+        },
+        {
+          "name": "SYS_PWRITEV2",
+          "value": 328,
+          "dict": false
+        },
+        {
+          "name": "SYS_STATX",
+          "value": 332,
+          "dict": false
+        },
+        {
+          "name": "SYS_IO_URING_SETUP",
+          "value": 425,
+          "dict": false
+        },
+        {
+          "name": "SYS_IO_URING_ENTER",
+          "value": 426,
+          "dict": false
+        },
+        {
+          "name": "SYS_IO_URING_REGISTER",
+          "value": 427,
+          "dict": false
+        },
+        {
+          "name": "SYS_OPENAT2",
+          "value": 437,
+          "dict": false
+        },
+        {
+          "name": "EINTR",
+          "value": 4,
+          "dict": false
+        },
+        {
+          "name": "EAGAIN",
+          "value": 11,
+          "dict": false
+        },
+        {
+          "name": "ENOENT",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "EINVAL",
+          "value": 22,
+          "dict": false
+        },
+        {
+          "name": "ENOSYS",
+          "value": 38,
+          "dict": false
+        },
+        {
+          "name": "EINPROGRESS",
+          "value": 115,
+          "dict": false
+        },
+        {
+          "name": "ECONNRESET",
+          "value": 104,
+          "dict": false
+        },
+        {
+          "name": "O_RDONLY",
+          "value": 0,
+          "dict": false
+        },
+        {
+          "name": "O_WRONLY",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "O_CREAT",
+          "value": 64,
+          "dict": false
+        },
+        {
+          "name": "O_TRUNC",
+          "value": 512,
+          "dict": false
+        },
+        {
+          "name": "O_APPEND",
+          "value": 1024,
+          "dict": false
+        },
+        {
+          "name": "O_NONBLOCK",
+          "value": 2048,
+          "dict": false
+        },
+        {
+          "name": "O_DIRECTORY",
+          "value": 65536,
+          "dict": false
+        },
+        {
+          "name": "O_CLOEXEC",
+          "value": 524288,
+          "dict": false
+        },
+        {
+          "name": "O_PATH",
+          "value": 2097152,
+          "dict": false
+        },
+        {
+          "name": "AT_FDCWD",
+          "value": -100,
+          "dict": false
+        },
+        {
+          "name": "AT_REMOVEDIR",
+          "value": 512,
+          "dict": false
+        },
+        {
+          "name": "AT_EMPTY_PATH",
+          "value": 4096,
+          "dict": false
+        },
+        {
+          "name": "STATX_BASIC_STATS",
+          "value": 2047,
+          "dict": false
+        },
+        {
+          "name": "STATX_SIZE",
+          "value": 256,
+          "dict": false
+        },
+        {
+          "name": "PROT_READ",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "PROT_WRITE",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "MAP_PRIVATE",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "MAP_ANONYMOUS",
+          "value": 32,
+          "dict": false
+        },
+        {
+          "name": "MAP_NORESERVE",
+          "value": 16384,
+          "dict": false
+        },
+        {
+          "name": "AF_UNIX",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "AF_INET",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "AF_INET6",
+          "value": 10,
+          "dict": false
+        },
+        {
+          "name": "SOCK_STREAM",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "SOCK_DGRAM",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "SOCK_NONBLOCK",
+          "value": 2048,
+          "dict": false
+        },
+        {
+          "name": "SOCK_CLOEXEC",
+          "value": 524288,
+          "dict": false
+        },
+        {
+          "name": "SOL_SOCKET",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "SO_REUSEADDR",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "SO_ERROR",
+          "value": 4,
+          "dict": false
+        },
+        {
+          "name": "SO_REUSEPORT",
+          "value": 15,
+          "dict": false
+        },
+        {
+          "name": "IPPROTO_TCP",
+          "value": 6,
+          "dict": false
+        },
+        {
+          "name": "IPPROTO_IPV6",
+          "value": 41,
+          "dict": false
+        },
+        {
+          "name": "TCP_NODELAY",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "IPV6_V6ONLY",
+          "value": 26,
+          "dict": false
+        },
+        {
+          "name": "MSG_PEEK",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "MSG_DONTWAIT",
+          "value": 64,
+          "dict": false
+        },
+        {
+          "name": "MSG_NOSIGNAL",
+          "value": 16384,
+          "dict": false
+        },
+        {
+          "name": "SHUT_RD",
+          "value": 0,
+          "dict": false
+        },
+        {
+          "name": "SHUT_WR",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "SHUT_RDWR",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "SIOCGIFINDEX",
+          "value": 35123,
+          "dict": false
+        },
+        {
+          "name": "F_DUPFD_CLOEXEC",
+          "value": 1030,
+          "dict": false
+        },
+        {
+          "name": "CLOCK_REALTIME",
+          "value": 0,
+          "dict": false
+        },
+        {
+          "name": "CLOCK_MONOTONIC",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "ITIMER_REAL",
+          "value": 0,
+          "dict": false
+        },
+        {
+          "name": "ITIMER_PROF",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "GRND_NONBLOCK",
+          "value": 1,
+          "dict": false
+        },
+        {
+          "name": "GRND_RANDOM",
+          "value": 2,
+          "dict": false
+        },
+        {
+          "name": "GRND_INSECURE",
+          "value": 4,
           "dict": false
         }
       ]

@@ -1,5 +1,5 @@
-@@full	f6f1f014964bb414	4259	80071
-@globals	dafff6f3620f9d0d	47	462
+@@full	d4175fadfbf5fb1a	4277	80438
+@globals	9e69660d64dee0cd	48	463
 main.main	04b037f954c9ec95	815	16673
 rt.cat8	d7763d59e08dbc55	20	361
 rt.copy	17b32315347f22b4	18	269
@@ -37,6 +37,7 @@ rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	017a210055670993	968	18950
 std/crypto.Equal	1f6b0f63d221f069	101	1730
 std/crypto.NonZero	bca1ad00e5f40b11	12	195
-std/crypto.Rand	d7ccab66564841a3	249	4827
+std/crypto.Rand	4fd95458ffe08b62	245	4751
 std/crypto.Select	b3cdb55df8e87777	12	215
 std/crypto.Wipe	7e77796cf835796f	61	999
+std/internal/sys.GetRandom	b6326056f6fce647	21	442

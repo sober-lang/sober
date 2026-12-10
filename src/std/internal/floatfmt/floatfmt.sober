@@ -24,20 +24,20 @@ func Format(bits int) string {
         }
         return if neg { "-Inf" } else { "+Inf" }
     }
-    mut out := mut []byte{}
-    if neg {
-        out = append(out, '-')
-    }
     if ex == 0 && mant == 0 {
-        out = append(out, '0')
-        return bytesToString(freeze(out))
+        return if neg { "-0" } else { "0" }
     }
+    // 桁の列 ds を先に作り終えてから out を作る（伸ばす列を2本、同じregionで交互に伸ばさない）
     mut ds := mut []int{}
     // 速いパス: 正確な10進展開が15桁以下ならそれが一意の最短（別の短い10進は最後の桁の1単位以上 = 相対1e-15以上離れ、
     // binary64 の 1/2 ulp〔相対 ≤ 2^-53 ≈ 1.1e-16〕より遠い — 別の float に丸まる）。外れは Burger & Dybvig の多倍長
     fdp := exactShort(mut ds, ex, mant)
     dp := if fdp != NoFast { fdp } else { shortest(mut ds, ex, mant) }
     nd := len(ds)
+    mut out := mut []byte{}
+    if neg {
+        out = append(out, '-')
+    }
     // 'g' の最短形: 指数 = dp - 1 が -4 未満か 6 以上なら %e（Go の ftoa — 最短のときの判定は精度 6）
     exp := dp - 1
     if exp < -4 || exp >= 6 {
@@ -195,22 +195,27 @@ func exactShort(ds mut []int, ex int, mant int) int {
             j += 1
         }
     }
-    // n の 10 進の桁（末尾の 0 は落とす — 整数の場合だけ出る）
-    mut rev := mut []int{}
+    // n の 10 進の桁（末尾の 0 は落とす — 整数の場合だけ出る。n > 0）。下の桁から ds に積み、その場で逆順にする
     mut x := n
+    mut nz := 0
+    while x % 10 == 0 {
+        x = x / 10
+        nz += 1
+    }
+    s0 := len(ds)
     while x > 0 {
-        rev = append(rev, x % 10)
+        ds = append(ds, x % 10)
         x = x / 10
     }
-    nd := len(rev)
-    mut lo := 0
-    while lo < nd - 1 && rev[lo] == 0 {
-        lo += 1
-    }
-    mut i := nd - 1
-    while i >= lo {
-        ds = append(ds, rev[i])
-        i -= 1
+    nd := len(ds) - s0 + nz
+    mut i := s0
+    mut j := len(ds) - 1
+    while i < j {
+        t := ds[i]
+        ds[i] = ds[j]
+        ds[j] = t
+        i += 1
+        j -= 1
     }
     return nd - k
 }

@@ -530,7 +530,7 @@ func mrLocal(st mut St, f FnRef, names map[int]string, sums []MvSum, uix map[int
                 if pi >= 0 && irInsOp(mut st, InsRef(pi)) == OpGepW {
                     base := irInsA(mut st, InsRef(pi))
                     bi2 := if base >= 0 && base < nv { w.dins[base] } else { -1 }
-                    if bi2 >= 0 && (irInsOp(mut st, InsRef(bi2)) == OpFsAddr || irInsOp(mut st, InsRef(bi2)) == OpGlobal) && irInsA(mut st, InsRef(bi2)) == int(st.meta) {
+                    if bi2 >= 0 && (opGlobalAddr(irInsOp(mut st, InsRef(bi2)))) && irInsA(mut st, InsRef(bi2)) == int(st.meta) {
                         dv = irInsB(mut st, InsRef(pi))
                         sz = -4
                     }

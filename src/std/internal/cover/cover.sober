@@ -5,6 +5,7 @@ package cover
 // 点kのフラグはrtの大域のバイト列のk番目に1を書くだけ（冪等 — 並行のtaskが同じ点を踏んでも数えこぼさない）。
 // 書き出しはrtがプロセスの終わり（mainの後・panicほか終わりのパスの全部）に、Startが渡したfdへバイト列を1回writeする
 
+import "std/internal/sys"
 import "std/iter"
 import "std/os"
 import "std/strings"
@@ -26,12 +27,6 @@ func mid() int
 
 @intrinsic("cover_setmid")
 func setMid(v int) int
-
-@intrinsic("syscall")
-func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
-
-@intrinsic("addr")
-func sysAddr(b []byte) int
 
 // 点kを踏んだフラグ
 func Hit(k int) {
@@ -122,13 +117,13 @@ func open(path string, key string, n int) {
     }
     pb = append(pb, 0)
     p := freeze(pb)
-    // 0x80241 = O_CLOEXEC | O_TRUNC | O_CREAT | O_WRONLY・0644 = 420
-    fd := sysCall(2, sysAddr(p), 524865, 420, 0, 0, 0)
+    // 0644 = 420
+    fd := internal.sys.Open(p, internal.sys.O_CLOEXEC | internal.sys.O_TRUNC | internal.sys.O_CREAT | internal.sys.O_WRONLY, 420)
     if fd < 0 {
         return
     }
     h := bytes("sober cover v1 ${key}\n")
-    _ = sysCall(1, fd, sysAddr(h), len(h), 0, 0, 0)
+    _ = internal.sys.Write(fd, h)
     _ = setFd(fd, n)
 }
 

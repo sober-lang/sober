@@ -1,0 +1,29 @@
+package main
+
+import "std/iter"
+
+// 宛先構築の解析（ydest.sober）のスコープの戻し方の自己検査（scripts/dvmeter.sh）。
+// 先のブロックの e は死んだ束縛。後の e を if式の後で引くとき、解析が死んだ e を見せると、引いた名前の照合が止める
+func pick(c bool) string {
+    return if c { "z" } else { "y" }
+}
+
+func f(n int, c bool) string {
+    if n > 1000000 {
+        x1 := "a" + pick(c)
+        x2 := x1 + "b"
+        e := x2 + "c"
+        println(e)
+    }
+    e := "p" + pick(n % 2 == 0)
+    v := if c { pick(c) } else { e }
+    return v
+}
+
+func main() {
+    mut t := 0
+    for i <- iter.Range(0, 20) {
+        t += len(bytes(f(i, false)))
+    }
+    println(t)
+}

@@ -34,7 +34,8 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SRV_WORK=1" "SOB
         tlsenv="SRV_TLS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
         tlsarg=--tls ;;
     esac
-    env $cfg $tlsenv SOBER_FLIGHT="$W/flight" DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/static/www" "$W/srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
+    mkdir -p "$W/gate"
+    env $cfg $tlsenv SOBER_FLIGHT="$W/flight" DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/static/www" SRV_GATE_DIR="$W/gate" "$W/srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
     port=
     for i in $(seq 100); do
@@ -53,7 +54,7 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SRV_WORK=1" "SOB
     else
         big=
         case "$cfg" in *SRV_MAXBODY*) big="--echo-big --rss-pid $SP" ;; esac
-        out=$(timeout 120 node --experimental-strip-types --experimental-eventsource --no-warnings testdata/httpcheck/check.ts "$port" --frag-random 100 $big $tlsarg --static "$W/static" 2>&1) || { echo "httpcheck: FAIL $cfg (port $port)"; echo "$out" | tail -20; echo "--- srv stderr（末尾）"; tail -c 2000 "$W/srv.err"; ss -Hltnp "sport = :$port" 2>/dev/null | head -5; FL_KEEP=1; fail=1; }
+        out=$(timeout 120 node --experimental-strip-types --experimental-eventsource --no-warnings testdata/httpcheck/check.ts "$port" --frag-random 100 $big $tlsarg --static "$W/static" --gate-dir "$W/gate" 2>&1) || { echo "httpcheck: FAIL $cfg (port $port)"; echo "$out" | tail -20; echo "--- srv stderr（末尾）"; tail -c 2000 "$W/srv.err"; ss -Hltnp "sport = :$port" 2>/dev/null | head -5; FL_KEEP=1; fail=1; }
         sum="$sum [$cfg: $(echo "$out" | sed -n 's/^check: \([0-9]* passed, [0-9]* failed\).*/\1/p')]"
     fi
     kill $SP 2>/dev/null
@@ -158,7 +159,8 @@ tlserr() { # tlserr <srv> <mode> <W> → handlerが書いた行
     local sp=$!
     for i in $(seq 100); do grep -q '^tls-ready' "$W/$1.out" && break; sleep 0.05; done
     timeout 20 node --experimental-strip-types --no-warnings testdata/tlserr/client.ts "$tp" > /dev/null 2>&1
-    for i in $(seq 60); do [ -f "$out" ] && grep -q "send\|flush\|recv" "$out" && break; sleep 0.05; done
+    # handler が行を書くまで待つ（経過時間の窓で決めない — 600 × 0.05 秒はハングの保険）
+    for i in $(seq 600); do [ -f "$out" ] && grep -q "send\|flush\|recv" "$out" && break; sleep 0.05; done
     kill $sp 2>/dev/null; wait $sp 2>/dev/null
     tr '\n' '|' < "$out" 2>/dev/null
 }

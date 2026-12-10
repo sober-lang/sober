@@ -36,11 +36,11 @@ func mapRepr(st mut St, mt int) MapRepr {
     vt := desugar.HeapGet(mut st.d, mt + 2)
     kw := tWords(mut st, kt)
     vw := tWords(mut st, vt)
-    if isString(mut st, kt) && st.rtMut != 11 {
+    if isString(mut st, kt) && !mutIs(st.rtMut, "11") {
         return MapRepr{kt: kt, vt: vt, rk: MR_PRE, kw: kw, tagOff: 1, valOff: kw + 2, cellw: kw + 2 + vw, sk: 1, hk: HK_MUM}
     }
     sk := if isString(mut st, kt) { 1 } else { 0 }
-    return MapRepr{kt: kt, vt: vt, rk: MR_BASE, kw: kw, tagOff: kw, valOff: kw + 1, cellw: kw + 1 + vw, sk: sk, hk: if sk == 0 && st.rtMut != 11 { HK_MUM } else { HK_OLD }}
+    return MapRepr{kt: kt, vt: vt, rk: MR_BASE, kw: kw, tagOff: kw, valOff: kw + 1, cellw: kw + 1 + vw, sk: sk, hk: if sk == 0 && !mutIs(st.rtMut, "11") { HK_MUM } else { HK_OLD }}
 }
 
 // セル cp の生死（i64 の 0 / 1）

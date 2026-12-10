@@ -414,7 +414,7 @@ func vfyInst(st mut St, v mut vfyS, w mut m2rW, f FnRef, ins InsRef, nf int) str
     b := irInsB(mut st, ins)
     c := irInsC(mut st, ins)
     hasRes := irInsRes(mut st, ins) >= 0
-    if op == OpConst || op == OpSlotaddr || op == OpGlobal || op == OpFsAddr || op == OpFuncaddr || op == OpRDepth || op == OpRAlloc || op == OpRBump || op == OpBin || op == OpCmp ||
+    if op == OpConst || op == OpSlotaddr || op == OpGlobal || op == OpWkAddr || op == OpFuncaddr || op == OpRDepth || op == OpRAlloc || op == OpRBump || op == OpBin || op == OpCmp ||
         op == OpLoad || isNarrowLd(op) || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSyscall || op == OpScanB || op == OpCrcFold {
         if !hasRes {
             return "the result is missing"
@@ -565,7 +565,7 @@ func vfyInst(st mut St, v mut vfyS, w mut m2rW, f FnRef, ins InsRef, nf int) str
         }
         m := vfyUse(mut st, mut v, mut w, a, -1, "clone stack")
         return if m != "" { m } else { vfyList(mut st, mut v, mut w, b, -1, "clone operand") }
-    case OpConst | OpGlobal | OpFsAddr | OpFuncaddr | OpREnter | OpRDepth:
+    case OpConst | OpGlobal | OpWkAddr | OpFuncaddr | OpREnter | OpRDepth:
         return ""
     case OpPMem:
         // load = 結果あり・c = a（埋め）/ store = 結果なし・c = v128

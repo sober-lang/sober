@@ -1,0 +1,30 @@
+package main
+
+// 着かないバイトの計量（SOBER_DVFY_METER）の自己検査の題材: 結果を捨てる・入れ子で内側の結果を外側が捨てる・全部着く。
+// litは24 B（3語）を宛先へ作る。dropの中のpairは2つのlitをdropの宛先（mainのregion）へ作り、dropはysだけ返す:
+// xsの24 Bが着かなかった。ysと、mainが受けるpair(2)の48 Bは、mainの自分のregionへ着く（判定の外へ出た分 = 72 B）
+
+func lit(a int) []int {
+    return []int{a, a + 1, a + 2}
+}
+
+type P struct {
+    xs []int
+    ys []int
+}
+
+func pair(a int) P {
+    return P{xs: lit(a), ys: lit(a + 10)}
+}
+
+func drop(a int) []int {
+    p := pair(a)
+    return p.ys
+}
+
+func main() {
+    r := drop(1)
+    println(len(r))
+    q := pair(2)
+    println(len(q.xs))
+}

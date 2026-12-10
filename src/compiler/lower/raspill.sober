@@ -85,11 +85,11 @@ func xRa2Fits(e mut xF, v int) bool {
     return true
 }
 
-const MUT_RA2R11 = 226 // ミュータント: 置き場の段でr11の点を数えない（段の出口の検査が鳴る）
+const MUT_RA2R11 = "226" // ミュータント: 置き場の段でr11の点を数えない（段の出口の検査が鳴る）
 
 // r11の点を数えるか（r11を割り当てに使う関数だけ）
 func xRa2R11On(e mut xF) bool {
-    return e.ng > xNAlloc && len(e.rp) > 0 && e.rtMut != MUT_RA2R11
+    return e.ng > xNAlloc && len(e.rp) > 0 && !mutIs(e.rtMut, MUT_RA2R11)
 }
 
 // e.rp の中で s 以上の最初の番号（xTouchR11と同じ二分探索）
@@ -112,7 +112,7 @@ func xRa2Cap(e mut xF, cl int) int {
     return if cl == 0 { e.ng } else if cl == 1 { xNCallee } else { e.nx }
 }
 
-const MUT_RA2DROP = 215 // ミュータント: 呼び出しを跨ぐ汎用をcallee-savedのクラスに数えない（圧の数え落とし。段の出口の検査が鳴る）
+const MUT_RA2DROP = "215" // ミュータント: 呼び出しを跨ぐ汎用をcallee-savedのクラスに数えない（圧の数え落とし。段の出口の検査が鳴る）
 
 // vの区間の点の数にdを足す（呼び出しを跨ぐ汎用は汎用の数にも足す）
 func xRa2Add(e mut xF, v int, d int) {
@@ -138,7 +138,7 @@ func xRa2Add(e mut xF, v int, d int) {
 
 // vを数えるクラス（ミュータント215は呼び出しを跨ぐ汎用を汎用だけに数える）
 func xRa2Cls(e mut xF, v int) int {
-    return if e.r2k[v] == 1 && e.rtMut == MUT_RA2DROP { 0 } else { e.r2k[v] }
+    return if e.r2k[v] == 1 && mutIs(e.rtMut, MUT_RA2DROP) { 0 } else { e.r2k[v] }
 }
 
 // wを [ws, wu) から外した後でも、mの覚えた点（e.r2w[m]）の数がレジスタの数に届くか（届くならmは入らない）。wk = wを数えるクラス

@@ -37,9 +37,9 @@ const DM_DDEF = 2000000000
 
 // 開発用 --rt-mutant のdomainの検査（既定のbuildには何も足さない）: 出る点で書き戻す状態の最上段のヘッダのフラグが0（深度0 — コピーせずに
 // 持ち込んだ部分）かMAX_DEPTH（domNewのコピー）でなければexit 104。呼び手のregionへコピーされた状態（出口で回収される）を捕まえる
-const DM_CHK = 75        // 検査だけ
-const DM_CHK_NOFIX = 76  // 検査 + 状態の読み直しの代入に格納点のコピーを戻す（lower.sober relocFreeの ④ を外す — 検査の自己検査）
-const DM_NOFIX = 77      // ④ を外すだけ
+const DM_CHK = "75"        // 検査だけ
+const DM_CHK_NOFIX = "76"  // 検査 + 状態の読み直しの代入に格納点のコピーを戻す（lower.sober relocFreeの ④ を外す — 検査の自己検査）
+const DM_NOFIX = "77"      // ④ を外すだけ
 const DM_EXIT = 104
 
 // 配置先p + offワードの型tの値の最上段（structのフィールドを辿る — opt / unionの中と要素の中は見ない）のslice / mapのヘッダのフラグを検証する
@@ -120,7 +120,7 @@ func domCall(st mut St, key int, args desugar.ListRef, at desugar.NodeRef) (int,
         if isTag(mut st, sv.t, TNever) {
             return -1, nil
         }
-        if st.rtMut == DM_CHK || st.rtMut == DM_CHK_NOFIX {
+        if mutIs(st.rtMut, DM_CHK) || mutIs(st.rtMut, DM_CHK_NOFIX) {
             chk := newAgg(mut st, sv.t)
             storeVal(mut st, chk, 0, sv.t, sv.v)
             domLabChk(mut st, chk, 0, sv.t)
@@ -393,7 +393,7 @@ func domPUncount(st mut St, rec int, w int) {
 // Pのwをウェイクアップ済みにする（Pから外してフラグを立てる）
 func domOffP(st mut St, rec int, w int) {
     // ミュータント54 = Pから外さずにフラグだけ立てる（Pに残ったまま出口が外さない — 出たtaskの記録がPに残る）
-    if st.rtMut != 54 && st.rtMut != 143 {
+    if !mutIs(st.rtMut, "54") && !mutIs(st.rtMut, "143") {
         domUnlink(mut st, rec, w)
         domPUncount(mut st, rec, w)
     }
@@ -433,7 +433,7 @@ func domPCheck(st mut St, rec int, me int) {
 
 // me を到着の番号の位置で P へ入れる（DM_RLAST が自分より古ければそこから・でなければ頭から歩く）
 func domPInsert(st mut St, rec int, me int) {
-    if st.rtMut == 141 || st.rtMut == 142 || st.rtMut == 143 {
+    if mutIs(st.rtMut, "141") || mutIs(st.rtMut, "142") || mutIs(st.rtMut, "143") {
         domPCheck(mut st, rec, me)
     }
     zero := iconst(mut st, 0)
@@ -459,7 +459,7 @@ func domPInsert(st mut St, rec int, me int) {
     condbr(mut st, cmp(mut st, CEq, p, zero), d, list2(mut st, pp, p), t, -1)
     setCur(mut st, t)
     // ミュータント53 = 番号を見ずにPの尾へ入れる（再スリープがFIFOの順を崩す）
-    condbr(mut st, if st.rtMut == 53 { iconst(mut st, 1) } else { cmp(mut st, CLt, load(mut st, itop(mut st, p), TC_DQSEQ), sq) }, a, -1, d, list2(mut st, pp, p))
+    condbr(mut st, if mutIs(st.rtMut, "53") { iconst(mut st, 1) } else { cmp(mut st, CLt, load(mut st, itop(mut st, p), TC_DQSEQ), sq) }, a, -1, d, list2(mut st, pp, p))
     setCur(mut st, a)
     br(mut st, l, list2(mut st, load(mut st, itop(mut st, p), TC_DQNEXT), p))
     setCur(mut st, d)
@@ -516,7 +516,7 @@ func domHand(st mut St, rec int, w0 int) {
     n := load(mut st, wp, TC_DQNEXT)
     o := atomicCas(mut st, wp, TC_IORES, iconst(mut st, PEND_DOM), iconst(mut st, 1))
     // ミュータント52 = 手渡しでウェイクアップされた待ち手をPから外さない（フラグも立たない — 再スリープがPの同じ位置へ入れ直し、チェーンがループになる）
-    if st.rtMut != 52 && st.rtMut != 142 {
+    if !mutIs(st.rtMut, "52") && !mutIs(st.rtMut, "142") {
         domOffP(mut st, rec, wp)
     }
     condbr(mut st, cmp(mut st, CEq, o, iconst(mut st, PEND_DOM)), wake, -1, l, list1(mut st, n))

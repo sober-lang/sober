@@ -10,14 +10,15 @@ package fcache
 // その半分を指す枠を空け、読み手の席にその半分を読む読み手が居なくなったら、頂上を0に戻して番号を偶数にする。回収中の半分には積まない（呼び手はいまの形で開く）。
 // 読み手は、記録を引く間（Get — 枠の探りはどのrootの記録も読みうる）と、ストリームが本文を送る間（Hold〜Release — 記録の半分だけ）、席を1つ持つ。
 // 席は今のtaskのleaseのチェーンにマークを積むので、持ったままtaskが死ぬとrtがマークを0に戻し、回収の走査はその席を空きへ戻す（std/internal/lotと同じ仕組み）。
+// 席は別のtaskへ渡せる（HandOff — HTTP/2の子が、最後の本文の範囲を読む接続のtaskへ）。受け手は自分の生涯に1つ錨の席を持ち（Anchor）、
+// 渡した席は錨を指す。錨が生きている間は渡した席の読み手が居るとみなし、受け手が返す（Give）。錨のマークが0（受け手が死んだ）か、
+// 錨が返されて別の値になったら、回収の走査が渡した席を空きへ戻す。席の持ち主はいつも1つ: 渡す前は積んだtask・渡した後は錨の持ち主
 // 記録の番地には、引いたときのその半分の世代の番号を上位16ビットに付けて渡す（手札）。席を持たずに読んだ値は、読んだ後に番号が同じなら正しい（Valid）。
 // 確かめはパスで引くstatx（fdを取らない）。パスの解決は根の外へ出うるが、使ってよいのは記録と同じ実体（dev・ino）で、
 // 大きさ・更新時刻・ctimeも同じときだけ。記録を作るのは、根の外へ出ないことをカーネルが保証する開き（openat2のRESOLVE_BENEATH）だけ。
 
+import "std/internal/sys"
 import "std/iter"
-
-@intrinsic("syscall")
-func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
 
 @intrinsic("addr")
 func sysAddr(b []byte) int
@@ -28,12 +29,28 @@ func addrn(b []int) int
 @intrinsic("lease_op")
 func leaseOp(op int, blk []int, off int, v int) int
 
+// 検査の自己検査のミュータントのビット（ビルド時の定数 — 通常のbuildは0）。4 = 錨が印を積まない
+@intrinsic("std_mutant")
+func stdMutant() int
+
+// b[i:i+8] の 8 バイト（検査なし — 呼び手は i + 8 ≤ len(b) を保つ）
+@intrinsic("load64")
+func load64(b []byte, i int) int
+
 @intrinsic("lease_bytes")
 func leaseBytes(blk []int, off int, n int) mut []byte
 
 // 頭の語（領域の頭からのバイト）: 置き場から返せなかった回数・memory: の既定値 + 1（0 = まだ求めていない）
 const hMiss = 0
 const hDef = 8
+// 頭の語: 錨の世代の数え・錨を取れなかった回数（受け手は渡しを受けない今の形で送る）・渡した席の返しが比較交換に負けた回数（二重の返し）
+const hAnc = 16
+const hFall = 24
+const hBad = 32
+// 頭の語: 受け手が返した渡された席の数（接続の終わりにまとめて足す）・生きている錨の数・錨の上限の上書き + 1（0 = 既定のanchorCap — 試験だけが書く）
+const hGave = 40
+const hLive = 48
+const hCap = 56
 // 枠の数（2の冪）と枠の表の始まり
 const nslot = 8192
 const slotAt = 64
@@ -41,11 +58,17 @@ const slotAt = 64
 const nseat = 65536
 const seatAt = slotAt + 8 * nslot
 const seatW = 32
-// 席の状態: 空き・取り中（持ち主だけが触る過渡）・使用中・回収中
+// 席の状態: 空き・取り中（持ち主だけが触る過渡）・使用中・回収中・渡し中（マーク0・鎖の語 = 錨の値）・錨（読む半分の語 = 錨の値）
 const sFree = 0
 const sClaim = 1
 const sBusy = 2
 const sReap = 3
+const sHand = 4
+const sAnchor = 5
+// 錨が同時に持てる席の上限（表の4分の1）。錨は接続ごとに1つで、残りの席は引く側（Hold）と本文を読む側が使う。
+// その側が同時に使う席の見積もりの最大は、ワーカーの上限64 × 1接続の同時のストリーム100 = 6,400で、残りの49,152席はその7倍を越える。
+// 上限に届いた接続は錨を持たず、子が最後の参照の消費を待つ形で送る（取れなかった回数に数える）
+const anchorCap = nseat / 4
 // rootの数の上限（2の冪 — 越えたrootは持たない）とrootの表（rootごとに [状態, 入れ替えの鍵, 入れ替えの回数〔今の半分 = 回数 & 1〕, 半分の容量, memory, 名前の長さ, 広げる鍵, 名前のハッシュ,
 // 計上に足せずに断ったmemory]。1つのrootは2行のキャッシュライン）。
 // 状態: 0 = 空き・1 = 登録中・それ以外 = 名前のハッシュの印（下位2ビット = 2）
@@ -90,6 +113,8 @@ const rCtime = 32
 const rHash = 40
 const rKlen = 48
 const rKey = 56
+// 記録の版の綴りの席の幅（長さ1バイト + 16進16桁 × 2 + '-' + 負の印2つ。64 = 中身の始まりの64バイトの中の位置を変えない幅 — 本文の写しの揃え）
+const tagW = 64
 
 // Getの結果の種類
 const Hit = 0
@@ -128,14 +153,13 @@ func arena(r Raw) int {
     if h != 0 {
         return h
     }
-    // PROT_READ | PROT_WRITE・MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
-    m := sysCall(9, 0, size, 3, 16418, -1, 0)
+    m := internal.sys.Mmap(size, internal.sys.PROT_READ | internal.sys.PROT_WRITE, internal.sys.MAP_PRIVATE | internal.sys.MAP_ANONYMOUS | internal.sys.MAP_NORESERVE)
     if m < 0 {
         return 0
     }
     old := leaseOp(8, r.anc, (g - r.p) / 8, m << 8)
     if old != 0 {
-        _ = sysCall(11, m, size, 0, 0, 0, 0)
+        _ = internal.sys.Munmap(m, size)
         return old
     }
     return m
@@ -198,8 +222,7 @@ func statxOf(w []int) []int {
 // dirfdと番地pathのNUL終端のパス（AT_EMPTY_PATHならfdそのもの）のstatx（失敗は負のerrnoを1語で）
 func statx(dirfd int, path int, flags int) []int {
     mut w := mut []int{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-    // mask = STATX_BASIC_STATS
-    e := sysCall(332, dirfd, path, flags, 2047, addrn(w), 0)
+    e := internal.sys.StatxAddr(dirfd, path, flags, internal.sys.STATX_BASIC_STATS, mut w)
     if e < 0 {
         return []int{e}
     }
@@ -208,7 +231,12 @@ func statx(dirfd int, path int, flags int) []int {
 
 // 記録recがstatxの結果sと同じ実体・同じ版か
 func same(r Raw, rec int, s []int) bool {
-    return len(s) == 6 && s[5] == 1 && ld(r, rec + rDev) == s[0] && ld(r, rec + rIno) == s[1] && ld(r, rec + rSize) == s[2] && ld(r, rec + rMtime) == s[3] && ld(r, rec + rCtime) == s[4]
+    if len(s) != 6 || s[5] != 1 {
+        return false
+    }
+    // 記録の頭は置いた後に書き換えないので、1つの切片で読む
+    v := view(r, rec, rHash)
+    return load64(v, rDev) == s[0] && load64(v, rIno) == s[1] && load64(v, rSize) == s[2] && load64(v, rMtime) == s[3] && load64(v, rCtime) == s[4]
 }
 
 // 鍵（root・NUL・rel）の枠の番号と記録の番地（無ければ記録は0・枠は最初の空き〔空きも無ければ−1〕）
@@ -221,7 +249,8 @@ func find(r Raw, h int, root string, rel string, hv int) (int, int) {
             return i, 0
         }
         rec := h + w
-        if ld(r, rec + rHash) == hv && ld(r, rec + rKlen) == kl && keyIs(r, rec, root, rel) {
+        v := view(r, rec, rKey)
+        if load64(v, rHash) == hv && load64(v, rKlen) == kl && keyIs(r, rec, root, rel) {
             return i, rec
         }
         i = (i + 1) & (nslot - 1)
@@ -233,19 +262,24 @@ func keyIs(r Raw, rec int, root string, rel string) bool {
     rb := bytes(root)
     lb := bytes(rel)
     kv := view(r, rec + rKey, len(rb) + 1 + len(lb))
-    for i <- iter.Range(0, len(rb)) {
-        if kv[i] != rb[i] {
+    return eqAt(kv, 0, rb) && kv[len(rb)] == 0 && eqAt(kv, len(rb) + 1, lb)
+}
+
+// kv[at:at + len(b)] が b と同じか（8 バイトずつ・端は 1 バイトずつ。呼び手は at + len(b) ≤ len(kv) を保つ）
+func eqAt(kv []byte, at int, b []byte) bool {
+    n := len(b)
+    mut i := 0
+    while i + 8 <= n {
+        if load64(kv, at + i) != load64(b, i) {
             return false
         }
+        i += 8
     }
-    if kv[len(rb)] != 0 {
-        return false
-    }
-    at := len(rb) + 1
-    for i <- iter.Range(0, len(lb)) {
-        if kv[at + i] != lb[i] {
+    while i < n {
+        if kv[at + i] != b[i] {
             return false
         }
+        i += 1
     }
     return true
 }
@@ -323,13 +357,7 @@ func rootIs(r Raw, h int, i int, rb []byte) bool {
     if ld(r, ent(h, i) + eKlen) != len(rb) {
         return false
     }
-    kv := view(r, h + keyAt + keyW * i, len(rb))
-    for j <- iter.Range(0, len(rb)) {
-        if kv[j] != rb[j] {
-            return false
-        }
-    }
-    return true
+    return eqAt(view(r, h + keyAt + keyW * i, len(rb)), 0, rb)
 }
 
 // rootの表の番号（無ければmemが正のときだけ登録する。持てなければ−1）。同じrootのmemory: は最大の値
@@ -427,7 +455,8 @@ func flip(r Raw, h int, ri int) {
     st(r, e + eLock, 0)
 }
 
-// 半分xを読む読み手が居るか（取り中の席は居るとみなす）。死んだ読み手の席（使用中・マーク0）は空きへ戻す
+// 半分xを読む読み手が居るか（取り中の席は居るとみなす）。死んだ読み手の席（使用中・マーク0）・死んだ錨（マーク0）・
+// 錨の死んだ渡し中の席は空きへ戻す。錨そのものは記録を読まない
 func busy(r Raw, h int, x int) bool {
     mut found := false
     for i <- iter.Range(0, nseat) {
@@ -437,18 +466,44 @@ func busy(r Raw, h int, x int) bool {
             found = true
         } else if s == sBusy {
             if ld(r, b) == 0 {
-                if cas8(r, b + 16, sBusy, sReap) {
-                    st(r, b + 16, sFree)
-                }
+                _ = reap(r, b, sBusy)
             } else {
                 rg := ld(r, b + 24)
                 if rg == -1 || rg == x {
                     found = true
                 }
             }
+        } else if s == sHand {
+            if anchored(r, h, ld(r, b + 8)) {
+                rg := ld(r, b + 24)
+                if rg == -1 || rg == x {
+                    found = true
+                }
+            } else {
+                _ = reap(r, b, sHand)
+            }
+        } else if s == sAnchor && ld(r, b) == 0 {
+            if reap(r, b, sAnchor) {
+                _ = xadd(r, h + hLive, -1)
+            }
         }
     }
     return found
+}
+
+// 状態sの席bを空きへ戻す（回収中を挟む — 持ち主の返しと比較交換で競う）
+func reap(r Raw, b int, s int) bool {
+    if cas8(r, b + 16, s, sReap) {
+        st(r, b + 16, sFree)
+        return true
+    }
+    return false
+}
+
+// 錨の値vの錨が生きているか（その席が錨で、マークが立ち、値が同じ — 返された錨の席を別の受け手が取り直したら値が違う）
+func anchored(r Raw, h int, v int) bool {
+    a := h + seatAt + seatW * (v & (nseat - 1))
+    return ld(r, a + 16) == sAnchor && ld(r, a) != 0 && ld(r, a + 24) == v
 }
 
 // 半分x（−1 = 全部）の読み手の席を取る（hintから64個を探る。無ければ−1）。使用中への比較交換の後で読む値は、回収の走査がこの席を見た後の値
@@ -480,7 +535,7 @@ func seatGive(r Raw, h int, i int) {
 // 鍵・パス・属性を書いた記録（中身は呼び手が書く）。無いの記録は、その量の和が半分の容量の1/8（memory: の1/16）を越えるなら作らない
 func newRec(r Raw, h int, ri int, key []byte, hv int, s []int) int {
     n := if s[2] < 0 { 0 } else { s[2] }
-    sz := rKey + pad8(len(key)) + pad8(len(key) + 1) + pad8(n)
+    sz := rKey + pad8(len(key)) + pad8(len(key) + 1) + tagW + pad8(n)
     // 無いの記録の上限は、置き場を確保する前に見る（断った分で頂上を進めない — 無いパスを大量に引くだけで半分が尽き、在るファイルの記録が追い出される）
     x := 2 * ri + (ld(r, ent(h, ri) + eFlips) & 1)
     if s[2] < 0 && xadd(r, hx(h, x) + xAbsent, sz) + sz > ld(r, ent(h, ri) + eHcap) / 8 {
@@ -511,7 +566,47 @@ func newRec(r Raw, h int, ri int, key []byte, hv int, s []int) int {
         pv[i] = if key[i] == 0 { byte(47) } else { key[i] }
     }
     pv[len(key)] = 0
+    // 版の綴り = 更新時刻の16進・'-'・大きさの16進（[長さ1バイト][綴り] — 無いの記録は長さ0）
+    mut tv := leaseBytes(r.anc, (tagAt(r, rec) - r.p) / 8, tagW)
+    mut w := 1
+    if s[2] >= 0 {
+        w = hexAt(mut tv, w, s[3])
+        tv[w] = byte(45)
+        w = hexAt(mut tv, w + 1, s[2])
+    }
+    tv[0] = byte(w - 1)
     return rec
+}
+
+// nの16進（小文字・負なら先頭に '-'）をb[w:]へ書き、書いた後の位置を返す（std/http/serverのETagと同じ綴り）
+func hexAt(b mut []byte, w int, n int) int {
+    if n == 0 {
+        b[w] = byte(48)
+        return w + 1
+    }
+    v := if n < 0 { 0 - n } else { n }
+    mut o := w
+    if n < 0 {
+        b[o] = byte(45)
+        o += 1
+    }
+    mut sh := 0
+    while sh < 60 && (v >> (sh + 4)) != 0 {
+        sh += 4
+    }
+    while sh >= 0 {
+        d := (v >> sh) & 15
+        b[o] = byte(if d < 10 { 48 + d } else { 87 + d })
+        o += 1
+        sh -= 4
+    }
+    return o
+}
+
+// 記録recの版の綴りの番地
+func tagAt(r Raw, rec int) int {
+    kl := ld(r, rec + rKlen)
+    return rec + rKey + pad8(kl) + pad8(kl + 1)
 }
 
 // 記録recの確かめのパス（NUL終端）の番地
@@ -521,27 +616,25 @@ func pathAt(r Raw, rec int) int {
 
 // 記録recの中身の始まりの番地
 func dataAt(r Raw, rec int) int {
-    kl := ld(r, rec + rKlen)
-    return rec + rKey + pad8(kl) + pad8(kl + 1)
+    return tagAt(r, rec) + tagW
 }
 
 // rootの下のrelを根の外へ出ない開きで読み、rootのri番に記録を作る（結果 = (記録, 種類)。作れなければ (0, Miss か pass)）
 func fill(r Raw, h int, ri int, root string, rel string, key []byte, hv int) (int, int) {
-    // O_PATH | O_DIRECTORY | O_CLOEXEC
     rp := cstr(root)
     pp := cstr(rel)
     if len(rp) == 0 || len(pp) == 0 {
         return 0, pass
     }
-    d := sysCall(257, -100, sysAddr(rp), 2686976, 0, 0, 0)
+    d := internal.sys.Open(rp, internal.sys.O_PATH | internal.sys.O_DIRECTORY | internal.sys.O_CLOEXEC, 0)
     if d < 0 {
         return 0, pass
     }
     // struct open_how: O_RDONLY | O_NONBLOCK | O_CLOEXEC・RESOLVE_NO_MAGICLINKS | RESOLVE_BENEATH
     how := []byte{0, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0}
-    f := sysCall(437, d, sysAddr(pp), sysAddr(how), 24, 0, 0)
-    _ = sysCall(3, d, 0, 0, 0, 0, 0)
-    if f == -2 {
+    f := internal.sys.OpenAt2(d, pp, how)
+    _ = internal.sys.Close(d)
+    if f == 0 - internal.sys.ENOENT {
         rec := newRec(r, h, ri, key, hv, []int{0, 0, -1, 0, 0, 0})
         return rec, if rec == 0 { Miss } else { Absent }
     }
@@ -549,13 +642,13 @@ func fill(r Raw, h int, ri int, root string, rel string, key []byte, hv int) (in
         return 0, pass
     }
     rec, k := fillFd(r, h, ri, f, key, hv)
-    _ = sysCall(3, f, 0, 0, 0, 0, 0)
+    _ = internal.sys.Close(f)
     return rec, k
 }
 
 func fillFd(r Raw, h int, ri int, f int, key []byte, hv int) (int, int) {
     empty := []byte{0}
-    s1 := statx(f, sysAddr(empty), 4096)
+    s1 := statx(f, sysAddr(empty), internal.sys.AT_EMPTY_PATH)
     if len(s1) != 6 || s1[5] != 1 {
         return 0, pass
     }
@@ -571,8 +664,8 @@ func fillFd(r Raw, h int, ri int, f int, key []byte, hv int) (int, int) {
     n := s1[2]
     mut done := 0
     while done < n {
-        k := sysCall(17, f, at + done, n - done, done, 0, 0)
-        if k == -4 {
+        k := internal.sys.PReadAddr(f, at + done, n - done, done)
+        if k == 0 - internal.sys.EINTR {
             continue
         }
         if k <= 0 {
@@ -581,7 +674,7 @@ func fillFd(r Raw, h int, ri int, f int, key []byte, hv int) (int, int) {
         done += k
     }
     // 読んでいる間に書き換わったら持たない
-    s2 := statx(f, sysAddr(empty), 4096)
+    s2 := statx(f, sysAddr(empty), internal.sys.AT_EMPTY_PATH)
     if len(s2) != 6 || s2[0] != s1[0] || s2[1] != s1[1] || s2[2] != s1[2] || s2[3] != s1[3] || s2[4] != s1[4] {
         return 0, Miss
     }
@@ -649,7 +742,7 @@ func lookup(r Raw, h int, ri int, root string, rel string, hv int) (int, int) {
     hd := if rec != 0 { handle(r, h, rec) } else { 0 }
     if hd != 0 {
         absent := ld(r, rec + rSize) < 0
-        s := statx(-100, pathAt(r, rec), 0)
+        s := statx(internal.sys.AT_FDCWD, pathAt(r, rec), 0)
         if absent && len(s) == 1 && s[0] == -2 {
             return hd, Absent
         }
@@ -714,6 +807,130 @@ func Hold(anc []int, hd int) int {
 func Release(anc []int, seat int) {
     r := rawOf(anc)
     seatGive(r, arena(r), seat)
+}
+
+// 今のtaskの錨の席を取る（結果 = 錨の値〔世代 × nseat + 席の番号〕・取れなければ0 — 取れなかった回数に数える）。
+// 生きている錨が上限（anchorCap）に届いていれば取らない。死んだ錨は回収の走査が空けるまで数に残る
+// 錨は今のtaskのチェーンに印を積むので、取った字面のブロックの出口でUnanchorが返す（チェーンはLIFO）。受け手が死ぬと印が0になり、
+// 回収の走査が錨とそれを指す渡し中の席を空きへ戻す
+func Anchor(anc []int) int {
+    r := rawOf(anc)
+    h := arena(r)
+    if h == 0 {
+        return 0
+    }
+    g := xadd(r, h + hAnc, 1) + 1
+    c := ld(r, h + hCap)
+    if xadd(r, h + hLive, 1) >= (if c == 0 { anchorCap } else { c - 1 }) {
+        _ = xadd(r, h + hLive, -1)
+        _ = xadd(r, h + hFall, 1)
+        return 0
+    }
+    mut i := (g * 977 + (r.p >> 6)) & (nseat - 1)
+    for _ <- iter.Range(0, 64) {
+        b := h + seatAt + seatW * i
+        if ld(r, b + 16) == sFree && cas8(r, b + 16, sFree, sClaim) {
+            v := g * nseat + i
+            st(r, b + 24, v)
+            if (stdMutant() & 4) == 0 {
+                _ = leaseOp(2, r.anc, (b - r.p) / 8, 0)
+            }
+            st(r, b + 16, sAnchor)
+            return v
+        }
+        i = (i + 1) & (nseat - 1)
+    }
+    _ = xadd(r, h + hLive, -1)
+    _ = xadd(r, h + hFall, 1)
+    return 0
+}
+
+// Anchorで取った錨（値v・0なら何もしない）を返す。先に、この錨を指す渡し中の席を全部Giveで返しておく
+// （逆の順では、返した錨を見た回収の走査が渡し中の席を空け、続くGiveが二重の返しになる）
+func Unanchor(anc []int, v int) {
+    if v != 0 {
+        r := rawOf(anc)
+        h := arena(r)
+        seatGive(r, h, v & (nseat - 1))
+        _ = xadd(r, h + hLive, -1)
+    }
+}
+
+// Holdで取った席seatを、錨の値vの受け手へ渡す（席の印は今のtaskのチェーンの頭であること — Holdから渡しまでの間にleaseを積まない）。
+// 渡した後は受け手だけがGiveで返す。取り中を挟む: 印を外した後、渡し中を書くまでの席は、回収の走査に読み手として見える
+func HandOff(anc []int, seat int, v int) {
+    r := rawOf(anc)
+    b := arena(r) + seatAt + seatW * seat
+    st(r, b + 16, sClaim)
+    _ = leaseOp(3, r.anc, (b - r.p) / 8, 0)
+    st(r, b + 8, v)
+    st(r, b + 16, sHand)
+}
+
+// 錨の値vの受け手へ渡された席seatを返す（偽 = 渡し中でないか、別の錨の席か、錨をもう返した — 返さずに二重の返しに数える）
+func Give(anc []int, seat int, v int) bool {
+    r := rawOf(anc)
+    h := arena(r)
+    b := h + seatAt + seatW * seat
+    if ld(r, b + 8) == v && anchored(r, h, v) && cas8(r, b + 16, sHand, sFree) {
+        return true
+    }
+    _ = xadd(r, h + hBad, 1)
+    return false
+}
+
+// 置き場があるか（作らない）。置き場の無いプロセスのHTTP/2の接続が子を作る波ごとに引くので、Rawを組まずに大域の語を1回読む
+func Ready(anc []int) bool {
+    g := leaseOp(13, anc, 0, 0)
+    return leaseOp(4, anc, (g - addrn(anc)) / 8, 0) != 0
+}
+
+// 受け手が返した渡された席の数にnを足す（受け手の終わりに1回）
+func Gave(anc []int, n int) {
+    r := rawOf(anc)
+    h := peek(r)
+    if h != 0 && n > 0 {
+        _ = xadd(r, h + hGave, n)
+    }
+}
+
+// 錨の上限をnにする（試験だけ — 0 = 既定のanchorCapに戻す）
+func SetAnchorCap(anc []int, n int) {
+    r := rawOf(anc)
+    h := arena(r)
+    if h != 0 {
+        st(r, h + hCap, if n == 0 { 0 } else { n + 1 })
+    }
+}
+
+// 席の数え [使用中, 渡し中, 錨, 錨を取れなかった回数, 二重の返しの回数, 錨を取ろうとした回数, 返された渡しの数, 生きている錨の数]（置き場が無ければ全部0）
+func Seats(anc []int) []int {
+    r := rawOf(anc)
+    h := peek(r)
+    if h == 0 {
+        return []int{0, 0, 0, 0, 0, 0, 0, 0}
+    }
+    mut n := mut []int{0, 0, 0}
+    for i <- iter.Range(0, nseat) {
+        s := ld(r, h + seatAt + seatW * i + 16)
+        if s == sBusy {
+            n[0] += 1
+        } else if s == sHand {
+            n[1] += 1
+        } else if s == sAnchor {
+            n[2] += 1
+        }
+    }
+    return []int{n[0], n[1], n[2], ld(r, h + hFall), ld(r, h + hBad), ld(r, h + hAnc), ld(r, h + hGave), ld(r, h + hLive)}
+}
+
+// 手札hdの記録の版の綴り（更新時刻の16進-大きさの16進 — 写さない切片。値はValidが真のときだけ正しいので、呼び手は写してからValidを確かめる）
+func Tag(anc []int, hd int) []byte {
+    r := rawOf(anc)
+    a := tagAt(r, hd & addrMask)
+    v := view(r, a, tagW)
+    n := int(v[0])
+    return if n < tagW { v[1:1 + n] } else { []byte{} }
 }
 
 // 手札hdの記録の大きさ・更新時刻（ns）

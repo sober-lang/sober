@@ -1,0 +1,39 @@
+package lower
+
+import "diag"
+import "std/io"
+import "std/iter"
+
+func sysAt(vs []int, w string) int {
+    for i <- iter.Range(0, len(sysNames)) {
+        if sysNames[i] == w {
+            return vs[i]
+        }
+    }
+    return -1
+}
+
+// ランタイムが引く名前の全部が、std/internal/sys/sys.sober に整数の字面の const としてある（cwd = compiler/）
+func TestSysNamesInStd() {
+    b := io.ReadFile("../std/internal/sys/sys.sober") catch []byte{}
+    src := string(b) catch ""
+    vs, err := sysTab(src)
+    assert(err == nil)
+    assert(len(vs) == len(sysNames))
+    assert(sysAt(vs, "SYS_READ") == 0)
+    assert(sysAt(vs, "SYS_MMAP") == 9)
+}
+
+// 字面でない const は読まず、その名前を言う SysConst
+func TestSysConstNotLiteral() {
+    mut src := "package sys\n\n"
+    for w <- sysNames {
+        src = src + if w == "SYS_WRITE" { "const SYS_WRITE = SYS_READ + 1\n" } else { "const ${w} = 7\n" }
+    }
+    _, err := sysTab(src)
+    e := switch err {
+        case nil: ""
+        case diag.SysConst{name}: name
+    }
+    assert(e == "SYS_WRITE")
+}

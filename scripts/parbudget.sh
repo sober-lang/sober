@@ -168,7 +168,8 @@ done
 [ "$dwaits" -gt 0 ] || { echo "FAIL: wait_deadline — no spawn waited"; fail=$((fail + 1)); }
 # 天井の約束（language.md 11 節「予算と admission」— 工程2の順序4）: testdata/parbudget/ceiling.sober をW 1 / 8。
 # ⑬ プールの天井を越えて伸びる子は死に、Ledgerのdied = cut = 1・借りて返す子は2回とも生きる ⑭ scopeのbudget:の節は記帳だけ（死なない・borrowOverScope = 1）
-# ⑮ 縮退した子の使用量は親の計上 — 天井1 MiBのプールでは親が死に、8 MiBでは生きる。ミュータント109（借りた分を返さない — ⑬の2回目が死ぬ）・108（scopeの節でも死ぬ — ⑭）
+# ⑮ 縮退した子の使用量は親の計上 — 天井1 MiBのプールでは親が死に、8 MiBでは生きる。⑮' 縮退の記帳は借りの判定に数えない — 天井の内の子は生き、
+# 天井を越える子は死んで親は生きる・子の死は親の節のcutとdiedに数える（fallback）。ミュータント109（借りた分を返さない — ⑬の2回目が死ぬ）・108（scopeの節でも死ぬ — ⑭）
 "$S2" build testdata/parbudget/ceiling.sober --emit=elf -o "$W/ceil" > /dev/null 2>&1 || { echo "FAIL: build testdata/parbudget/ceiling.sober"; fail=$((fail + 1)); }
 chmod +x "$W/ceil"
 ceilx() {   # ceilx <mode> → 期待する出力（1行に）
@@ -176,10 +177,11 @@ ceilx() {   # ceilx <mode> → 期待する出力（1行に）
     pool) echo "0 14995 119995 119995 1 1" ;;
     scope) echo "786429 0 1" ;;
     inline) echo "0 786429 1 0" ;;
+    fallback) echo "2997 -11 0 0 1 1" ;;
     esac
 }
 for w in 1 8; do
-    for m in pool scope inline; do
+    for m in pool scope inline fallback; do
         got=$(SOBER_WORKERS=$w timeout 60 "$W/ceil" $m 2>&1 | tr "\n" " " | sed "s/ $//")
         [ "$got" = "$(ceilx $m)" ] || { echo "FAIL: ceiling $m W$w — got [$got] want [$(ceilx $m)]"; fail=$((fail + 1)); }
     done
@@ -245,7 +247,7 @@ got=$(SOBER_WORKERS=32 SOBER_BUDGET_MB=64 timeout 60 "$W/sr.m217" | tr '\n' ' ')
 [ "$got" = "inline 8 fits false r 0 " ] || { echo "FAIL: mutant 217 (fixed residency term) was not caught — got [$got]"; fail=$((fail + 1)); }
 # ⑰ 待ち受けのループの和の検査（testdata/parbudget/loops.sober・ワーカー32）: メモリ制限をcgroupで掛けて起動する。
 #   66 MiBではServe 1本で終了コード102と原因の1行（32 loops for 1 listener）・1行の値で起動すると200・Serve 4本は1行の値だけでは
-#   2本目で102（64 loops for 2 listeners）・1行の値 + 3 × 増分で4つのポートが200。ミュータント218（許す量を無限に — 66 MiBで102にならない）・
+#   2〜4本目のどれかで102（32 × 本数 loops — 何本目かはServeの始まりの順で決まる）・1行の値 + 3 × 増分で4つのポートが200。ミュータント218（許す量を無限に — 66 MiBで102にならない）・
 #   219（必要な最小から余白を落とす — 1行の値で起動しても102）。走る環境: 自分のcgroupの親にmemoryのコントローラがあり書ける所（サーバーの列車）。
 #   書けない環境（sekiの中・GitHubの実行機）では、理由つきのSKIPの行を出して通す
 cgUp=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
@@ -257,20 +259,39 @@ if [ ! -w "$cgP" ] || ! grep -qw memory "$cgP/cgroup.subtree_control" 2>/dev/nul
 else
     "$S2" build testdata/parbudget/loops.sober --emit=elf -o "$W/lp" > /dev/null 2>&1 && "$S2" build testdata/parbudget/loops.sober --emit=elf --rt-mutant=218 -o "$W/lp.m218" > /dev/null 2>&1 && "$S2" build testdata/parbudget/loops.sober --emit=elf --rt-mutant=219 -o "$W/lp.m219" > /dev/null 2>&1 || { echo "FAIL: build loops"; fail=$((fail + 1)); }
     chmod +x "$W/lp" "$W/lp.m218" "$W/lp.m219"
-    # lpRun <実行ファイル> <MiB> <Serveの数>: cgroupの中で起動し、3秒待って（終わればそこまで）、終了コード（走っていれば run）を $W/lp.rc・
-    # 標準エラーを $W/lp.err・readyのポートへのcurlの応答を $W/lp.codes に置く
+    # lpRun <実行ファイル> <MiB> <Serveの数> <exit|run>: cgroupの中で起動し、終了コード（走っていれば run）を $W/lp.rc・標準エラーを $W/lp.err・
+    # readyのポートへのcurlの応答を $W/lp.codes に置く。経過時間の窓では決めない:
+    #   exit = 終わるのを待つ（102の段 — 和の検査はlistenerを登録したServeが必ず通るので、越える構成は必ず終わる）
+    #   run = Serveの数の ready か終了を待ち、走っていれば全部のポートへ curl する。200 が返ったポートの Serve は和の検査を通り過ぎている
+    #         （検査は登録の直後・受け付けの前）ので、全部が 200 なら後から終わることはない。その後に生きているかを見る
+    # 待ちの上限（60秒）はハングの保険だけ（越えたら run として記す — exit の段では FAIL になる）
     lpRun() {
         cg=$cgP/parbudget-lp-$$
         mkdir "$cg" && echo $(($2 * 1048576)) > "$cg/memory.max" || { echo "FAIL: cgroup $cg"; fail=$((fail + 1)); }
         { echo 0 > "$cg/memory.swap.max"; } 2> /dev/null
         sh -c "echo \$\$ > $cg/cgroup.procs; SOBER_WORKERS=32 exec $1 $3" > "$W/lp.out" 2> "$W/lp.err" &
         lpid=$!
-        t=0; while [ $t -lt 30 ] && kill -0 $lpid 2> /dev/null && [ "$(grep -c '^ready' "$W/lp.out")" -lt "$3" ]; do sleep 0.1; t=$((t + 1)); done
-        sleep 0.3
+        t=0
+        if [ "$4" = exit ]; then
+            while [ $t -lt 600 ] && kill -0 $lpid 2> /dev/null; do sleep 0.1; t=$((t + 1)); done
+        else
+            while [ $t -lt 600 ] && kill -0 $lpid 2> /dev/null && [ "$(grep -c '^ready' "$W/lp.out")" -lt "$3" ]; do sleep 0.1; t=$((t + 1)); done
+        fi
         : > "$W/lp.codes"
+        : > "$W/lp.diag"
+        # 待ちの上限まで終わらない・ready が揃わないときの記録（止まりかけの見当を次に確かめる — report-bld-207）: cgroup の memory.events と
+        # memory.stat の一部、プロセスの State と VmRSS。FAIL の行に添える
+        if kill -0 $lpid 2> /dev/null && { [ $t -ge 600 ] || [ "$(grep -c '^ready' "$W/lp.out")" -lt "$3" ]; }; then
+            { echo "waited $((t / 10)) s, ready $(grep -c '^ready' "$W/lp.out")/$3"
+              echo "events: $(tr '\n' ' ' < "$cg/memory.events" 2> /dev/null)"
+              echo "stat: $(grep -E '^(anon|file|kernel|sock|pgmajfault|workingset_refault_file|pgscan|pgsteal) ' "$cg/memory.stat" 2> /dev/null | tr '\n' ' ')"
+              echo "proc: $(grep -E '^(State|VmRSS):' /proc/$lpid/status 2> /dev/null | tr -s '\t ' ' ' | tr '\n' ' ')"; } > "$W/lp.diag"
+        fi
+        if kill -0 $lpid 2> /dev/null; then
+            [ "$4" = run ] && for p in $(sed -n 's/^ready //p' "$W/lp.out"); do curl -s --max-time 30 -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$p/" >> "$W/lp.codes"; done
+        fi
         if kill -0 $lpid 2> /dev/null; then
             echo run > "$W/lp.rc"
-            for p in $(sed -n 's/^ready //p' "$W/lp.out"); do curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$p/" >> "$W/lp.codes"; done
             kill $lpid; wait $lpid 2> /dev/null
         else
             wait $lpid; echo $? > "$W/lp.rc"
@@ -279,22 +300,28 @@ else
     }
     # 1行から「at least Z MiB」と「plus S MiB」を読む
     lpLeast() { sed -n 's/.*at least \([0-9]*\) MiB (plus \([0-9]*\) MiB.*/\1 \2/p' "$W/lp.err"; }
-    lpRun "$W/lp" 66 1
+    lpRun "$W/lp" 66 1 exit
     set -- $(lpLeast); z=${1:-0}; st=${2:-0}
     { [ "$(cat "$W/lp.rc")" = 102 ] && grep -q '^sober: memory limit too small: listen loops need .* (32 loops for 1 listener, ' "$W/lp.err" && [ "$z" -gt 66 ] && [ "$st" -gt 0 ]; } || { echo "FAIL: loops 66 MiB 1 Serve — rc $(cat "$W/lp.rc") [$(head -c 300 "$W/lp.err")]"; fail=$((fail + 1)); }
-    lpRun "$W/lp" "$z" 1
-    { [ "$(cat "$W/lp.rc")" = run ] && [ "$(tr '\n' ' ' < "$W/lp.codes")" = "200 " ]; } || { echo "FAIL: loops at the printed $z MiB 1 Serve — rc $(cat "$W/lp.rc") codes [$(tr '\n' ' ' < "$W/lp.codes")] [$(head -c 300 "$W/lp.err")]"; fail=$((fail + 1)); }
-    lpRun "$W/lp" "$z" 4
-    { [ "$(cat "$W/lp.rc")" = 102 ] && grep -q '(64 loops for 2 listeners, ' "$W/lp.err"; } || { echo "FAIL: loops at $z MiB 4 Serves should stop at the 2nd listener — rc $(cat "$W/lp.rc") [$(head -c 300 "$W/lp.err")]"; fail=$((fail + 1)); }
-    lpRun "$W/lp" $((z + 3 * st)) 4
-    { [ "$(cat "$W/lp.rc")" = run ] && [ "$(tr '\n' ' ' < "$W/lp.codes")" = "200 200 200 200 " ]; } || { echo "FAIL: loops at $((z + 3 * st)) MiB 4 Serves — rc $(cat "$W/lp.rc") codes [$(tr '\n' ' ' < "$W/lp.codes")] [$(head -c 300 "$W/lp.err")]"; fail=$((fail + 1)); }
-    lpRun "$W/lp.m218" 66 1
+    lpRun "$W/lp" "$z" 1 run
+    { [ "$(cat "$W/lp.rc")" = run ] && [ "$(tr '\n' ' ' < "$W/lp.codes")" = "200 " ]; } || { echo "FAIL: loops at the printed $z MiB 1 Serve — rc $(cat "$W/lp.rc") codes [$(tr '\n' ' ' < "$W/lp.codes")] [$(head -c 300 "$W/lp.err")] {$(tr '\n' ';' < "$W/lp.diag")}"; fail=$((fail + 1)); }
+    lpRun "$W/lp" "$z" 4 exit
+    # 止まる listener は2本目以降のどれか（Serveは並んで始まるので、ある Serve が数える時点の登録の数は始まりの順で決まる — 2本目の検査の前に3本目が
+    # 登録すれば3本で数える）。保証は「1本なら入る値で、4本は和で止まる」ことで、何本目で止まるかではない。本数とループの数（ワーカー32 × 本数）の整合は見る
+    lk=$(sed -n 's/.*(\([0-9]*\) loops for \([0-9]*\) listeners, .*/\1 \2/p' "$W/lp.err")
+    lks=${lk#* }
+    { [ "$(cat "$W/lp.rc")" = 102 ] && [ -n "$lk" ] && set -- $lk && [ "$2" -ge 2 ] && [ "$2" -le 4 ] && [ "$1" = $((32 * $2)) ]; } || { echo "FAIL: loops at $z MiB 4 Serves should stop at the 2nd to 4th listener — rc $(cat "$W/lp.rc") [$(head -c 300 "$W/lp.err")] {$(tr '\n' ';' < "$W/lp.diag")}"; fail=$((fail + 1)); }
+    lpRun "$W/lp" $((z + 3 * st)) 4 run
+    { [ "$(cat "$W/lp.rc")" = run ] && [ "$(tr '\n' ' ' < "$W/lp.codes")" = "200 200 200 200 " ]; } || { echo "FAIL: loops at $((z + 3 * st)) MiB 4 Serves — rc $(cat "$W/lp.rc") codes [$(tr '\n' ' ' < "$W/lp.codes")] [$(head -c 300 "$W/lp.err")] {$(tr '\n' ';' < "$W/lp.diag")}"; fail=$((fail + 1)); }
+    lpRun "$W/lp.m218" 66 1 run
     [ "$(cat "$W/lp.rc")" != 102 ] || { echo "FAIL: mutant 218 (no limit on the listen loops) was not caught"; fail=$((fail + 1)); }
-    lpRun "$W/lp.m219" 66 1
+    lpRun "$W/lp.m219" 66 1 exit
     set -- $(lpLeast); z5=${1:-0}
-    lpRun "$W/lp.m219" "$z5" 1
-    [ "$(cat "$W/lp.rc")" = run ] && { echo "FAIL: mutant 219 (least memory limit without the slack) was not caught — runs at $z5 MiB"; fail=$((fail + 1)); }
-    lpr="1 Serve 66 MiB → 102 (least $z MiB, +$st MiB per listener) · 4 Serves at least + 3 × step → 200 × 4 (mutants 218, 219)"
+    lpRun "$W/lp.m219" "$z5" 1 run
+    # 捕まらない = 余白なしの値で起動して ready を出し、応答した（200）。60秒たって生きているだけ（止まりかけて応答しない）は、表示の値で動かないので捕まえた側
+    { [ "$(cat "$W/lp.rc")" = run ] && [ "$(tr '\n' ' ' < "$W/lp.codes")" = "200 " ]; } && { echo "FAIL: mutant 219 (least memory limit without the slack) was not caught — runs and serves at $z5 MiB"; fail=$((fail + 1)); }
+    [ -s "$W/lp.diag" ] && echo "parbudget: ⑰ mutant 219 at $z5 MiB did not serve within the wait (counted as caught): $(tr '\n' ';' < "$W/lp.diag")"
+    lpr="1 Serve 66 MiB → 102 (least $z MiB, +$st MiB per listener) · 4 Serves at the least → 102 at listener ${lks:-?} · at least + 3 × step → 200 × 4 (mutants 218, 219)"
 fi
 # ⑱ プールの入場は根も見る（testdata/parbudget/rootshed.sober）: 根の天井64 MiBで、天井の大きいプールに宣言4 MiBの子を64本。
 #   W 1 / 8 とも、shedが起き（shed true）、根の計上は天井を越えない（fits true）。ミュータント220（根であふれたら超過で入場）では全部入って天井を越える

@@ -1,0 +1,9 @@
+@@full	57696330ccc5a417	1517	39822
+@head	252e1758b86936ce	0	110
+func TestMissingPath	67e66526b6e5f594	38	1266
+func TestOpenStatPRead	f8e8521f9e657d15	109	3316
+func TestSocketAndClock	1a2dbd74959fd89c	57	1829
+func cstr	487a9d4d18864ab9	30	1067
+func must	e3eda370387234c1	9	427
+func zeros	40e2f3442e8a1001	17	675
+type Failed	f8d2b21a511b8d7f	1	67

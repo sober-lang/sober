@@ -64,6 +64,40 @@ func leaseBuiltin(st mut St, k int, args desugar.ListRef, at desugar.NodeRef) (i
     return one1(mut st, t, out), nil
 }
 
+// 番地aを含む今のtaskのregionの深度（(TC_BASE, 今の深度] の表のスロット — 予約ページは偽の基底から大きさの範囲がページの終わりを覆う。
+// 予約ページから本物のスロットへ移した深度は、移す前に予約ページに確保した中身も見る）。見つからなければfb
+func leaseDepthOf(st mut St, a int, fb int) int {
+    meta := globaladdr(mut st, st.meta)
+    sg := globaladdr(mut st, st.slotsG)
+    tcb := load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
+    base := load(mut st, itop(mut st, tcb), TC_BASE)
+    w := load(mut st, meta, W_DEPTH)
+    sz := load(mut st, meta, W_SLOT_SIZE)
+    loop := newBlock(mut st)
+    k := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    found := newBlock(mut st)
+    done := newBlock(mut st)
+    res := param(mut st, done, TyI64)
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, base, iconst(mut st, 1))))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLe, k, w), body, -1, done, list1(mut st, fb))
+    setCur(mut st, body)
+    mut hit := cmp(mut st, CUlt, bin(mut st, BSub, a, load(mut st, gepWord(mut st, sg, k), 0)), sz)
+    if winArm(mut st) {
+        // 予約ページr = k − BASE − 1（0〜WIN_N − 1）のページ [終わり − W, 終わり)
+        rr := bin(mut st, BSub, bin(mut st, BSub, k, base), iconst(mut st, 1))
+        we := bin(mut st, BAdd, winAnchor(mut st, tcb), bin(mut st, BMul, rr, iconst(mut st, WIN_SZ)))
+        inW := cmp(mut st, CUlt, bin(mut st, BSub, a, bin(mut st, BSub, we, iconst(mut st, WIN_SZ))), iconst(mut st, WIN_SZ))
+        hit = bin(mut st, BOr, hit, bin(mut st, BAnd, inW, cmp(mut st, CUlt, rr, iconst(mut st, WIN_N))))
+    }
+    condbr(mut st, hit, found, -1, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
+    setCur(mut st, found)
+    br(mut st, done, list1(mut st, k))
+    setCur(mut st, done)
+    return res
+}
+
 // 値の列 vs の i 番目
 func leaseArg(st mut St, vs int, i int) int {
     return desugar.HeapGet(mut st.d, vs + 1 + i)
@@ -121,19 +155,24 @@ func buildLeaseRt(st mut St) {
     }
     ret(mut st, zero)
     setCur(mut st, b10)
-    // op 11: 今の深度（std/tlsのacceptが格納場所を作った深度を記録する — op 12の確保先）
+    // op 11: 今の深度（std/tlsが格納場所を作った深度を記録する — op 12の確保先の予備。格納場所が今のtaskのregionに見つからないときだけ使う）
     b11 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 11)))
     ret(mut st, regionDepth(mut st))
     setCur(mut st, b11)
-    // op 12: blk[off]が0なら、blk[off + 1]の深度にvワードを確保して番地をblk[off]へ書く。結果 = blk[off]の番地（std/tlsの受けの持ち越しの席 —
+    // op 12: blk[off]が0なら、blkの住む深度にvワードを確保して番地をblk[off]へ書く。結果 = blk[off]の番地（std/tlsの受けの持ち越しの席 —
     // 切片をまたいだ接続だけが、格納場所と同じ深度に1回確保する。深度を実引数で受けるrt.region_alloc — 今の深度のレジスタは書き換えない）。
+    // 深度はblk[off]の番地を含む今のtaskのスロット（予約ページを含む）から引く（leaseDepthOf）。見つからなければ（taskの無いプログラム・
+    // 今のtaskのregionの外）blk[off + 1]に記録した深度。記録は記録した関数の深度で、その関数が自分のregionに入れば呼び手より深い
+    // （返ると死ぬ深度 — 席がそこに確保されると、そのスロットを後で取った要求のregionや別のtaskを壊す）。
     // ミュータント112（検査の自己検査 — std/tlsのTestNetConn）: 今の深度に確保する（受けの関数のregionに置かれ、breakの後の読みで壊れる）
+    // ミュータント240（std/tlsのTestNetConnOpen）: 記録した深度に確保する。openConnの記録は呼び手より深く、openConnが返った後に同じ深度を使う関数が席を壊す
     b12 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 12)))
     have := load(mut st, addr, 0)
     bNew := branchIf(mut st, cmp(mut st, CNe, have, zero))
     ret(mut st, have)
     setCur(mut st, bNew)
-    seat := ptoi(mut st, call(mut st, st.rtRalloc, list2(mut st, if st.rtMut == 112 { regionDepth(mut st) } else { load(mut st, addr, 1) }, 3)))
+    sd := if mutIs(st.rtMut, "112") { regionDepth(mut st) } else if st.taskUse && !mutIs(st.rtMut, "240") { leaseDepthOf(mut st, ptoi(mut st, addr), load(mut st, addr, 1)) } else { load(mut st, addr, 1) }
+    seat := ptoi(mut st, call(mut st, st.rtRalloc, list2(mut st, sd, 3)))
     store(mut st, addr, 0, seat)
     ret(mut st, seat)
     setCur(mut st, b12)
@@ -169,7 +208,7 @@ func buildLeaseRt(st mut St) {
         atomicXadd(mut st, mn15, MN_LED, 3)
         ret(mut st, one)
         setCur(mut st, bPos)
-        if st.rtMut == 211 {
+        if mutIs(st.rtMut, "211") {
             ret(mut st, one)
         } else {
             loop := newBlock(mut st)
@@ -190,7 +229,7 @@ func buildLeaseRt(st mut St) {
     }
     setCur(mut st, bHi)
     // op 2: 取る（使用中なら0）。ミュータント15（検査の自己検査 — schedfuzz）: フラグを見ずに取る（予約ページの中で譲ったtaskの格納場所を別の予約ページが共有する）
-    bFree := branchIf(mut st, if st.rtMut == 15 { iconst(mut st, 0) } else { cmp(mut st, CNe, load(mut st, addr, 0), zero) })
+    bFree := branchIf(mut st, if mutIs(st.rtMut, "15") { iconst(mut st, 0) } else { cmp(mut st, CNe, load(mut st, addr, 0), zero) })
     ret(mut st, zero)
     setCur(mut st, bFree)
     store(mut st, addr, 0, one)
@@ -223,7 +262,7 @@ func buildLeaseRt(st mut St) {
     setCur(mut st, done)
     store(mut st, tcb, TC_LEASE, stop)
     // 1つでも外したら死の通し番号を上げる（lock xadd — フラグのstoreの後ろの柵を兼ねる）。ミュータント55（検査の自己検査 — lot_test）: 上げない
-    if st.rtMut != 55 {
+    if !mutIs(st.rtMut, "55") {
         bump := newBlock(mut st)
         out := newBlock(mut st)
         condbr(mut st, cmp(mut st, CNe, head, stop), bump, -1, out, -1)
@@ -236,9 +275,9 @@ func buildLeaseRt(st mut St) {
 }
 
 // 子の入口の出口でtaskのチェーンに残ったleaseのフラグを外す（fdDrainCallから — 死・切られた子は予約ページのdeferが走らない）
-func leaseDrainCall(st mut St) {
+func leaseDrainCall(st mut St, tcb int) {
     if st.rtLeaseDrain != -1 {
-        call(mut st, st.rtLeaseDrain, list2(mut st, 0, iconst(mut st, 0)))
+        call(mut st, st.rtLeaseDrain, list2(mut st, tcb, iconst(mut st, 0)))
     }
 }
 
@@ -269,15 +308,50 @@ func leaseTrim(st mut St) {
     condbr(mut st, cmp(mut st, CLe, used, size), rel, -1, nxt, -1)
     setCur(mut st, rel)
     // ミュータント43: 予約ページの守りを外す（rt.region_enterの返しと同じ）
-    if winArm(mut st) && st.rtMut != 43 {
+    if winArm(mut st) && !mutIs(st.rtMut, "43") {
         relW := newBlock(mut st)
         condbr(mut st, isWinT(mut st, meta, s0, curTcb(mut st)), nxt, -1, relW, -1)
         setCur(mut st, relW)
     }
     // madvise(s, used, MADV_DONTNEED = 4)。失敗は無視（返せなくても意味は変わらない）
-    syscall(mut st, list4(mut st, iconst(mut st, 28), s, used, iconst(mut st, 4)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), s, used, iconst(mut st, 4)))
     br(mut st, nxt, -1)
     setCur(mut st, nxt)
     br(mut st, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
     setCur(mut st, done)
+}
+
+// 組み込みstd_mutantの値: 選ばれたstdのミュータントのビット（ビルド時の定数 — 通常のbuildは0）。
+// 1 = anchor-give-skip・2 = anchor-give-twice・4 = anchor-nomark・8 = anchor-unanchor-first（意味はmutants.soberの一覧）
+func stdMutantBits(m string) int {
+    return (if mutIs(m, "anchor-give-skip") { 1 } else { 0 }) | (if mutIs(m, "anchor-give-twice") { 2 } else { 0 }) | (if mutIs(m, "anchor-nomark") { 4 } else { 0 }) | (if mutIs(m, "anchor-unanchor-first") { 8 } else { 0 })
+}
+
+// 命令iがrt.lease_opの呼び出しで、opの実引数が、今の深度を読まず今の深度へ確保しない定数か（関数fの中で定義の命令を探す）。
+// 6は今の深度より深いスロットを返し、11は今の深度を返し、12は確保する（ミュータント112では今の深度へ）。定数でないopは分からない
+func leaseQuiet(st mut St, f FnRef, i InsRef) bool {
+    if st.rtLeaseOp == -1 || irInsOp(mut st, i) != OpCall || irInsFn(mut st, i) != st.rtLeaseOp {
+        return false
+    }
+    args := desugar.ListRef(irInsB(mut st, i))
+    if lenL(mut st, args) < 1 {
+        return false
+    }
+    v := latI(mut st, args, 0)
+    mut b := irFnBHead(mut st, f)
+    while b != -1 {
+        mut d := irBlkIHead(mut st, b)
+        while d != -1 {
+            if irInsRes(mut st, d) == v {
+                if irInsOp(mut st, d) != OpConst {
+                    return false
+                }
+                op := irInsA(mut st, d)
+                return op != 6 && op != 11 && op != 12
+            }
+            d = irInsNext(mut st, d)
+        }
+        b = irBlkNext(mut st, b)
+    }
+    return false
 }

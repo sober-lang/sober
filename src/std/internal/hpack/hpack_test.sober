@@ -961,3 +961,38 @@ func TestHuffFastEscape() {
     f := Fields(d, freeze(fs))
     assert(len(f) == 4 && eqb(o[f[2]:f[2] + f[3]], val))
 }
+
+// Huffmanの字句の記憶: 同じ符号の字句を繰り返し、記憶の項の数（8）を越える種類も混ぜて解いた結果が、毎回期待どおりであること。
+// 足す形の字句（輪へ書く・表に足す）でも同じ。当たりの道は記憶を写す（記憶の字を書き換えると、次の同じ字句はその中身になる）
+func TestHuffMemo() {
+    mut d := Dec{}
+    Init(mut d)
+    vs := []string{"/json/1?m=3", "/json/5?m=7", "/baseline2?a=1&b=1", "/a", "/bb", "/ccc", "/dddd", "/eeeee", "/ffffff", "/json/50?m=6"}
+    mut r := 0
+    while r < 3 {
+        for v <- vs {
+            // :path（4番の名前）の足さない字句・x-v の足す字句（どちらも値はHuffman）
+            mut blk := mut []byte{}
+            blk = append(blk, byte(0x04))
+            putStr(mut blk, bytes(v), true)
+            blk = append(blk, byte(0x40))
+            putStr(mut blk, bytes("x-v"), false)
+            putStr(mut blk, bytes(v), true)
+            mut out := mut []byte{}
+            mut fs := mut []int{}
+            assert(Decode(mut d, freeze(blk), mut out, mut fs, 1 << 20) == Ok)
+            assert(eqb(render(freeze(out), Fields(d, freeze(fs))), bytes(":path: ${v}\nx-v: ${v}\n")))
+        }
+        r += 1
+    }
+    // 直前に置いたのは /json/50?m=6。記憶の字の1字目を書き換えると、次の同じ字句はその字になる
+    e := (d.ents[hmL + hmE] + hmE - 1) & (hmE - 1)
+    d.ring[hmB + e * hmW + hmEnc] = 'X'
+    mut blk := mut []byte{}
+    blk = append(blk, byte(0x04))
+    putStr(mut blk, bytes("/json/50?m=6"), true)
+    mut out := mut []byte{}
+    mut fs := mut []int{}
+    assert(Decode(mut d, freeze(blk), mut out, mut fs, 1 << 20) == Ok)
+    assert(eqb(render(freeze(out), Fields(d, freeze(fs))), bytes(":path: Xjson/50?m=6\n")))
+}

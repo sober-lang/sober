@@ -25,6 +25,7 @@ import "std/http"
 import "std/internal/deflate"
 import "std/internal/fcache"
 import "std/internal/mux"
+import "std/internal/sys"
 import "std/io"
 import "std/json"
 import "std/net"
@@ -465,8 +466,8 @@ func Form(r Request, key string) string? {
     return pairOf(b, key)
 }
 
-// 本文を JSON として読んだ表（std/json の Doc — 型へは `json.Decode[T](d, json.Root(d))`。総称の包み〔T を受ける関数〕は
-// json.Decode の型引数が具体の struct を要るので書けない）
+// 本文を JSON として読んだ表（std/json の Doc — 型へは `json.Decode[T](d, json.Root(d))`）
+// FIXME(decode-generic): json.Decode の型引数は具体の struct でないといけないので、T を受ける総称の包みが書けない。外れたら、本文を T へ読む JsonBody[T](r) を足す
 @errors(json.BadJson)
 @effects()
 func JsonDoc(r Request) (json.Doc, error?) {
@@ -628,7 +629,7 @@ func Dispatch(routes []Route, r Request) Response {
 
 // ルートの方針rcをレスポンスwにコピーする — 成功のレスポンス（2xx）と304にだけ。404 / 412 / 500に行のmax-ageを付けると、CDNが「無い」を行の寿命だけ
 // 配り続ける（名前に版を入れた資産のFresh{immutable} なら1年）。コピーしないレスポンスは既定のprivate。
-// Dispatchの外に置くのは、レスポンスの受け皿をハンドラを呼ぶパスのスタックに載せないため
+// Dispatchの外に置くのは、レスポンスの受け皿をハンドラを呼ぶパスのスタックに載せないため。FIXME(frame-all-paths): 関数の枠は冷たい道の局所も合わせた大きさになる（shrink-wrappingは棄てた案）。冷たい道の中だけで枠を延ばす形が入ったら、Dispatchの中に戻す
 func policed(w Response, rc Cache?) Response {
     st := int(w.status)
     if rc == nil || w.cache != nil || !(st >= 200 && st < 300 || w.status == http.NotModified) {
@@ -637,7 +638,7 @@ func policed(w Response, rc Cache?) Response {
     return withCache(w, rc)
 }
 
-// 一致する行の無いリクエストのレスポンス（405 + Allowか404）。Dispatchの外に置くのは、レスポンスの組み立ての枠をハンドラを呼ぶパスのスタックに載せないため
+// 一致する行の無いリクエストのレスポンス（405 + Allowか404）。Dispatchの外に置くのは、レスポンスの組み立ての枠をハンドラを呼ぶパスのスタックに載せないため。FIXME(frame-all-paths): 関数の枠は冷たい道の局所も合わせた大きさになる（shrink-wrappingは棄てた案）。冷たい道の中だけで枠を延ばす形が入ったら、Dispatchの中に戻す
 // どの行にも一致しないCONNECTは501（サーバーはCONNECTを実装しない。RFC 9110 9.1）・asterisk-form（ターゲットが "*"）はOPTIONSだけで、
 // ほかのメソッドは400（RFC 9112 3.2）。OPTIONS * はサーバー全体への問いで、204（本文なし）を返す（RFC 9110 9.3.7。Allowは付けない:
 // 表の外のハンドラ〔ServeConnのrouteで表の前に分ける経路〕があるので、表から全体のメソッドを列挙できない）。行のパターンは '/' で始まるので "*" と一致する行は無い
@@ -741,7 +742,7 @@ const staticMemMax = 4294967296
 // If-None-Match が無く If-Modified-Since が Last-Modified とちょうど等しければ 304（等しいだけ — 古い版へ戻したデプロイで新しい版を使い続けさせない）。
 // 304 の頭は ETag・Cache-Control・（precompressed なら）Vary だけ。置き場から送る本文は確かめた版の全体（送る間にファイルが変わっても混ざらない）。
 // 置き場に持てずに開いた形では、開いてから送るまでの間にファイルが差し替わったら（大きさか更新時刻が変われば）接続を閉じる。
-// root を開いた io.Root で受けないのは、行の handler も stream も値のクロージャで、同一性の型を捕捉できないから（language.md 28 節「静的ファイル」）
+// FIXME(capture-identity): 値として持つラムダ（行の handler・stream）は同一性の型（io.Root）を捕捉できないので、root をパスで受けて開き直す。外れたら、Static は開いた io.Root を受けて行のラムダに捕捉させる
 @effects(panic)
 func Static(prefix string, root string, precompressed bool?, cache Cache?, memory int?) []Route {
     pc := if precompressed != nil { precompressed } else { false }
@@ -852,10 +853,11 @@ func staticGet(root string, pc bool, mem int, r Request) Response {
             rb, kb := internal.fcache.Get(anc, ri, root, rel + ".br")
             if kb == internal.fcache.Hit {
                 ib := recInfo(anc, rb)
+                tb := recTag(anc, rb, "br")
                 if !internal.fcache.Valid(anc, rb) {
                     return staticOpen(root, pc, r, rel)
                 }
-                return staticOf(r, root, rel + ".br", ib, ct, "br", true, rb)
+                return staticOf(r, root, rel + ".br", ib, ct, "br", true, rb, tb)
             }
             if kb == internal.fcache.Miss {
                 return staticOpen(root, pc, r, rel)
@@ -865,10 +867,11 @@ func staticGet(root string, pc bool, mem int, r Request) Response {
             rg, kg := internal.fcache.Get(anc, ri, root, rel + ".gz")
             if kg == internal.fcache.Hit {
                 ig := recInfo(anc, rg)
+                tg := recTag(anc, rg, "gzip")
                 if !internal.fcache.Valid(anc, rg) {
                     return staticOpen(root, pc, r, rel)
                 }
-                return staticOf(r, root, rel + ".gz", ig, ct, "gzip", true, rg)
+                return staticOf(r, root, rel + ".gz", ig, ct, "gzip", true, rg, tg)
             }
             if kg == internal.fcache.Miss {
                 return staticOpen(root, pc, r, rel)
@@ -876,10 +879,36 @@ func staticGet(root string, pc bool, mem int, r Request) Response {
         }
     }
     inf := recInfo(anc, rec)
+    tag := recTag(anc, rec, "")
     if !internal.fcache.Valid(anc, rec) {
         return staticOpen(root, pc, r, rel)
     }
-    return staticOf(r, root, rel, inf, ct, "", pc, rec)
+    return staticOf(r, root, rel, inf, ct, "", pc, rec, tag)
+}
+
+// 置き場の記録recの弱いETag（記録を作るときに書いた「更新時刻の16進-大きさの16進」から — etagOfと同じ綴り。呼び手は後でValidを確かめる）
+func recTag(anc []int, rec int, enc string) string {
+    t := internal.fcache.Tag(anc, rec)
+    if len(t) == 0 {
+        return ""
+    }
+    sfx := bytes(if enc == "br" { "-br" } else if enc == "gzip" { "-gz" } else { "" })
+    mut b := mut []byte{}
+    b = append(b, byte(87))
+    b = append(b, byte(47))
+    b = append(b, byte(34))
+    mut j := 0
+    while j < len(t) {
+        b = append(b, t[j])
+        j += 1
+    }
+    mut i := 0
+    while i < len(sfx) {
+        b = append(b, sfx[i])
+        i += 1
+    }
+    b = append(b, byte(34))
+    return string(freeze(b)) catch ""
 }
 
 // 置き場の記録recの属性（通常のファイル）
@@ -898,23 +927,23 @@ func staticOpen(root string, pc bool, r Request, rel string) Response {
         if accepts(r, "br", "br") {
             sb, eb := statUnder(root, rel + ".br")
             if eb == nil {
-                return staticOf(r, root, rel + ".br", sb, ct, "br", true, 0)
+                return staticOf(r, root, rel + ".br", sb, ct, "br", true, 0, "")
             }
         }
         if acceptsGzip(r) {
             sg, eg := statUnder(root, rel + ".gz")
             if eg == nil {
-                return staticOf(r, root, rel + ".gz", sg, ct, "gzip", true, 0)
+                return staticOf(r, root, rel + ".gz", sg, ct, "gzip", true, 0, "")
             }
         }
-        return staticOf(r, root, rel, st, ct, "", true, 0)
+        return staticOf(r, root, rel, st, ct, "", true, 0, "")
     }
-    return staticOf(r, root, rel, st, ct, "", false, 0)
+    return staticOf(r, root, rel, st, ct, "", false, 0, "")
 }
 
 // rootの下のfile（属性st・符号化enc・coded = 符号化を選んだレスポンス〔Varyを付ける〕）のレスポンス — 条件が偽なら304 / 412・他は200
-func staticOf(r Request, root string, file string, st io.FileInfo, ct string, enc string, coded bool, rec int) Response {
-    tag := etagOf(st, enc)
+func staticOf(r Request, root string, file string, st io.FileInfo, ct string, enc string, coded bool, rec int, pre string) Response {
+    tag := if pre != "" { pre } else { etagOf(st, enc) }
     mt := st.modTime
     // Last-ModifiedはDateの秒より後にしない（未来の更新時刻のファイル。RFC 9110 8.8.2.1）。条件の比較も同じ秒で行う。
     // Dateの行の無い接続は抑えず、RFC 850の年の窓は更新時刻の年から決める
@@ -1005,8 +1034,8 @@ func sendRec(rec int, root string, file string, n int, mt int, out mut Out, emit
     }
     rm := out.rm
     if rm != nil {
-        e := h2SendRec(rm, out.rsid, out.rslot, anc, rec, n)
-        internal.fcache.Release(anc, seat)
+        // 席はh2SendRecが返すか接続へ渡す
+        e := h2SendRec(rm, out.rsid, out.rslot, anc, rec, n, seat)
         if e == nil {
             out.n = n
             out.rfin = true
@@ -1030,7 +1059,39 @@ func sendRec(rec int, root string, file string, n int, mt int, out mut Out, emit
 // 属性stの実体（符号化encの変種）の弱いETag — 変種ごとにマークを変える（同じETagの2つのバイト列は中継のキャッシュの毒）
 func etagOf(st io.FileInfo, enc string) string {
     sfx := if enc == "br" { "-br" } else if enc == "gzip" { "-gz" } else { "" }
-    return "W/\"${hexOf(st.modTime)}-${hexOf(st.size)}${sfx}\""
+    mut b := mut []byte{}
+    b = append(b, 'W')
+    b = append(b, '/')
+    b = append(b, '"')
+    hexInto(mut b, st.modTime)
+    b = append(b, '-')
+    hexInto(mut b, st.size)
+    for x <- bytes(sfx) {
+        b = append(b, x)
+    }
+    b = append(b, '"')
+    return string(freeze(b)) catch ""
+}
+
+// n の 16 進（小文字・負なら先頭に '-'）を b の後ろへ（上の桁から直に — hexOf と同じ綴り）
+func hexInto(b mut []byte, n int) {
+    if n == 0 {
+        b = append(b, '0')
+        return
+    }
+    v := if n < 0 { 0 - n } else { n }
+    if n < 0 {
+        b = append(b, '-')
+    }
+    mut sh := 0
+    while sh < 60 && (v >> (sh + 4)) != 0 {
+        sh += 4
+    }
+    while sh >= 0 {
+        d := (v >> sh) & 15
+        b = append(b, byte(if d < 10 { 48 + d } else { 87 + d }))
+        sh -= 4
+    }
 }
 
 // n の 16 進（小文字・負なら先頭に '-'）
@@ -1159,12 +1220,58 @@ func tagIn(b []byte, s int, e int, tag []byte, weak bool) bool {
 
 // エポックからの秒 sec（0 以上）の IMF-fixdate（`Sun, 06 Nov 1994 08:49:37 GMT` — RFC 9110 5.6.7）
 func httpDate(sec int) string {
+    mut b := mut []byte{}
+    dateInto(mut b, sec)
+    return string(freeze(b)) catch ""
+}
+
+// エポックからの秒 sec（0 以上）の IMF-fixdate を b の後ろに書く（httpDate と同じ綴り — 文字列を経ない）
+func dateInto(b mut []byte, sec int) {
     days := sec / 86400
     t := sec % 86400
     y, m, d := civilOf(days)
-    wd := []string{"Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"}[days % 7]
-    mn := monthNames()[m - 1]
-    return "${wd}, ${pad(d, 2)} ${mn} ${pad(y, 4)} ${pad(t / 3600, 2)}:${pad(t / 60 % 60, 2)}:${pad(t % 60, 2)} GMT"
+    wi := 3 * (days % 7)
+    wd := bytes("ThuFriSatSunMonTueWed")
+    b = append(b, wd[wi])
+    b = append(b, wd[wi + 1])
+    b = append(b, wd[wi + 2])
+    b = append(b, byte(44))
+    b = append(b, byte(32))
+    put2(mut b, d)
+    b = append(b, byte(32))
+    mi := 3 * (m - 1)
+    mn := bytes("JanFebMarAprMayJunJulAugSepOctNovDec")
+    b = append(b, mn[mi])
+    b = append(b, mn[mi + 1])
+    b = append(b, mn[mi + 2])
+    b = append(b, byte(32))
+    mut p := 1000
+    while p * 10 <= y {
+        p = p * 10
+    }
+    while p > 0 {
+        b = append(b, byte(48 + y / p % 10))
+        p = p / 10
+    }
+    b = append(b, byte(32))
+    put2(mut b, t / 3600)
+    b = append(b, byte(58))
+    put2(mut b, t / 60 % 60)
+    b = append(b, byte(58))
+    put2(mut b, t % 60)
+    b = append(b, byte(32))
+    b = append(b, byte(71))
+    b = append(b, byte(77))
+    b = append(b, byte(84))
+}
+
+// 10000-01-01T00:00:00Z の秒（これより前の IMF-fixdate は 29 バイト — 年が 4 桁）
+const dateMax = 253402300800
+
+// n（0〜99）の 10 進 2 桁を b の後ろに書く
+func put2(b mut []byte, n int) {
+    b = append(b, byte(48 + n / 10))
+    b = append(b, byte(48 + n % 10))
 }
 
 // n（0 以上）の 10 進を w 桁に 0 で詰めたもの
@@ -1416,8 +1523,17 @@ func matchKind(p []byte, s []byte) int {
     if np == 0 || ns == 0 || p[0] != '/' || s[0] != '/' {
         return 0
     }
+    // 静的な字面の先頭は8バイトずつ比べる: 両方に8バイトあり、等しく、パターンの8バイトに ':' と '*' が無い間だけ進む
+    // （':' と '*' はセグメントの頭ならパラメータの始まりなので、含む語から先は下の1バイトずつの道で見る）
     mut i := 1
-    mut j := 1
+    while i + 8 <= np && i + 8 <= ns {
+        x := sysLoad64(p, i)
+        if x != sysLoad64(s, i) || swAny2(x, swColon, swStar) {
+            break
+        }
+        i += 8
+    }
+    mut j := i
     mut kind := 1
     while i < np {
         c := p[i]
@@ -1470,7 +1586,9 @@ func moreSpecific(a []byte, b []byte) bool {
 }
 
 // cのリクエストを順にrouteに渡してレスポンスを書く（keep-alive）。相手が閉じる（FIN）・Connection: close・HTTP/1.0の既定・誤りのレスポンスの後で返る
-// （閉じるのは呼び手 — net.Serveの接続のtaskの出口）。maxHead = リクエストの頭の上限（既定8 KiB — 超えたら431）・maxBody = 本文の上限
+// （閉じるのは呼び手 — net.Serveの接続のtaskの出口）。閉じると決めて返るとき（Connection: close・HTTP/1.0の既定・誤りのレスポンス）は、平文の接続なら
+// 送りを閉じてから、相手のFINか64 KiBか約2秒まで受けを読み捨ててから返る（lingering close。閉じを決めた後に届いたデータで閉じがRSTになり、相手が
+// 応答を失わないように）。期限切れと送り・受けの失敗で返るときは読み捨てない。maxHead = リクエストの頭の上限（既定8 KiB — 超えたら431）・maxBody = 本文の上限
 // （既定16 KiB。超えたら413。chunkの大きさの行の数がintに収まらなければ400）。ターゲットに0x80以上のバイトがあれば400（非ASCIIは%エンコードして送る）。
 // absolute-formのターゲット（RFC 9112 3.2.2）は受け、Hostはターゲットのauthorityを使う（受けたHostは無視する）。Transfer-Encodingのchunkedに付いた
 // パラメータは読み捨てる（Content-Lengthとの併記は400）。レスポンスの頭にはDate（IMF-fixdate。ワーカーごとに秒が変わったときだけ作り直す値で、
@@ -1501,7 +1619,7 @@ func ServeConn(c net.Conn, route func(Request) Response, maxHead int?, maxBody i
 
 // rtのnetのインターフェース（std/netのsysNetOpと同じ組み込み）。ここで使うのはop 9（今のtaskの次の送り1回を送信バッファリングにするフラグ・fdの位置 = 送る前の待ち〔ms〕）・
 // op 11（まとめて送信する。sendGather）・op 14（今のtaskの受けと送りの期限のワードを置く）・op 15（ワーカーの粗い時刻）・op 16（今のtaskをワーカーの期限の列へ入れる。fdの位置 = 接続の番号・負ならなし）・
-// op 17（ワーカーのDateの行の番地。0 = 無し）・op 18（fdの位置の番地の1ワード）
+// op 17（ワーカーのDateの行の番地。0 = 無し）・op 18（fdの位置の番地の1ワード）・op 33（fdの送りを閉じる。未完の送りを待ってから → 0 / 負のerrno）
 @intrinsic("net_op")
 func sysNetOp(op int, fd int, a int, b int) int
 
@@ -1556,7 +1674,7 @@ func sendTimed(c net.Conn, b []byte, ms int) error? {
 // fsend（省略可）= 次に受けを待つレスポンスの送り（keep-aliveのループ — sendFused）: 閉じないレスポンスの列の送りだけがこれを使う。
 // tsend（省略可 — fsendと組み）= 待ってから送るレスポンスの送り（sendTimed）: ループの末尾のDelayedの待ちをserveBufが返したときに使う
 // gsend（省略可 — fsendと組み）= バッチの最後のレスポンスの頭と本文を、繋がずに1回で送る（sendGather）。断られたら（false）serveBufは本文をoutへ積み、fsendで送る
-func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, route func(Request) Response, fd int, maxHead int?, maxBody int?, headWait int?, bodyWait int?, sendWait int?, compression Gzip?, work task.Local?, fsend (func(b []byte) error?)?, tsend (func(b []byte, ms int) error?)?, gsend (func(h []byte, b []byte) bool)?) error? {
+func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, route func(Request) Response, fd int, cl mut closeAt, maxHead int?, maxBody int?, headWait int?, bodyWait int?, sendWait int?, compression Gzip?, work task.Local?, fsend (func(b []byte) error?)?, tsend (func(b []byte, ms int) error?)?, gsend (func(h []byte, b []byte) bool)?) error? {
     mh := if maxHead != nil { maxHead } else { 8192 }
     mb := if maxBody != nil { maxBody } else { 16384 }
     gz := if compression != nil { gzLevel(compression) } else { 0 }
@@ -1587,6 +1705,7 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
         // 持ち越しがあれば、carryInが繋いだコピー（反復のregion）を返す。本文がまだ揃わない・本文の誤りなら空の列（serveBufは何もしない）
         in := if cs.pn == 0 { chunk } else { carryIn(mut cs, mut pend, mut line, chunk, mh, mb) }
         used, shut0, out0, tms, hw, se := serveBuf(send, in, route, mh, mb, gz, fresh, work, mut hist, tsend != nil, su, gsend: gsend)
+        // 送りの失敗・期限切れ（ここと下の ? の戻り）では読み捨てない: 相手はもう受けないか、待たせる上限を越えた相手で、読み捨てても届く応答が無い
         if se != nil {
             return se
         }
@@ -1628,16 +1747,9 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
             }
         }
         if shut != 0 {
-            // 閉じる前の後始末（linger・閉じの送りの片付け）も相手の待ちで止まらないように、頭の期限をもう1回分だけ置く。送りの間隔のビットも足す —
-            // 閉じは送信バッファリングの送りの残りの完了を待つので、読み続ける相手は送りの進みで張り直す（読まない相手は送りの間隔で切る）
-            _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + hu + su, 0, 0)
-        }
-        if shut == 2 {
-            linger(recv)
-            // 閉じは送信バッファリングの送りの残りの完了を待つ: 頭の期限と送りの間隔に戻す
-            _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + hu + su, 0, 0)
-        }
-        if shut != 0 {
+            // 閉じる前の後始末は呼び手がする（closeTail — 要求ごとの道の外）
+            cl.kind = shut
+            cl.hs = hu + su
             return nil
         }
         // 次の受けの期限: この切片でリクエストが1件以上済んだら、次のリクエストの頭を今から数える（Delayedの送りを積んだら満了の後から）。
@@ -2078,8 +2190,44 @@ func joined(pend mut []byte, pn int, b []byte) []byte {
     return freeze(out)
 }
 
+// serveCoreが閉じると決めて返ったときの後始末の材料（kind = serveBufのshut〔0 = 閉じない・1 = 閉じる・2 = 残りを読み捨ててから閉じる〕・hs = 頭の期限と送りの間隔のビットの和）
+type closeAt struct {
+    kind int
+    hs int
+}
+
+// serveCoreが閉じると決めて返った後の後始末（送りの半分閉じ・読み捨て・閉じの送りの片付け）。serveCoreの要求ごとの輪の外で呼ぶ:
+// 輪の中に置くと、接続ごとに1回しか通らない読み捨ての輪の枠と命令が、要求ごとの道に乗る。
+// 後始末も相手の待ちで止まらないように、頭の期限をもう1回分だけ置く。送りの間隔のビットも足す: 半分閉じと閉じは送信バッファリングの送りの残りの
+// 完了を待つので、読み続ける相手は送りの進みで張り直す（読まない相手は送りの間隔で切る）。half = 平文の接続（送りを半分閉じてから読み捨てる）
+func closeTail(cl closeAt, fd int, half bool, recv func(k func([]byte)) error?) {
+    if cl.kind == 0 {
+        return
+    }
+    _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + cl.hs, 0, 0)
+    if half {
+        lingerHalf(fd, recv)
+    } else if cl.kind == 2 {
+        linger(recv)
+    }
+    _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + cl.hs, 0, 0)
+}
+
+// 閉じると決めた接続の後始末（平文）: 送りを閉じて（FIN。送り残しの完了を待ってから）、相手のFINか上限まで読み捨てる。閉じのリクエストの後ろに
+// 何も届いていなくても読み捨てる: 閉じを決めた後に届いたデータで閉じがRSTになり、相手が応答ごと失うことがあるため。先にFINを送るので、応答を読んで
+// 閉じる相手はFINの往復1回で済む。送りを閉じられなければ（相手がもういない）すぐ戻る。
+// TLSの接続は半分閉じない（FINの前にclose_notifyが要る。net.Serveのtlsの経路が、ServeConnの後にclose_notify → 半分閉じ → 読み捨てをする）
+func lingerHalf(fd int, recv func(k func([]byte)) error?) {
+    if sysNetOp(33, fd, 0, 0) != 0 {
+        return
+    }
+    linger(recv)
+    // 受けも閉じる: 呼び手（net.Serve）の閉じる前の後始末が、FINを送らない相手をもう一度上限まで待たないように（次の読みがすぐ0を返す）
+    _ = internal.sys.Shutdown(fd, internal.sys.SHUT_RD)
+}
+
 // 閉じる前に相手の残りを読み捨てる（lingering close — 未読を残して閉じるとRSTになり、送ったレスポンスが相手に届かないことがある。
-// 誤りのレスポンスの後・closeのリクエストの後ろに続きがあったとき。上限 = 相手のFINか64 KiBか2秒）。
+// 上限 = 相手のFINか64 KiBか2秒）。
 // 上限の時間は受けの期限（net_op 14）で置く。期限つきの scope（task.Run の deadline:）の中では受けない（その中の受けで scope の記録が壊れる不具合がある）
 func linger(recv func(k func([]byte)) error?) {
     _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + waitUnits(2000 * task.MS) * 65536, 0, 0)
@@ -2375,6 +2523,7 @@ func fieldLine(b []byte, i int) (int, int, int) {
 // 8バイトのワードの各バイトに同じ字を並べた定数（ワード ^ 定数 で一致のバイトが 0）と、0のバイトのマークの計算・番号引きの定数
 const swSP = 0x2020202020202020
 const swColon = 0x3a3a3a3a3a3a3a3a
+const swStar = 0x2a2a2a2a2a2a2a2a
 const swDEL = 0x7f7f7f7f7f7f7f7f
 const swOne = 0x0101010101010101
 const swIdx = 0x0001020304050607
@@ -2394,6 +2543,13 @@ const hrA2 = 0x5050505050505050
 const hrB2 = 0x4646464646464646
 const hrA3 = 0x1f1f1f1f1f1f1f1f
 const hrB3 = 0x0505050505050505
+
+// ワードxのどれかのバイトが、aかbの字（定数は各バイトに同じ字を並べたもの）か
+func swAny2(x int, a int, b int) bool {
+    u := x ^ a
+    v := x ^ b
+    return ((u - swOne) & (u ^ -1) & swHigh) | ((v - swOne) & (v ^ -1) & swHigh) != 0
+}
 
 // Request.headersの1ワードの下位32ビット（区間の始め）・上位32ビット（区間の終わり）
 func lo32(x int) int {
@@ -3163,6 +3319,10 @@ func chunkOf(p []byte) []byte {
 // Content-Type が圧縮向きか（text/* と application/json — 媒体の型の大小は無視・; の後の引数は見ない）。text/event-stream は外す
 // （SSE — 長命で同時接続が多い流れにレスポンスごとの符号器の作業域を積まない・中継のバッファで遅延が壊れる・秘密を含む流れの圧縮の長さの漏れ — language.md 28 節の「SSE」）
 func compressible(ct string) bool {
+    // Json・Textが付ける値は、字の並びの一致で先に決める（下の読みと同じ結果）
+    if ct == "application/json" || ct == "text/plain" {
+        return true
+    }
     b := bytes(ct)
     e := {
         k := indexIn(b, 0, len(b), ';')
@@ -3292,12 +3452,21 @@ func putHead(put func(p []byte), put1 func(c byte), r Response, keep bool, v10 b
     }
     vs := r.validators
     if vs != nil {
-        put(bytes("ETag: ${vs.etag}\r\n"))
+        put(bytes("ETag: "))
+        put(bytes(vs.etag))
+        put(bytes("\r\n"))
         if vs.modified > 0 {
-            put(bytes("Last-Modified: ${httpDate(vs.modified)}\r\n"))
+            put(bytes("Last-Modified: "))
+            put(bytes(httpDate(vs.modified)))
+            put(bytes("\r\n"))
         }
     }
-    put(bytes(cacheLine(r.cache)))
+    cv := if r.cache == nil { "private" } else { cacheValue(r.cache) }
+    if cv != "" {
+        put(bytes("Cache-Control: "))
+        put(bytes(cv))
+        put(bytes("\r\n"))
+    }
     fs := r.headers
     if fs != nil {
         for f <- fs.list {

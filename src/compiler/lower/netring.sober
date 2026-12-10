@@ -243,7 +243,7 @@ func pbInit(st mut St, rec int) {
     store(mut st, rp, UR_PBR + 2, zero)
     store(mut st, rp, UR_PBR + 3, zero)
     store(mut st, rp, UR_PBR + 4, zero)
-    ri := urSys(mut st, 427, []int{load(mut st, rp, 0), iconst(mut st, 22), urAdd(mut st, rec, UR_PBR * 8), iconst(mut st, 1)})
+    ri := urSys(mut st, sysNr(mut st, "SYS_IO_URING_REGISTER"), []int{load(mut st, rp, 0), iconst(mut st, 22), urAdd(mut st, rec, UR_PBR * 8), iconst(mut st, 1)})
     bNo := branchIf(mut st, cmp(mut st, CEq, ri, zero))
     store(mut st, rp, UR_PBN, pn0)
     store(mut st, rp, UR_PBT, pn0)
@@ -284,7 +284,7 @@ func pbInit(st mut St, rec int) {
     store(mut st, rp, UR_PBR + 2, zero)
     store(mut st, rp, UR_PBR + 3, zero)
     store(mut st, rp, UR_PBR + 4, zero)
-    r := urSys(mut st, 427, []int{load(mut st, rp, 0), iconst(mut st, 22), urAdd(mut st, rec, UR_PBR * 8), iconst(mut st, 1)})
+    r := urSys(mut st, sysNr(mut st, "SYS_IO_URING_REGISTER"), []int{load(mut st, rp, 0), iconst(mut st, 22), urAdd(mut st, rec, UR_PBR * 8), iconst(mut st, 1)})
     store(mut st, rp, UR_PB, bin(mut st, BMul, pr, cmp(mut st, CEq, r, zero)))
     br(mut st, bDone, -1)
     setCur(mut st, bDone)
@@ -437,7 +437,7 @@ func urReapRecv(st mut St, rec int, ud int, res int, fl int, hn BlkRef) {
     store(mut st, m, 0, zero)
     store(mut st, m, 1, res)
     store(mut st, rp, UR_PBF, urAdd(mut st, load(mut st, rp, UR_PBF), -1))
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kxMax(mut st, 0, bin(mut st, BSub, load(mut st, rp, UR_PBN), load(mut st, rp, UR_PBF)))
     }
     qt := load(mut st, np, NR_QT)
@@ -464,7 +464,7 @@ func urReapRecv(st mut St, rec int, ud int, res int, fl int, hn BlkRef) {
     store(mut st, np, NR_FIN, bin(mut st, BOr, load(mut st, np, NR_FIN), iconst(mut st, NR_FINB)))
     br(mut st, bJ, -1)
     setCur(mut st, bX)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kxAdd(mut st, 1, cmp(mut st, CEq, res, iconst(mut st, -105)))
     }
     bEr := branchIf(mut st, cmp(mut st, CNe, res, iconst(mut st, -105)))
@@ -477,7 +477,7 @@ func urReapRecv(st mut St, rec int, ud int, res int, fl int, hn BlkRef) {
     store(mut st, np, NR_ARMED, zero)
     // データが届きうるまま張りが外れた（ENOBUFS か、データつきの終わり）: 受信の上界で数える。FIN と誤りの後はもう届かない
     // ミュータント222: 数えない（読まない接続の受信バッファが数えに入らない — parkres の C の段で鳴る）
-    if st.poolOn && st.rtMut != 222 {
+    if st.poolOn && !mutIs(st.rtMut, "222") {
         bUn := branchIf(mut st, bin(mut st, BOr, cmp(mut st, CGt, res, zero), cmp(mut st, CEq, res, iconst(mut st, -105))))
         rcvUnarm(mut st, np, bin(mut st, BAnd, ud, fdMaskC(mut st)))
         br(mut st, bUn, -1)
@@ -533,10 +533,10 @@ func buildRcvFns(st mut St) {
 // ミュータント229: 累計を足さない（1回の送りの長さだけを見る — TLS・小さい送りの連続・h2c の段で鳴る）
 func sndCharge(st mut St, np int, fd int, n int) {
     f := chF(mut st, NETF_SNDCH)
-    if !st.poolOn || f == -1 || st.rtMut == 231 {
+    if !st.poolOn || f == -1 || mutIs(st.rtMut, "231") {
         return
     }
-    if st.rtMut == 229 {
+    if mutIs(st.rtMut, "229") {
         bM := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CGt, n, iconst(mut st, WB_MAX)), cmp(mut st, CEq, bin(mut st, BAnd, load(mut st, np, NR_FIN), iconst(mut st, NR_SBF)), iconst(mut st, 0))))
         call(mut st, f, list3(mut st, np, fd, n))
         br(mut st, bM, -1)
@@ -602,7 +602,7 @@ func sndChargeBody(st mut St, np int, fd int, n int) {
     br(mut st, bJ, -1)
     setCur(mut st, bOv)
     atomicXadd(mut st, mn, MN_LED, bin(mut st, BSub, iconst(mut st, 0), ub))
-    _ = urSys(mut st, 48, []int{fd, iconst(mut st, 2)})
+    _ = urSys(mut st, sysNr(mut st, "SYS_SHUTDOWN"), []int{fd, iconst(mut st, 2)})
     atomicXadd(mut st, mn, MN_LSHED, iconst(mut st, 1))
     br(mut st, bJ, -1)
     setCur(mut st, bJ)
@@ -637,7 +637,7 @@ func sndCheckBody(st mut St, np int, fd int, k int) {
 func sndQueued(st mut St, fd int) int {
     wk := globaladdr(mut st, st.wkG)
     store(mut st, wk, WK_SCR, iconst(mut st, 0))
-    r := urSys(mut st, 16, []int{fd, iconst(mut st, 21521), ptoi(mut st, gepWord(mut st, wk, iconst(mut st, WK_SCR)))})
+    r := urSys(mut st, sysNr(mut st, "SYS_IOCTL"), []int{fd, iconst(mut st, 21521), ptoi(mut st, gepWord(mut st, wk, iconst(mut st, WK_SCR)))})
     q := bin(mut st, BAnd, load(mut st, wk, WK_SCR), iconst(mut st, 4294967295))
     return bin(mut st, BOr, q, bin(mut st, BSub, iconst(mut st, 0), cmp(mut st, CNe, r, iconst(mut st, 0))))
 }
@@ -664,7 +664,7 @@ func rcvUnarmBody(st mut St, np int, fd int) {
     br(mut st, bJ, -1)
     setCur(mut st, bOv)
     atomicXadd(mut st, mn, MN_LED, iconst(mut st, -RCV_UB))
-    _ = urSys(mut st, 48, []int{fd, iconst(mut st, 2)})
+    _ = urSys(mut st, sysNr(mut st, "SYS_SHUTDOWN"), []int{fd, iconst(mut st, 2)})
     atomicXadd(mut st, mn, MN_LSHED, iconst(mut st, 1))
     br(mut st, bJ, -1)
     setCur(mut st, bJ)
@@ -767,7 +767,7 @@ func lsnOp(st mut St, op int, fd int, a int) {
     spinLock(mut st, mn, MN_LSNL)
     store(mut st, mn, MN_LSNTL, iconst(mut st, 256))
     ti := ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_LSNTI)))
-    r := urSys(mut st, 55, []int{fd, iconst(mut st, 6), iconst(mut st, 11), ti, ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_LSNTL)))})
+    r := urSys(mut st, sysNr(mut st, "SYS_GETSOCKOPT"), []int{fd, iconst(mut st, 6), iconst(mut st, 11), ti, ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_LSNTL)))})
     // a = 2 番目の仮引数: 0 → ワード3の下位32ビット（オフセット24）・1 → 上位（オフセット28）
     w3 := load(mut st, mn, MN_LSNTI + 3)
     v := bin(mut st, BAnd, bin(mut st, BSar, w3, bin(mut st, BMul, bin(mut st, BAnd, a, one), iconst(mut st, 32))), iconst(mut st, 4294967295))
@@ -887,7 +887,7 @@ func rcvCount(st mut St, np int, fdu int, n int, pos bool) {
 // fd に SO_RCVBUF 64 KiB を置く（setsockopt — 失敗は見ない。値は rt.mn の MN_RCV64 の4バイト）
 func rcvClamp(st mut St, fd int) {
     v := ptoi(mut st, gepWord(mut st, globaladdr(mut st, st.mnG), iconst(mut st, MN_RCV64)))
-    _ = urSys(mut st, 54, []int{fd, iconst(mut st, 1), iconst(mut st, 8), v, iconst(mut st, 4)})
+    _ = urSys(mut st, sysNr(mut st, "SYS_SETSOCKOPT"), []int{fd, iconst(mut st, 1), iconst(mut st, 8), v, iconst(mut st, 4)})
 }
 
 // 増分消費の環の受けの完了（res > 0）: バッファ bid の書いた位置から res バイトの区間を作って記録 np の列の末尾へ。
@@ -906,7 +906,7 @@ func reapInc(st mut St, rec int, np int, res int, fl int) {
     store(mut st, m, 0, bin(mut st, BAdd, bin(mut st, BAdd, w0, res), bin(mut st, BShl, dn, iconst(mut st, 32))))
     store(mut st, m, 1, urAdd(mut st, load(mut st, m, 1), 1))
     store(mut st, rp, UR_PBF, bin(mut st, BSub, load(mut st, rp, UR_PBF), dn))
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kxMax(mut st, 0, bin(mut st, BSub, load(mut st, rp, UR_PBN), load(mut st, rp, UR_PBF)))
     }
     k := urAdd(mut st, s, 1)
@@ -931,7 +931,7 @@ func reapInc(st mut St, rec int, np int, res int, fl int) {
 // 受け付けは止めない（カーネルの待ち行列を空け続け、新しく来た接続の SYN を捨てない）。入場は列の末尾〔いちばん新しい fd〕から — op 3
 func lsnPush(st mut St, tab int, np int, res int, zero int, bJ BlkRef) {
     bIn := branchIf(mut st, cmp(mut st, CGe, res, iconst(mut st, NT_CAP)))
-    urSys(mut st, 3, []int{res})
+    urSys(mut st, sysNr(mut st, "SYS_CLOSE"), []int{res})
     br(mut st, bJ, -1)
     setCur(mut st, bIn)
     k := urAdd(mut st, res, 1)
@@ -975,7 +975,7 @@ func lsnPush(st mut St, tab int, np int, res int, zero int, bJ BlkRef) {
     setCur(mut st, bAsk)
     store(mut st, nb, 0, zero)
     // ioctl(fd, FIONREAD) → 受信バッファの未読のバイト数（失敗は受けていないとみなす）
-    rr := urSys(mut st, 16, []int{urAdd(mut st, wq, -1), iconst(mut st, 21531), ptoi(mut st, nb)})
+    rr := urSys(mut st, sysNr(mut st, "SYS_IOCTL"), []int{urAdd(mut st, wq, -1), iconst(mut st, 21531), ptoi(mut st, nb)})
     got := bin(mut st, BAnd, cmp(mut st, CEq, rr, zero), cmp(mut st, CNe, bin(mut st, BAnd, load(mut st, nb, 0), iconst(mut st, 4294967295)), zero))
     bMk := newBlock(mut st)
     condbr(mut st, got, bMk, -1, bV, list1(mut st, wq))
@@ -998,7 +998,7 @@ func lsnPush(st mut St, tab int, np int, res int, zero int, bJ BlkRef) {
     condbr(mut st, bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CNe, sq, zero), cmp(mut st, CNe, sq, k)), cmp(mut st, CLt, si, iconst(mut st, LSN_SCAN))), sb, -1, se, -1)
     setCur(mut st, sb)
     store(mut st, nb, 0, zero)
-    sr := urSys(mut st, 16, []int{urAdd(mut st, sq, -1), iconst(mut st, 21531), ptoi(mut st, nb)})
+    sr := urSys(mut st, sysNr(mut st, "SYS_IOCTL"), []int{urAdd(mut st, sq, -1), iconst(mut st, 21531), ptoi(mut st, nb)})
     sn := bin(mut st, BMul, bin(mut st, BAnd, load(mut st, nb, 0), iconst(mut st, 4294967295)), cmp(mut st, CEq, sr, zero))
     better := cmp(mut st, CGt, sn, sbn)
     snx := bin(mut st, BAnd, load(mut st, itop(mut st, nrAt(mut st, tab, urAdd(mut st, sq, -1))), NR_LNK), iconst(mut st, 4294967295))
@@ -1028,7 +1028,7 @@ func lsnPush(st mut St, tab int, np int, res int, zero int, bJ BlkRef) {
     store(mut st, vp, NR_QT, zero)
     store(mut st, vp, NR_ARMED, zero)
     lqSet(mut st, np, urAdd(mut st, qs, -1))
-    urSys(mut st, 3, []int{urAdd(mut st, vq, -1)})
+    urSys(mut st, sysNr(mut st, "SYS_CLOSE"), []int{urAdd(mut st, vq, -1)})
     atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LSHED, iconst(mut st, 1))
     br(mut st, bOv, -1)
     setCur(mut st, bOv)
@@ -1201,7 +1201,7 @@ func wbTake(st mut St, rg int) int {
 // チャンクkを空きのスタックへ返す
 func wbFree(st mut St, rg int, k int) {
     // ミュータント42（受け入れ検証のテスト群）: 返さない（チャンクが尽きると以後の送信バッファリングが全部溢れる — 留まるチャンクが他を止める形の代役）
-    if st.rtMut == 42 {
+    if mutIs(st.rtMut, "42") {
         return
     }
     rp := itop(mut st, rg)
@@ -1263,7 +1263,7 @@ func tpTake(st mut St, rg int, n int) int {
     f := load(mut st, rp, UR_TPF)
     nn := load(mut st, rp, UR_TPN)
     // 計測ツールのミュータント87 / 88: 容量2（溢れてrt.sleepに倒すパスを試験で通す）
-    room := bin(mut st, BOr, cmp(mut st, CNe, f, zero), cmp(mut st, CLt, nn, iconst(mut st, if st.rtMut == 87 || st.rtMut == 88 || st.rtMut == 150 || st.rtMut == 151 { 2 } else { TP_CAP })))
+    room := bin(mut st, BOr, cmp(mut st, CNe, f, zero), cmp(mut st, CLt, nn, iconst(mut st, if mutIs(st.rtMut, "87") || mutIs(st.rtMut, "88") || mutIs(st.rtMut, "150") || mutIs(st.rtMut, "151") { 2 } else { TP_CAP })))
     ok := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CGt, base, iconst(mut st, 1)), cmp(mut st, CNe, load(mut st, rp, UR_FUSE), zero)),
         bin(mut st, BAnd, cmp(mut st, CLe, n, iconst(mut st, TP_SZ)), room))
     bJ := newBlock(mut st)
@@ -1445,9 +1445,9 @@ func buildNetRecv(st mut St) {
         br(mut st, bNe, -1)
         setCur(mut st, bNe)
     }
-    ret(mut st, syscall(mut st, list4(mut st, zero, fd, dst, if st.rtMut == 30 { chIo(mut st, c) } else { c })))
+    ret(mut st, syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_READ")), fd, dst, if mutIs(st.rtMut, "30") { chIo(mut st, c) } else { c })))
     setCur(mut st, bRing)
-    if st.rtMut == 61 {
+    if mutIs(st.rtMut, "61") {
         // テスト群の自己検査（ringinst）: io_uringのパスの受けだけに ≈ 24命令（LedgerのparkShallowを8回足す — epollのパスは不変）
         wk := globaladdr(mut st, st.wkG)
         mut i := 0
@@ -1466,7 +1466,7 @@ func buildNetRecv(st mut St) {
     // 時刻つきの送りが満了待ちなら、返すもの（列のデータ・FIN・誤り・今のread）があるときだけ満了まで待つ（後のリクエストの作業は満了の後）。
     // 返すものが無ければ今どおり受けを待つ（起きたらここへ戻る）
     // ミュータント84（テスト群）: 待たない（後のリクエストのハンドラが満了の前に走る）。152 = 84 + 照合
-    if st.rtMut != 84 && st.rtMut != 152 {
+    if !mutIs(st.rtMut, "84") && !mutIs(st.rtMut, "152") {
         s0 := sstGet(mut st, np)
         bTq := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, s0, iconst(mut st, 3)), iconst(mut st, SS_TPEND)))
         have := bin(mut st, BOr, bin(mut st, BOr, cmp(mut st, CNe, load(mut st, np, NR_QH), zero), cmp(mut st, CNe, load(mut st, np, NR_ERR), zero)),
@@ -1570,12 +1570,12 @@ func buildNetRecv(st mut St) {
     bDry := branchIf(mut st, bin(mut st, BOr, cmp(mut st, CEq, load(mut st, rp, UR_PB), zero), cmp(mut st, CEq, load(mut st, rp, UR_PBF), zero)))
     kxAdd(mut st, 5, iconst(mut st, 1))
     // 環が空で張らずに読む接続も、読みを張っていない状態（次に張るまで受信の上界で数える。入らなければ shutdown — 次の read が 0 を返す）
-    if st.poolOn && st.rtMut != 222 {
+    if st.poolOn && !mutIs(st.rtMut, "222") {
         rcvUnarm(mut st, np, fd)
     }
-    rr := syscall(mut st, list4(mut st, zero, fd, dst, c))
+    rr := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_READ")), fd, dst, c))
     rcvCount(mut st, np, fd, rr, false)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         kxAdd(mut st, 7, cmp(mut st, CEq, rr, iconst(mut st, -11)))
     }
     ret(mut st, rr)
@@ -1670,7 +1670,7 @@ func sendGather(st mut St, pk int) {
     setCur(mut st, bPm)
     room := bin(mut st, BOr, cmp(mut st, CNe, load(mut st, rp, UR_WBF), zero), cmp(mut st, CLt, load(mut st, rp, UR_WBN), iconst(mut st, WB_NBLK)))
     ok := bin(mut st, BAnd, bin(mut st, BAnd, room, cmp(mut st, CEq, sstGet(mut st, np), zero)), bin(mut st, BAnd, cmp(mut st, CLe, tot, iconst(mut st, WB_MAX)), cmp(mut st, CGt, lb, zero)))
-    bOk := branchIf(mut st, if st.rtMut == 41 { zero } else { ok })
+    bOk := branchIf(mut st, if mutIs(st.rtMut, "41") { zero } else { ok })
     if st.orphOn {
         me := load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
         ov := orphEnter(mut st, me, OK_SEND)
@@ -1697,7 +1697,7 @@ func gatherPost(st mut St, rg int, np int, fd int, wa int, blk int, lh int, lb i
     call(mut st, st.rtCopy8, list3(mut st, itop(mut st, wa), itop(mut st, 2), lh))
     call(mut st, st.rtCopy8, list3(mut st, itop(mut st, bin(mut st, BAdd, wa, lh)), itop(mut st, 3), lb))
     sstSet(mut st, np, sstMake(mut st, iconst(mut st, SS_FLY), tot, blk))
-    sendSqe(mut st, rg, np, fd, wa, tot, iconst(mut st, if st.rtMut == 40 { 16384 + 64 } else { 16384 + 256 }), bin(mut st, BOr, fd, iconst(mut st, TAG_WSEND)))
+    sendSqe(mut st, rg, np, fd, wa, tot, iconst(mut st, if mutIs(st.rtMut, "40") { 16384 + 64 } else { 16384 + 256 }), bin(mut st, BOr, fd, iconst(mut st, TAG_WSEND)))
     store(mut st, wk, WK_FUSEQ, urAdd(mut st, load(mut st, wk, WK_FUSEQ), 1))
     store(mut st, wk, WK_IOFLY, urAdd(mut st, load(mut st, wk, WK_IOFLY), 1))
     frRecP(mut st, FK_POST, fd, tot, iconst(mut st, 1))
@@ -1744,7 +1744,7 @@ func sendResv(st mut St, fd int) {
     // 予約が無い: 送りの状態が空で、空きのチャンクがあり、チャンクに入るなら取って予約する。
     // ミュータント95（テスト群）: 送信バッファをチャンク2つに見る。意味は変えずに、送信バッファが尽きて同期の送りへ戻る経路を通す
     setCur(mut st, bNew)
-    room := bin(mut st, BOr, cmp(mut st, CNe, load(mut st, rp, UR_WBF), zero), cmp(mut st, CLt, load(mut st, rp, UR_WBN), iconst(mut st, if st.rtMut == 95 { 2 } else { WB_NBLK })))
+    room := bin(mut st, BOr, cmp(mut st, CNe, load(mut st, rp, UR_WBF), zero), cmp(mut st, CLt, load(mut st, rp, UR_WBN), iconst(mut st, if mutIs(st.rtMut, "95") { 2 } else { WB_NBLK })))
     ok := bin(mut st, BAnd, bin(mut st, BAnd, room, cmp(mut st, CEq, s, zero)), bin(mut st, BAnd, cmp(mut st, CLe, n, iconst(mut st, WB_MAX)), cmp(mut st, CGt, n, zero)))
     bOk := branchIf(mut st, cmp(mut st, CEq, ok, zero))
     frRecP(mut st, FK_POST, fd, n, bin(mut st, BAdd, iconst(mut st, 3), cmp(mut st, CNe, s, zero)))
@@ -1793,7 +1793,7 @@ func sendCommit(st mut St, fd int) {
     sndCharge(mut st, np, fd, ln)
     commitPost(mut st, rg, np, fd, wa, k, ln)
     // 印があれば待たない（印は消す）。ミュータント96（テスト群）: 印を見ずにいつも待たない（公開のFlush・Sendの送りの失敗が呼び手に返らない）
-    nwc := if st.rtMut == 96 { iconst(mut st, 1) } else { bin(mut st, BAnd, cmp(mut st, CNe, 3, zero), cmp(mut st, CEq, load(mut st, tp, TC_FUSE), iconst(mut st, -2))) }
+    nwc := if mutIs(st.rtMut, "96") { iconst(mut st, 1) } else { bin(mut st, BAnd, cmp(mut st, CNe, 3, zero), cmp(mut st, CEq, load(mut st, tp, TC_FUSE), iconst(mut st, -2))) }
     bWt := branchIf(mut st, nwc)
     store(mut st, tp, TC_FUSE, zero)
     if st.orphOn {
@@ -2043,10 +2043,10 @@ func buildNetOp(st mut St) {
         ret(mut st, re)
         setCur(mut st, bL)
     }
-    if st.rtMut == 30 && st.taskUse {
+    if mutIs(st.rtMut, "30") && st.taskUse {
         _ = chIo(mut st, zero)
     }
-    acc := urSys(mut st, 288, []int{fd, zero, zero, iconst(mut st, 526336)})
+    acc := urSys(mut st, sysNr(mut st, "SYS_ACCEPT4"), []int{fd, zero, zero, iconst(mut st, 526336)})
     if st.taskUse {
         // epollのパス（ringが無い）: 累計を数える記録が無いので、受けた時点で SO_RCVBUF 64 KiB を1回（受けた後なのでウィンドウのスケールは保たれる）
         // 自動調整は受け手のRTT 1回の間に読んだ量で広げるので、loopback（RTT 数十µs）ではこのパスの読み方では広がらないが、RTTがmsの網では広がる
@@ -2134,7 +2134,7 @@ func buildNetOp(st mut St) {
             setCur(mut st, bTf)
             // ミュータント87（テスト群 — 格納場所の容量2と組み）: 待たずに今の送りへ（遅延が守られない）。151 = 87 + 照合
             t0 := if httpChk(mut st) { sleepClock(mut st) } else { zero }
-            if st.rtMut != 87 && st.rtMut != 151 {
+            if !mutIs(st.rtMut, "87") && !mutIs(st.rtMut, "151") {
                 sr := call(mut st, st.rtSleep, list1(mut st, tms))
                 bSo := branchIf(mut st, cmp(mut st, CEq, sr, iconst(mut st, 110)))
                 br(mut st, bDone, list1(mut st, iconst(mut st, -110)))
@@ -2160,7 +2160,7 @@ func buildNetOp(st mut St) {
         wb := load(mut st, rp, UR_WB)
         room := bin(mut st, BOr, cmp(mut st, CNe, load(mut st, rp, UR_WBF), zero), cmp(mut st, CLt, load(mut st, rp, UR_WBN), iconst(mut st, WB_NBLK)))
         // ミュータント41（受け入れ検証のテスト群）: フラグを消費しても送信バッファリングしない（意味は不変 — enter / 走りのカウンタでだけ見える）
-        ok := if st.rtMut == 41 {
+        ok := if mutIs(st.rtMut, "41") {
             iconst(mut st, 0)
         } else {
             bin(mut st, BAnd, bin(mut st, BAnd, mk, cmp(mut st, CNe, load(mut st, rp, UR_FUSE), zero)),
@@ -2179,7 +2179,7 @@ func buildNetOp(st mut St) {
         call(mut st, st.rtCopy8, list3(mut st, itop(mut st, wa), itop(mut st, 2), 3))
         sstSet(mut st, np, sstMake(mut st, iconst(mut st, SS_FLY), 3, blk))
         // MSG_NOSIGNAL | MSG_WAITALL（送り残しはカーネルが送り切る）。ミュータント40（受け入れ検証のテスト群）: MSG_WAITALLを落とす（短い完了が誤りになり接続が切れる）
-        sendSqe(mut st, rg, np, fd, wa, 3, iconst(mut st, if st.rtMut == 40 { 16384 + 64 } else { 16384 + 256 }), bin(mut st, BOr, fd, iconst(mut st, TAG_WSEND)))
+        sendSqe(mut st, rg, np, fd, wa, 3, iconst(mut st, if mutIs(st.rtMut, "40") { 16384 + 64 } else { 16384 + 256 }), bin(mut st, BOr, fd, iconst(mut st, TAG_WSEND)))
         store(mut st, wk, WK_FUSEQ, urAdd(mut st, load(mut st, wk, WK_FUSEQ), 1))
         store(mut st, wk, WK_IOFLY, urAdd(mut st, load(mut st, wk, WK_IOFLY), 1))
         br(mut st, bDone, list1(mut st, 3))
@@ -2212,7 +2212,7 @@ func buildNetOp(st mut St) {
         tcn := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
         tmn := bin(mut st, BSar, load(mut st, tcn, TC_FUSE), iconst(mut st, 1))
         store(mut st, tcn, TC_FUSE, zero)
-        if st.rtSleep != -1 && st.rtMut != 87 && st.rtMut != 151 {
+        if st.rtSleep != -1 && !mutIs(st.rtMut, "87") && !mutIs(st.rtMut, "151") {
             bTnw := branchIf(mut st, cmp(mut st, CGt, tmn, zero))
             bTno := branchIf(mut st, cmp(mut st, CEq, call(mut st, st.rtSleep, list1(mut st, tmn)), iconst(mut st, 110)))
             ret(mut st, iconst(mut st, -110))
@@ -2229,16 +2229,16 @@ func buildNetOp(st mut St) {
             setCur(mut st, bTnw)
         }
     }
-    mut sn := if st.rtMut == 30 && st.taskUse { chIo(mut st, 3) } else { 3 }
+    mut sn := if mutIs(st.rtMut, "30") && st.taskUse { chIo(mut st, 3) } else { 3 }
     mut lie := -1
-    if st.rtMut == 32 && st.taskUse {
+    if mutIs(st.rtMut, "32") && st.taskUse {
         // ミュータント32（受け入れ検証のテスト群）: 1/256で短く送って頼んだ長さを返す
         r32 := chRoll(mut st)
         lie = cmp(mut st, CEq, bin(mut st, BAnd, r32, iconst(mut st, 255)), iconst(mut st, 1))
         sh := imin(mut st, 3, bin(mut st, BAdd, bin(mut st, BAnd, bin(mut st, BSar, r32, iconst(mut st, 8)), iconst(mut st, 1023)), iconst(mut st, 1)))
         sn = bin(mut st, BAdd, 3, bin(mut st, BMul, lie, bin(mut st, BSub, sh, 3)))
     }
-    sr := urSys(mut st, 44, []int{fd, 2, sn, iconst(mut st, 16384), zero, zero})
+    sr := urSys(mut st, sysNr(mut st, "SYS_SENDTO"), []int{fd, 2, sn, iconst(mut st, 16384), zero, zero})
     frRecP(mut st, FK_SEND, fd, 3, sr)
     if lie != -1 {
         ret(mut st, bin(mut st, BAdd, sr, bin(mut st, BMul, bin(mut st, BAnd, lie, cmp(mut st, CGt, sr, zero)), bin(mut st, BSub, 3, sr))))
@@ -2277,7 +2277,7 @@ func buildNetOp(st mut St) {
         // os.Sleep の後の Send もそのとき送らない。満了を待つのは、時計の表の要素が閉じた後の同じ番号の fd に当たらないように）。
         // ミュータント86（テスト群）: フラグを付けない（孤児の接続のレスポンスが出る）
         bCq := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, css, iconst(mut st, 3)), iconst(mut st, SS_TPEND)))
-        if st.rtMut != 86 {
+        if !mutIs(st.rtMut, "86") {
             sstSet(mut st, np, bin(mut st, BAnd, css, iconst(mut st, -1 - 65535 * 8)))
         }
         tpWait(mut st, rg, nr)
@@ -2314,7 +2314,7 @@ func buildNetOp(st mut St) {
         store(mut st, ap, NR_LNK, zero)
         store(mut st, ap, NR_QT, zero)
         store(mut st, ap, NR_ARMED, zero)
-        urSys(mut st, 3, []int{af})
+        urSys(mut st, sysNr(mut st, "SYS_CLOSE"), []int{af})
         br(mut st, al, list1(mut st, anx))
         setCur(mut st, bLs)
         // 接続（増分消費の環）: 列の区間を全部外す
@@ -2393,7 +2393,7 @@ func buildNetOp(st mut St) {
         store(mut st, ecp, NR_LNK, zero)
         store(mut st, ecp, NR_QT, zero)
         store(mut st, ecp, NR_ARMED, zero)
-        urSys(mut st, 3, []int{ecf})
+        urSys(mut st, sysNr(mut st, "SYS_CLOSE"), []int{ecf})
         br(mut st, ecl, list1(mut st, ecnx))
         setCur(mut st, ecd)
         for w <- iter.Range(0, NR_W) {
@@ -2404,7 +2404,7 @@ func buildNetOp(st mut St) {
         br(mut st, bLc, -1)
         setCur(mut st, bLc)
     }
-    ret(mut st, imin(mut st, urSys(mut st, 3, []int{fd}), zero))
+    ret(mut st, imin(mut st, urSys(mut st, sysNr(mut st, "SYS_CLOSE"), []int{fd}), zero))
 }
 
 // op 33: fd の送りを閉じる（shutdown SHUT_WR → 0 / 負の errno）。io_uring のパスでは、未完の送信バッファリングの送りと時刻つきの送りの満了を
@@ -2430,7 +2430,7 @@ func shutWriteOp(st mut St, fd int) {
         br(mut st, bR, -1)
         setCur(mut st, bR)
     }
-    ret(mut st, imin(mut st, urSys(mut st, 48, []int{fd, iconst(mut st, 1)}), zero))
+    ret(mut st, imin(mut st, urSys(mut st, sysNr(mut st, "SYS_SHUTDOWN"), []int{fd, iconst(mut st, 1)}), zero))
 }
 
 // rt.netop / rt.netrecv の本体（使うプログラムだけ）
@@ -2466,15 +2466,15 @@ func fxInit(st mut St, rec int) {
     store(mut st, rp, UR_FXR + 1, zero)
     store(mut st, rp, UR_FXR + 2, zero)
     store(mut st, rp, UR_FXR + 3, zero)
-    r := urSys(mut st, 427, []int{load(mut st, rp, 0), iconst(mut st, 13), urAdd(mut st, rec, UR_FXR * 8), iconst(mut st, 32)})
+    r := urSys(mut st, sysNr(mut st, "SYS_IO_URING_REGISTER"), []int{load(mut st, rp, 0), iconst(mut st, 13), urAdd(mut st, rec, UR_FXR * 8), iconst(mut st, 32)})
     bOk := branchIf(mut st, cmp(mut st, CEq, r, zero))
     // ミュータント101 / 102（検査の自己検査。scripts/iouring.sh）: 表の直後のページをPROT_NONEで塞ぎ、最初の接続に最後の枠（FX_N − 1）を使わせる
     // （表の終わりを越える読み書きがその場で落ちる形。102はさらに4バイトのフィールドを8バイトで読む前の形。uring.soberのurLd32）
-    fxGuard := st.rtMut == 101 || st.rtMut == 102
+    fxGuard := mutIs(st.rtMut, "101") || mutIs(st.rtMut, "102")
     fxm := sysMmap(mut st, iconst(mut st, FX_N * 16 + (if fxGuard { 4096 } else { 0 })))
     store(mut st, rp, UR_FXS, fxm)
     if fxGuard {
-        urSys(mut st, 10, []int{urAdd(mut st, fxm, FX_N * 16), iconst(mut st, 4096), zero})
+        urSys(mut st, sysNr(mut st, "SYS_MPROTECT"), []int{urAdd(mut st, fxm, FX_N * 16), iconst(mut st, 4096), zero})
     }
     store(mut st, rp, UR_FXF, zero)
     store(mut st, rp, UR_FXN, if fxGuard { iconst(mut st, FX_N - 1) } else { zero })
@@ -2511,7 +2511,7 @@ func fxDrop(st mut St, rec int, k int) {
     rp := itop(mut st, rec)
     store(mut st, rp, UR_FXR, k)
     store(mut st, rp, UR_FXR + 1, fxFdAt(mut st, rec, k))
-    urSys(mut st, 427, []int{load(mut st, rp, 0), iconst(mut st, 6), urAdd(mut st, rec, UR_FXR * 8), iconst(mut st, 1)})
+    urSys(mut st, sysNr(mut st, "SYS_IO_URING_REGISTER"), []int{load(mut st, rp, 0), iconst(mut st, 6), urAdd(mut st, rec, UR_FXR * 8), iconst(mut st, 1)})
 }
 
 // 接続 fd（記録 np）に今の ring の枠を割り当てる（表があり枠が無いとき・空きが無ければ何もしない）: 枠に fd を入れる FILES_UPDATE（20）を積み、
@@ -2566,7 +2566,7 @@ func fxClose(st mut St, rg int, np int, fd int, ex int) {
     bOth := newBlock(mut st)
     bJ := newBlock(mut st)
     // ミュータント33（閉じのテスト群）: 持ち主の閉じも持ち主でない閉じのパスへ（依頼は自分のringへ — 依頼を2回送り、2回目は世代の照合で捨てられる）
-    isOwn := if st.rtMut == 33 { iconst(mut st, 0) } else { cmp(mut st, CEq, ow, load(mut st, globaladdr(mut st, st.wkG), WK_ID)) }
+    isOwn := if mutIs(st.rtMut, "33") { iconst(mut st, 0) } else { cmp(mut st, CEq, ow, load(mut st, globaladdr(mut st, st.wkG), WK_ID)) }
     condbr(mut st, isOwn, bOwn, -1, bOth, -1)
     setCur(mut st, bOwn)
     fxPut(mut st, rg, k)
@@ -2582,7 +2582,7 @@ func fxClose(st mut St, rg int, np int, fd int, ex int) {
     fxDrop(mut st, rg, k)
     br(mut st, bJ, -1)
     setCur(mut st, bOth)
-    syscall(mut st, list3(mut st, iconst(mut st, 48), fd, iconst(mut st, 2)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_SHUTDOWN")), fd, iconst(mut st, 2)))
     owk := itop(mut st, load(mut st, gepWord(mut st, globaladdr(mut st, st.mnG), bin(mut st, BAdd, ow, iconst(mut st, MN_WK))), 0))
     orec := load(mut st, owk, WK_RING)
     orfd := load(mut st, itop(mut st, orec), 0)
@@ -2590,7 +2590,7 @@ func fxClose(st mut St, rg int, np int, fd int, ex int) {
     gen := bin(mut st, BAnd, urLd32(mut st, fxGenAt(mut st, orec, k), 0), iconst(mut st, FMSG_GEN_MASK))
     mud := bin(mut st, BOr, bin(mut st, BOr, bin(mut st, BOr, k, bin(mut st, BShl, fd, iconst(mut st, 16))), bin(mut st, BShl, gen, iconst(mut st, FMSG_GEN_SHIFT))), iconst(mut st, TAG_FMSG))
     // MSG_RING: fd = 相手の ring・addr = IORING_MSG_DATA（0）・len = 相手の完了の res・off = 相手の完了の user_data
-    for _ <- iter.Range(0, if st.rtMut == 33 { 2 } else { 1 }) {
+    for _ <- iter.Range(0, if mutIs(st.rtMut, "33") { 2 } else { 1 }) {
         // 積んだioに数える（UD_CLOSE — ワーカーがfutexでスリープしても次の提出に乗る）
         urSqe(mut st, rg, bin(mut st, BOr, iconst(mut st, 40), bin(mut st, BShl, orfd, iconst(mut st, 32))), zero, fd, iconst(mut st, UD_CLOSE), mud)
         mw := globaladdr(mut st, st.wkG)
@@ -2648,7 +2648,7 @@ func urReapFx(st mut St, rec int, ud int, hi int) {
 // ミュータント125（acceptretry の自己検査）: いつも致命的（一時的な失敗でも Serve が返る形）
 func acceptRetryOp(st mut St, w int, e int, n int) {
     zero := iconst(mut st, 0)
-    if st.rtMut == 125 {
+    if mutIs(st.rtMut, "125") {
         ret(mut st, iconst(mut st, -1))
         return
     }
@@ -2674,5 +2674,5 @@ func acceptRetryOp(st mut St, w int, e int, n int) {
 
 // 時刻つきの送りの照合のビルド（ミュータント150 = 88〔容量2〕+ 照合・151 = 87 + 照合・152 = 84 + 照合。httpcheck）
 func httpChk(st mut St) bool {
-    return st.rtMut >= 150 && st.rtMut <= 152
+    return mutIs(st.rtMut, "150") || mutIs(st.rtMut, "151") || mutIs(st.rtMut, "152")
 }

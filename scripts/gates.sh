@@ -1017,12 +1017,13 @@ for g in "${sel[@]}"; do
     gsum=$((gsum + secs))
     # 所要の増え（ゲートの方針 X-1 — 越えたら必ず報告・合否にしない）: instructions:u が記録（gates-times.tsv の6列目）の ×1.3 かつ +5×10^10 を越えた。
     # どちらかの数えが無ければ、CPU 秒（user + sys）が記録（3列目）の ×1.3 かつ +60 秒を越えた
-    ci=$(awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { print $1 }' "$W/cpu/$g.perf" 2> /dev/null)
+    # ミュータントの抜き打ちを足して走らせた回（<gate>.mutspot — --mutants の分が足される）は、記録と比べない
+    ci=$([ -f "$LOGS/$g.mutspot" ] || awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { print $1 }' "$W/cpu/$g.perf" 2> /dev/null)
     if [ -n "${HI[$g]:-}" ] && [ -n "$ci" ] && [ "$ec" = 0 ]; then
         if awk -v a="$ci" -v b="${HI[$g]}" 'BEGIN { exit !(a >= b + 5e10 && a * 10 >= b * 13) }'; then
             echo "  WARN 所要 $g instructions:u $(awk -v a="$ci" 'BEGIN { printf "%.3g", a }') (×$(awk -v a="$ci" -v b="${HI[$g]}" 'BEGIN { printf "%.2f", a / b }') vs the record $(awk -v b="${HI[$g]}" 'BEGIN { printf "%.3g", b }')) — report it"
         fi
-    elif [ -n "${HC[$g]:-}" ] && [ -f "$W/cpu/$g" ] && [ "$ec" = 0 ]; then
+    elif [ -n "${HC[$g]:-}" ] && [ -f "$W/cpu/$g" ] && [ "$ec" = 0 ] && [ ! -f "$LOGS/$g.mutspot" ]; then
         cs=$(cat "$W/cpu/$g")
         if [ "$cs" -ge $(( HC[$g] + 60 )) ] && [ $(( cs * 10 )) -ge $(( HC[$g] * 13 )) ]; then
             echo "  WARN 所要 $g cpu ${cs}s (×$(awk -v a="$cs" -v b="${HC[$g]}" 'BEGIN { printf "%.2f", a / b }') vs the record ${HC[$g]}s) — report it"
@@ -1035,7 +1036,8 @@ echo "gates: gate-seconds ${gsum}s (run gates only — /${G} = $((gsum / G))s)"
 for g in "${sel[@]}"; do
     [ -f "$W/cpu/$g" ] || continue
     read -r ec secs < "$W/res/$g"
-    pf=$(awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { i = $1 } $3 == "task-clock" && $1 ~ /^[0-9.]+$/ { t = int($1 + 0.5) } END { printf "%s\t%s", (i == "" ? "-" : i), (t == "" ? "-" : t) }' "$W/cpu/$g.perf" 2> /dev/null || printf -- '-\t-')
+    # ミュータントの抜き打ちの回の数えは記録に入れない（- = 前の値を保つ）
+    pf=$([ -f "$LOGS/$g.mutspot" ] && printf -- '-\t-' || awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { i = $1 } $3 == "task-clock" && $1 ~ /^[0-9.]+$/ { t = int($1 + 0.5) } END { printf "%s\t%s", (i == "" ? "-" : i), (t == "" ? "-" : t) }' "$W/cpu/$g.perf" 2> /dev/null || printf -- '-\t-')
     printf '%s\t%s\t%s\t%s\n' "$g" "$(cat "$W/cpu/$g")" "$secs" "$pf" >> "$LOGS/cpu.tsv"
 done
 # 実行の時間の記録を足す（PASS のゲートだけ・ゲートごとに最後の値で上書き。並べ方の目安にだけ使う — 結果には効かない）

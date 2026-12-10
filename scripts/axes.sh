@@ -5,6 +5,7 @@
 #   golden/<種類> maxfile <MB>   1題材の全文の最大（ゴールデンの外れ値 — cliのrawのirtext 30 MB / lltext 80 MBはこれで鳴る）
 #   golden/<種類> total <MB> ref 合計（記録だけ — 例題を足せば正当に伸びる）
 #   ir/maxfn lines <行>          raw IR（testdata/irtextの表）の1関数の最大行数（展開の掛け算 — @std/cli.Specの110万行はこれで鳴る）
+#   plat/leak lines <行>・plat/sysnum sites <か所>・plat/oldsys sites <か所>   プラットフォームの差の物差し（scripts/platmeasure.ts — 下の注）
 # 越えたら実測 × 1.005で再設定・報告とコミットメッセージに明記して事後承認（標準運用）。
 #   scripts/axes.sh [--warn]   --warn = 越えても終了 0（regen.sh の末尾の照合 — 行は WARN で出す）
 set -uo pipefail
@@ -46,6 +47,17 @@ if grep -q '^ir/maxfn lines ' "$R"; then
     n=$((n + 1))
     if ratchet_cmp "$R" ir/maxfn lines "$m"; then echo "ok: ir/maxfn $m lines ≤ $RATCHET_LIM ($fn in $f)"; else lbad "ir/maxfn $m lines > $RATCHET_LIM ($fn in $f — bench/ratchet.txt)"; fi
 fi
-echo "axes: $n lines in bench/ratchet.txt (golden maxfile / ir maxfn), fail=$fail, ratchet fail=$lfail"
+# プラットフォームの差の物差し（scripts/platmeasure.ts --summary）: 後ろの段の外への漏れの行（plat/leak lines）・syscallの番号の直書きの数（plat/sysnum sites）・
+# aarch64に無い古いsyscallを使う所の数（plat/oldsys sites）。増えたら赤（機械に依るコードを後ろの段の外へ足さない・番号を直書きで足さない・古いsyscallを足さない）。
+# 減ったら上限を下げる
+if grep -q ^plat/ "$R"; then
+    while read -r item field v; do
+        n=$((n + 1))
+        if ratchet_cmp "$R" "$item" "$field" "$v"; then
+            if [ "$v" -lt "$RATCHET_LIM" ]; then echo "note: $item $field $v — 上限 $RATCHET_LIM より下がった（bench/ratchet.txt を締め直す）"; else echo "ok: $item $field $v ≤ $RATCHET_LIM"; fi
+        else lbad "$item $field $v > $RATCHET_LIM (bench/ratchet.txt — scripts/platmeasure.ts で場所を見る)"; fi
+    done < <(node --experimental-strip-types --no-warnings scripts/platmeasure.ts . --summary)
+fi
+echo "axes: $n lines in bench/ratchet.txt (golden maxfile / ir maxfn / plat), fail=$fail, ratchet fail=$lfail"
 [ "$fail" = 0 ] && meas_body_ok
 [ "$fail" = 0 ] && [ "$lfail" = 0 ]

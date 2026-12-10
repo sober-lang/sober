@@ -30,7 +30,9 @@
 # 2026-12-01 xSlotRemat（スロットの番地 + 定数のgepを使う点で作り直す）: 下がる方向の締め直し = 実測 × 1.01（1955 →）
 # 2026-12-01 F2（TLSの接続のkを本体へ展開・受け付けのループをstd/internal/connへ移した・report-bld-56）: TLSの接続のtaskの本体kid#1（2128 B — 旧main.serveTlsConnの役）に@room・@shallow ≥ 2・@spillopを移した。spawnの順がずれて平文の本体はkid#9 → kid#11（1936 B）・kid#6 → kid#8（2448 B・shallow 3 — どちらもmainと同じ値）。@sum 262736 → 266752（TLSの経路の受け付けのループの複製）・@zero 2696 → 2744。実測 × 1.01
 # 2026-12-01 F2の案C（受け付けのループを平文〔serveOn〕とTLS〔serveOnSec〕で別の関数に・report-bld-58）: TLSの本体kid#1 2128 → 2160 B。実測 × 1.01
-bench/httparena/main.sober kid#1 2220
+# 2026-12-09 締め直し（train134・実測 × 1.01 — 2%以上下がった行）: kid#1 2220 → 2198（実測 2176）・kid#12 1994 → 1956（1936）・kid#9 2602 → 2570（2544）・Dispatch 1062 → 1035（1024）・@sum 275060 → 270066（267392）
+# 2026-12-10 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober kid#1 2198 → 2247（実測 2224・+1.18%）
+bench/httparena/main.sober kid#1 2247
 # 2026-11-09タスクC R1b（std/http/serverのDelayed — Responseにdelayのフィールド8 B・待ちの呼び出しをserveCoreの浅い点に1つ。崖〔スタックのページの際〕はR1のTCB_TOP_ROOM 3 KiBで退きstackcheckが縛る・report-c-2・実測 × 1.01・標準運用の再設定 — 事後承認）: kid#2 2192 → 2224・Dispatch 1072 → 1088
 # 2026-11-13 P7の修正の後の再設定（分割のパスでF_REFPを運ぶ — 参照で渡す実引数のスロットが逃げの扱いでなくなり枠が縮んだ・実測 × 1.01）: kid#2 2400 → 2069（実測2048）
 # 2026-11-13引き上げ（fq D4 — asyncのDelayedを満了でrtが送る。async以外のパスが払う費用 = 時刻つきの送りの検証〔送りと受けのインターフェース・頭の取り込みの数え〕・stdのserveBufの戻り値とtsendの判定。cyclesのA/Bでは揺れの中・事後承認〔ユーザー決定2026-10-22〕・report-fq-7 9 節）: serveCoreの仮引数tsendとserveBufの5つ目の戻り値・実測 × 1.01 — kid#2 2,080 → 2101・@zero 2,312 → 2335
@@ -41,14 +43,17 @@ bench/httparena/main.sober kid#1 2220
 # 2026-12-01 xGlobUnkeep（大域の番地のptoiが全部spillなら作り直しに戻す）: 下がる方向の締め直し = 実測 × 1.01（2198 →）
 # 2026-12-01 xSlotRemat（スロットの番地 + 定数のgepを使う点で作り直す）: 下がる方向の締め直し = 実測 × 1.01（2036 →）
 # 2026-12-02 entry-listenfail（ポートの子の終わりをdomainへ知らせる子が増え、kidの番号がずれた: 接続のtaskの本体 kid#8 → kid#9・kid#11 → kid#12。枠の大きさは同じ）
-bench/httparena/main.sober kid#12 1994
+# 2026-12-10 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober kid#12 1956 → 2004（実測 1984・+1.43%）
+bench/httparena/main.sober kid#12 2004
 # 2026-11-20 C6の2段目（ServeConnがTLSの接続も受ける — 平文とTLSでHTTP/1.1・HTTP/2のそれぞれ1つの展開。HTTP/2の受けのmux.RecvFromにTLSの分岐 +32 B〔kid#6も2752 → 2784 B・上限値の内〕。実測2784 × 1.005・標準運用・事後承認）
 # 2026-11-20 C6の3段目（benchのTLSの口がServeConnへ — tls.Serveの下にspawnが1つ増え、子の番号がずれた: 平文の接続のtaskはkid#6 → kid#7〔実測2768 B〕・h2cはkid#3 → kid#4〔2784 B〕。上限値はそのまま）
 # 2026-12-01 xGlobUnkeep（大域の番地のptoiが全部spillなら作り直しに戻す）: 下がる方向の締め直し = 実測 × 1.01（2683 →）
 # 2026-12-01 xSlotRemat（スロットの番地 + 定数のgepを使う点で作り直す）: 下がる方向の締め直し = 実測 × 1.01（2520 →）
 # 2026-12-01 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober kid#6 2424 → 2473（F2の後の番号ではkid#8）（実測 2448・+0.99%）
 # 2026-12-02 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober kid#9 2493 → 2538（実測 2512・+0.76%）
-bench/httparena/main.sober kid#9 2538
+# 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober kid#9 2538 → 2602（実測 2576・+1.50%）
+# 2026-12-10 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober kid#9 2570 → 2602（実測 2576・+0.23%）
+bench/httparena/main.sober kid#9 2602
 # 2026-11-27 train66（benchのrunにLEDGER_MSの計測の道具のspawn〔ledgerLoop〕が1つ増え、子の番号がずれた: 平文の接続のtaskはkid#7 → kid#8・h2cはkid#4 → kid#5〔どちらも枠2512 B・shallow 3で不変〕。上限値はそのまま）
 # 2026-11-28 train67（7f23d7fc7でentryに8443のTLS + ALPNのリスナー〔baseline-h2・static-h2〕が増え、子の番号がずれた: 平文の接続のtaskはkid#8 → kid#9・h2cはkid#5 → kid#6〔どちらも枠2640 B・shallow 3〕。上限値はそのまま）
 # 接続のtaskの本体の枠がチャンクのページ0の余白（TCB_TOP_ROOM）に収まるしきい値（本体 + 入口 + 88 B ≤ 余白 — 本体の枠だけページ0・下はワーカーのエリアで走る形の前提）
@@ -61,7 +66,7 @@ bench/httparena/main.sober @shallow kid#1 2
 # 2026-11-13 P7の修正の後の再設定（同上・実測 × 1.01）: Dispatch 1083 → 905（実測896）
 # 2026-11-15・引き上げ（F-cookie1: DispatchのRequestを「mutのコピー + 1フィールドの代入」の形にした。Requestのコピーが枠に載る分。リクエストごとの命令は約36減る〔リテラルに戻すとsrv/pipeline 3578 → 3596・ring/pipeline 5977 → 6006〕。stackcheckは予算の内〔stack_hw 2424 ≤ 7104 B〕・実測 × 1.01・事後承認）: Dispatch 905 → 1018（実測1008）
 # 2026-11-28 train67（基点7f23d7fc7のentryにbaseline-h2 / static-h2〔8443のTLS + ALPNのリスナーとStaticの行〕が増えた題材の増え。基点で同値を再現・合流の分は@sumの+560 B・実測 × 1.01・事後承認〔ナビ裁定〕）: Dispatch 1018 → 1051（実測1040）
-bench/httparena/main.sober std/http/server.Dispatch 1062
+bench/httparena/main.sober std/http/server.Dispatch 1035
 bench/httparena/main.sober std/tls.recvNet 711
 # 2026-10-26案S（acceptのループをワーカーごとに — std/netのServeのループのtaskとscopeが1レベル増えた・report-1172 / 1173・実測 × 1.01・標準運用の再設定 — ユーザーへは事後承認）: bench/httparena @sum 105488（しきい値104668を越えた）→ 106543
 # 2026-11-05 stdレーンR6（Responseにcookies []SetCookieのフィールド — レスポンスの値を持つ枠が1フィールドぶん太る・report-std-6・実測 × 1.005・標準運用の再設定 — ユーザーへは事後承認）: bench/httparena @sum 107296（しきい値106543を越えた）→ 107833
@@ -86,7 +91,7 @@ bench/httparena/main.sober std/tls.recvNet 711
 # 2026-12-01 xGlobUnkeep（大域の番地のptoiが全部spillなら作り直しに戻す）: 下がる方向の締め直し = 実測 × 1.01（267675 →）
 # 2026-12-01 Staticのmemory:（std/internal/fcacheのRoot・Get・rootOfほかが題材に入る・Staticの行のクロージャがmemory:を持つ。kid#1 2208・kid#11 1984・kid#8 2480・Dispatch 1056。270320 B・実測 × 1.005・標準運用の再設定で、事後承認）: bench/httparena @sum 269420 → 271672・@zero 2771 → 2855
 # 2026-12-02 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober @sum 271672 → 275060（実測 272336・+0.24%）
-bench/httparena/main.sober @sum 275060
+bench/httparena/main.sober @sum 270066
 # 2026-10-25 P3（飽和下の待ちの上限D — rt.mn_next / rt.task_newのワードが増えた・report-1142 / 1143・実測 × 1.01・標準運用の再設定 — ユーザーへは事後承認）: bench/httparena @zero 2008（しきい値1996を越えた）→ 2029
 # 2026-10-26飛行記録（rt.netopのACCEPTのgetpeernameの受け皿・clockNsの時計の受け皿 — onのエリアの中の枠・report-1176・実測 × 1.01・標準運用の再設定 — ユーザーへは事後承認）: bench/httparena @zero 2088（しきい値2029を越えた）→ 2109
 # 2026-11-09 baseline 4M R0（std/http/server — frameAt / putHead / wireが呼び手の列へ積む透過の形に・serveBufの周回の束縛hs / hd・report-bl4m-5・実測2136 B × 1.01・標準運用の再設定 — 事後承認）: bench/httparena @zero 2136（しきい値2133を越えた）→ 2157
@@ -96,7 +101,8 @@ bench/httparena/main.sober @sum 275060
 # 2026-11-28 train67（基点7f23d7fc7のentryにbaseline-h2 / static-h2〔8443のTLS + ALPNのリスナーとStaticの行〕が増えた題材の増え。基点で同値を再現・合流の分は@sumの+560 B・実測 × 1.01・事後承認〔ナビ裁定〕）: @zero 2983 → 3087（実測3056）
 # 2026-12-02 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober @zero 2855 → 2917（実測 2888・+1.16%）
 # 2026-12-06 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober @zero 2917 → 2974（実測 2944・+0.93%）
-bench/httparena/main.sober @zero 2974
+# 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: bench/httparena/main.sober @zero 2974 → 3022（実測 2992・+0.61%）
+bench/httparena/main.sober @zero 3022
 # 2026-10-25 Z レーン ラウンド 2（finishにoptEtaAllの結果〔OzStep〕— namedargs・optfn・η を1つの関数へ寄せた後の残り +48 B・report-1157・実測 × 1.01・標準運用の再設定 — ユーザーへは事後承認）: @self loader.finish 2016（HEAD 1968）→ 2036
 # 2026-10-27凍ったmapの封（finishのfreezeの点に封の鍵のスロット4ワード + 32 B — 関数ごとに1本・report-1209・実測 × 1.01・標準運用の再設定 — ユーザーへは事後承認）: @self loader.finish 2048（しきい値2036を越えた）→ 2068
 # 2026-10-31カバレッジの計装（finishにcoverAllの結果〔CoverOut — 点の列と鍵がProgramまで生きる〕・report-cov-2・実測 × 1.01・標準運用の再設定 — 事後承認）: @self loader.finish 2144（しきい値2068を越えた）→ 2166
@@ -182,7 +188,9 @@ bench/httparena/main.sober @zero 2974
 # 2026-12-02 fix-loopmut（混ざる形の拒否の診断の1文 — 脱糖器のinitMixed・checkerのMixedCall・cmd_checkの分岐。実測 1533120 B × 1.01・事後承認）: 1531806 → 1548451
 # 2026-12-02 train92（2d + fix-loopmut）: 両側の取り直しの大きい方を仮に置く。まとめの木の実測で置き直す
 # 2026-12-02 段階3のR1 + R2（ra-s3-r2 90762d1e9 = train95 + 置き場の段・彩色の段。旗の下・実測 × 1.005・事後承認）: @self @sum 1548451 → 1571981（実測 1564160・+1.01%）
-@self @sum 1571981
+# 2026-12-08 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: @self @sum 1571981 → 1593215（実測 1577440・+0.35%）
+# 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: @self @sum 1593215 → 1615063（実測 1599072・+0.37%）
+@self @sum 1615063
 # 2026-12-01 xGlobUnkeep（xGlobLoopが区間に乗せた大域の番地で、全部の部分区間がspillの値を作り直しに戻す）の境界: 題材のhighは全部spill（戻す）と全部レジスタ（戻さない）の両側。
 # 下限 = 戻した数 · 一部がspillの数 · 全部レジスタの数。benchのrt.task_new_inの行（一部がspillの値）は、置き場の段が既定になって一部がspillの値が無くなったので消した
 testdata/framestat/globkeep.sober @globkeep main.high 1 0 1

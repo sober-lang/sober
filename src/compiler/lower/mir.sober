@@ -65,7 +65,7 @@ func mcBegin(c mut XCode, mt bool) {
     c.mt = mt
 }
 
-const MUT_MIR = 212
+const MUT_MIR = "212"
 
 // MIRの列に命令の語をw個分あける（書き込みは呼び手）。バイトを吐く命令なので数える
 func mcIns(c mut XCode, w int) {

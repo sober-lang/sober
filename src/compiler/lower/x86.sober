@@ -707,7 +707,7 @@ func xParCfg(st mut St) []int {
     // 末尾の4ワード = 割り当ての検査器の旗（SOBER_RACHECK）・SOBER_RADUMPの値の長さ・SOBER_XDBGの値の長さ・プロファイルの印の表（profile.sober）の長さ。2つの値のバイト列と印の表はその後ろへこの順で
     // （xdbgCfg — 鍵にも入るので値を変えればキャッシュに当たらない）
     return xdbgCfg(xdbgCfg(xdbgCfg([]int{int(st.rtCopy), int(st.rtCopy8), int(st.rtGrow), int(st.rtGrow8), int(st.rtGrowTry), int(st.rtMapGrow), int(st.rtReloc), int(st.rtReloc8),
-        st.trapG, if st.trapUse { 1 } else { 0 }, if st.taskUse { 1 } else { 0 }, if st.xcopy { 1 } else { 0 }, st.xLay, int(st.rtPanic), int(st.rtPanicMem), if st.slotPoison { 1 } else { 0 }, st.frStat, int(st.rtMatchLen), st.rtMut, int(st.rtJClean), int(st.rtErrReloc), if st.memRep { 1 } else { 0 }, int(st.rtWinRalloc), st.taskG, st.wkG, st.pstatG, int(st.xNWait), int(st.rtWmAlloc), int(st.rtWmRaise), int(st.rtWmAllocS), int(st.rtWmRaiseS), st.keepG, int(st.rtLockWait), int(st.rtPstr), int(st.rtPqstr), int(st.rtStreq), int(st.rtAreaRaw), int(st.rtTaskStartMn), if st.raChk { 1 } else { 0 }, len(st.raDump), len(st.xdbgPat), len(st.xPf)}, st.raDump), st.xdbgPat), st.xPf)
+        st.trapG, if st.trapUse { 1 } else { 0 }, if st.taskUse { 1 } else { 0 }, if st.xcopy { 1 } else { 0 }, st.xLay, int(st.rtPanic), int(st.rtPanicMem), if st.slotPoison { 1 } else { 0 }, st.frStat, int(st.rtMatchLen), mutIndex(st.rtMut), int(st.rtJClean), int(st.rtErrReloc), if st.memRep { 1 } else { 0 }, int(st.rtWinRalloc), st.taskG, st.wkG, st.pstatG, int(st.xNWait), int(st.rtWmAlloc), int(st.rtWmRaise), int(st.rtWmAllocS), int(st.rtWmRaiseS), st.keepG, int(st.rtLockWait), int(st.rtPstr), int(st.rtPqstr), int(st.rtStreq), int(st.rtAreaRaw), int(st.rtTaskStartMn), if st.raChk { 1 } else { 0 }, len(st.raDump), len(st.xdbgPat), len(st.xPf)}, st.raDump), st.xdbgPat), st.xPf)
 }
 
 // 整列（配置の土台）: 関数の先頭とループの頭を XA_* バイトの境界へ nop で詰める（最適化のバックエンドだけ — 写しのバックエンドは
@@ -972,7 +972,7 @@ func xParGroup(g XGroup, hf table.Frozen[int], cfg []int, addr []int, fr []int, 
     st.frStat = cfg[16]
     // rt.matchlenの手書きの本体（xMatchLenBody — ミュータント13 / 14は開発用 --rt-mutant）
     st.rtMatchLen = FnRef(cfg[17])
-    st.rtMut = cfg[18]
+    st.rtMut = mutName(cfg[18])
     // rt.jcleanの手書きの本体（xJCleanBody — ミュータント25〜27は開発用 --rt-mutant）
     st.rtJClean = FnRef(cfg[19])
     st.rtErrReloc = FnRef(cfg[20])
@@ -1284,6 +1284,14 @@ type xF struct {
     seP mut []int
     seJ mut []int
     seBuf mut []int
+    // 長い辺（xEdgeCandが -1 を返す辺）の候補 = 行き先の頭を部分区間が覆う割れた値（覆わない値はコピーを生まない）。
+    // 割れた値の部分区間を始まりの昇順に並べ（ptS・ptE = 始まりと終わり・ptJ = e.svの添字・ptN = 数）、ptMx = 終わりの最大の木（葉は ptW から）
+    ptS mut []int
+    ptE mut []int
+    ptJ mut []int
+    ptMx mut []int
+    ptN int
+    ptW int
     // 呼び出し規約の段階1（optのときだけ）: 呼び出しの位置（昇順 — xLive）。区間がどれかを跨ぐ部分区間はcallee-savedの組だけ（xPrioPick）
     cp mut []int
     // 冷たい呼び出しの局所 caller-save: 冷たい呼び出しの位置（昇順 — 跨ぎの集合 cp には入れない）・その位置で真に生きる
@@ -1332,7 +1340,7 @@ type xF struct {
     ckS mut []int
     ckN mut []int
     ckBad mut []int
-    rtMut int
+    rtMut string
     ckDrop bool
     // UTF-8 の検査器（xUtf8Pre）の定数 6 本を置く xmm の先頭（xmm8〜13 — この関数が割り当てに使っていないときだけ。-1 = スタックに置く）
     u8x int
@@ -1382,6 +1390,8 @@ func xPutDec(out mut []byte, n int) {
 
 // 最適化のバックエンドのrt.copy8の本体（d-3 — バックログの「rep movsbサイズ分岐」）: rax = dst・rdx = src・rcx = n（呼び手 — xInst）。
 // 32 バイト以下は始めと終わりから重ねて読む 2 本の mov（16 / 8 / 4 バイト — 読みを全部済ませてから書く）・3 バイト以下は ch で 1 バイトずつ前から。
+// 33〜64 バイトは前の32バイトと後ろの32バイトを2回に分けて写す（movdqu 2本ずつ）。1回目の書きが2回目の読みを変えないように、区間が重なれば
+// （前向きも後ろ向きも）rep movsbへ回す。
 // 長いもの（とdstがsrcのnバイト以内の後ろにある前向きの重なり）はrep movsb。意味はIRの本体（1バイトずつ前からコピーする — copyloopは
 // この重なりの意味を当てにする）と同じ: 重なりが無いかdstがsrcより前なら、読みを先に済ませるコピーも前からのコピーも同じ値になる。
 // 壊すのはrax / rcx / rdx / xmm0 / xmm1 / フラグ（割り当てに使わない作業）だけ — rsi / rdiは長いパスで積んで戻す。棄てた案: 呼び出し点ごとに
@@ -1390,6 +1400,8 @@ func xCopy8Body(c mut XCode) int {
     entry := mcHere(mut c)
     mCmpRegImm(mut c, x86.Rcx, 32)
     jShort := mJccRel8(mut c, x86.CondBe)
+    mCmpRegImm(mut c, x86.Rcx, 64)
+    jMid := mJccRel8(mut c, x86.CondBe)
     lp := mcHere(mut c)
     mPushReg(mut c, x86.Rsi)
     mPushReg(mut c, x86.Rdi)
@@ -1402,6 +1414,28 @@ func xCopy8Body(c mut XCode) int {
     ovr := mcHere(mut c)
     mAddRegReg(mut c, x86.Rax, x86.Rdx)
     mcPatchRel32(mut c, mJmpRel32(mut c), lp)
+    ovrB := mcHere(mut c)
+    mAddRegReg(mut c, x86.Rdx, x86.Rax)
+    mcPatchRel32(mut c, mJmpRel32(mut c), lp)
+    // 33〜64 バイト: 重なり（符号なしの dst − src < n か src − dst < n）は rep movsb へ
+    mcPatchRel8(mut c, jMid, mcHere(mut c))
+    mSubRegReg(mut c, x86.Rax, x86.Rdx)
+    mCmpRegReg(mut c, x86.Rax, x86.Rcx)
+    mcPatchRel8(mut c, mJccRel8(mut c, x86.CondB), ovr)
+    mAddRegReg(mut c, x86.Rax, x86.Rdx)
+    mSubRegReg(mut c, x86.Rdx, x86.Rax)
+    mCmpRegReg(mut c, x86.Rdx, x86.Rcx)
+    mcPatchRel8(mut c, mJccRel8(mut c, x86.CondB), ovrB)
+    mAddRegReg(mut c, x86.Rdx, x86.Rax)
+    mMovdquXMem(mut c, 0, x86.Rdx, 0)
+    mMovdquXMem(mut c, 1, x86.Rdx, 16)
+    mMovdquMemX(mut c, x86.Rax, 0, 0)
+    mMovdquMemX(mut c, x86.Rax, 16, 1)
+    mMovdquXSib(mut c, 0, x86.Rdx, x86.Rcx, -32)
+    mMovdquXSib(mut c, 1, x86.Rdx, x86.Rcx, -16)
+    mMovdquSibX(mut c, x86.Rax, x86.Rcx, -32, 0)
+    mMovdquSibX(mut c, x86.Rax, x86.Rcx, -16, 1)
+    mRet(mut c)
     mcPatchRel8(mut c, jShort, mcHere(mut c))
     // 前向きの重なり: 符号なしの dst − src < n
     mSubRegReg(mut c, x86.Rax, x86.Rdx)
@@ -1459,13 +1493,13 @@ func xCopy8Body(c mut XCode) int {
 // xmm〔xmm2〜15〕）は本体が守る。xmm0 / xmm1 は作業用で、呼び手の跨ぐ値は載らない。本体からの罠（死102）は罠の記録が rsp と callee-saved を戻すので、
 // 退避の場所に残った値は捨てられるだけ（跨ぐ値は caller-saved に載らない — 罠は xIsCallOp）。
 // mut = 開発用 --rt-mutant（103 = rsi を退避しない — scripts/keepcheck.sh が鳴ることの確認用）
-func xKeepAllBody(c mut XCode, fx mut table.Table[int], gi int, kgi int, mut0 int) int {
+func xKeepAllBody(c mut XCode, fx mut table.Table[int], gi int, kgi int, mut0 string) int {
     entry := mcHere(mut c)
     regs := []int{x86.Rsi, x86.Rdi, x86.R8, x86.R9, x86.R10, x86.R11}
     mMovRegFs(mut c, x86.Rcx, 0)
     xFixAdd(mut fx, mcHereD(mut c, -4), 5, kgi)
     for k <- iter.Range(0, 6) {
-        if !(k == 0 && mut0 == 103) {
+        if !(k == 0 && mutIs(mut0, "103")) {
             mMovMemReg(mut c, x86.Rcx, 8 * k, regs[k])
         }
     }
@@ -1484,7 +1518,7 @@ func xKeepAllBody(c mut XCode, fx mut table.Table[int], gi int, kgi int, mut0 in
     mMovRegMem(mut c, x86.Rdx, x86.Rcx, 48)
     mMovMemReg(mut c, x86.Rsp, 0, x86.Rdx)
     for k <- iter.Range(0, 6) {
-        if !(k == 0 && mut0 == 103) {
+        if !(k == 0 && mutIs(mut0, "103")) {
             mMovRegMem(mut c, regs[k], x86.Rcx, 8 * k)
         }
     }
@@ -1498,7 +1532,7 @@ func xKeepAllBody(c mut XCode, fx mut table.Table[int], gi int, kgi int, mut0 in
 // 8 ≤ n < 16 は 8 バイトの xor を始めと終わりから・n < 8 は 1 バイトずつ。壊すのは rax / rcx / rdx / xmm0 / xmm1 / フラグだけ（docs/ir.md 7 節の約束 —
 // rsi（pの先頭）・rdi（区間の終わり）・rbx（1バイトずつのパス）は積んで戻す）。mut = 開発用 --rt-mutant（13 = 16バイトのチャンクの食い違いの位置 +1・
 // 14 = 端数の重ねた読みを省く — testdata/matchlenとoptdiffの検査が鳴ることの確認用）
-func xMatchLenBody(c mut XCode, mut0 int) int {
+func xMatchLenBody(c mut XCode, mut0 string) int {
     entry := mcHere(mut c)
     mPushReg(mut c, x86.Rsi)
     mPushReg(mut c, x86.Rdi)
@@ -1524,7 +1558,7 @@ func xMatchLenBody(c mut XCode, mut0 int) int {
     mCmpRegReg(mut c, x86.Rax, x86.Rdi)
     jD1 := mJccRel32(mut c, x86.CondE)
     mut jF2 := -1
-    if mut0 != 14 {
+    if !mutIs(mut0, "14") {
         mLeaRegMem(mut c, x86.Rax, x86.Rdi, -16)
         mMovdquXMem(mut c, 0, x86.Rax, 0)
         mMovdquXMemSib(mut c, 1, x86.Rax, x86.Rdx)
@@ -1542,7 +1576,7 @@ func xMatchLenBody(c mut XCode, mut0 int) int {
         mcPatchRel32(mut c, jF2, found)
     }
     mBsfRR(mut c, x86.Rcx, x86.Rcx)
-    if mut0 == 13 {
+    if mutIs(mut0, "13") {
         mAddRegImm(mut c, x86.Rcx, 1)
     }
     mAddRegReg(mut c, x86.Rax, x86.Rcx)
@@ -1602,13 +1636,13 @@ func xMatchLenBody(c mut XCode, mut0 int) int {
 // xmm0の16バイトの「JSONのエスケープが要るか」のフラグをrcxの下位16ビットへ（'"' か '\\' か0x20未満 — 符号なし。
 // 0x20 未満は pminub(x, 0x1f) == x）。壊すのは rcx / rdx / xmm1 だけ（xmm0 はそのまま）。定数は rdx から作り直す（xmm2 以上は呼び手の組 — 触らない）。
 // mut0 = 25は '\\' の判定を省く（開発用 --rt-mutant — testdata/jcleanの検査が鳴ることの確認用）
-func xJCleanClass(c mut XCode, mut0 int) {
+func xJCleanClass(c mut XCode, mut0 string) {
     mMovRegImm64(mut c, x86.Rdx, 0x2222222222222222)
     mMovqXR(mut c, 1, x86.Rdx)
     mPunpcklqdqXX(mut c, 1, 1)
     mPcmpeqbXX(mut c, 1, 0)
     mPmovmskbRX(mut c, x86.Rcx, 1)
-    if mut0 != 25 {
+    if !mutIs(mut0, "25") {
         mMovRegImm64(mut c, x86.Rdx, 0x5c5c5c5c5c5c5c5c)
         mMovqXR(mut c, 1, x86.Rdx)
         mPunpcklqdqXX(mut c, 1, 1)
@@ -1632,7 +1666,7 @@ func xJCleanClass(c mut XCode, mut0 int) {
 // フラグが立つので下位8ビットだけを見る・k ≥ 4は終わり − 8 + k）・n < 4は1バイトずつ（pの手前・終わりの後ろに余白が無くても読まない）。
 // 壊すのは rax / rcx / rdx / xmm0 / xmm1 / フラグだけ（docs/ir.md 7 節の約束 — rsi〔p〕・rdi〔区間の終わり〕は積んで戻す）。
 // mut0 = 開発用 --rt-mutant（25 = '\\' の判定を省く・26 = n ≥ 16の端数の重ねた読みを省く・27 = 8〜15バイトのパスの後ろのワードの位置をp + kに）
-func xJCleanBody(c mut XCode, mut0 int) int {
+func xJCleanBody(c mut XCode, mut0 string) int {
     entry := mcHere(mut c)
     mPushReg(mut c, x86.Rsi)
     mPushReg(mut c, x86.Rdi)
@@ -1654,7 +1688,7 @@ func xJCleanBody(c mut XCode, mut0 int) int {
     mCmpRegReg(mut c, x86.Rax, x86.Rdi)
     jD1 := mJccRel32(mut c, x86.CondE)
     mut jF2 := -1
-    if mut0 != 26 {
+    if !mutIs(mut0, "26") {
         mLeaRegMem(mut c, x86.Rax, x86.Rdi, -16)
         mMovdquXMem(mut c, 0, x86.Rax, 0)
         xJCleanClass(mut c, mut0)
@@ -1686,7 +1720,7 @@ func xJCleanBody(c mut XCode, mut0 int) int {
     jC1 := mJccRel32(mut c, x86.CondE)
     mBsfRR(mut c, x86.Rcx, x86.Rcx)
     mut jL1 := -1
-    if mut0 != 27 {
+    if !mutIs(mut0, "27") {
         mCmpRegImm(mut c, x86.Rcx, 8)
         jL1 = mJccRel32(mut c, x86.CondB)
         mLeaRegMem(mut c, x86.Rax, x86.Rdi, -16)
@@ -1753,7 +1787,7 @@ func xJCleanBody(c mut XCode, mut0 int) int {
 // 連結されるので、子の中の位置の mod 64 が絶対と同じ — xParMerge〕。線の跨ぎの詰め物と整列が読む）。返り値 = 関数の入口の位置（入口の手前に
 // 線の跨ぎの詰め物を置くことがあるので、呼び手は吐く前の位置でなくこれを関数の先頭にする）
 func xFunc(st mut St, c mut XCode, fx mut table.Table[int], wb mut table.Table[byte], f FnRef, frecs []int, grecs []int, ab int, draft bool, r2 mut Ra2P) int {
-    mcBegin(mut c, st.rtMut == MUT_MIR)
+    mcBegin(mut c, mutIs(st.rtMut, MUT_MIR))
     fx0 := table.Len(mut fx)
     entry := xFuncBody(mut st, mut c, mut fx, mut wb, f, frecs, grecs, ab, draft, mut r2)
     // 後埋めの表に積んだ位置は印の番号 — 関数を符号化し終えたので位置に直す
@@ -1788,7 +1822,7 @@ func xFuncBody(st mut St, c mut XCode, fx mut table.Table[int], wb mut table.Tab
     mut e := xF{f: f, nv: xfNVal(mut st, f), np: xFnNParam(mut st, f), nb: xfNBlk(mut st, f), blk: mut []int{}, order: mut []int{}, norder: 0, bpos: mut []int{},
         ivS: mut []int{}, ivE: mut []int{}, loc: mut []int{}, pnx: mut []int{}, pv: mut []int{}, npc: 0, spd: mut []int{}, lpR: mut []int{}, cuts: mut []int{}, sv: mut []int{}, pwt: mut []int{}, ldep: mut []int{}, pfix: mut []int{}, aL: mut []int{}, aB: mut []int{}, aC: mut []int{}, aN: mut []int{}, slotDisp: mut []int{}, isConst: mut []int{}, constV: mut []int{}, tg: mut []int{}, saveReg: mut []int{}, saveDisp: mut []int{},
         nsave: 0, blockAt: mut []int{}, jAt: mut []int{}, jTo: mut []int{}, nj: 0, eoA: mut []int{}, eoP: mut []int{}, eoT: mut []int{}, eoX: mut []int{}, bdep: mut []int{}, hvV: mut []int{}, hvB: mut []int{}, hdB: mut []int{}, div0: mut []int{}, nd: 0, pos: 0, mvD: mut []int{}, mvS: mut []int{}, hoPos: mut []int{}, hoI: mut []int{}, hoN: mut []int{}, hoD: mut []int{}, hoS: mut []int{}, mvLive: mut []int{},
-        opt: !st.xcopy, fuse: mut []int{}, flg: mut []int{}, fcc: 0, next: -1, fell: false, hP: mut []int{}, hA1: mut []int{}, hA2: mut []int{}, hOp: mut []int{}, wt: mut []int{}, wc: mut []int{}, hu: mut []int{}, cold: mut []int{}, etl: mut []int{}, c0: 9223372036854775807, tS: mut []int{}, tE: mut []int{}, npc0: 0, porig: mut []int{}, remat: mut []int{}, fold: mut []int{}, fA: mut []int{}, fB: mut []int{}, fS: mut []int{}, fcls: mut []int{}, nx: xNXmm, r2m: mut []int{}, r2i: mut []int{}, r2f: 0, r2g: 0, r2k: mut []int{}, r2q: mut []int{}, r2w: mut []int{}, r2r: mut []int{}, r2s: mut []int{}, r2sp: mut []int{}, r2x: mut []int{}, ng: xNAlloc, svOk: mut []int{}, svR: mut []int{}, svK: mut []int{}, pcOn: false, pcO: mut []int{}, pcC: mut []int{}, pcL: mut []int{}, seP: mut []int{}, seJ: mut []int{}, seBuf: mut []int{}, seMk: mut []int{}, seSt: 0, cp: mut []int{}, cpc: mut []int{}, rp: mut []int{}, r11b: mut []int{}, cpm: mut []int{}, csd: mut []int{}, nofr: false, shAt: 0, zTop: 0, zCnt: 0, rc: false, nreg: 0, hR: mut []int{}, putV: -1, putR: -1, putAt: -1, zAt: mut []int{}, mA: -1, mC: -1, mD: -1, memOn: false, vsMd: mut []int{}, vsR: mut []int{}, nvs: 0, vtR: mut []int{}, nvt: 0, ckS: mut []int{}, ckN: mut []int{}, ckBad: mut []int{}, rtMut: 0, ckDrop: false, u8x: -1}
+        opt: !st.xcopy, fuse: mut []int{}, flg: mut []int{}, fcc: 0, next: -1, fell: false, hP: mut []int{}, hA1: mut []int{}, hA2: mut []int{}, hOp: mut []int{}, wt: mut []int{}, wc: mut []int{}, hu: mut []int{}, cold: mut []int{}, etl: mut []int{}, c0: 9223372036854775807, tS: mut []int{}, tE: mut []int{}, npc0: 0, porig: mut []int{}, remat: mut []int{}, fold: mut []int{}, fA: mut []int{}, fB: mut []int{}, fS: mut []int{}, fcls: mut []int{}, nx: xNXmm, r2m: mut []int{}, r2i: mut []int{}, r2f: 0, r2g: 0, r2k: mut []int{}, r2q: mut []int{}, r2w: mut []int{}, r2r: mut []int{}, r2s: mut []int{}, r2sp: mut []int{}, r2x: mut []int{}, ng: xNAlloc, svOk: mut []int{}, svR: mut []int{}, svK: mut []int{}, pcOn: false, pcO: mut []int{}, pcC: mut []int{}, pcL: mut []int{}, seP: mut []int{}, seJ: mut []int{}, seBuf: mut []int{}, ptS: mut []int{}, ptE: mut []int{}, ptJ: mut []int{}, ptMx: mut []int{}, ptN: 0, ptW: 0, seMk: mut []int{}, seSt: 0, cp: mut []int{}, cpc: mut []int{}, rp: mut []int{}, r11b: mut []int{}, cpm: mut []int{}, csd: mut []int{}, nofr: false, shAt: 0, zTop: 0, zCnt: 0, rc: false, nreg: 0, hR: mut []int{}, putV: -1, putR: -1, putAt: -1, zAt: mut []int{}, mA: -1, mC: -1, mD: -1, memOn: false, vsMd: mut []int{}, vsR: mut []int{}, nvs: 0, vtR: mut []int{}, nvt: 0, ckS: mut []int{}, ckN: mut []int{}, ckBad: mut []int{}, rtMut: "", ckDrop: false, u8x: -1}
     xFill(mut e.blk, e.nb, -1)
     e.rc = xRegCc(mut st, f, frecs)
     e.nreg = if !e.rc { 0 } else if e.np < xNArgReg { e.np } else { xNArgReg }
@@ -1876,7 +1910,7 @@ func xFuncBody(st mut St, c mut XCode, fx mut table.Table[int], wb mut table.Tab
         mut zn := mut []int{}
         xFill(mut zn, nc[ns] + 1, 0)
         mut cum := 0
-        if st.rtMut == XR_MUT {
+        if mutIs(st.rtMut, XR_MUT) {
             for k <- iter.Range(0, ns) {
                 e.slotDisp = append(e.slotDisp, e.slotDisp[k])
             }
@@ -2000,7 +2034,7 @@ func xFuncBody(st mut St, c mut XCode, fx mut table.Table[int], wb mut table.Tab
         nsp = xGlobUnkeep(mut st, mut e, mut spills, nsp)
     }
     // ミュータント206 = 区間の重なる2値に同じレジスタ（割り当ての検査器の自己検査）
-    if e.opt && st.rtMut == 206 {
+    if e.opt && mutIs(st.rtMut, "206") {
         xRaMutSame(mut e)
     }
     bottom := xAllocFrame(mut st, mut e, -8 * slotWords, mut used, mut spills, nsp)
@@ -2022,7 +2056,7 @@ func xFuncBody(st mut St, c mut XCode, fx mut table.Table[int], wb mut table.Tab
     // シャロースリープの点を持つ本体は、跨いで生きるcallee-savedを置くワードを枠の底に足す（optはcallee-saved 5本・写しのバックエンドは10本ぜんぶ）
     e.shAt = if areaIn && xShallowFn(mut st, f) { bottom - 8 * (if e.opt { 5 } else { 10 }) } else { 0 }
     // ミュータント60は全関数の枠を512 B太らせる（意味は変えない — framestatの @roomの自己検査）
-    frame := (0 - (if e.shAt != 0 { e.shAt } else { bottom }) + 15) / 16 * 16 + if st.rtMut == 60 { 512 } else { 0 }
+    frame := (0 - (if e.shAt != 0 { e.shAt } else { bottom }) + 15) / 16 * 16 + if mutIs(st.rtMut, "60") { 512 } else { 0 }
     if st.memRep {
         table.Push(mut st.memFr, int(f))
         table.Push(mut st.memFr, frame)
@@ -2437,7 +2471,7 @@ func xShallowFn(st mut St, f FnRef) bool {
 // 位置pのrt.netwaitの呼び出しをシャロースリープにするか: 本体（枠に格納場所がある）で、跨いで生きるxmmが無い（xmmは格納場所を持たない — ディープスリープのまま）
 func xShCall(st mut St, e mut xF, fnr FnRef, p int) bool {
     // ミュータント67 = 記しを付けない（受けもディープスリープ — areacheckのシャロースリープするチャンクが0）
-    if e.shAt == 0 || fnr != st.xNWait || st.rtMut == 67 {
+    if e.shAt == 0 || fnr != st.xNWait || mutIs(st.rtMut, "67") {
         return false
     }
     for v <- iter.Range(0, e.nv) {
@@ -2483,7 +2517,7 @@ func xShLand(st mut St, e mut xF, c mut XCode, fx mut table.Table[int], grecs []
     mAndRegImm(mut c, x86.Rcx, -1 - AREA_SARM - AREA_SPARK)
     mMovMemReg(mut c, xT11(mut e), 8 * TC_ONW, x86.Rcx)
     // ミュータント68 = 読み戻さない（シャロースリープして起きた本体が死んだ枠の値を使う — areacheckが捕まえる）
-    if st.rtMut == 68 {
+    if mutIs(st.rtMut, "68") {
         return
     }
     mut k := 0
@@ -2527,7 +2561,7 @@ func xAreaProlog(st mut St, c mut XCode, fx mut table.Table[int], frecs []int, g
     // 所有エリアが自分のスタックの領域なら付け替えずにその場で連続の形（ページ0の余白から下へ — エリアを使わないtaskと同じスタック）。付け替えるとページ0の余白が
     // 空いたままエリアのページが1枚増える。ミュータント65 = いつも付け替える（areacheckの遠いパスの行が捕まえる）
     mut jOwn := -1
-    if st.rtMut != 65 {
+    if !mutIs(st.rtMut, "65") {
         mMovRegMem(mut c, x86.Rcx, x86.R11, 8 * TC_AREA)
         mAddRegImm(mut c, x86.Rcx, TCB_TOP_ROOM)
         mCmpRegReg(mut c, x86.Rcx, x86.R11)
@@ -3804,7 +3838,92 @@ func xEdgeIdx(e mut xF) {
     xFill(mut e.seBuf, ns, 0)
     xFill(mut e.seMk, ns, 0)
     e.seSt = 0
+    // 割れた値の部分区間（xPieceAtが見る範囲 — 索引のある値は pcL の列・無い値は v 自身）を始まりの昇順に
+    mut pk := mut []int{}
+    mut pe := mut []int{}
+    mut pj := mut []int{}
+    for j <- iter.Range(0, ns) {
+        v := e.sv[j]
+        if v >= 0 && v < nv {
+            if e.pcO[v] >= 0 {
+                o := e.pcO[v]
+                for i <- iter.Range(0, e.pcC[v]) {
+                    pk = append(pk, e.ivS[e.pcL[o + i]])
+                    pe = append(pe, e.ivE[e.pcL[o + i]])
+                    pj = append(pj, j)
+                }
+            } else if e.ivS[v] >= 0 {
+                pk = append(pk, e.ivS[v])
+                pe = append(pe, e.ivE[v])
+                pj = append(pj, j)
+            }
+        }
+    }
+    np := len(pk)
+    mut ord := mut []int{}
+    for i <- iter.Range(0, np) {
+        ord = append(ord, pk[i] * (np + 1) + i)
+    }
+    xSortInts(mut ord)
+    e.ptS = mut []int{}
+    e.ptE = mut []int{}
+    e.ptJ = mut []int{}
+    for i <- iter.Range(0, np) {
+        x := ord[i] % (np + 1)
+        e.ptS = append(e.ptS, pk[x])
+        e.ptE = append(e.ptE, pe[x])
+        e.ptJ = append(e.ptJ, pj[x])
+    }
+    mut w := 1
+    while w < np {
+        w = w * 2
+    }
+    e.ptN = np
+    e.ptW = w
+    e.ptMx = mut []int{}
+    xFill(mut e.ptMx, 2 * w, -1)
+    for i <- iter.Range(0, np) {
+        e.ptMx[w + i] = e.ptE[i]
+    }
+    mut q := w - 1
+    while q >= 1 {
+        l := e.ptMx[2 * q]
+        r := e.ptMx[2 * q + 1]
+        e.ptMx[q] = if l > r { l } else { r }
+        q -= 1
+    }
     e.pcOn = true
+}
+
+// 位置bを部分区間が覆う割れた値の e.sv の添字を、昇順で e.seBuf の頭に並べて数を返す（値の部分区間は重ならないので、値ごとに高々1つ）
+func xCoverAt(e mut xF, b int) int {
+    // 始まりが b 以下の部分区間（ptSの頭から hi 個）のうち、終わりが b 以上のもの
+    mut lo := 0
+    mut hi := e.ptN
+    while lo < hi {
+        m := (lo + hi) / 2
+        if e.ptS[m] <= b {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    n := xCoverWalk(mut e, 1, 0, e.ptW, lo, b, 0)
+    xSortN(mut e.seBuf, n)
+    return n
+}
+
+// 木の節q（葉の範囲 [l, r)）の中で、添字が lim 未満・終わりが b 以上の部分区間の値を e.seBuf の n 番目から積み、新しい数を返す
+func xCoverWalk(e mut xF, q int, l int, r int, lim int, b int, n0 int) int {
+    if l >= lim || e.ptMx[q] < b {
+        return n0
+    }
+    if r - l == 1 {
+        e.seBuf[n0] = e.ptJ[l]
+        return n0 + 1
+    }
+    m := (l + r) / 2
+    return xCoverWalk(mut e, 2 * q + 1, m, r, lim, b, xCoverWalk(mut e, 2 * q, l, m, lim, b, n0))
 }
 
 // 位置 (lo0, hi0] で2本目以降の部分区間が始まる割れた値の、e.svの添字を昇順・重複なしで e.seBuf の頭に並べ、数を返す。
@@ -4008,7 +4127,7 @@ func xSlotValid(st mut St, e mut xF) {
                     }
                     cov := pk >= 0 && e.ivS[pk] >= 0 && e.ivS[pk] <= bend[k7]
                     // ミュータント205 = 定義のブロックでもspill先が値を持つとみなす（辺のstoreが落ちる。割り当ての検査器の自己検査）
-                    vout[k7] = if cov && (!xIsReg(e.loc[pk]) || (vin[k7] == 1 && (k7 != db || st.rtMut == 205))) { 1 } else { 0 }
+                    vout[k7] = if cov && (!xIsReg(e.loc[pk]) || (vin[k7] == 1 && (k7 != db || mutIs(st.rtMut, "205")))) { 1 } else { 0 }
                     if vout[k7] == 0 {
                         mut t := sh[k7]
                         tEnd := sh[k7 + 1]
@@ -4124,7 +4243,8 @@ func xSplitMoves(st mut St, e mut xF, to BlkRef, n0 int) int {
         return n
     }
     // 索引があれば、両端の間で2本目以降の部分区間が始まる値だけを見る（ほかの値は両端を同じ部分区間が覆うか、片方を覆わない）
-    nc2 := if e.pcOn { xEdgeCand(mut e, lo0, hi0) } else { -1 }
+    nc1 := if e.pcOn { xEdgeCand(mut e, lo0, hi0) } else { -1 }
+    nc2 := if nc1 < 0 && e.pcOn { xCoverAt(mut e, b) } else { nc1 }
     nj := if nc2 >= 0 { nc2 } else { len(e.sv) }
     mut i := 0
     while i < nj {
@@ -4137,7 +4257,7 @@ func xSplitMoves(st mut St, e mut xF, to BlkRef, n0 int) int {
             // 関数の引数の格納場所（呼び手が積んだ番地 — スタックで来た引数だけ）へ書くコピーは要らない — そこは入口からずっとその値を持つ（ほかの値は置かれない）
             // reg → spill先のコピーは、spill先がこの辺の元のブロックの終わりで既に値を持っていれば要らない（SSAの値は変わらない — xSlotValid）
             // ミュータント204 = 辺ごとに最初の reg → reg のコピーを落とす（割り当ての検査器の自己検査）
-            if kb >= 0 && e.loc[ka] != e.loc[kb] && !(v < e.np && v >= e.nreg && e.loc[kb] == xLocFrame(xParamHome(mut e, v))) && !(xIsReg(e.loc[ka]) && !xIsReg(e.loc[kb]) && len(e.svR) > 0 && xSlotOk(mut e, j, xBlkOfPos(mut e, a))) && !(st.rtMut == 204 && n == n0 && xIsReg(e.loc[ka]) && xIsReg(e.loc[kb])) && !xB1Has(mut e, a, e.loc[kb], e.loc[ka]) {
+            if kb >= 0 && e.loc[ka] != e.loc[kb] && !(v < e.np && v >= e.nreg && e.loc[kb] == xLocFrame(xParamHome(mut e, v))) && !(xIsReg(e.loc[ka]) && !xIsReg(e.loc[kb]) && len(e.svR) > 0 && xSlotOk(mut e, j, xBlkOfPos(mut e, a))) && !(mutIs(st.rtMut, "204") && n == n0 && xIsReg(e.loc[ka]) && xIsReg(e.loc[kb])) && !xB1Has(mut e, a, e.loc[kb], e.loc[ka]) {
                 e.mvD[n] = e.loc[kb]
                 e.mvS[n] = e.loc[ka]
                 n += 1
@@ -4274,7 +4394,7 @@ func xLoopDepth(st mut St, e mut xF) mut []int {
 func xWeigh(st mut St, e mut xF, b BlkRef, dp int, cold bool, wq []int, bi int) {
     sc := if len(wq) > 0 { PRF_ONE } else { 1 }
     w0 := sc * (if dp <= 0 { 1 } else if dp == 1 { 8 } else if dp == 2 { 64 } else if dp == 3 { 512 } else { 4096 })
-    w := if bi < len(wq) && wq[bi] > 0 && !(st.raChk && st.rtMut == MUT_RAWNOPROF) { wq[bi] } else { w0 }
+    w := if bi < len(wq) && wq[bi] > 0 && !(st.raChk && mutIs(st.rtMut, MUT_RAWNOPROF)) { wq[bi] } else { w0 }
     wc := if cold { sc } else { w }
     h := if cold || dp <= 0 { 0 } else { 1 }
     mut p := xbPHead(mut st, b)
@@ -4957,7 +5077,7 @@ func xAllocFrame(st mut St, e mut xF, frameTop int, used mut []int, spills mut [
 // 空きの列へ戻してから、空きの列の頭（無ければ新しい枠）を配る。v128（fcls 2 — 16 B）は別の空きの列。決定的（鍵と群の番号だけ — ハッシュ・
 // 並列なし）。結果は群の代表のe.spdに負の変位で書く（xAllocFrameの配りのパスはそれを読むだけ）。返り値 = 新しいフレームの底（fb以下 — fb = 退避域の下の今の底）。
 // 区間を持たない群（どの部分区間も始まりが無い）は専用の枠
-const MUT_SPZERO = 239 // ミュータント: spill先の彩色で、長さ0の部分区間がその点で枠を占めない（使われないブロックの仮引数と同じブロックの仮引数が枠を共有する）
+const MUT_SPZERO = "239" // ミュータント: spill先の彩色で、長さ0の部分区間がその点で枠を占めない（使われないブロックの仮引数と同じブロックの仮引数が枠を共有する）
 
 func xSpillColor(st mut St, e mut xF, spills mut []int, nsp int, fb int) int {
     // gid[x] = -1（未見）・代表 x の群の番号 i なら 2i・外包へ足した値は下位ビット 1（代表でない群の値は 1 だけ）— 作業域は値の数の表 1 本
@@ -4987,7 +5107,7 @@ func xSpillColor(st mut St, e mut xF, spills mut []int, nsp int, fb int) int {
                         }
                         // 長さ0の部分区間（使われないブロックの仮引数）も、その点で枠を占める: 辺の並行コピーは同じブロックの仮引数の全部へ
                         // 入口の直前に書くので、同じ点で始まる仮引数と枠を共有すると上書きする（割り当ての重なりの規則〔同じ点で始まれば重なる〕と同じ）
-                        te := if e.ivE[q] <= e.ivS[q] && st.rtMut != MUT_SPZERO { e.ivS[q] + 1 } else { e.ivE[q] }
+                        te := if e.ivE[q] <= e.ivS[q] && !mutIs(st.rtMut, MUT_SPZERO) { e.ivS[q] + 1 } else { e.ivE[q] }
                         if te > ghi[i] {
                             ghi[i] = te
                         }
@@ -5282,7 +5402,7 @@ func xSpillKind(kd int) string {
     case OpItop: "itop"
     case OpSlotaddr: "slotaddr"
     case OpGlobal: "global"
-    case OpFsAddr: "fsaddr"
+    case OpWkAddr: "fsaddr"
     case OpCall: "call"
     case OpCallI: "calli"
     case OpFuncaddr: "funcaddr"
@@ -5588,7 +5708,7 @@ func xSlotRemat(st mut St, e mut xF) {
 const XR_OFF = 16777216
 const XR_MAXOFF = 1048576
 // ミュータント: remat 2の変位を、スロットの彩色の前の並びで引く（xRDisp — 誤った番地を読み書きする）
-const XR_MUT = 195
+const XR_MUT = "195"
 
 // remat 2の値vの番地のrbpからの変位（スロットの彩色の後）。ミュータント195では、定数の変位を足した番地（xSlotRematが足した値）だけ、
 // 彩色の前の並び（e.slotDispの後半 — 末尾の正の印つき）から引く
@@ -5605,9 +5725,9 @@ func xRDisp(e mut xF, v int) int {
 // xGlobLoopが区間に乗せた値の印（e.tg — 作り直さない値の札は読まれない）。xGlobUnkeepが割り当ての後に見る
 const XG_KEPT = 8
 // ミュータント: xGlobUnkeepが戻さない（framestatの @globkeep の戻した側が0になる）
-const XG_MUT = 194
+const XG_MUT = "194"
 // ミュータント: 一部の部分区間がレジスタに載った値も戻す（framestatの @globkeep の一部の側が0になる）
-const XG_MUT2 = 196
+const XG_MUT2 = "196"
 
 // xGlobLoopが区間に乗せた値のうち、区間を持つ部分区間が全部spillになった値は、作り直しに戻す（レジスタに載らないなら、
 // 枠に置いて読み直すより使う点の即値のほうが安く、枠も取らない）。一部の部分区間がレジスタに載った値は変えない。
@@ -5637,7 +5757,7 @@ func xGlobUnkeep(st mut St, e mut xF, spills mut []int, nsp int) int {
             }
             if !has {
                 // 区間が無い（到達しないブロックでだけ使う）— 数えない
-            } else if (all || any && st.rtMut == XG_MUT2) && st.rtMut != XG_MUT {
+            } else if (all || any && mutIs(st.rtMut, XG_MUT2)) && !mutIs(st.rtMut, XG_MUT) {
                 e.remat[v] = 1
                 e.tg[v] = 2
                 back = true
@@ -5713,7 +5833,7 @@ func xMemSrc(e mut xF, v int, scratch int, at int) int {
 // scratch の r がまだ v を持つか（直前の xPut の読み元が r で、表の位置 at から何も吐いていない・白名簿の命令の間の覚え書き）。
 // r は以後 v を持つ（呼び手が書く）と記す
 func xMemoHit(e mut xF, r int, v int, at int) bool {
-    hit := xPutLive(mut e, v, at) && e.putR == r || (e.memOn || e.rtMut == MUT_MEMOKEEP) && xMemoOf(mut e, r) == v
+    hit := xPutLive(mut e, v, at) && e.putR == r || (e.memOn || mutIs(e.rtMut, MUT_MEMOKEEP)) && xMemoOf(mut e, r) == v
     xMemoSet(mut e, r, v)
     return hit
 }
@@ -5725,7 +5845,7 @@ func xMemoOf(e mut xF, r int) int {
 
 // r が v を持つと記す（白名簿の命令の外では -1 — 外の吐き方の書き込みは追わない）
 func xMemoSet(e mut xF, r int, v int) {
-    w := if e.memOn || e.rtMut == MUT_MEMOKEEP { v } else { -1 }
+    w := if e.memOn || mutIs(e.rtMut, MUT_MEMOKEEP) { v } else { -1 }
     if r == x86.Rax {
         e.mA = w
     } else if r == x86.Rcx {
@@ -6017,7 +6137,7 @@ func xInst(st mut St, e mut xF, c mut XCode, fx mut table.Table[int], i InsRef, 
         xPut(mut e, mut c, res, x86.Rax)
     } else if op == OpGlobal {
         xAbs(mut e, mut c, mut fx, res, 2, xIndex(grecs, a))
-    } else if op == OpFsAddr {
+    } else if op == OpWkAddr {
         // ワーカーの記録の表kの番地 = fs:[8k]（段階6 P4-3）
         r := xDefAny(mut e, mut c, res, x86.Rax)
         // disp32は後埋め（種類5 — 番号 = ワーカーの表の番号・段階2）
@@ -7231,13 +7351,13 @@ func xMemSib(e mut xF, c mut XCode, g int, off int, r int, w int, isLoad bool) {
 // 開発用 --vec-check（ミュータント56〜59 — 番号の意味はXV_*）: 手書きのチャンク（scanb・UTF-8の検査器・数え上げ・crcfold）のウィンドウの読みの前に、
 // ウィンドウが列の内側にあることを確認し、外ならexit 103（XV_EXIT）で止まる。既定のbuildには何も足さない
 func xVecChk(st mut St) bool {
-    return st.rtMut >= XV_CHECK && st.rtMut <= XV_NOSIGN
+    return mutIs(st.rtMut, "56") || mutIs(st.rtMut, "57") || mutIs(st.rtMut, "58") || mutIs(st.rtMut, "59")
 }
 
 const XV_CHECK = 56   // 検査だけ
-const XV_SCANB1 = 57  // 検査 + scanbの端数のウィンドウを1後ろ（自己検査）
-const XV_UTF8P1 = 58  // 検査 + UTF-8の検査器の端数のウィンドウを1後ろ
-const XV_NOSIGN = 59  // 検査 + scanbの入口の符号の検査を外し、チャンクの比較を符号つきに（負の始点・始点 + 16のあふれの穴を戻す）
+const XV_SCANB1 = "57"  // 検査 + scanbの端数のウィンドウを1後ろ（自己検査）
+const XV_UTF8P1 = "58"  // 検査 + UTF-8の検査器の端数のウィンドウを1後ろ
+const XV_NOSIGN = "59"  // 検査 + scanbの入口の符号の検査を外し、チャンクの比較を符号つきに（負の始点・始点 + 16のあふれの穴を戻す）
 const XV_EXIT = 103
 
 // ウィンドウ [p + idx, p + idx + 16) ⊂ [p, p + 上限)（0 ≤ idxかつidx ≤ 上限 − 16 — 符号つき）。レジスタも、続く命令が読む旗も壊さない
@@ -7323,7 +7443,7 @@ func xScanB(st mut St, e mut xF, c mut XCode, res int, ops int, desc int) {
     // それぞれ +5%: 名前 ≈ 9 バイトの区間ではバイトずつの分岐の当たるスカラーのループと同じかそれより遅い）
     // i0か上限が負ならチャンクを読まずにスカラーへ（i0 < 0はスカラーが最初の反復でpanicする点 — 読み飛ばすとpanicが消え範囲外を読む）。
     // 両方が非負ならj + 16は符号なしであふれないので、チャンクの比較は符号なし（符号つきだとi0が2^63 − 16より上で負に回って素通りする）
-    noSign := st.rtMut == XV_NOSIGN
+    noSign := mutIs(st.rtMut, XV_NOSIGN)
     mut neg := -1
     if !noSign {
         mMovRegReg(mut c, x86.Rcx, x86.Rax)
@@ -7382,7 +7502,7 @@ func xScanB(st mut St, e mut xF, c mut XCode, res int, ops int, desc int) {
     // （= 上限の位置）を立てるのでbsfの入力は0にならず、結果 = [j, 上限) の最初の出口のレーンか上限。foundのパス（チャンクの中に出口 —
     // 重なりに出口がありうる）は通さない
     mcPatchRel32(mut c, outJ, mcHere(mut c))
-    mLeaRegMem(mut c, x86.Rax, x86.Rdx, if st.rtMut == XV_SCANB1 { -15 } else { -16 })
+    mLeaRegMem(mut c, x86.Rax, x86.Rdx, if mutIs(st.rtMut, XV_SCANB1) { -15 } else { -16 })
     xWinChk(mut st, mut c, x86.Rax, x86.Rdx)
     mMovdquXMemSib(mut c, 0, xT11(mut e), x86.Rax)
     if hb {
@@ -9196,7 +9316,7 @@ func xUtf8Pre(st mut St, e mut xF, c mut XCode, res int, ops int) {
     // レーンは [j, 上限) の最初の非 ASCII か番兵（レーン 16 = 上限）。進めた j の手前は ASCII = 列の頭の並びなので止めの処理をそのまま通る。
     // 持ち越し（rsi）はこのパスでは0（速いパスはrsi = 0でしか回らない）。endJ2・stopJは通さない
     mcPatchRel32(mut c, endJ, mcHere(mut c))
-    mLeaRegMem(mut c, x86.Rax, x86.Rdx, if st.rtMut == XV_UTF8P1 { -15 } else { -16 })
+    mLeaRegMem(mut c, x86.Rax, x86.Rdx, if mutIs(st.rtMut, XV_UTF8P1) { -15 } else { -16 })
     xWinChk(mut st, mut c, x86.Rax, x86.Rdx)
     mMovdquXMemSib(mut c, 0, xT11(mut e), x86.Rax)
     mPmovmskbRX(mut c, x86.Rcx, 0)
@@ -10371,7 +10491,7 @@ func xBlkPos(e mut xF, c mut XCode, bi int) int {
     return if e.blockAt[bi] < 0 { 0 } else { mcRes(mut c, e.blockAt[bi]) }
 }
 
-const MUT_B1RD = 227 // ミュータント: まとめるコピーの書き先を辺のほかのコピーが読む場合もまとめる（racheckが鳴る）
+const MUT_B1RD = "227" // ミュータント: まとめるコピーの書き先を辺のほかのコピーが読む場合もまとめる（racheckが鳴る）
 
 // 条件分岐のブロックの終わり（比較の後・分岐の前）に、出ていく両方の辺に並ぶ同じ割れた値のコピー（書き先 ≠ 読み元）を1回だけ置く。
 // 辺ごとに置くと、コピーのある辺はjmpだけのブロックに割れる。まとめるのは、どちらの辺のほかのコピー（仮引数のコピーを含む）もその書き先を
@@ -10447,7 +10567,7 @@ func xB1Block(st mut St, e mut xF, b BlkRef, bi int) {
                 rd = true
             }
         }
-        if hit && (!rd || e.rtMut == MUT_B1RD) {
+        if hit && (!rd || mutIs(e.rtMut, MUT_B1RD)) {
             e.hoD = append(e.hoD, d)
             e.hoS = append(e.hoS, elS[i])
         }

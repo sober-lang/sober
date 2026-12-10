@@ -4,22 +4,20 @@ package net
 // `for l <- net.Listen(addr)? { … }`・`for c <- net.Dial(addr)? { … }`・`for c <- net.Accept(l)? { … }`（失敗しうる生成元 — language.md 7 節）は
 // 本体を抜けたら std が閉じる（Listen / Dial は 1 回だけ渡す・Accept は受けるたびに渡す — break で止める）。本体の `?` は囲む関数の失敗
 // （文形 for の規則 — 利用者のラムダは error? を返せないので k の形にはしない）。受信は `for chunk <- net.Recv(c)? { … }`（FIN = 列の終わり）・
-// 送信は `net.Send(c, b)?`（同期の写し）。socket の操作は std 専用の生の syscall（sysCall / sysAddr — language.md 28 節の囲い）で書く。
+// 送信は `net.Send(c, b)?`（同期の写し）。socket の操作は std/internal/sys の型の付いた操作で書く。
 // 期限（task.Run の deadline:）は待ちも切る（待ちの途中で期限が来たら io.Expired）
 
 // socket は非ブロック: syscall が EAGAIN を返したら sysWaitFd で今の task を fd の readiness の待ちに入れ（ワーカーは他の task を回す —
-// rtのepollのパス）、起きたらやり直す。x86-64 Linuxの番号。
+// rtのepollのパス）、起きたらやり直す。
 // net の ring のワーカー（カーネル ≥ 6.1）では送り・受け・accept・閉じが rt の中で ring に載る（sysNetOp / read_fd — EAGAIN を返さず rt が待つ）
 
 import "std/internal/conn"
 import "std/internal/ip"
 import "std/internal/sec"
+import "std/internal/sys"
 import "std/io"
 import "std/strings"
 import "std/task"
-
-@intrinsic("syscall")
-func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
 
 @intrinsic("addr")
 func sysAddr(b []byte) int
@@ -135,13 +133,13 @@ func zoneIndex(zone string) int {
         req[i] = z[i]
         i += 1
     }
-    // socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC)。番号の引きはどの family の socket でもよい
-    fd := sysCall(41, 10, 524290, 0, 0, 0, 0)
+    // 番号の引きはどの family の socket でもよい
+    fd := internal.sys.Socket(internal.sys.AF_INET6, internal.sys.SOCK_DGRAM | internal.sys.SOCK_CLOEXEC, 0)
     if fd < 0 {
         return -1
     }
-    r := sysCall(16, fd, 35123, sysAddr(req), 0, 0, 0)
-    _ = sysCall(3, fd, 0, 0, 0, 0, 0)
+    r := internal.sys.Ioctl(fd, internal.sys.SIOCGIFINDEX, mut req)
+    _ = internal.sys.Close(fd)
     return if r < 0 { -1 } else { int(req[16]) + int(req[17]) * 256 + int(req[18]) * 65536 + int(req[19]) * 16777216 }
 }
 
@@ -316,13 +314,13 @@ type connRes struct {
 // sa へ繋いだ fd。capNs > 0 なら connect の待ちを capNs ns で打ち切る（task.Run の期限。打ち切りは io.Timeout・自分の期限が過ぎていれば io.Expired）
 @errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 func connectFd(sa []byte, capNs int) (int, error?) {
-    fd := sysCall(41, internal.conn.Family(sa), 526337, 0, 0, 0, 0)
+    fd := internal.sys.Socket(internal.conn.Family(sa), internal.sys.SOCK_STREAM | internal.sys.SOCK_NONBLOCK | internal.sys.SOCK_CLOEXEC, 0)
     if fd < 0 {
         return -1, internal.conn.ErrOf(0 - fd)
     }
     // 非ブロックの connect は EINPROGRESS → 書けるようになるのを待って SO_ERROR で結果を読む
-    mut r := sysCall(42, fd, sysAddr(sa), len(sa), 0, 0, 0)
-    if r == -115 || r == -11 || r == -4 {
+    mut r := internal.sys.Connect(fd, sa)
+    if r == 0 - internal.sys.EINPROGRESS || r == 0 - internal.sys.EAGAIN || r == 0 - internal.sys.EINTR {
         mut cr := connRes{r: -110, wfail: true}
         if capNs > 0 {
             x, te := task.Run((s) => connWait(fd), deadline: capNs)
@@ -332,13 +330,13 @@ func connectFd(sa []byte, capNs int) (int, error?) {
         }
         if cr.wfail {
             // 待ちの失敗（-110 = 期限で切られた。自分の期限なら io.Expired・打ち切りなら io.Timeout）。connect 自身の ETIMEDOUT（相手の不達）は SO_ERROR → errOf の io.Timeout
-            _ = sysCall(3, fd, 0, 0, 0, 0, 0)
+            _ = internal.sys.Close(fd)
             return -1, internal.conn.WaitErr(cr.r)
         }
         r = cr.r
     }
     if r < 0 {
-        _ = sysCall(3, fd, 0, 0, 0, 0, 0)
+        _ = internal.sys.Close(fd)
         return -1, internal.conn.ErrOf(0 - r)
     }
     return fd, nil
@@ -353,7 +351,7 @@ func connWait(fd int) connRes {
     }
     mut v := mut []byte{0, 0, 0, 0}
     mut ln := mut []byte{4, 0, 0, 0}
-    g := sysCall(55, fd, 1, 4, sysAddr(v), sysAddr(ln), 0)
+    g := internal.sys.GetSockOpt(fd, internal.sys.SOL_SOCKET, internal.sys.SO_ERROR, mut v, mut ln)
     return connRes{r: if g < 0 { g } else { 0 - (int(v[0]) + int(v[1]) * 256) }, wfail: false}
 }
 

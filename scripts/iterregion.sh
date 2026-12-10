@@ -260,6 +260,13 @@ if [ "$q2" -gt $((q1 + 1024)) ]; then
     echo "FAIL: iter_region_domain_mut: RSS grows with the calls ($q1 KB at 20000 → $q2 KB at 200000)"
     fail=$((fail + 1))
 fi
+# 入口の enter の検査器（compiler/lower/entvfy.sober — llight は入口のブロックの外の enter を入れ子の region とみなす）の自己検査:
+# ミュータント entry-unmark（rflow が入口の enter を消した関数を記録から外し忘れる）の build を検査器が止めること。utf8_view_param の main.count は rflow が省く
+if "$S2" build examples/utf8_view_param.sober --emit=elf --passes --rt-mutant=entry-unmark -o "$W/eu" > "$W/eu.log" 2>&1; then
+    echo "FAIL: entry-unmark: the entry enter checker let the build through"; fail=$((fail + 1))
+elif ! grep -q 'entvfy: @main.count: the entry enter is gone' "$W/eu.log"; then
+    echo "FAIL: entry-unmark: the build failed for another reason: $(tail -2 "$W/eu.log" | tr '\n' ' ')"; fail=$((fail + 1))
+fi
 "$S2" build examples/lease_iter.sober -o "$W/lsi" > /dev/null 2>&1 || { echo "FAIL: build lease_iter"; exit 1; }
 for w in 1 4; do
     SOBER_WORKERS=$w /usr/bin/time -f %M -o "$W/l1" $(pinn $w) "$W/lsi" 2000 > /dev/null || fail=$((fail + 1))
@@ -271,5 +278,5 @@ for w in 1 4; do
     fi
     eval "pl$w=\"$l1 → $l2\""
 done
-echo "iterregion: 5 loop shapes (enters kept/removed after llight) + inline dest direct (entry-depth allocs ${got}) + RSS $r1 → $r2 KB at 10x iterations + caught errors RSS $e1 → $e2 KB + nonret RSS $n1 → $n2 KB + writer RSS $w1 → $w2 KB + map dest RSS $m1 → $m2 KB + region cell RSS $c1 → $c2 KB + inline dest RSS $d1 → $d2 KB + dest reg RSS $g1 → $g2 KB + fnval dest RSS $v1 → $v2 KB + discarded spawn residual RSS W1 $pd1 / W4 $pd4 KB + discarded deaths residual RSS W1 $pe1 / W4 $pe4 KB + lease RSS W1 $pl1 / W4 $pl4 KB + recursive cons RSS $k1 → $k2 KB + opt cons RSS $o1 → $o2 KB + dest append RSS $a1 → $a2 KB + domain mut state RSS $q1 → $q2 KB, fail=$fail"
+echo "iterregion: 5 loop shapes (enters kept/removed after llight) + entry enter checker (mutant entry-unmark caught) + inline dest direct (entry-depth allocs ${got}) + RSS $r1 → $r2 KB at 10x iterations + caught errors RSS $e1 → $e2 KB + nonret RSS $n1 → $n2 KB + writer RSS $w1 → $w2 KB + map dest RSS $m1 → $m2 KB + region cell RSS $c1 → $c2 KB + inline dest RSS $d1 → $d2 KB + dest reg RSS $g1 → $g2 KB + fnval dest RSS $v1 → $v2 KB + discarded spawn residual RSS W1 $pd1 / W4 $pd4 KB + discarded deaths residual RSS W1 $pe1 / W4 $pe4 KB + lease RSS W1 $pl1 / W4 $pl4 KB + recursive cons RSS $k1 → $k2 KB + opt cons RSS $o1 → $o2 KB + dest append RSS $a1 → $a2 KB + domain mut state RSS $q1 → $q2 KB, fail=$fail"
 [ "$fail" = 0 ]

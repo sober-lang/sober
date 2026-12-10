@@ -231,7 +231,7 @@ func buildOutNode(st mut St) {
 // 1ページ触るだけで2 MiBウィンドウごと常駐し、ワーカーあたり +5 MB前後RSSが膨らむ。失敗は無視）
 func sysMmap(st mut St, size int) int {
     args := listN(mut st, 7)
-    desugar.HeapSet(mut st.d, args + 1, iconst(mut st, 9))
+    desugar.HeapSet(mut st.d, args + 1, iconst(mut st, sysNr(mut st, "SYS_MMAP")))
     desugar.HeapSet(mut st.d, args + 2, iconst(mut st, 0))
     desugar.HeapSet(mut st.d, args + 3, size)
     desugar.HeapSet(mut st.d, args + 4, iconst(mut st, 3))
@@ -245,7 +245,7 @@ func sysMmap(st mut St, size int) int {
     setCur(mut st, bad)
     memPanic(mut st, PM_VA)
     setCur(mut st, good)
-    syscall(mut st, list4(mut st, iconst(mut st, 28), a, size, iconst(mut st, 15)))
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), a, size, iconst(mut st, 15)))
     return a
 }
 
@@ -255,8 +255,8 @@ func sysMmapAligned(st mut St, size int, align int) int {
     a := sysMmap(mut st, bin(mut st, BAdd, size, align))
     b := bin(mut st, BAnd, bin(mut st, BAdd, a, bin(mut st, BSub, align, iconst(mut st, 1))), bin(mut st, BSub, iconst(mut st, 0), align))
     h := bin(mut st, BSub, b, a)
-    syscall(mut st, list3(mut st, iconst(mut st, 11), a, h))
-    syscall(mut st, list3(mut st, iconst(mut st, 11), bin(mut st, BAdd, b, size), bin(mut st, BSub, align, h)))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), a, h))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), bin(mut st, BAdd, b, size), bin(mut st, BSub, align, h)))
     return b
 }
 
@@ -298,7 +298,7 @@ func buildOutAdv(st mut St) {
     bFree := newBlock(mut st)
     condbr(mut st, cmp(mut st, CNe, cap, iconst(mut st, 0)), bUnmap, -1, bFree, -1)
     setCur(mut st, bUnmap)
-    syscall(mut st, list3(mut st, iconst(mut st, 11), load(mut st, h, SG_BUF), cap))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), load(mut st, h, SG_BUF), cap))
     store(mut st, h, SG_BUF, iconst(mut st, 0))
     store(mut st, h, SG_CAP, iconst(mut st, 0))
     br(mut st, bFree, -1)
@@ -344,7 +344,7 @@ func buildOutAppend(st mut St) {
     setCur(mut st, bCopy)
     old := load(mut st, s, SG_BUF)
     call(mut st, st.rtCopy8, list3(mut st, itop(mut st, nb), itop(mut st, old), ln))
-    syscall(mut st, list3(mut st, iconst(mut st, 11), old, cap))
+    syscall(mut st, list3(mut st, iconst(mut st, sysNr(mut st, "SYS_MUNMAP")), old, cap))
     br(mut st, bSet, -1)
     setCur(mut st, bSet)
     store(mut st, s, SG_BUF, nb)
@@ -370,7 +370,7 @@ func buildOutWrite(st mut St) {
     rest := bin(mut st, BSub, n, dn)
     condbr(mut st, cmp(mut st, CGt, rest, iconst(mut st, 0)), body, -1, done, -1)
     setCur(mut st, body)
-    r := syscall(mut st, list4(mut st, iconst(mut st, 1), iconst(mut st, 1), ptoi(mut st, gepByte(mut st, p, dn)), rest))
+    r := syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_WRITE")), iconst(mut st, 1), ptoi(mut st, gepByte(mut st, p, dn)), rest))
     retry := newBlock(mut st)
     notIntr := newBlock(mut st)
     condbr(mut st, cmp(mut st, CEq, r, iconst(mut st, -4)), retry, -1, notIntr, -1)
@@ -388,7 +388,7 @@ func buildOutWrite(st mut St) {
 // rt.out_drain(): 行バッファを今のtaskの区間へ（rt.flush）、頭から全区間のバッファを順に出す（終わりの前 — 開いた区間も）
 func buildOutDrain(st mut St) {
     begin(mut st, st.rtOutDrain)
-    if st.rtMut == 4 {
+    if mutIs(st.rtMut, "4") {
         // カウンタ（開発用）: `#mn <別ワーカーで走り始めた> <走り始めた> <別ワーカーへのウェイクアップ>` を出力の頭に
         mnD := globaladdr(mut st, st.mnG)
         call(mut st, st.rtPchar, list1(mut st, iconst(mut st, 35)))

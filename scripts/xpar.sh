@@ -4,7 +4,7 @@
 #   1. 題材ごとに、W1のELF ≡ 既定のワーカー数のELF ≡ 全部の群をやり直したELF（SOBER_XPAR_DIE=1で
 #      群の子を頭で死なせる）。証人 = SOBER_PAR_STATSの `#x86 par groups=G big=B parent=P retried=R`（B = 見積もりが既定の子のスロットを越え、
 #      budget:を見積もりにした子で吐いた群・P = 見積もりが根の天井にも入らず親で吐いた群・R = やり直した子の群）: 既定はG > 1かつR = 0、やり直しはR = G − P
-#   2. 展開のオプション（SOBER_RAW_EXPAND=1・--no-opt）の大きい関数: 既定のワーカー数でW1と同じELF。もう1つの題材（RAWBIG。85万命令の関数）では、
+#   2. 展開のオプション（SOBER_RAW_EXPAND=1・--no-opt）の大きい関数: 既定のワーカー数でW1と同じELF。もう1つの題材（RAWBIG。testdata/xparbig — mut引数の関数を8回ずつ4段呼び、展開でmainが約29万命令になる。stdの大きさに依らない）では、
 #      見積もりが既定の子のスロットを越える群を大きい子が吐き（B > 0・P = 0）、子は死なない（R = 0）。群を親で吐くかの判断の天井を600 MiB（既定の子のスロットより大きく、その群の見積もりより小さい）にすると（開発用のSOBER_XPAR_CEIL_MB=600。根の天井を絞るとbuildの子そのものが入らない）、
 #      その群は親が吐く（P > 0・B = 0）。ELFは3つとも、子のスロットを4 GiBにして全部の群を既定の子で吐いたもの（B = 0・P = 0）と同じ
 #   3. ミューテーション: やり直しを外して子の死をpanicにしたコンパイラは、1のやり直しの形でビルドできない
@@ -21,7 +21,7 @@ NW=()
 # 群が2つ以上になる題材（小さい例は群が1つで並列の経路を通らない）
 EX=(examples/web_login.sober examples/http_arena.sober examples/http_delayed_cut.sober examples/web_server_tls.sober)
 RAW=examples/web_server_tls.sober
-RAWBIG=examples/http_delayed_cut.sober
+RAWBIG=testdata/xparbig/main.sober
 FORCE=(SOBER_XPAR_DIE=1)
 
 b() { # b <コンパイラ> <出力> <ログ> <env…> -- <buildの引数…>
@@ -65,6 +65,8 @@ read -r g p r bg <<< "$(wit "$W/$n.lk")"
 if [ -z "${g:-}" ] || [ "${p:-1}" != 0 ] || [ "${bg:-1}" != 0 ] || [ "$r" != 0 ]; then echo "FAIL: $RAWBIG (raw expand, 4 GiB child slot): not every group was emitted by a default child: $(grep '^#x86' "$W/$n.lk")"; fail=$((fail + 1)); fi
 read -r g p r bg <<< "$(wit "$W/$n.lc")"
 if [ -z "${g:-}" ] || [ "${p:-0}" -lt 1 ] || [ "${bg:-1}" != 0 ] || [ "$r" != 0 ]; then echo "FAIL: $RAWBIG (raw expand, 600 MiB parent-group ceiling): the groups over the root ceiling were not emitted by the parent without retry: $(grep '^#x86' "$W/$n.lc")"; fail=$((fail + 1)); fi
+# 通った経路の証人（大きい子・既定の子だけ・親）をログに残す
+grep -h '^#x86' "$W/$n.ld" "$W/$n.lk" "$W/$n.lc" | sed 's/^/xpar: rawbig /'
 cmp -s "$W/$n.wd" "$W/$n.wk" || { echo "FAIL: $RAWBIG (raw expand): the ELF of the big children differs from the ELF of the default children only"; fail=$((fail + 1)); }
 cmp -s "$W/$n.wc" "$W/$n.wk" || { echo "FAIL: $RAWBIG (raw expand): the ELF with the parent groups differs from the ELF of the default children only"; fail=$((fail + 1)); }
 

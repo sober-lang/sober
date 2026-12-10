@@ -1,0 +1,1118 @@
+package lower
+
+// 宛先構築の検査器（docs: design-dest-1 4節）。最後のregionのパスの後のIRで、関数ごとに次を検査する。
+//   V4 H3: 呼び出しグラフの閉路は、入口にenterのある関数を必ず通る（無限の再帰が102で止まる）
+//   V5 H4: 今の深度を使う点（region.depthの読み・今の深度への暗黙の確保）で深度が経路によらず一意で、retで入口の深度へ戻る
+// 深度は入口の深度Dからの相対（D + k）か、宛先（W_DESTの読みに依る値 — D以下）・anchor（W_ANCHORの読みに依る値 — D以下）で持つ。
+// フレームのセル（スロット・sret・mutの仮引数）に書いた深度の値も持つ（ヘッダの語から深度を読む確保のため）。
+// 確保の点ごとの深度の種類（scls）は、着かないバイトの計量（SOBER_DVFY_METER — dvmark.sober）が記録する確保を選ぶのに使う。
+// 検査はSOBER_VERIFY=eachのときだけ掛ける（違反は内部エラー）。出力は変えない。SOBER_DVFY=1で、違反を「dvfy <種類> <関数> …」の行でstderrへ出す
+
+import "desugar"
+import "std/io"
+import "std/iter"
+import "std/os"
+import "std/table"
+
+// 深度の値の表し（0以上 = D + k）
+const DV_TOP = -1
+const DV_W = -2
+const DV_A = -3
+const DV_WRAW = -4
+const DV_ARAW = -5
+const DV_CONFL = -8
+const DV_UNSET = -9
+// 深度の種類（dvCls）: 呼び手より外・anchor・宛先・D・分からない。4 + k = D + k（k ≤ DC_KMAX）
+const DC_KC = 0
+const DC_KA = 1
+const DC_KW = 2
+const DC_KD = 3
+const DC_TOP = 4
+const DC_KMAX = 40
+
+type Dv struct {
+    f FnRef
+    nv int
+    nb int
+    np int
+    nbase int
+    ncell int
+    // 値ごと: 深度の値・定数・メタの番地・大域の番地・フレームの基底と語の位置
+    dv mut []int
+    cst mut []int
+    isc mut []bool
+    meta mut []bool
+    glob mut []bool
+    fb mut []int
+    fo mut []int
+    // フレームの基底ごと: 語の数・最初のセル・mutの仮引数か
+    bw mut []int
+    bc0 mut []int
+    bmut mut []int
+    // セルごとの深度の値
+    cdv mut []int
+    // ブロックの入口・出口の今の深度
+    din mut []int
+    dout mut []int
+    blk mut []int
+    // 確保の点ごと: 深度の種類・ブロック・命令・静的な大きさ
+    ns int
+    scls mut []int
+    sblk mut []int
+    sins mut []int
+    ssz mut []int
+}
+
+type DvCnt struct {
+    fns int
+    v4 int
+    v5 int
+    first string
+}
+
+func dvEnvList() bool {
+    vv, err := os.Getenv("SOBER_DVFY")
+    if err != nil {
+        return false
+    }
+    return vv != nil
+}
+
+// 深度の種類（深度の値から）
+func dvCls(d int) int {
+    if d == 0 {
+        return DC_KD
+    }
+    if d > 0 {
+        return if d <= DC_KMAX { 4 + d } else { DC_TOP }
+    }
+    if d == DV_W {
+        return DC_KW
+    }
+    if d == DV_A {
+        return DC_KA
+    }
+    return DC_TOP
+}
+
+func dvModule(st mut St) {
+    list := dvEnvList()
+    // 新しい解析（SOBER_DEST=new）は計量の計装の前のIRで。いまの判定との突き合わせはdvfyの後
+    if st.dnX {
+        dnModule(mut st)
+    }
+    c := dvRun(mut st, list)
+    // 点ごとの行は判定だけの口（xy）・計量・SOBER_DEST_PROF のときだけ（SOBER_DEST=new は判定でlowerする口で、行を出さない）
+    if st.ydOn && (!st.ydLow || st.dvMeter || dnProfEnv()) {
+        ydReport(mut st)
+    } else if st.dnX {
+        dnReport(mut st)
+    }
+    if st.dvMeter {
+        // 着かないバイトの計量: 出口の判定（dvmark.sober）
+        mut fis := mut map[int]int{}
+        for fi <- iter.Range(0, table.Len(mut st.infos)) {
+            fis[int(infoAt(mut st, fi).ir)] = fi
+        }
+        mut f := st.fhead
+        while f != -1 {
+            fx := fis[int(f)]
+            if fx != nil && irFnBHead(mut st, f) != -1 && !rfIsRt(mut st, f) {
+                dvmHooks(mut st, f, fx)
+            }
+            f = irFnNext(mut st, f)
+        }
+    }
+    if st.dvMeter && st.dvmTbl != 0 {
+        dvMeterFinish(mut st)
+    }
+    if list {
+        _ = io.WriteStderr(bytes("dvfy: sum fns=${c.fns} v4=${c.v4} v5=${c.v5}\n"))
+    }
+    if !list && c.first != "" {
+        panic(InvalidIR{after: "region light (dest verifier)", fn: "", msg: c.first})
+    }
+}
+
+// 全関数を検査して数えを返す（list = 一覧をstderrへ）。
+// ミュータント dvfy-cycle-pass（開発用）: V4の違反を見逃す・dvfy-depth-pass: V5の違反を見逃す（検査器の負の例 — dvfy_test.sober — が捕まえることの検査）
+func dvRun(st mut St, list bool) DvCnt {
+    if st.dvMeter {
+        dvmRt(mut st)
+    }
+    mut fns := mut []int{}
+    mut ix := mut map[int]int{}
+    mut f := st.fhead
+    while f != -1 {
+        ix[int(f)] = len(fns)
+        fns = append(fns, int(f))
+        f = irFnNext(mut st, f)
+    }
+    nf := len(fns)
+    // rtの確保の関数: 深度を取る引数の番号（-1 = 確保しない・-2 = 今の深度へ暗黙に）
+    mut rda := mut []int{}
+    xFill(mut rda, nf, -1)
+    mut rdp := mut []int{}
+    mut rdk := mut []int{}
+    xFill(mut rdp, nf, 0)
+    xFill(mut rdk, nf, 0)
+    dvRtDepthArgs(mut st, mut fns, mut ix, mut rda, mut rdp, mut rdk)
+    // rdaの -3 の関数: 深度 = 仮引数 rdp の指すヘッダの語 rdk（rda の後ろに 2 × nf を並べて渡す）
+    for fi <- iter.Range(0, nf) {
+        rda = append(rda, rdp[fi])
+    }
+    for fi <- iter.Range(0, nf) {
+        rda = append(rda, rdk[fi])
+    }
+    // 呼び出しグラフ（直の呼び出しだけ）と入口のenter
+    mut dg := mut []int{}
+    mut ad := mut []int{}
+    mut ent := mut []bool{}
+    dg = append(dg, 0)
+    for fi <- iter.Range(0, nf) {
+        gf := FnRef(fns[fi])
+        ent = append(ent, dvEntryEnter(mut st, gf))
+        mut bb := irFnBHead(mut st, gf)
+        while bb != -1 {
+            mut ins := irBlkIHead(mut st, bb)
+            while ins != -1 {
+                if irInsOp(mut st, ins) == OpCall {
+                    g := ix[int(irInsFn(mut st, ins))]
+                    if g != nil {
+                        ad = append(ad, g)
+                    }
+                }
+                ins = irInsNext(mut st, ins)
+            }
+            bb = irBlkNext(mut st, bb)
+        }
+        dg = append(dg, len(ad))
+    }
+    mut c := DvCnt{fns: 0, v4: 0, v5: 0, first: ""}
+    // V4: 入口にenterの無い関数だけの部分グラフの閉路
+    mut dg2 := mut []int{}
+    mut ad2 := mut []int{}
+    dg2 = append(dg2, 0)
+    for fi <- iter.Range(0, nf) {
+        if !ent[fi] && irFnBHead(mut st, FnRef(fns[fi])) != -1 && !rfIsRt(mut st, FnRef(fns[fi])) {
+            for e <- iter.Range(dg[fi], dg[fi + 1]) {
+                if !ent[ad[e]] && !rfIsRt(mut st, FnRef(fns[ad[e]])) {
+                    ad2 = append(ad2, ad[e])
+                }
+            }
+        }
+        dg2 = append(dg2, len(ad2))
+    }
+    mut idg := mut []int{}
+    xFill(mut idg, nf + 1, 0)
+    mut iad := mut []int{}
+    cyc := rfScc(nf, mut dg2, mut ad2, mut idg, mut iad)
+    for fi <- iter.Range(0, nf) {
+        // --trap-probeの子（trap.deep）は、深い再帰の中の死を見るためにenterの無い有限の再帰を手で組んでいる — V4の対象の外
+        if cyc[fi] && !mutIs(st.rtMut, "dvfy-cycle-pass") && !st.trapProbe {
+            dvReport(mut st, mut c, list, "V4", FnRef(fns[fi]), "recursive cycle without an entry enter")
+            c.v4 += 1
+        }
+    }
+    // 関数は呼び先を先に（後順の DFS）。計量の点の番号と出力の行の順がこの順で決まる
+    mut state := mut []int{}
+    xFill(mut state, nf, 0)
+    mut order := mut []int{}
+    mut stk := mut []int{}
+    mut stE := mut []int{}
+    mut sp := 0
+    for r <- iter.Range(0, nf) {
+        if state[r] == 0 {
+            state[r] = 1
+            _ = llPush(mut stk, sp, r)
+            sp = llPush(mut stE, sp, dg[r])
+            while sp > 0 {
+                tv := stk[sp - 1]
+                e := stE[sp - 1]
+                if e < dg[tv + 1] {
+                    stE[sp - 1] = e + 1
+                    nx := ad[e]
+                    if state[nx] == 0 {
+                        state[nx] = 1
+                        _ = llPush(mut stk, sp, nx)
+                        sp = llPush(mut stE, sp, dg[nx])
+                    }
+                } else {
+                    order = append(order, tv)
+                    sp -= 1
+                }
+            }
+        }
+    }
+    for oi <- iter.Range(0, len(order)) {
+        gf := FnRef(fns[order[oi]])
+        if irFnBHead(mut st, gf) == -1 || rfIsRt(mut st, gf) {
+            continue
+        }
+        c.fns += 1
+        if list {
+            dvDumpIf(mut st, gf)
+        }
+        dvFunc(mut st, gf, mut ix, mut rda, mut c, list)
+    }
+    return c
+}
+
+func dvReport(st mut St, c mut DvCnt, list bool, kind string, f FnRef, msg string) {
+    mut out := mut []byte{}
+    for x <- bytes("dvfy ${kind} ") {
+        out = append(out, x)
+    }
+    printName(mut st, mut out, irFnName(mut st, f))
+    out = append(out, ' ')
+    for x <- bytes(msg) {
+        out = append(out, x)
+    }
+    if list {
+        out = append(out, 10)
+        _ = io.WriteStderr(freeze(out))
+    } else if c.first == "" {
+        c.first = string(freeze(out)) catch "dvfy"
+    }
+}
+
+// 入口のブロックにenter（軽いenterの呼び出しを含む）があるか
+func dvEntryEnter(st mut St, f FnRef) bool {
+    b0 := irFnBHead(mut st, f)
+    if b0 == -1 {
+        return false
+    }
+    mut ins := irBlkIHead(mut st, b0)
+    while ins != -1 {
+        if irInsOp(mut st, ins) == OpREnter || rlEnterCall(mut st, ins) {
+            return true
+        }
+        ins = irInsNext(mut st, ins)
+    }
+    return false
+}
+
+// rtの関数ごとに、確保の深度に使う引数の番号を求める（region.alloc・region.bump・確保するrtの呼び出しの深度が仮引数そのもの）。
+// 深度が仮引数でない確保（今の深度の読み）は -2
+func dvRtDepthArgs(st mut St, fns mut []int, ix mut map[int]int, rda mut []int, rdp mut []int, rdk mut []int) {
+    mut more := true
+    while more {
+        more = false
+        for fi <- iter.Range(0, len(fns)) {
+            gf := FnRef(fns[fi])
+            if !rfIsRt(mut st, gf) || irFnBHead(mut st, gf) == -1 || rda[fi] != -1 {
+                continue
+            }
+            np := lenL(mut st, desugar.ListRef(irFnPtys(mut st, gf)))
+            mut found := -1
+            // 値 → [仮引数, 語の位置]（仮引数の番地から定数の位置で読んだ値）
+            mut ldp := mut map[int]int{}
+            mut ldk := mut map[int]int{}
+            mut bb := irFnBHead(mut st, gf)
+            while bb != -1 {
+                mut ins := irBlkIHead(mut st, bb)
+                while ins != -1 {
+                    op := irInsOp(mut st, ins)
+                    mut dvv := -9
+                    if op == OpLoad && irInsA(mut st, ins) >= 0 && irInsA(mut st, ins) < np {
+                        ldp[irInsRes(mut st, ins)] = irInsA(mut st, ins)
+                        ldk[irInsRes(mut st, ins)] = irInsB(mut st, ins)
+                    }
+                    if op == OpRAlloc {
+                        dvv = irInsA(mut st, ins)
+                    } else if op == OpCall {
+                        g := ix[int(irInsFn(mut st, ins))]
+                        if g != nil && g != fi && rda[g] != -1 {
+                            if rda[g] >= 0 {
+                                dvv = latI(mut st, desugar.ListRef(irInsB(mut st, ins)), rda[g])
+                            } else {
+                                dvv = -2
+                            }
+                        }
+                    }
+                    if dvv != -9 && found == -1 {
+                        lp := ldp[dvv]
+                        lk := ldk[dvv]
+                        if dvv >= 0 && dvv < np {
+                            found = dvv
+                        } else if lp != nil && lk != nil {
+                            // 深度を仮引数の指すヘッダから読む確保（列・mapの伸長 — ヘッダの深度のワード）
+                            found = -3
+                            rdp[fi] = lp
+                            rdk[fi] = lk
+                        } else {
+                            found = -2
+                        }
+                    }
+                    ins = irInsNext(mut st, ins)
+                }
+                bb = irBlkNext(mut st, bb)
+            }
+            if found != -1 {
+                rda[fi] = found
+                more = true
+            }
+        }
+    }
+}
+
+// 関数1つ: 深度の値の固定点 → 確保の点の深度の種類 → V5
+func dvFunc(st mut St, f FnRef, ix mut map[int]int, rda mut []int, c mut DvCnt, list bool) {
+    nb := irFnNBlk(mut st, f)
+    nv := irFnNVal(mut st, f) + 1
+    mut cw := m2rW{nb: nb, blk: mut []int{}, rpoIx: mut []int{}, rpo: mut []int{}, nrpo: 0, pcnt: mut []int{}, preds: mut []int{}, idom: mut []int{}}
+    m2rCfg(mut st, mut cw, f)
+    np := lenL(mut st, desugar.ListRef(irFnPtys(mut st, f)))
+    mutp := irFnMutP(mut st, f)
+    mut w := Dv{f: f, nv: nv, nb: nb, np: np, nbase: 0, ncell: 0, dv: mut []int{}, cst: mut []int{}, isc: mut []bool{}, meta: mut []bool{}, glob: mut []bool{},
+        fb: mut []int{}, fo: mut []int{}, bw: mut []int{}, bc0: mut []int{}, bmut: mut []int{}, cdv: mut []int{}, din: mut []int{}, dout: mut []int{}, blk: mut []int{},
+        ns: 0, scls: mut []int{}, sblk: mut []int{}, sins: mut []int{}, ssz: mut []int{}}
+    for bi <- iter.Range(0, nb) {
+        w.blk = append(w.blk, cw.blk[bi])
+    }
+    xFill(mut w.dv, nv, DV_UNSET)
+    xFill(mut w.cst, nv, 0)
+    xFill(mut w.fb, nv, -1)
+    xFill(mut w.fo, nv, -1)
+    for k <- iter.Range(0, nv) {
+        w.isc = append(w.isc, false)
+        w.meta = append(w.meta, false)
+        w.glob = append(w.glob, false)
+    }
+    // フレームの基底: スロット（番号の順）・sret・mutの仮引数
+    mut s := irFnSHead(mut st, f)
+    while s >= 0 {
+        dvBase(mut w, desugar.HeapGet(mut st.d, s + 1), 0)
+        s = desugar.HeapGet(mut st.d, s)
+    }
+    // sret・mutの仮引数の語の数は、使う位置の最大から
+    mut pw := mut []int{}
+    xFill(mut pw, np, 1)
+    dvParamWords(mut st, mut w, mut pw)
+    for pi <- iter.Range(0, np) {
+        if pi < F_SRET_BIT && ((mutp >> pi) & 1 == 1 || (pi == 0 && (mutp >> F_SRET_BIT) & 1 == 1)) {
+            isS := pi == 0 && (mutp >> F_SRET_BIT) & 1 == 1
+            w.fb[pi] = w.nbase
+            w.fo[pi] = 0
+            dvBase(mut w, pw[pi], if isS { 0 } else { 1 })
+        }
+    }
+    // 確保の点
+    for bi <- iter.Range(0, nb) {
+        mut ins := irBlkIHead(mut st, BlkRef(w.blk[bi]))
+        while ins != -1 {
+            op := irInsOp(mut st, ins)
+            mut isA := op == OpRAlloc
+            if op == OpCall {
+                g := ix[int(irInsFn(mut st, ins))]
+                isA = g != nil && rda[g] != -1
+            }
+            if isA {
+                w.ns += 1
+                w.scls = append(w.scls, DC_TOP)
+                w.sblk = append(w.sblk, bi)
+                w.sins = append(w.sins, int(ins))
+                w.ssz = append(w.ssz, -1)
+            }
+            ins = irInsNext(mut st, ins)
+        }
+    }
+    // 深度の値・フレームの番地・今の深度（固定点）。mutの仮引数のヘッダの深度はanchor以下
+    xFill(mut w.cdv, w.ncell, DV_UNSET)
+    for b <- iter.Range(0, w.nbase) {
+        if w.bmut[b] == 1 {
+            for k <- iter.Range(0, w.bw[b]) {
+                w.cdv[w.bc0[b] + k] = DV_A
+            }
+        }
+    }
+    dvDepths(mut st, mut w, mut cw, mut ix, mut rda)
+    for si <- iter.Range(0, w.ns) {
+        op := irInsOp(mut st, InsRef(w.sins[si]))
+        mut dd := DV_TOP
+        mut sz := -1
+        if op == OpRAlloc {
+            dd = dvAt(mut w, irInsA(mut st, InsRef(w.sins[si])))
+            zv := irInsB(mut st, InsRef(w.sins[si]))
+            sz = if zv >= 0 && zv < nv && w.isc[zv] { 8 * w.cst[zv] } else { -1 }
+        } else {
+            gq := ix[int(irInsFn(mut st, InsRef(w.sins[si])))]
+            g := if gq == nil { -1 } else { gq }
+            k := if g < 0 { -1 } else { rda[g] }
+            if k >= 0 {
+                dd = dvAt(mut w, latI(mut st, desugar.ListRef(irInsB(mut st, InsRef(w.sins[si]))), k))
+            } else if k == -3 {
+                nfx := len(rda) / 3
+                hv := latI(mut st, desugar.ListRef(irInsB(mut st, InsRef(w.sins[si]))), rda[nfx + g])
+                dd = dvCellDv(mut w, hv, rda[2 * nfx + g])
+            } else {
+                // 今の深度（確保した点のブロックの入口の深度で近似 — 同じブロックの中のenterは数えない）
+                dd = dvCurAt(mut st, mut w, w.sblk[si], InsRef(w.sins[si]))
+            }
+        }
+        w.ssz[si] = sz
+        w.scls[si] = dvCls(dd)
+    }
+    dvCheck(mut st, mut w, mut cw, mut ix, mut rda, mut c, list)
+    if st.dnOn {
+        dnRecord(mut st, mut w)
+    }
+    if st.dvMeter {
+        dvMeterTotal(mut st, mut w, mut ix, mut rda)
+    }
+}
+
+// V5: 今の深度を使う点（region.depthの読み・今の深度へ暗黙に確保するrtの呼び出し）で深度が経路によらず一意で、retで入口の深度へ戻る
+// （合流点で経路ごとに違うのは許す — 反復のenterを分岐の中へ沈めた形は、頭のsetdepthで戻してから使う）
+func dvCheck(st mut St, w mut Dv, cw mut m2rW, ix mut map[int]int, rda mut []int, c mut DvCnt, list bool) {
+    pass := mutIs(st.rtMut, "dvfy-depth-pass")
+    for bi <- iter.Range(0, w.nb) {
+        mut dc := w.din[bi]
+        mut ins := irBlkIHead(mut st, BlkRef(w.blk[bi]))
+        while ins != -1 {
+            op := irInsOp(mut st, ins)
+            mut use := op == OpRDepth
+            if op == OpCall {
+                g := ix[int(irInsFn(mut st, ins))]
+                use = g != nil && rda[g] == -2
+            }
+            if use && dc == DV_CONFL && !pass {
+                dvReport(mut st, mut c, list, "V5", w.f, "b${bi}: the current depth is used where it differs between paths")
+                c.v5 += 1
+            }
+            dc = dvStep(mut st, mut w, ins, dc)
+            ins = irInsNext(mut st, ins)
+        }
+    }
+    for kk <- iter.Range(0, cw.nrpo) {
+        bi := cw.rpo[kk]
+        bb := BlkRef(w.blk[bi])
+        if irBlkTerm(mut st, bb) != TmRet {
+            continue
+        }
+        mut dc := w.din[bi]
+        mut ins := irBlkIHead(mut st, bb)
+        while ins != -1 {
+            dc = dvStep(mut st, mut w, ins, dc)
+            ins = irInsNext(mut st, ins)
+        }
+        if dc != 0 && !pass {
+            dvReport(mut st, mut c, list, "V5", w.f, "b${bi}: ret at depth ${dc} (not the entry depth)")
+            c.v5 += 1
+        }
+    }
+}
+
+func dvBase(w mut Dv, words int, isMut int) {
+    w.bw = append(w.bw, if words < 1 { 1 } else { words })
+    w.bc0 = append(w.bc0, w.ncell)
+    w.bmut = append(w.bmut, isMut)
+    w.ncell += if words < 1 { 1 } else { words }
+    w.nbase += 1
+}
+
+// sret・mutの仮引数の語の数（その仮引数から定数の位置で読み書きする最大の語 + 1。中の列の要素は別の基底でないので数えない）
+func dvParamWords(st mut St, w mut Dv, pw mut []int) {
+    mut off := mut []int{}
+    mut org := mut []int{}
+    xFill(mut off, w.nv, -1)
+    xFill(mut org, w.nv, -1)
+    mut cs := mut []int{}
+    mut isc := mut []bool{}
+    xFill(mut cs, w.nv, 0)
+    for k <- iter.Range(0, w.nv) {
+        isc = append(isc, false)
+    }
+    for pi <- iter.Range(0, w.np) {
+        off[pi] = 0
+        org[pi] = pi
+    }
+    for bi <- iter.Range(0, w.nb) {
+        mut ins := irBlkIHead(mut st, BlkRef(w.blk[bi]))
+        while ins != -1 {
+            op := irInsOp(mut st, ins)
+            rv := irInsRes(mut st, ins)
+            if op == OpConst && rv >= 0 && rv < w.nv {
+                cs[rv] = irInsA(mut st, ins)
+                isc[rv] = true
+            } else if op == OpGepW && rv >= 0 && rv < w.nv {
+                av := irInsA(mut st, ins)
+                iv := irInsB(mut st, ins)
+                if av >= 0 && av < w.nv && org[av] >= 0 && iv >= 0 && iv < w.nv && isc[iv] && off[av] >= 0 {
+                    org[rv] = org[av]
+                    off[rv] = off[av] + cs[iv]
+                }
+            } else if op == OpLoad || op == OpStore {
+                av := irInsA(mut st, ins)
+                if av >= 0 && av < w.nv && org[av] >= 0 && off[av] >= 0 {
+                    e := off[av] + irInsB(mut st, ins) + 1
+                    if e > pw[org[av]] && e < 4096 {
+                        pw[org[av]] = e
+                    }
+                }
+            }
+            ins = irInsNext(mut st, ins)
+        }
+    }
+}
+
+func dvAt(w mut Dv, v int) int {
+    return if v >= 0 && v < w.nv { w.dv[v] } else { DV_TOP }
+}
+
+// 命令 at の直前の今の深度（ブロックの入口から数え直す）
+func dvCurAt(st mut St, w mut Dv, bi int, at InsRef) int {
+    mut dcur := w.din[bi]
+    mut ins := irBlkIHead(mut st, BlkRef(w.blk[bi]))
+    while ins != -1 && ins != at {
+        dcur = dvStep(mut st, mut w, ins, dcur)
+        ins = irInsNext(mut st, ins)
+    }
+    return dcur
+}
+
+// 今の深度の1命令ぶん
+func dvStep(st mut St, w mut Dv, ins InsRef, dcur int) int {
+    op := irInsOp(mut st, ins)
+    if op == OpREnter || rlEnterCall(mut st, ins) {
+        return if dcur >= 0 { dcur + 1 } else { dcur }
+    }
+    if op == OpRSetDepth {
+        d := dvAt(mut w, irInsA(mut st, ins))
+        return if d >= 0 { d } else { DV_TOP }
+    }
+    return dcur
+}
+
+func dvJoinD(a int, b int) int {
+    if a == DV_UNSET {
+        return b
+    }
+    if b == DV_UNSET || a == b {
+        return a
+    }
+    if a == DV_CONFL || b == DV_CONFL {
+        return DV_CONFL
+    }
+    if a >= 0 && b >= 0 {
+        return DV_CONFL
+    }
+    return DV_TOP
+}
+
+// 深度の値・フレームの番地・今の深度の固定点
+func dvDepths(st mut St, w mut Dv, cw mut m2rW, ix mut map[int]int, rda mut []int) {
+    xFill(mut w.din, w.nb, DV_UNSET)
+    xFill(mut w.dout, w.nb, DV_UNSET)
+    for pi <- iter.Range(0, w.np) {
+        w.dv[pi] = DV_TOP
+    }
+    w.din[0] = 0
+    mut more := true
+    while more {
+        more = false
+        for k <- iter.Range(0, cw.nrpo) {
+            bi := cw.rpo[k]
+            mut dcur := if bi == 0 { 0 } else { DV_UNSET }
+            if bi != 0 {
+                for j <- iter.Range(cw.pcnt[bi], cw.pcnt[bi + 1]) {
+                    dcur = dvJoinD(dcur, w.dout[cw.preds[j]])
+                }
+            }
+            if dcur != w.din[bi] {
+                w.din[bi] = dcur
+                more = true
+            }
+            bb := BlkRef(w.blk[bi])
+            mut pd := DV_UNSET
+            mut pa := DV_UNSET
+            mut ins := irBlkIHead(mut st, bb)
+            while ins != -1 {
+                op := irInsOp(mut st, ins)
+                rv := irInsRes(mut st, ins)
+                if op == OpStore {
+                    av := irInsA(mut st, ins)
+                    cv := irInsC(mut st, ins)
+                    if av >= 0 && av < w.nv && w.meta[av] {
+                        if irInsB(mut st, ins) == W_DEST {
+                            pd = dvAt(mut w, cv)
+                        } else if irInsB(mut st, ins) == W_ANCHOR {
+                            pa = dvAt(mut w, cv)
+                        }
+                    } else if dvCellJoin(mut w, av, irInsB(mut st, ins), 1, dvAt(mut w, cv)) {
+                        more = true
+                    }
+                } else if op == OpRReloc {
+                    if dvCellJoin(mut w, irInsA(mut st, ins), 0, 3, dvAt(mut w, irInsC(mut st, ins))) {
+                        more = true
+                    }
+                } else if op == OpCall || op == OpCallI {
+                    if dvCallCells(mut st, mut w, ins, op, dcur, pd, pa) {
+                        more = true
+                    }
+                    pd = DV_UNSET
+                    pa = DV_UNSET
+                }
+                if rv >= 0 && rv < w.nv {
+                    nd := dvValue(mut st, mut w, ins, op, dcur)
+                    if nd != w.dv[rv] {
+                        w.dv[rv] = nd
+                        more = true
+                    }
+                    if dvFrame(mut st, mut w, ins, op, rv) {
+                        more = true
+                    }
+                }
+                dcur = dvStep(mut st, mut w, ins, dcur)
+                ins = irInsNext(mut st, ins)
+            }
+            if dcur != w.dout[bi] {
+                w.dout[bi] = dcur
+                more = true
+            }
+            // 辺の実引数 → ブロックの仮引数
+            tm := irBlkTerm(mut st, bb)
+            if tm == TmBr || tm == TmCondbr {
+                for sd <- iter.Range(0, if tm == TmBr { 1 } else { 2 }) {
+                    toB := if tm == TmBr { irBrTo(mut st, bb) } else if sd == 0 { irCondThen(mut st, bb) } else { irCondElse(mut st, bb) }
+                    bargs := if tm == TmBr { irBlkX2(mut st, bb) } else if sd == 0 { irBlkX3(mut st, bb) } else { irBlkX5(mut st, bb) }
+                    if bargs >= 0 {
+                        nargs := desugar.HeapGet(mut st.d, bargs)
+                        mut pv := irBlkPHead(mut st, toB)
+                        mut kx := 0
+                        while pv >= 0 && kx < nargs {
+                            vv := desugar.HeapGet(mut st.d, pv + 1)
+                            av := desugar.HeapGet(mut st.d, bargs + 1 + kx)
+                            if vv >= 0 && vv < w.nv && av >= 0 && av < w.nv {
+                                nd := dvJoinD(w.dv[vv], w.dv[av])
+                                if nd != w.dv[vv] {
+                                    w.dv[vv] = nd
+                                    more = true
+                                }
+                                mut nf := w.fb[vv]
+                                mut no := w.fo[vv]
+                                if w.fb[av] != -1 {
+                                    if nf == -1 {
+                                        nf = w.fb[av]
+                                        no = w.fo[av]
+                                    } else if nf != w.fb[av] {
+                                        nf = -2
+                                        no = -1
+                                    } else if no != w.fo[av] {
+                                        no = -1
+                                    }
+                                }
+                                if nf != w.fb[vv] || no != w.fo[vv] {
+                                    w.fb[vv] = nf
+                                    w.fo[vv] = no
+                                    more = true
+                                }
+                            }
+                            pv = desugar.HeapGet(mut st.d, pv)
+                            kx += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 結果の値の深度の値（命令1つ）
+func dvValue(st mut St, w mut Dv, ins InsRef, op int, dcur int) int {
+    rv := irInsRes(mut st, ins)
+    if op == OpConst {
+        w.cst[rv] = irInsA(mut st, ins)
+        w.isc[rv] = true
+        return DV_TOP
+    }
+    if op == OpRDepth {
+        return if dcur >= 0 { dcur } else { DV_TOP }
+    }
+    if op == OpGlobal || op == OpWkAddr {
+        if irInsA(mut st, ins) == st.meta {
+            w.meta[rv] = true
+        } else {
+            w.glob[rv] = true
+        }
+        return DV_TOP
+    }
+    if op == OpLoad {
+        av := irInsA(mut st, ins)
+        if av >= 0 && av < w.nv && w.fb[av] >= 0 && w.fo[av] >= 0 {
+            o := w.fo[av] + irInsB(mut st, ins)
+            return if o >= 0 && o < w.bw[w.fb[av]] { w.cdv[w.bc0[w.fb[av]] + o] } else { DV_TOP }
+        }
+        if av >= 0 && av < w.nv && w.meta[av] {
+            k := irInsB(mut st, ins)
+            return if k == W_DEST { DV_WRAW } else if k == W_ANCHOR { DV_ARAW } else { DV_TOP }
+        }
+        return DV_TOP
+    }
+    if op == OpBin || op == OpCmp {
+        x := dvAt(mut w, irInsB(mut st, ins))
+        y := dvAt(mut w, irInsC(mut st, ins))
+        if x == DV_UNSET || y == DV_UNSET {
+            return DV_UNSET
+        }
+        hasA := x == DV_A || x == DV_ARAW || y == DV_A || y == DV_ARAW
+        hasW := x == DV_W || x == DV_WRAW || y == DV_W || y == DV_WRAW
+        if hasA {
+            return DV_A
+        }
+        if hasW {
+            return DV_W
+        }
+        if op == OpBin {
+            bv := irInsB(mut st, ins)
+            cv := irInsC(mut st, ins)
+            k := irInsA(mut st, ins)
+            if k == BAdd && x >= 0 && cv >= 0 && cv < w.nv && w.isc[cv] && x + w.cst[cv] >= 0 {
+                return x + w.cst[cv]
+            }
+            if k == BAdd && y >= 0 && bv >= 0 && bv < w.nv && w.isc[bv] && y + w.cst[bv] >= 0 {
+                return y + w.cst[bv]
+            }
+            if k == BSub && x >= 0 && cv >= 0 && cv < w.nv && w.isc[cv] && x - w.cst[cv] >= 0 {
+                return x - w.cst[cv]
+            }
+        }
+        return DV_TOP
+    }
+    return DV_TOP
+}
+
+// フレームの番地の伝播（命令1つ）。変わったら真
+func dvFrame(st mut St, w mut Dv, ins InsRef, op int, rv int) bool {
+    mut nf := -1
+    mut no := -1
+    mut gl := false
+    if op == OpSlotaddr {
+        nf = irInsA(mut st, ins)
+        no = 0
+    } else if op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop {
+        av := irInsA(mut st, ins)
+        if av >= 0 && av < w.nv {
+            nf = w.fb[av]
+            gl = w.glob[av]
+            if op == OpPtoi || op == OpItop {
+                no = w.fo[av]
+            } else if op == OpGepW {
+                iv := irInsB(mut st, ins)
+                no = if w.fo[av] >= 0 && iv >= 0 && iv < w.nv && w.isc[iv] { w.fo[av] + w.cst[iv] } else { -1 }
+            }
+        }
+    } else if op == OpBin && (irInsA(mut st, ins) == BAdd || irInsA(mut st, ins) == BSub) {
+        bv := irInsB(mut st, ins)
+        cv := irInsC(mut st, ins)
+        fx := if bv >= 0 && bv < w.nv { w.fb[bv] } else { -1 }
+        fy := if cv >= 0 && cv < w.nv { w.fb[cv] } else { -1 }
+        nf = if fx != -1 && fy == -1 { fx } else if fy != -1 && fx == -1 { fy } else if fx != -1 { -2 } else { -1 }
+        gl = (bv >= 0 && bv < w.nv && w.glob[bv]) || (cv >= 0 && cv < w.nv && w.glob[cv])
+    } else {
+        return false
+    }
+    if gl && !w.glob[rv] {
+        w.glob[rv] = true
+    }
+    if nf != w.fb[rv] || no != w.fo[rv] {
+        w.fb[rv] = nf
+        w.fo[rv] = no
+        return true
+    }
+    return false
+}
+
+func dvClsName(c int) string {
+    return if c == DC_KC { "caller" } else if c == DC_KA { "anchor" } else if c == DC_KW { "dest" } else if c == DC_KD { "D" } else if c == DC_TOP { "unknown" } else { "D+${c - 4}" }
+}
+
+func dvMeterEnv() bool {
+    vv, err := os.Getenv("SOBER_DVFY_METER")
+    if err != nil {
+        return false
+    }
+    return vv != nil
+}
+
+// 伸ばしの全コピーで残す古い本体の計量の大域（[今の深度と同じ深度のバイト, 回数, 外の深度のバイト, 回数]）の番地
+func dvmGrowAddr(st mut St) int {
+    if st.dvmGrow == 0 {
+        st.dvmGrow = addGlobalInit(mut st, int(strLit(mut st, "dvmeter.grow")), 4, -1)
+    }
+    return globaladdr(mut st, st.dvmGrow)
+}
+
+// 深度 d の古い本体 b バイトを、今の深度と同じか外かで分けて足す（rt.slice_grow / slice_grow8 の全コピーの枝の頭と、rt.map_find の索引の作り直しで古い索引を残す枝から）
+func dvmGrowAdd(st mut St, d int, b int) {
+    g := dvmGrowAddr(mut st)
+    same := cmp(mut st, CEq, d, regionDepth(mut st))
+    other := bin(mut st, BSub, iconst(mut st, 1), same)
+    store(mut st, g, 0, bin(mut st, BAdd, load(mut st, g, 0), bin(mut st, BMul, b, same)))
+    store(mut st, g, 1, bin(mut st, BAdd, load(mut st, g, 1), same))
+    store(mut st, g, 2, bin(mut st, BAdd, load(mut st, g, 2), bin(mut st, BMul, b, other)))
+    store(mut st, g, 3, bin(mut st, BAdd, load(mut st, g, 3), other))
+}
+
+// 着かないバイトの計量の点の名前（「<関数> b<ブロック> %<結果> <深度の種類> sz=<静的な大きさ>」）を表へ足し、番号を返す
+func dvmSiteName(st mut St, w mut Dv, s int) int {
+    table.Push(mut st.dvmEnts, table.Len(mut st.dvmBytes))
+    mut nmb := mut []byte{}
+    printName(mut st, mut nmb, irFnName(mut st, w.f))
+    for x <- bytes(" b${w.sblk[s]} %${irInsRes(mut st, InsRef(w.sins[s]))} ${dvClsName(w.scls[s])} sz=${w.ssz[s]}") {
+        nmb = append(nmb, x)
+    }
+    for x <- nmb {
+        table.Push(mut st.dvmBytes, int(x))
+    }
+    table.Push(mut st.dvmEnts, len(nmb))
+    st.dvmN += 1
+    return st.dvmN - 1
+}
+
+// 計量の合計と点ごとの行を stderr へ（rt.depth_report の頭 — callStatDump と同じ形）: 「dvmeter-total <バイトの総計> <確保の回数> <D以下へのバイト> <その回数>」・「dvmeter-grow <伸ばしで残した古い本体の同じ深度のバイト> <回数> <外の深度のバイト> <回数>」と dvm3 の行（dvm3Dump）
+func dvMeterDump(st mut St, meta int) {
+    st.dvmTbl = addGlobalInit(mut st, int(strLit(mut st, "dvmeter.tbl")), 1, -1)
+    st.dvmBlob = addGlobalInit(mut st, int(strLit(mut st, "dvmeter.names")), 1, -1)
+    st.dvmTot = addGlobalInit(mut st, int(strLit(mut st, "dvmeter.total")), 4, -1)
+    toStderr(mut st, meta)
+    tot := globaladdr(mut st, st.dvmTot)
+    printLit(mut st, "dvmeter-total ")
+    call(mut st, st.rtPint, list1(mut st, load(mut st, tot, 0)))
+    printLit(mut st, " ")
+    call(mut st, st.rtPint, list1(mut st, load(mut st, tot, 1)))
+    printLit(mut st, " ")
+    call(mut st, st.rtPint, list1(mut st, load(mut st, tot, 2)))
+    printLit(mut st, " ")
+    call(mut st, st.rtPint, list1(mut st, load(mut st, tot, 3)))
+    printLit(mut st, "\n")
+    gw := dvmGrowAddr(mut st)
+    printLit(mut st, "dvmeter-grow ")
+    for k <- iter.Range(0, 4) {
+        if k != 0 {
+            printLit(mut st, " ")
+        }
+        call(mut st, st.rtPint, list1(mut st, load(mut st, gw, k)))
+    }
+    printLit(mut st, "\n")
+    dvm3Dump(mut st)
+    call(mut st, st.rtFlush, list0(mut st))
+    store(mut st, meta, W_FD, iconst(mut st, 1))
+}
+
+// 計量の表と名前を大域の初期値として埋める（全関数の計量を足した後）
+func dvMeterFinish(st mut St) {
+    n := table.Len(mut st.dvmEnts) / 2
+    tw := listN(mut st, 1 + 2 * n)
+    desugar.HeapSet(mut st.d, tw + 1, n)
+    for k <- iter.Range(0, n) {
+        desugar.HeapSet(mut st.d, tw + 2 + 2 * k, table.Get(mut st.dvmEnts, 2 * k))
+        desugar.HeapSet(mut st.d, tw + 3 + 2 * k, table.Get(mut st.dvmEnts, 2 * k + 1))
+    }
+    nb := table.Len(mut st.dvmBytes)
+    nw := (nb + 7) / 8 + 1
+    bw := listN(mut st, nw)
+    for wi <- iter.Range(0, nw) {
+        mut v := 0
+        mut j := 7
+        while j >= 0 {
+            q := wi * 8 + j
+            v = (v << 8) | (if q < nb { table.Get(mut st.dvmBytes, q) } else { 0 })
+            j -= 1
+        }
+        desugar.HeapSet(mut st.d, bw + 1 + wi, v)
+    }
+    desugar.HeapSet(mut st.d, st.dvmTbl + G_WORDS, 1 + 2 * n)
+    desugar.HeapSet(mut st.d, st.dvmTbl + G_INIT, tw)
+    desugar.HeapSet(mut st.d, st.dvmBlob + G_WORDS, nw)
+    desugar.HeapSet(mut st.d, st.dvmBlob + G_INIT, bw)
+    if st.dvm3Cnt != 0 {
+        desugar.HeapSet(mut st.d, st.dvm3Cnt + G_WORDS, DVM_SW * n + 1)
+    }
+}
+
+// SOBER_DVFY_FN=<名前の一部> の関数のIRをstderrへ（検査器の判定の切り分け用）
+func dvDumpIf(st mut St, f FnRef) {
+    pat, err := os.Getenv("SOBER_DVFY_FN")
+    if err != nil || pat == nil {
+        return
+    }
+    mut nm := mut []byte{}
+    printName(mut st, mut nm, irFnName(mut st, f))
+    pb := bytes(pat)
+    mut hit := false
+    for i <- iter.Range(0, len(nm) - len(pb) + 1) {
+        mut ok := true
+        for j <- iter.Range(0, len(pb)) {
+            if nm[i + j] != pb[j] {
+                ok = false
+            }
+        }
+        if ok {
+            hit = true
+        }
+    }
+    if hit {
+        mut out := mut []byte{}
+        printFunc(mut st, mut out, f)
+        _ = io.WriteStderr(freeze(out))
+    }
+}
+
+// セル（番地 a + off からの n 語・位置が分からなければ基底の全語）の深度の値へ d を合流する。変わったら真
+func dvCellJoin(w mut Dv, a int, off int, n int, d int) bool {
+    if a < 0 || a >= w.nv || w.fb[a] == -1 || d == DV_UNSET {
+        return false
+    }
+    fbx := w.fb[a]
+    mut ch := false
+    if fbx >= 0 && w.fo[a] >= 0 {
+        for k <- iter.Range(0, n) {
+            o := w.fo[a] + off + k
+            if o >= 0 && o < w.bw[fbx] {
+                ci := w.bc0[fbx] + o
+                nd := dvJoinD(w.cdv[ci], d)
+                if nd != w.cdv[ci] {
+                    w.cdv[ci] = nd
+                    ch = true
+                }
+            }
+        }
+        return ch
+    }
+    mut b0 := 0
+    mut b1 := w.nbase
+    if fbx >= 0 {
+        b0 = fbx
+        b1 = fbx + 1
+    }
+    for b <- iter.Range(b0, b1) {
+        for k <- iter.Range(0, w.bw[b]) {
+            ci := w.bc0[b] + k
+            nd := dvJoinD(w.cdv[ci], d)
+            if nd != w.cdv[ci] {
+                w.cdv[ci] = nd
+                ch = true
+            }
+        }
+    }
+    return ch
+}
+
+// 呼び出しが書くフレームのセルの深度の値（sretの受け皿 = 宛先か今の深度・mutの実引数 = 渡したanchor・付け替え = floor・ほかの書き手は分からない）
+func dvCallCells(st mut St, w mut Dv, ins InsRef, op int, dcur int, pd int, pa int) bool {
+    l := desugar.ListRef(irInsB(mut st, ins))
+    n := lenL(mut st, l)
+    mut ch := false
+    if op == OpCallI {
+        for k <- iter.Range(0, n) {
+            if dvCellJoin(mut w, latI(mut st, l, k), 0, 4096, DV_TOP) {
+                ch = true
+            }
+        }
+        return ch
+    }
+    g := irInsFn(mut st, ins)
+    if g == st.rtReloc || g == st.rtReloc8 || g == st.rtErrReloc {
+        kx := if g == st.rtReloc { 2 } else { 1 }
+        return n > kx && dvCellJoin(mut w, latI(mut st, l, 0), 0, 3, dvAt(mut w, latI(mut st, l, kx)))
+    }
+    if rfIsRt(mut st, g) {
+        if (g == st.rtCopy || g == st.rtCopy8) && n >= 1 {
+            return dvCellJoin(mut w, latI(mut st, l, 0), 0, 4096, DV_TOP)
+        }
+        return false
+    }
+    gm := irFnMutP(mut st, g)
+    isS := (gm >> F_SRET_BIT) & 1 == 1
+    for k <- iter.Range(0, n) {
+        av := latI(mut st, l, k)
+        if k == 0 && isS {
+            if dvCellJoin(mut w, av, 0, 4096, if pd != DV_UNSET { pd } else { dcur }) {
+                ch = true
+            }
+        } else if k < F_SRET_BIT && (gm >> k) & 1 == 1 && pa != DV_UNSET {
+            if dvCellJoin(mut w, av, 0, 4096, pa) {
+                ch = true
+            }
+        }
+    }
+    return ch
+}
+
+// ヘッダ hv の語 k に書いた深度の値（フレームの位置が分かるときだけ）
+func dvCellDv(w mut Dv, hv int, k int) int {
+    if hv < 0 || hv >= w.nv || w.fb[hv] < 0 || w.fo[hv] < 0 {
+        return DV_TOP
+    }
+    o := w.fo[hv] + k
+    if o < 0 || o >= w.bw[w.fb[hv]] {
+        return DV_TOP
+    }
+    d := w.cdv[w.bc0[w.fb[hv]] + o]
+    return if d == DV_UNSET { DV_TOP } else { d }
+}
+
+// 全部の確保の点（region.allocと確保するrtの呼び出し）の前後で深度のbumpの差を読み、[バイトの総計, 確保の回数, 入口の深度D以下への確保のバイト, その回数] へ足す
+// 深度は、仮引数の番号が分かるrtはその実引数・ヘッダの語の深度はその語の読み・ほかは今の深度
+func dvMeterTotal(st mut St, w mut Dv, ix mut map[int]int, rda mut []int) {
+    saved := st.fn
+    savedCur := st.cur
+    savedLen := st.slen
+    st.fn = w.f
+    if st.dvmTot == 0 {
+        st.dvmTot = addGlobalInit(mut st, int(strLit(mut st, "dvmeter.total")), 4, -1)
+    }
+    for si <- iter.Range(0, w.ns) {
+        ins := InsRef(w.sins[si])
+        bb := BlkRef(w.blk[w.sblk[si]])
+        mut it := irBlkIHead(mut st, bb)
+        irSetBlkIHead(mut st, bb, -1)
+        irSetBlkITail(mut st, bb, -1)
+        setCur(mut st, bb)
+        while it != -1 {
+            nx := irInsNext(mut st, it)
+            if it == ins {
+                dva := dvMeterDepth(mut st, ins, mut ix, mut rda)
+                x := load(mut st, gepWord(mut st, rfMetaHere(mut st), dva), W_BUMP)
+                linkInst(mut st, bb, it)
+                y := load(mut st, gepWord(mut st, rfMetaHere(mut st), dva), W_BUMP)
+                df := bin(mut st, BSub, y, x)
+                g := globaladdr(mut st, st.dvmTot)
+                store(mut st, g, 0, bin(mut st, BAdd, load(mut st, g, 0), df))
+                store(mut st, g, 1, bin(mut st, BAdd, load(mut st, g, 1), iconst(mut st, 1)))
+                if w.scls[si] <= DC_KD {
+                    store(mut st, g, 2, bin(mut st, BAdd, load(mut st, g, 2), df))
+                    store(mut st, g, 3, bin(mut st, BAdd, load(mut st, g, 3), iconst(mut st, 1)))
+                    sn := dvmSiteName(mut st, mut w, si)
+                    call(mut st, st.rtDvmRec, list4(mut st, x, y, iconst(mut st, sn), dva))
+                }
+            } else {
+                linkInst(mut st, bb, it)
+            }
+            it = nx
+        }
+    }
+    st.fn = saved
+    st.cur = savedCur
+    st.slen = savedLen
+}
+
+// 確保の命令 ins の深度の値を、cur の位置に組んで返す（ins の直前で呼ぶ）
+func dvMeterDepth(st mut St, ins InsRef, ix mut map[int]int, rda mut []int) int {
+    if irInsOp(mut st, ins) == OpRAlloc {
+        return irInsA(mut st, ins)
+    }
+    nfx := len(rda) / 3
+    gq := ix[int(irInsFn(mut st, ins))]
+    g := if gq == nil { -1 } else { gq }
+    k := if g < 0 { -1 } else { rda[g] }
+    l := desugar.ListRef(irInsB(mut st, ins))
+    if k >= 0 && lenL(mut st, l) > k {
+        return latI(mut st, l, k)
+    }
+    if k == -3 && lenL(mut st, l) > rda[nfx + g] {
+        return load(mut st, latI(mut st, l, rda[nfx + g]), rda[2 * nfx + g])
+    }
+    return regionDepth(mut st)
+}

@@ -3,6 +3,7 @@ package server
 // HTTP/2の子が置き場の記録から送る応答（Static）: 本文は写さずに範囲の参照で積み、接続のtaskが記録から写す。
 // 窓を広げた相手に、溜めのチャンク（Max）を何個もまたぐファイルを複数のストリームで同時に送り、中身がバイトごとに一致すること
 
+import "std/internal/fcache"
 import "std/internal/h2frame"
 import "std/internal/hpack"
 import "std/internal/mux"
@@ -59,16 +60,25 @@ func h2fsAddrn(b []int) int
 
 // 前置き・窓を広げるSETTINGS（ストリームの窓）とWINDOW_UPDATE（接続の窓）・pathsごとのGET
 func h2fsRequests(paths []string) []byte {
+    return h2fsRequestsAt(paths, 1, 16777216)
+}
+
+// 窓をwin（65535 = 広げない）にして、ストリームIDsid0から（sid0 > 1なら前置きとSETTINGSを付けない — 同じ接続の続き）
+func h2fsRequestsAt(paths []string, sid0 int, win int) []byte {
     mut out := mut []byte{}
-    for x <- bytes(internal.h2frame.Preface) {
-        out = append(out, x)
+    if sid0 == 1 {
+        for x <- bytes(internal.h2frame.Preface) {
+            out = append(out, x)
+        }
+        internal.h2frame.PutSettings(mut out, []int{internal.h2frame.InitialWindowSize}, []int{win})
+        if win > 65535 {
+            internal.h2frame.PutWindowUpdate(mut out, 0, win)
+        }
     }
-    internal.h2frame.PutSettings(mut out, []int{internal.h2frame.InitialWindowSize}, []int{16777216})
-    internal.h2frame.PutWindowUpdate(mut out, 0, 16777216)
     mut i := 0
     while i < len(paths) {
         blk := h2tBlock("GET", paths[i])
-        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, i * 2 + 1)
+        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, sid0 + i * 2)
         for x <- blk {
             out = append(out, x)
         }
@@ -78,8 +88,12 @@ func h2fsRequests(paths []string) []byte {
 }
 
 // 相手の役: want本のストリームが終わるまで読む。結果 = 終わった順の [sid, status, 本文の長さ, 中身の食い違いの数, …]（RST_STREAMはstatus = -誤りの符号）
-func h2fsClient(port int, req []byte, want int) ([]int, error?) {
+// more = want本が終わった後に同じ接続で送る要求（空なら送らない）・want2 = その本数。cut = 最初のDATAを受けたら閉じる
+func h2fsClient(port int, req []byte, want int, more []byte, want2 int, cut bool) ([]int, error?) {
     mut res := mut []int{}
+    mut sent := len(more) == 0
+    mut cutNow := false
+    mut need := want
     for c <- net.Dial("127.0.0.1:${port}")? {
         net.Send(c, req)?
         mut buf := mut []byte{}
@@ -123,6 +137,9 @@ func h2fsClient(port int, req []byte, want int) ([]int, error?) {
                     hv := freeze(ho)
                     st[k] = (int(hv[fs[2]]) - 48) * 100 + (int(hv[fs[2] + 1]) - 48) * 10 + int(hv[fs[2] + 2]) - 48
                 } else if typ == internal.h2frame.Data {
+                    if cutNow {
+                        done = need
+                    }
                     mut j := 0
                     while j < n {
                         if b[p + j] != h2fsByte(bl[k] + j) {
@@ -153,7 +170,12 @@ func h2fsClient(port int, req []byte, want int) ([]int, error?) {
                 at += 1
             }
             buf = rest
-            if done >= want {
+            if done >= need && !sent {
+                net.Send(c, more)?
+                sent = true
+                cutNow = cut
+                need += want2
+            } else if done >= need {
                 break
             }
         }
@@ -171,15 +193,15 @@ func h2fsServe(l net.Listener) (int, error?) {
 }
 
 func h2fsRun(req []byte, want int) []int {
-    return h2fsRun2(req, want) catch []int{-2}
+    return h2fsRun2(req, want, []byte{}, 0, false) catch []int{-2}
 }
 
-func h2fsRun2(req []byte, want int) ([]int, error?) {
+func h2fsRun2(req []byte, want int, more []byte, want2 int, cut bool) ([]int, error?) {
     mut r := mut []int{}
     for l <- net.Listen("127.0.0.1:0")? {
         port := net.Port(l)
         v, e := task.Run((s task.Scope) => {
-            h := task.Spawn(s, () => h2fsClient(port, req, want) catch []int{-1})
+            h := task.Spawn(s, () => h2fsClient(port, req, want, more, want2, cut) catch []int{-1})
             _ = h2fsServe(l) catch -1
             task.Join(h)
         }, deadline: 10000 * task.MS)
@@ -199,11 +221,14 @@ func h2fsSetup() error? {
         _ = os.Remove(h2fsDir + "/big.bin")
         _ = os.Remove(h2fsDir + "/odd.bin")
         _ = os.Remove(h2fsDir + "/zero.bin")
+        _ = os.Remove(h2fsDir + "/one.bin")
     }
     // big: Maxの7倍と少し（参照の合図が8個・最後は端数）・odd: Max + 1・zero: 空
     io.WriteFile(h2fsDir + "/big.bin", h2fsFile(7 * internal.mux.Max + 123))?
     io.WriteFile(h2fsDir + "/odd.bin", h2fsFile(internal.mux.Max + 1))?
     io.WriteFile(h2fsDir + "/zero.bin", []byte{})?
+    // one: ちょうどMax（参照の合図が1個 — 子は最初の参照で最後の参照の席を渡す）
+    io.WriteFile(h2fsDir + "/one.bin", h2fsFile(internal.mux.Max))?
     return nil
 }
 
@@ -238,5 +263,88 @@ func TestH2StaticStale() {
         }
         i += 4
     }
+    assert(internal.mux.PoolUse() == 0)
+}
+
+// 錨のある接続（最初の参照の本文で取る）の2回目の要求: 子は最後の参照の席を接続へ渡し、接続が枠を空けるときに返す。
+// 中身はファイルと一致し、終わった後に置き場の席（使用中・渡し中・錨）は残らず、二重の返しも無い
+func TestH2StaticHandOff() {
+    assert(h2fsSetup() == nil)
+    anc := []int{0}
+    s0 := internal.fcache.Seats(anc)
+    r := h2fsRun2(h2fsRequests([]string{"/s/big.bin", "/s/odd.bin"}), 2, h2fsRequestsAt([]string{"/s/big.bin", "/s/odd.bin", "/s/big.bin", "/s/zero.bin", "/s/odd.bin"}, 5, 0), 5, false) catch []int{-2}
+    assert(len(r) == 28)
+    mut i := 0
+    while i < 28 {
+        sid := r[i]
+        want := if sid == 3 || sid == 7 || sid == 13 { internal.mux.Max + 1 } else if sid == 11 { 0 } else { 7 * internal.mux.Max + 123 }
+        assert(r[i + 1] == 200 && r[i + 2] == want && r[i + 3] == 0)
+        i += 4
+    }
+    s1 := internal.fcache.Seats(anc)
+    assert(s1[5] == s0[5] + 1, "one anchor per connection")
+    assert(s1[0] == s0[0] && s1[1] == s0[1] && s1[2] == s0[2] && s1[4] == s0[4], "no seat left, no bad give")
+    assert(internal.mux.PoolUse() == 0)
+}
+
+// 相手が本文の途中で閉じた接続（窓が既定のまま — 子は最後の参照の席を渡した後、前の参照の消費を待って止まる）:
+// 接続の終わりの片付けが、渡された席を錨より先に返す（逆の順は二重の返しに数える）。席は残らない
+func TestH2StaticHandOffCut() {
+    assert(h2fsSetup() == nil)
+    anc := []int{0}
+    s0 := internal.fcache.Seats(anc)
+    _ = h2fsRun2(h2fsRequestsAt([]string{"/s/odd.bin"}, 1, 65535), 1, h2fsRequestsAt([]string{"/s/big.bin", "/s/big.bin"}, 3, 0), 1, true) catch []int{-2}
+    s1 := internal.fcache.Seats(anc)
+    assert(s1[5] == s0[5] + 1, "anchored")
+    assert(s1[0] == s0[0] && s1[1] == s0[1] && s1[2] == s0[2] && s1[4] == s0[4], "no seat left, no bad give")
+    assert(internal.mux.PoolUse() == 0)
+}
+
+// 置き場がすでにあるプロセスでは、接続は最初の子のspawnの前に錨を取る: 最初の波の子も、最後の参照の席を接続へ渡して終わる
+func TestH2StaticFirstWave() {
+    assert(h2fsSetup() == nil)
+    anc := []int{0}
+    internal.fcache.SetAnchorCap(anc, 0)
+    assert(internal.fcache.Ready(anc), "the store exists")
+    s0 := internal.fcache.Seats(anc)
+    r := h2fsRun(h2fsRequests([]string{"/s/one.bin", "/s/one.bin"}), 2)
+    assert(len(r) == 8)
+    assert(r[1] == 200 && r[2] == internal.mux.Max && r[3] == 0 && r[5] == 200 && r[6] == internal.mux.Max && r[7] == 0)
+    s1 := internal.fcache.Seats(anc)
+    assert(s1[5] == s0[5] + 1 && s1[3] == s0[3], "anchored before the first child")
+    assert(s1[6] == s0[6] + 2, "both children of the first wave handed their seat")
+    assert(s1[0] == s0[0] && s1[1] == s0[1] && s1[2] == s0[2] && s1[4] == s0[4] && s1[7] == s0[7], "no seat left, no bad give")
+    assert(internal.mux.PoolUse() == 0)
+}
+
+// 生きている錨が上限に届いたら、接続は錨を持たずに今の形（子が最後の参照の消費を待つ）で送る。
+// 上限を越える本数の接続でも、静的ファイルの引きは成功し続け、錨を取れなかった回数に数える
+func TestH2StaticAnchorCap() {
+    assert(h2fsSetup() == nil)
+    anc := []int{0}
+    s0 := internal.fcache.Seats(anc)
+    internal.fcache.SetAnchorCap(anc, s0[7] + 1)
+    // 上限の分をこのtaskが持つ（以後の接続は錨を取れない）
+    v := internal.fcache.Anchor(anc)
+    assert(v != 0, "the test holds the last place under the cap")
+    mut i := 0
+    while i < 3 {
+        r := h2fsRun(h2fsRequests([]string{"/s/big.bin", "/s/one.bin", "/s/odd.bin"}), 3)
+        assert(len(r) == 12)
+        mut j := 0
+        while j < 12 {
+            sid := r[j]
+            want := if sid == 3 { internal.mux.Max } else if sid == 5 { internal.mux.Max + 1 } else { 7 * internal.mux.Max + 123 }
+            assert(r[j + 1] == 200 && r[j + 2] == want && r[j + 3] == 0)
+            j += 4
+        }
+        i += 1
+    }
+    s1 := internal.fcache.Seats(anc)
+    assert(s1[3] == s0[3] + 3 && s1[6] == s0[6], "every connection fell back without an anchor")
+    internal.fcache.Unanchor(anc, v)
+    internal.fcache.SetAnchorCap(anc, 0)
+    s2 := internal.fcache.Seats(anc)
+    assert(s2[0] == s0[0] && s2[1] == s0[1] && s2[2] == s0[2] && s2[4] == s0[4] && s2[7] == s0[7], "no seat left, no bad give")
     assert(internal.mux.PoolUse() == 0)
 }

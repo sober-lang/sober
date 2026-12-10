@@ -12,6 +12,7 @@ import "std/iter"
 // 引いてxor — 表引きの依存チェーンが1 / 8に。表8 × 256ワードは呼び出しごとにtable() から作る ≈ 1,800項目）。短い入力と端の7バイトまでは
 // 1 バイトずつの表引き
 func Update(crc int, data []byte) int {
+    // FIXME(const-slice-rebuild): constのスライスは参照するたびに組み立て直される。組み立て直しが消えたら、表をconstのスライスにして直接引く形に戻す。
     t := table()
     mut c := crc ^ 0xffffffff
     mut i := 0

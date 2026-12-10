@@ -587,7 +587,7 @@ func buildRcPush(st mut St) {
 // rt.rec_fwd_get(ctx, 元の番地, 長さ) → 表の項の番地（長さ以上をコピーした項 — 無ければ0）
 func buildRcGet(st mut St) {
     begin(mut st, st.rtRecGet)
-    if st.rtMut == 38 {
+    if mutIs(st.rtMut, "38") {
         // ミュータント38: コピーした先の表を引かない（共有した部分木を木としてコピーする — DAGのコピーが部分木の数で膨らむ。検査 = 共有の題材の時間とRSS）
         ret(mut st, iconst(mut st, 0))
         return

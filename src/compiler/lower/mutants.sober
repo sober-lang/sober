@@ -1,0 +1,323 @@
+package lower
+
+import "std/iter"
+
+// rtのミュータントの一覧（build --rt-mutant=<名前>・SOBER_TEST_RT_MUTANT=<名前>）。
+// 名前は英小文字・数字・ハイフン。数字だけの名前の説明は、判定を置いたファイル。
+// 足し方（docs/oracles.md）: ここに1行足す → lowerに mutIs(st.rtMut, "<名前>") の判定を書く → それを検出するゲートを書く。scripts/clidoc.tsが、コードの名前の集合とこの一覧の一致を見る
+type mutantRow struct {
+    name string
+    doc string
+}
+
+const rtMutants = []mutantRow{
+    mutantRow{name: "1", doc: "判定: mn・par"},
+    mutantRow{name: "2", doc: "判定: mn・par"},
+    mutantRow{name: "3", doc: "判定: lower"},
+    mutantRow{name: "4", doc: "判定: lock・mn・netring・out・task・uring"},
+    mutantRow{name: "5", doc: "判定: mn・task"},
+    mutantRow{name: "6", doc: "判定: mn"},
+    mutantRow{name: "7", doc: "判定: admit"},
+    mutantRow{name: "8", doc: "判定: admit"},
+    mutantRow{name: "9", doc: "判定: cancel"},
+    mutantRow{name: "10", doc: "判定: cancel"},
+    mutantRow{name: "11", doc: "判定: maprepr"},
+    mutantRow{name: "12", doc: "判定: cont・rt"},
+    mutantRow{name: "13", doc: "判定: cont・panic・rt・rtgrow・x86"},
+    mutantRow{name: "14", doc: "判定: trap・x86"},
+    mutantRow{name: "15", doc: "判定: lease"},
+    mutantRow{name: "16", doc: "判定: netpoll"},
+    mutantRow{name: "17", doc: "判定: netpoll"},
+    mutantRow{name: "20", doc: "判定: task"},
+    mutantRow{name: "21", doc: "判定: cont"},
+    mutantRow{name: "22", doc: "判定: task"},
+    mutantRow{name: "25", doc: "判定: x86"},
+    mutantRow{name: "26", doc: "判定: x86"},
+    mutantRow{name: "27", doc: "判定: x86"},
+    mutantRow{name: "28", doc: "判定: task"},
+    mutantRow{name: "29", doc: "判定: task"},
+    mutantRow{name: "30", doc: "判定: mn・netpoll・netring"},
+    mutantRow{name: "31", doc: "判定: mn・netpoll"},
+    mutantRow{name: "32", doc: "判定: mn・netring"},
+    mutantRow{name: "33", doc: "判定: netring"},
+    mutantRow{name: "34", doc: "判定: netpoll"},
+    mutantRow{name: "35", doc: "判定: netpoll"},
+    mutantRow{name: "36", doc: "判定: netpoll"},
+    mutantRow{name: "37", doc: "判定: mn"},
+    mutantRow{name: "38", doc: "判定: recreloc"},
+    mutantRow{name: "39", doc: "判定: rt"},
+    mutantRow{name: "40", doc: "判定: netring"},
+    mutantRow{name: "41", doc: "判定: netring"},
+    mutantRow{name: "42", doc: "判定: netring・task"},
+    mutantRow{name: "43", doc: "判定: lease・rt"},
+    mutantRow{name: "44", doc: "判定: mn"},
+    mutantRow{name: "45", doc: "判定: mn"},
+    mutantRow{name: "46", doc: "判定: task"},
+    mutantRow{name: "47", doc: "判定: task"},
+    mutantRow{name: "48", doc: "判定: mn"},
+    mutantRow{name: "49", doc: "判定: mn"},
+    mutantRow{name: "50", doc: "判定: netpoll"},
+    mutantRow{name: "51", doc: "判定: netpoll"},
+    mutantRow{name: "52", doc: "判定: domain"},
+    mutantRow{name: "53", doc: "判定: domain"},
+    mutantRow{name: "54", doc: "判定: domain"},
+    mutantRow{name: "55", doc: "判定: lease"},
+    mutantRow{name: "56", doc: "判定: x86"},
+    mutantRow{name: "57", doc: "判定: x86"},
+    mutantRow{name: "58", doc: "判定: x86"},
+    mutantRow{name: "59", doc: "判定: x86"},
+    mutantRow{name: "60", doc: "判定: x86"},
+    mutantRow{name: "61", doc: "判定: netring"},
+    mutantRow{name: "62", doc: "判定: mn"},
+    mutantRow{name: "63", doc: "判定: area"},
+    mutantRow{name: "64", doc: "判定: area"},
+    mutantRow{name: "65", doc: "判定: x86"},
+    mutantRow{name: "66", doc: "判定: lower"},
+    mutantRow{name: "67", doc: "判定: x86"},
+    mutantRow{name: "68", doc: "判定: x86"},
+    mutantRow{name: "69", doc: "判定: area"},
+    mutantRow{name: "70", doc: "判定: area"},
+    mutantRow{name: "71", doc: "判定: area"},
+    mutantRow{name: "72", doc: "判定: area"},
+    mutantRow{name: "73", doc: "判定: area"},
+    mutantRow{name: "74", doc: "判定: area"},
+    mutantRow{name: "75", doc: "判定: domain"},
+    mutantRow{name: "76", doc: "判定: domain・lower"},
+    mutantRow{name: "77", doc: "判定: lower"},
+    mutantRow{name: "78", doc: "判定: area"},
+    mutantRow{name: "79", doc: "判定: task"},
+    mutantRow{name: "80", doc: "判定: area"},
+    mutantRow{name: "81", doc: "判定: task"},
+    mutantRow{name: "84", doc: "判定: netring"},
+    mutantRow{name: "85", doc: "判定: netpoll"},
+    mutantRow{name: "86", doc: "判定: netring"},
+    mutantRow{name: "87", doc: "判定: netring"},
+    mutantRow{name: "88", doc: "判定: netring"},
+    mutantRow{name: "89", doc: "判定: uring"},
+    mutantRow{name: "90", doc: "判定: admit"},
+    mutantRow{name: "91", doc: "判定: area・netpoll"},
+    mutantRow{name: "92", doc: "判定: admit・area・netpoll"},
+    mutantRow{name: "93", doc: "判定: mn"},
+    mutantRow{name: "94", doc: "判定: cont"},
+    mutantRow{name: "95", doc: "判定: netring"},
+    mutantRow{name: "96", doc: "判定: netring"},
+    mutantRow{name: "97", doc: "判定: admit・mn・task"},
+    mutantRow{name: "98", doc: "判定: mn"},
+    mutantRow{name: "99", doc: "判定: mn"},
+    mutantRow{name: "100", doc: "判定: task"},
+    mutantRow{name: "101", doc: "判定: netring"},
+    mutantRow{name: "102", doc: "判定: netring・uring"},
+    mutantRow{name: "103", doc: "判定: x86"},
+    mutantRow{name: "105", doc: "判定: lock"},
+    mutantRow{name: "106", doc: "判定: cell"},
+    mutantRow{name: "107", doc: "判定: lower"},
+    mutantRow{name: "108", doc: "判定: admit"},
+    mutantRow{name: "109", doc: "判定: admit"},
+    mutantRow{name: "110", doc: "判定: rdl"},
+    mutantRow{name: "111", doc: "判定: sign"},
+    mutantRow{name: "112", doc: "判定: lease"},
+    mutantRow{name: "113", doc: "判定: mux"},
+    mutantRow{name: "114", doc: "判定: admit・logsink"},
+    mutantRow{name: "115", doc: "判定: logsink"},
+    mutantRow{name: "116", doc: "判定: panic"},
+    mutantRow{name: "117", doc: "判定: logsink"},
+    mutantRow{name: "118", doc: "判定: rdl"},
+    mutantRow{name: "119", doc: "判定: rt"},
+    mutantRow{name: "120", doc: "判定: task"},
+    mutantRow{name: "121", doc: "判定: task"},
+    mutantRow{name: "122", doc: "判定: admit"},
+    mutantRow{name: "123", doc: "判定: sign"},
+    mutantRow{name: "124", doc: "判定: mn・sign"},
+    mutantRow{name: "125", doc: "判定: netring"},
+    mutantRow{name: "126", doc: "判定: orphan"},
+    mutantRow{name: "127", doc: "判定: cancel"},
+    mutantRow{name: "128", doc: "判定: cancel・orphan"},
+    mutantRow{name: "129", doc: "判定: mux"},
+    mutantRow{name: "131", doc: "判定: admit"},
+    mutantRow{name: "134", doc: "判定: admit"},
+    mutantRow{name: "135", doc: "判定: admit"},
+    mutantRow{name: "136", doc: "判定: admit"},
+    mutantRow{name: "137", doc: "判定: admit"},
+    mutantRow{name: "138", doc: "判定: area・netpoll"},
+    mutantRow{name: "139", doc: "判定: par"},
+    mutantRow{name: "140", doc: "判定: mn・par"},
+    mutantRow{name: "141", doc: "判定: domain"},
+    mutantRow{name: "142", doc: "判定: domain"},
+    mutantRow{name: "143", doc: "判定: domain"},
+    mutantRow{name: "144", doc: "判定: netpoll"},
+    mutantRow{name: "145", doc: "判定: netpoll"},
+    mutantRow{name: "146", doc: "判定: netpoll"},
+    mutantRow{name: "147", doc: "判定: netpoll・orphan"},
+    mutantRow{name: "148", doc: "判定: cancel・netpoll"},
+    mutantRow{name: "149", doc: "判定: sign"},
+    mutantRow{name: "150", doc: "判定: netring"},
+    mutantRow{name: "151", doc: "判定: netring"},
+    mutantRow{name: "152", doc: "判定: netring"},
+    mutantRow{name: "153", doc: "判定: area"},
+    mutantRow{name: "154", doc: "判定: logsink"},
+    mutantRow{name: "155", doc: "判定: logsink"},
+    mutantRow{name: "156", doc: "判定: logsink"},
+    mutantRow{name: "157", doc: "判定: mn"},
+    mutantRow{name: "158", doc: "判定: mn"},
+    mutantRow{name: "159", doc: "判定: mn"},
+    mutantRow{name: "160", doc: "判定: mn"},
+    mutantRow{name: "161", doc: "判定: mux"},
+    mutantRow{name: "162", doc: "判定: mux"},
+    mutantRow{name: "163", doc: "判定: mux・task"},
+    mutantRow{name: "164", doc: "判定: mux"},
+    mutantRow{name: "165", doc: "判定: mux"},
+    mutantRow{name: "166", doc: "判定: mux"},
+    mutantRow{name: "167", doc: "判定: lazy・mn"},
+    mutantRow{name: "168", doc: "判定: lazy・netpoll"},
+    mutantRow{name: "170", doc: "判定: lazy"},
+    mutantRow{name: "171", doc: "判定: lazy"},
+    mutantRow{name: "172", doc: "判定: lazy"},
+    mutantRow{name: "173", doc: "判定: par"},
+    mutantRow{name: "174", doc: "判定: lazy"},
+    mutantRow{name: "175", doc: "判定: lazy"},
+    mutantRow{name: "176", doc: "判定: lazy"},
+    mutantRow{name: "177", doc: "判定: lazy"},
+    mutantRow{name: "178", doc: "判定: task"},
+    mutantRow{name: "179", doc: "判定: lazy"},
+    mutantRow{name: "180", doc: "判定: rdl"},
+    mutantRow{name: "181", doc: "判定: rdl"},
+    mutantRow{name: "182", doc: "判定: rdl"},
+    mutantRow{name: "183", doc: "判定: area"},
+    mutantRow{name: "184", doc: "判定: task"},
+    mutantRow{name: "185", doc: "判定: area"},
+    mutantRow{name: "186", doc: "判定: task"},
+    mutantRow{name: "187", doc: "判定: mn"},
+    mutantRow{name: "193", doc: "判定: task"},
+    mutantRow{name: "194", doc: "判定: x86"},
+    mutantRow{name: "195", doc: "判定: x86"},
+    mutantRow{name: "196", doc: "判定: x86"},
+    mutantRow{name: "197", doc: "判定: lower"},
+    mutantRow{name: "198", doc: "判定: lower"},
+    mutantRow{name: "199", doc: "判定: rdl"},
+    mutantRow{name: "200", doc: "判定: mux"},
+    mutantRow{name: "201", doc: "判定: mux"},
+    mutantRow{name: "202", doc: "判定: area"},
+    mutantRow{name: "203", doc: "判定: area"},
+    mutantRow{name: "204", doc: "判定: x86"},
+    mutantRow{name: "205", doc: "判定: x86"},
+    mutantRow{name: "206", doc: "判定: x86"},
+    mutantRow{name: "207", doc: "判定: mn"},
+    mutantRow{name: "208", doc: "判定: mn"},
+    mutantRow{name: "209", doc: "判定: mn"},
+    mutantRow{name: "210", doc: "判定: mn"},
+    mutantRow{name: "211", doc: "判定: lease"},
+    mutantRow{name: "anchor-give-skip", doc: "HTTP/2の接続が、子の渡した置き場の席を返さない（std/http/server・組み込みstd_mutant — TestH2StaticHandOff）"},
+    mutantRow{name: "anchor-give-twice", doc: "HTTP/2の接続が、返した席の語を0に戻さない — 接続の終わりにもう一度返す（TestH2StaticHandOff）"},
+    mutantRow{name: "anchor-nomark", doc: "置き場の錨がleaseのチェーンに印を積まない — 回収の走査が錨を死んだとみなす（std/internal/fcache — TestHandOffKeepsHeld）"},
+    mutantRow{name: "anchor-unanchor-first", doc: "HTTP/2の接続の終わりに、渡された席を返す前に錨を返す（TestH2StaticHandOffCut）"},
+    mutantRow{name: "212", doc: "判定: x86"},
+    mutantRow{name: "213", doc: "判定: racheckmir"},
+    mutantRow{name: "214", doc: "判定: mirres・x86"},
+    mutantRow{name: "215", doc: "判定: raspill"},
+    mutantRow{name: "217", doc: "判定: admit"},
+    mutantRow{name: "218", doc: "判定: admit"},
+    mutantRow{name: "219", doc: "判定: admit"},
+    mutantRow{name: "220", doc: "判定: admit"},
+    mutantRow{name: "221", doc: "判定: admit"},
+    mutantRow{name: "222", doc: "判定: mux・netring"},
+    mutantRow{name: "223", doc: "判定: admit"},
+    mutantRow{name: "224", doc: "判定: raplace"},
+    mutantRow{name: "225", doc: "判定: raplace"},
+    mutantRow{name: "226", doc: "判定: raspill"},
+    mutantRow{name: "227", doc: "判定: x86"},
+    mutantRow{name: "228", doc: "判定: raplace"},
+    mutantRow{name: "229", doc: "判定: netring"},
+    mutantRow{name: "230", doc: "判定: admit"},
+    mutantRow{name: "231", doc: "判定: netring"},
+    mutantRow{name: "232", doc: "判定: x86"},
+    mutantRow{name: "233", doc: "判定: uring"},
+    mutantRow{name: "235", doc: "判定: racoal"},
+    mutantRow{name: "236", doc: "判定: mux"},
+    mutantRow{name: "239", doc: "判定: x86"},
+    mutantRow{name: "240", doc: "判定: lease"},
+    mutantRow{name: "241", doc: "判定: lazy・mn"},
+    mutantRow{name: "skip-result-relocate", doc: "funcExitの結果のrelocateを飛ばす（結果が出る深度に残る — regionの毒の自己検査）"},
+    mutantRow{name: "dvmeter-mark-none", doc: "着かないバイトの計量（SOBER_DVFY_METER）の歩きが印を付けない（全部が着かなかったになる — 計量の自己検査）"},
+    mutantRow{name: "dvmeter-mark-all", doc: "着かないバイトの計量の出口の判定が、対象を全部着いたとする（着かなかったが0になる — 計量の自己検査）"},
+    mutantRow{name: "dvfy-cycle-pass", doc: "宛先構築の検査器（dvfy.sober）がV4（enterの無い再帰の閉路）の違反を見逃す（TestDvfyV4が捕まえる）"},
+    mutantRow{name: "dest-conv-skip", doc: "一様な規約（SOBER_DEST_CONV）で、今の規則が書かない呼び出しの W_DEST の書きを飛ばす（SOBER_DEST_CHECK の番兵が捕まえる — optdiff）"},
+    mutantRow{name: "ydest-scope-len", doc: "宛先構築の解析（ydest.sober）のスコープの終わりで、束縛の数を表の枠の最大へ戻す（死んだ束縛が見え直す — ydLookupN の照合が止める・dvmeter）"},
+    mutantRow{name: "dvfy-depth-pass", doc: "宛先構築の検査器がV5（今の深度の一意・retで入口の深度へ戻る）の違反を見逃す（TestDvfyV5が捕まえる）"},
+    mutantRow{name: "entry-unmark", doc: "rflowが入口のenterを消した関数を、入口のenterの記録（entvfy.sober）から外し忘れる（入口のenterの検査器が止める — iterregion）"},
+}
+
+// ミュータントmがnameか（mが空 = ミュータントなしのbuildでは、文字列を比べずに偽）
+func mutIs(m string, name string) bool {
+    return m != "" && m == name
+}
+
+// nameが一覧にあるか
+func MutantKnown(name string) bool {
+    return mutIndex(name) > 0
+}
+
+// 一覧での位置 + 1（空か一覧に無い名前は0）。並列の下ろしの子とバックエンドへ、整数の設定の列で渡すときに使う
+func mutIndex(name string) int {
+    if name == "" {
+        return 0
+    }
+    ms := rtMutants
+    for i <- iter.Range(0, len(ms)) {
+        if ms[i].name == name {
+            return i + 1
+        }
+    }
+    return 0
+}
+
+// mutIndexの逆（0は空）
+func mutName(i int) string {
+    if i <= 0 {
+        return ""
+    }
+    return rtMutants[i - 1].name
+}
+
+// 一覧に無い名前に近い名前（編集距離2以内の最寄り — 無ければnil）
+func MutantNear(name string) string? {
+    ms := rtMutants
+    mut best := 3
+    mut bi := 0 - 1
+    for k <- iter.Range(0, len(ms)) {
+        d := editDist(bytes(name), bytes(ms[k].name))
+        if d < best {
+            best = d
+            bi = k
+        }
+    }
+    if bi < 0 {
+        return nil
+    }
+    return ms[bi].name
+}
+
+// aとbの編集距離（Levenshtein — 1行のDP）
+func editDist(a []byte, b []byte) int {
+    mut row := mut []int{}
+    for j <- iter.Range(0, len(b) + 1) {
+        row = append(row, j)
+    }
+    for i <- iter.Range(1, len(a) + 1) {
+        mut prev := row[0]
+        row[0] = i
+        for j <- iter.Range(1, len(b) + 1) {
+            up := row[j]
+            cost := if a[i - 1] == b[j - 1] { 0 } else { 1 }
+            mut v := prev + cost
+            if up + 1 < v {
+                v = up + 1
+            }
+            if row[j - 1] + 1 < v {
+                v = row[j - 1] + 1
+            }
+            row[j] = v
+            prev = up
+        }
+    }
+    return row[len(b)]
+}

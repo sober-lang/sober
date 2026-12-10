@@ -4,10 +4,12 @@ package main
 // 帯の要素なら対のエリアで、ガードはその交換で初めて置く）・/deep は本体より下で枠の大きい再帰（ワーカーのエリアの上 — StackExceededでそのtaskだけが死ぬ）・
 // /ok は答えるだけ。平文のHTTPを127.0.0.1の空きのポートで受け、"ready <port>" を出して止められるまで走る
 
+import "std/convert"
 import "std/http/server"
 import "std/io"
 import "std/net"
 import "std/os"
+import "std/task"
 
 type B4 struct {
     a int
@@ -58,10 +60,39 @@ func deep(n int) int {
     return deep(n + 1) + pick(x, n)
 }
 
+// 眠り: SEGV_GATE があれば、そのファイルが置かれるまで眠り続ける（30秒まで — ハングの保険。/deep が走る間、眠る接続が眠っている順を時間でなく合図で作る）。
+// 無ければ300 ms
+func sleepGate() {
+    g := os.Getenv("SEGV_GATE") catch nil
+    if g == nil || g == "" {
+        os.Sleep(300)
+        return
+    }
+    mut t := 0
+    while t < 600 {
+        _, e := os.ModTime(g)
+        if e == nil {
+            return
+        }
+        os.Sleep(50)
+        t += 1
+    }
+}
+
 func route(r http.server.Request) http.server.Response {
     if r.path == "/sleep" {
-        os.Sleep(300)
+        sleepGate()
         return http.server.Text("slept")
+    }
+    // /tasks = Serve の節に今いる task の数（この問い合わせを含む — segvcheck.sh が、眠る接続が全部眠りに入ったのを待つ）
+    if r.path == "/tasks" {
+        mut n := 0
+        for p <- task.Ledger().pools {
+            if p.parent >= 0 {
+                n += p.tasks
+            }
+        }
+        return http.server.Text(convert.FormatInt(n))
     }
     if r.path == "/deep" {
         return http.server.Text("${deep(1)}")

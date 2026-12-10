@@ -1,10 +1,14 @@
-@@full	e779aab1bd78e396	2369	73741
+@@full	f57592724bfe164d	3504	103945
 @head	ed130c3ef4ad9e01	0	308
 func errText	05125b3d43c5621a	26	1308
+func fetch	5e79ec06a905924e	37	1438
+func fetchAll	a9383ddebd6f21e7	70	2425
 func main	a4750bb07ee512e0	24	866
 func removeAll	587e7712509490fc	18	694
 func req	794f6709553cc0f9	13	597
-func run	860fb851c90ce640	135	4475
+func run	5e35f8a6ee5d9274	128	4300
 func runDir	25a59a75464b1e89	37	1321
 func serveOne	fbdeaaccb1ea0cda	56	1951
+func served	b60b711f134a529c	21	812
 func setup	82afc20d276d77b9	71	2300
+func statusLines	bcdb1bb79390e6af	57	1931

@@ -1,0 +1,1671 @@
+package lower
+
+// 宛先構築の新しい解析（開発用 SOBER_DEST=new — docs: design-dest-1 3節・移行の工程2）。判定だけを出し、出力は変えない。
+// 値の流れを、流れに依らない点の集合で求める（Andersen型。対象 = 仮引数の指す先・スロット・確保の点・大域。フィールドは区別しない）。
+// 仮引数iの対象は2つ: 指す対象（PO_i）と、その奥の全部をまとめたもの（PD_i — 中身に自分を含む）。
+// 関数の間は要約で渡す。要約のポート = 実引数iの指す対象（A_i）・その奥（D_i — 源だけ）・結果（RES）・新しい確保（FRESH）・大域（GLOB）。
+// 辺 X → Y は「Xの対象がYから届きうる」。rtの要約は大域への辺と大域からの辺を持たない（regionの表・出力は値の行き先でない。taskの境界は対象の外 — 1.3節の(3)）。
+// sretの結果は仮引数0（A_0）への書きとして表れる。
+// 呼び出しの結果に新しい確保が届く呼び出し（rtの確保の関数を含む）は、呼び手の確保の点として数える。
+// 確保の点ごとの新しい判定:
+//   結果（retの値・sretの受け皿）から届く → 宛先（W_DEST）。mutの仮引数からも届けば min（8.1節の案A）
+//   mutの仮引数から届く → anchor
+//   大域・知らない先から届く → 判定できない（mutでない仮引数の先への書きは見かけ — 整数と番地を区別しないため — なので数えない）
+//   どこからも届かない → 自分のregion
+// ループの中の点が外と判定されたら、H2により反復のregionで作って写す形になる（いまと同じ・数えを分ける）。
+// 経路によって逃げる値（(a)の値）は、外と判定する（流れに依らないので「逃げうる」）。いまの判定（dvfyの深度の種類）と突き合わせ、
+// 点ごとに「dnew <種類> <関数> s<番号> %<結果> <命令> [呼び先] new=<新> cur=<今> [loop]」の行をstderrへ出す（種類 agree = 一致）
+
+import "desugar"
+import "std/io"
+import "std/iter"
+import "std/os"
+import "std/table"
+
+// 流れに沿うスロットの表の上限（語）
+const DN_FLOWMAX = 4000000
+
+// 新しい判定
+const DN_IN = 0
+const DN_W = 1
+const DN_A = 2
+const DN_MIN = 3
+const DN_TOP = 4
+
+type Dn struct {
+    nv int
+    np int
+    nw int
+    nobj int
+    oSlot int
+    // スロットはワードごとの対象（対象 → そのスロットの最初と終わりの対象・スロットでなければ -1）
+    slo mut []int
+    shi mut []int
+    // 値ごとの定数
+    isc mut []bool
+    cst mut []int
+    oSite int
+    oGlob int
+    pts mut []int
+    cont mut []int
+    ret mut []int
+    // 値ごとの読んだ先（読みの番地の対象 — 深度の引数がどのヘッダから来たか）
+    ld mut []int
+    // ブロックの中のスロットの語の今の中身（強い更新 — lowerは付け替えの一時のヘッダに同じスロットを使い回す）。ブロックの終わりと呼び出しの前に cont へ合わせる
+    ov mut []int
+    ovHas mut []bool
+    ovList mut []int
+    // 流れに沿うスロット（真 = スロットの語の cont は今の点の中身 — ブロックの入口と出口の状態を下の表に持つ）
+    flow bool
+    // その場で伸ばす確保 → 伸ばした元の列の対象（確保はその列の続きとして届く）
+    ext mut []int
+    // 命令 → 対象の番号（確保と呼び出し）
+    obj mut map[int]int
+    sbase mut []int
+    passes int
+}
+
+// 要約の表（関数の密な番号ごと）: ポートの数と行列の頭
+type DnSum struct {
+    np mut []int
+    off mut []int
+    m mut []bool
+    // 間接呼び出しの呼び先になりうる（アドレスを取られた）関数
+    taken mut []bool
+    // rtの確保の関数の深度の引数（dvRtDepthArgs — -1 = 確保しない・-2 = 今の深度・-3 = 仮引数 rdp の指すヘッダの深度）
+    rda mut []int
+    rdp mut []int
+    // アドレスを取られた関数の番号の列
+    tl mut []int
+}
+
+func dnBit(s mut []int, base int, k int) bool {
+    return (s[base + k / 64] >> (k % 64)) & 1 == 1
+}
+
+func dnSet(s mut []int, base int, k int) bool {
+    if dnBit(mut s, base, k) {
+        return false
+    }
+    s[base + k / 64] = s[base + k / 64] | (1 << (k % 64))
+    return true
+}
+
+// dst[db..] |= src[sb..]（nw語）。真 = 増えた
+func dnOr(dst mut []int, db int, src mut []int, sb int, nw int) bool {
+    mut more := false
+    for k <- iter.Range(0, nw) {
+        x := dst[db + k] | src[sb + k]
+        if x != dst[db + k] {
+            dst[db + k] = x
+            more = true
+        }
+    }
+    return more
+}
+
+// 集合 s（nw語）の対象から中身を辿って届く対象の全部を out へ
+func dnReach(w mut Dn, s mut []int, sb int, out mut []int) {
+    dnClear(mut out, w.nw)
+    for k <- iter.Range(0, w.nw) {
+        out[k] = s[sb + k]
+    }
+    dnClose(mut w, mut out)
+}
+
+// out を中身で閉じる（作業リスト — 新しく入った対象だけ中身を足す。スロットの語はそのスロットの全語へ広げる）
+func dnClose(w mut Dn, out mut []int) {
+    mut wl := mut []int{}
+    for k <- iter.Range(0, w.nw) {
+        mut x := out[k]
+        while x != 0 {
+            b := dnLow(x)
+            wl = append(wl, k * 64 + b)
+            x = x & (x - 1)
+        }
+    }
+    mut i := 0
+    while i < len(wl) {
+        o := wl[i]
+        i += 1
+        if w.slo[o] >= 0 {
+            for q <- iter.Range(w.slo[o], w.shi[o]) {
+                if dnSet(mut out, 0, q) {
+                    wl = append(wl, q)
+                }
+            }
+        }
+        for k <- iter.Range(0, w.nw) {
+            mut x := w.cont[o * w.nw + k] & (-1 - out[k])
+            if x != 0 {
+                out[k] = out[k] | x
+                while x != 0 {
+                    wl = append(wl, k * 64 + dnLow(x))
+                    x = x & (x - 1)
+                }
+            }
+        }
+    }
+}
+
+// 最下位の立ったビットの位置（x != 0）
+func dnLow(x int) int {
+    mut b := 0
+    mut y := x
+    if y & 4294967295 == 0 {
+        b += 32
+        y = y >> 32
+    }
+    if y & 65535 == 0 {
+        b += 16
+        y = y >> 16
+    }
+    if y & 255 == 0 {
+        b += 8
+        y = y >> 8
+    }
+    if y & 15 == 0 {
+        b += 4
+        y = y >> 4
+    }
+    if y & 3 == 0 {
+        b += 2
+        y = y >> 2
+    }
+    if y & 1 == 0 {
+        b += 1
+    }
+    return b
+}
+
+// 集合 s の各対象の中身へ集合 x を足す。真 = 増えた。
+// 大域は書きの先にしない（トップレベルはconst式だけ — language.md 14節。rtの状態の大域は対象にしていない）。大域へ逃げるのは知らない先へ渡す形（dnEscape）だけ
+func dnStoreAll(w mut Dn, s mut []int, x mut []int) bool {
+    mut more := false
+    for o <- dnBits(mut s, 0, w.nw, w.oGlob) {
+        if dnBit(mut s, 0, o) && dnOr(mut w.cont, o * w.nw, mut x, 0, w.nw) {
+            more = true
+        }
+    }
+    return more
+}
+
+func dnClear(a mut []int, n int) {
+    for i <- iter.Range(0, n) {
+        if i < len(a) {
+            a[i] = 0
+        } else {
+            a = append(a, 0)
+        }
+    }
+}
+
+func dnVal(w mut Dn, v int) bool {
+    return v >= 0 && v < w.nv
+}
+
+// 値 v の点の集合を out へ（範囲外は空）
+func dnPts(w mut Dn, v int, out mut []int) {
+    dnClear(mut out, w.nw)
+    if dnVal(mut w, v) {
+        for k <- iter.Range(0, w.nw) {
+            out[k] = w.pts[v * w.nw + k]
+        }
+    }
+}
+
+// 全関数の要約の固定点 → 確保の点の判定 → いまの判定との突き合わせ
+func dnModule(st mut St) {
+    mut fns := mut []int{}
+    mut ix := mut map[int]int{}
+    mut f := st.fhead
+    while f != -1 {
+        ix[int(f)] = len(fns)
+        fns = append(fns, int(f))
+        f = irFnNext(mut st, f)
+    }
+    nf := len(fns)
+    mut sm := DnSum{np: mut []int{}, off: mut []int{}, m: mut []bool{}, taken: mut []bool{}, rda: mut []int{}, rdp: mut []int{}, tl: mut []int{}}
+    for fi <- iter.Range(0, nf) {
+        np := lenL(mut st, desugar.ListRef(irFnPtys(mut st, FnRef(fns[fi]))))
+        sm.np = append(sm.np, np)
+        sm.off = append(sm.off, len(sm.m))
+        sm.taken = append(sm.taken, false)
+        for k <- iter.Range(0, (2 * np + 3) * (2 * np + 3)) {
+            sm.m = append(sm.m, false)
+        }
+    }
+    for fi <- iter.Range(0, nf) {
+        mut bb := irFnBHead(mut st, FnRef(fns[fi]))
+        while bb != -1 {
+            mut ins := irBlkIHead(mut st, bb)
+            while ins != -1 {
+                if irInsOp(mut st, ins) == OpFuncaddr {
+                    g := ix[int(irInsFn(mut st, ins))]
+                    if g != nil {
+                        sm.taken[g] = true
+                    }
+                }
+                ins = irInsNext(mut st, ins)
+            }
+            bb = irBlkNext(mut st, bb)
+        }
+    }
+    for fi <- iter.Range(0, nf) {
+        if sm.taken[fi] {
+            sm.tl = append(sm.tl, fi)
+        }
+    }
+    xFill(mut sm.rda, nf, -1)
+    xFill(mut sm.rdp, nf, 0)
+    mut rdk := mut []int{}
+    xFill(mut rdk, nf, 0)
+    dvRtDepthArgs(mut st, mut fns, mut ix, mut sm.rda, mut sm.rdp, mut rdk)
+    // 要約の固定点（単調に増える）: 作業リスト。要約が変わった関数の呼び手（間接呼び出しなら、アドレスを取られた関数の変化で間接呼び出しを持つ全関数）だけをやり直す
+    mut cg := mut []int{}
+    mut ca := mut []int{}
+    mut icu := mut []int{}
+    xFill(mut cg, nf + 1, 0)
+    mut ed := mut []int{}
+    for fi <- iter.Range(0, nf) {
+        mut hasI := false
+        mut bb := irFnBHead(mut st, FnRef(fns[fi]))
+        while bb != -1 {
+            mut ins := irBlkIHead(mut st, bb)
+            while ins != -1 {
+                op := irInsOp(mut st, ins)
+                if op == OpCall {
+                    g := ix[int(irInsFn(mut st, ins))]
+                    if g != nil {
+                        ed = append(ed, g)
+                        ed = append(ed, fi)
+                        cg[g + 1] += 1
+                    }
+                } else if op == OpCallI {
+                    hasI = true
+                }
+                ins = irInsNext(mut st, ins)
+            }
+            bb = irBlkNext(mut st, bb)
+        }
+        if hasI {
+            icu = append(icu, fi)
+        }
+    }
+    for g <- iter.Range(0, nf) {
+        cg[g + 1] += cg[g]
+    }
+    xFill(mut ca, len(ed) / 2, 0)
+    mut fillp := mut []int{}
+    for g <- iter.Range(0, nf) {
+        fillp = append(fillp, cg[g])
+    }
+    for e <- iter.Range(0, len(ed) / 2) {
+        g := ed[2 * e]
+        ca[fillp[g]] = ed[2 * e + 1]
+        fillp[g] += 1
+    }
+    // 呼び出しグラフ（呼び手 → 呼び先・間接呼び出しはアドレスを取られた全関数へ）の強連結成分を、呼び先の成分から順に解く。
+    // 成分の外の呼び先の要約は解き終わっているので、要約が変わったときにやり直すのは同じ成分の呼び手だけ
+    mut ecnt := mut []int{}
+    mut edges := mut []int{}
+    mut selfE := mut []bool{}
+    for fi <- iter.Range(0, nf) {
+        selfE = append(selfE, false)
+    }
+    for e <- iter.Range(0, len(ed) / 2) {
+        if ed[2 * e] == ed[2 * e + 1] {
+            selfE[ed[2 * e]] = true
+        }
+    }
+    // 呼び手ごとの呼び先の列（ed は [呼び先, 呼び手] の組）
+    mut dg := mut []int{}
+    xFill(mut dg, nf + 1, 0)
+    for e <- iter.Range(0, len(ed) / 2) {
+        dg[ed[2 * e + 1] + 1] += 1
+    }
+    for c <- icu {
+        dg[c + 1] += len(sm.tl)
+    }
+    for g <- iter.Range(0, nf) {
+        dg[g + 1] += dg[g]
+    }
+    xFill(mut edges, dg[nf], 0)
+    mut fp := mut []int{}
+    for g <- iter.Range(0, nf) {
+        fp = append(fp, dg[g])
+    }
+    for e <- iter.Range(0, len(ed) / 2) {
+        u := ed[2 * e + 1]
+        edges[fp[u]] = ed[2 * e]
+        fp[u] += 1
+    }
+    for c <- icu {
+        for ti <- iter.Range(0, len(sm.tl)) {
+            t := sm.tl[ti]
+            edges[fp[c]] = t
+            fp[c] += 1
+            if t == c {
+                selfE[c] = true
+            }
+        }
+    }
+    for g <- iter.Range(0, nf + 1) {
+        ecnt = append(ecnt, dg[g])
+    }
+    comp := mrScc(freeze(ecnt), freeze(edges), nf)
+    ncomp := comp[nf]
+    mut csz := mut []int{}
+    xFill(mut csz, ncomp + 1, 0)
+    for fi <- iter.Range(0, nf) {
+        csz[comp[fi] + 1] += 1
+    }
+    for c <- iter.Range(0, ncomp) {
+        csz[c + 1] += csz[c]
+    }
+    mut order := mut []int{}
+    xFill(mut order, nf, 0)
+    mut fp2 := mut []int{}
+    for c <- iter.Range(0, ncomp) {
+        fp2 = append(fp2, csz[c])
+    }
+    for fi <- iter.Range(0, nf) {
+        order[fp2[comp[fi]]] = fi
+        fp2[comp[fi]] += 1
+    }
+    sumEnv := dnSumEnv()
+    // 関数ごとの判定（最後の実行の分 — 成分が解き終わるまで上書きする）
+    mut jr := mut [][]int{}
+    for fi <- iter.Range(0, nf) {
+        jr = append(jr, []int{})
+    }
+    mut inq := mut []bool{}
+    for fi <- iter.Range(0, nf) {
+        inq = append(inq, false)
+    }
+    mut runs := 0
+    prof := dnProfEnv()
+    mut tF := mut []int{}
+    mut tS := mut []int{}
+    mut tJ := mut []int{}
+    mut nR := mut []int{}
+    mut nP := mut []int{}
+    mut nO := mut []int{}
+    mut nV := mut []int{}
+    xFill(mut tF, nf, 0)
+    xFill(mut tS, nf, 0)
+    xFill(mut tJ, nf, 0)
+    xFill(mut nR, nf, 0)
+    xFill(mut nP, nf, 0)
+    xFill(mut nO, nf, 0)
+    xFill(mut nV, nf, 0)
+    t00 := os.Monotonic()
+    for cc <- iter.Range(0, ncomp) {
+        mut q := mut []int{}
+        for k <- iter.Range(csz[cc], csz[cc + 1]) {
+            q = append(q, order[k])
+            inq[order[k]] = true
+        }
+        // 自分を呼ばない1つだけの成分は1回で解ける
+        again := csz[cc + 1] - csz[cc] > 1 || selfE[order[csz[cc]]]
+        mut qh := 0
+        while qh < len(q) {
+            fi := q[qh]
+            qh += 1
+            inq[fi] = false
+            gf := FnRef(fns[fi])
+            if irFnBHead(mut st, gf) == -1 {
+                continue
+            }
+            runs += 1
+            t0 := os.Monotonic()
+            mut w := dnFunc(mut st, gf, mut fns, mut ix, mut sm)
+            t1 := os.Monotonic()
+            ch := dnSummarize(mut st, mut w, gf, fi, mut sm)
+            t2 := os.Monotonic()
+            if !sumEnv && !rfIsRt(mut st, gf) {
+                mut jo := mut []int{}
+                dnJudge(mut st, mut w, gf, mut fns, mut ix, mut sm, mut jo)
+                jr[fi] = freeze(jo)
+            }
+            tF[fi] += t1 - t0
+            tS[fi] += t2 - t1
+            tJ[fi] += os.Monotonic() - t2
+            nR[fi] += 1
+            nP[fi] += w.passes
+            nO[fi] = w.nobj
+            nV[fi] = w.nv
+            if ch && again {
+                for e <- iter.Range(cg[fi], cg[fi + 1]) {
+                    c := ca[e]
+                    if comp[c] == cc && !inq[c] {
+                        inq[c] = true
+                        q = append(q, c)
+                    }
+                }
+                if sm.taken[fi] {
+                    for c <- icu {
+                        if comp[c] == cc && !inq[c] {
+                            inq[c] = true
+                            q = append(q, c)
+                        }
+                    }
+                }
+                if !inq[fi] {
+                    inq[fi] = true
+                    q = append(q, fi)
+                }
+            }
+        }
+    }
+    rounds := runs
+    t01 := os.Monotonic()
+    if sumEnv {
+        for fi <- iter.Range(0, nf) {
+            dnSumLine(mut st, FnRef(fns[fi]), fi, mut sm)
+        }
+    }
+    // 判定と突き合わせ
+    st.dnRounds = rounds
+    for fi <- iter.Range(0, nf) {
+        gf := FnRef(fns[fi])
+        if irFnBHead(mut st, gf) == -1 || rfIsRt(mut st, gf) {
+            continue
+        }
+        if sumEnv {
+            mut w := dnFunc(mut st, gf, mut fns, mut ix, mut sm)
+            dnDump(mut st, mut w, gf)
+            mut jo := mut []int{}
+            dnJudge(mut st, mut w, gf, mut fns, mut ix, mut sm, mut jo)
+            jr[fi] = freeze(jo)
+        }
+        for x <- jr[fi] {
+            table.Push(mut st.dnRes, x)
+        }
+    }
+    if prof {
+        t02 := os.Monotonic()
+        mut out := mut []byte{}
+        for x <- bytes("dnprof fix=${(t01 - t00) / 1000000}ms judge=${(t02 - t01) / 1000000}ms runs=${runs} nf=${nf}\n") {
+            out = append(out, x)
+        }
+        for fi <- iter.Range(0, nf) {
+            if tF[fi] + tS[fi] + tJ[fi] > 20000000 {
+                for x <- bytes("dnpf ") {
+                    out = append(out, x)
+                }
+                printName(mut st, mut out, irFnName(mut st, FnRef(fns[fi])))
+                for x <- bytes(" f=${tF[fi] / 1000000} s=${tS[fi] / 1000000} j=${tJ[fi] / 1000000} runs=${nR[fi]} passes=${nP[fi]} nobj=${nO[fi]} nv=${nV[fi]}\n") {
+                    out = append(out, x)
+                }
+            }
+        }
+        _ = io.WriteStderr(freeze(out))
+    }
+}
+
+func dnProfEnv() bool {
+    vv, err := os.Getenv("SOBER_DEST_PROF")
+    return err == nil && vv != nil
+}
+
+// いまの判定（dvfyが記録した dnCurI / dnCurC）と突き合わせて出す
+// cnt: 0 点・1 一致・2 新=外/今=内・3 新=内/今=外・4 外どうしで種類が違う・5 新=判定できない・6 ループの中で新=外・7 今=分からない
+func dnReport(st mut St) {
+    mut cm := mut map[int]int{}
+    for i <- iter.Range(0, table.Len(mut st.dnCurI)) {
+        cm[table.Get(mut st.dnCurI, i)] = table.Get(mut st.dnCurC, i)
+    }
+    mut cnt := mut []int{}
+    xFill(mut cnt, 8, 0)
+    for r <- iter.Range(0, table.Len(mut st.dnRes) / 5) {
+        f := FnRef(table.Get(mut st.dnRes, 5 * r))
+        k := table.Get(mut st.dnRes, 5 * r + 1)
+        ins := InsRef(table.Get(mut st.dnRes, 5 * r + 2))
+        nc := table.Get(mut st.dnRes, 5 * r + 3)
+        inLoop := table.Get(mut st.dnRes, 5 * r + 4)
+        cq := cm[int(ins)]
+        cc := if cq == nil { DC_TOP } else { cq }
+        cv := dnCur(cc)
+        cnt[0] += 1
+        mut cat := ""
+        if cv == DN_TOP {
+            cnt[7] += 1
+            cat = "cur-top"
+        } else if nc == DN_TOP {
+            cnt[5] += 1
+            cat = "top"
+        } else if nc != DN_IN && inLoop == 1 {
+            cnt[6] += 1
+            cat = if cv == DN_IN { "" } else { "loop" }
+        } else if nc == DN_IN && cv == DN_IN {
+            cnt[1] += 1
+        } else if nc == DN_IN {
+            cnt[3] += 1
+            cat = "in-out"
+        } else if cv == DN_IN {
+            cnt[2] += 1
+            cat = "out-in"
+        } else if nc == cv || cv == DN_MIN {
+            cnt[1] += 1
+        } else {
+            cnt[4] += 1
+            cat = "kind"
+        }
+        dnLine(mut st, f, k, ins, if cat == "" { "agree" } else { cat }, nc, cc, inLoop == 1)
+    }
+    rounds := st.dnRounds
+    _ = io.WriteStderr(bytes("dnew: sum runs=${rounds} sites=${cnt[0]} agree=${cnt[1]} out-in=${cnt[2]} in-out=${cnt[3]} kind=${cnt[4]} top=${cnt[5]} loop=${cnt[6]} cur-top=${cnt[7]}\n"))
+}
+
+// 要約の辺 X → Y（ポート: 0..np-1 = A_i（実引数iの指す対象）・np..2np-1 = D_i（その奥）・2np = RES・2np+1 = FRESH・2np+2 = GLOB）
+func dnEdge(sm mut DnSum, g int, x int, y int) bool {
+    p := 2 * sm.np[g] + 3
+    return sm.m[sm.off[g] + x * p + y]
+}
+
+// 関数1つの点の集合の固定点（呼び先は今の要約で）
+func dnFunc(st mut St, f FnRef, fns mut []int, ix mut map[int]int, sm mut DnSum) Dn {
+    nv := irFnNVal(mut st, f) + 1
+    np := lenL(mut st, desugar.ListRef(irFnPtys(mut st, f)))
+    mut nslot := 0
+    mut sbase := mut []int{}
+    mut s := irFnSHead(mut st, f)
+    while s >= 0 {
+        sbase = append(sbase, nslot)
+        nslot += desugar.HeapGet(mut st.d, s + 1)
+        s = desugar.HeapGet(mut st.d, s)
+    }
+    sbase = append(sbase, nslot)
+    mut obj := mut map[int]int{}
+    mut nsite := 0
+    mut bb := irFnBHead(mut st, f)
+    while bb != -1 {
+        mut ins := irBlkIHead(mut st, bb)
+        while ins != -1 {
+            op := irInsOp(mut st, ins)
+            if op == OpRAlloc || op == OpCall || op == OpCallI {
+                obj[int(ins)] = 2 * np + nslot + nsite
+                nsite += 1
+            }
+            ins = irInsNext(mut st, ins)
+        }
+        bb = irBlkNext(mut st, bb)
+    }
+    nobj := 2 * np + nslot + nsite + 1
+    nw := (nobj + 63) / 64
+    mut w := Dn{nv: nv, np: np, nw: nw, nobj: nobj, oSlot: 2 * np, oSite: 2 * np + nslot, oGlob: nobj - 1,
+        slo: mut []int{}, shi: mut []int{}, isc: mut []bool{}, cst: mut []int{}, sbase: sbase,
+        pts: mut []int{}, cont: mut []int{}, ret: mut []int{}, ld: mut []int{}, ov: mut []int{}, ovHas: mut []bool{}, ovList: mut []int{}, flow: false, ext: mut []int{}, obj: obj, passes: 0}
+    xFill(mut w.slo, nobj, -1)
+    xFill(mut w.shi, nobj, -1)
+    for k <- iter.Range(0, len(sbase) - 1) {
+        for o <- iter.Range(sbase[k], sbase[k + 1]) {
+            w.slo[2 * np + o] = 2 * np + sbase[k]
+            w.shi[2 * np + o] = 2 * np + sbase[k + 1]
+        }
+    }
+    xFill(mut w.cst, nv, 0)
+    for k <- iter.Range(0, nv) {
+        w.isc = append(w.isc, false)
+    }
+    bb = irFnBHead(mut st, f)
+    while bb != -1 {
+        mut ins := irBlkIHead(mut st, bb)
+        while ins != -1 {
+            rv := irInsRes(mut st, ins)
+            if irInsOp(mut st, ins) == OpConst && rv >= 0 && rv < nv {
+                w.isc[rv] = true
+                w.cst[rv] = irInsA(mut st, ins)
+            }
+            ins = irInsNext(mut st, ins)
+        }
+        bb = irBlkNext(mut st, bb)
+    }
+    xFill(mut w.pts, nv * nw, 0)
+    xFill(mut w.cont, nobj * nw, 0)
+    xFill(mut w.ret, nw, 0)
+    xFill(mut w.ld, nv * nw, 0)
+    xFill(mut w.ov, nobj * nw, 0)
+    xFill(mut w.ext, nobj * nw, 0)
+    for o <- iter.Range(0, nobj) {
+        w.ovHas = append(w.ovHas, false)
+    }
+    for pi <- iter.Range(0, np) {
+        if pi < nv {
+            _ = dnSet(mut w.pts, pi * nw, pi)
+        }
+        // 仮引数の指す対象（PO_i = i）の中身はその奥（PD_i = np + i — 奥はまとめて1つ・中身に自分を含む）
+        _ = dnSet(mut w.cont, pi * nw, np + pi)
+        _ = dnSet(mut w.cont, (np + pi) * nw, np + pi)
+    }
+    _ = dnSet(mut w.cont, w.oGlob * nw, w.oGlob)
+    mut ta := mut []int{}
+    mut tb := mut []int{}
+    // スロットの語を流れに沿って持つ（lowerは付け替えの一時のヘッダに同じスロットを使い回す — 流れに依らない形では別の値どうしが混ざる）。
+    // 表が大きすぎる関数（ブロック × スロットの語 × 集合の語が DN_FLOWMAX を超える）は流れに依らない形（ブロックの中だけ強い更新）
+    nsw := w.oSite - w.oSlot
+    mut cw := m2rW{nb: irFnNBlk(mut st, f), blk: mut []int{}, rpoIx: mut []int{}, rpo: mut []int{}, nrpo: 0, pcnt: mut []int{}, preds: mut []int{}, idom: mut []int{}}
+    m2rCfg(mut st, mut cw, f)
+    nbk := cw.nb
+    w.flow = nsw > 0 && nbk * nsw * nw <= DN_FLOWMAX
+    mut sout := mut []int{}
+    if w.flow {
+        xFill(mut sout, nbk * nsw * nw, 0)
+    }
+    mut more := true
+    mut pc := -1
+    mut passes := 0
+    while more {
+        more = false
+        passes += 1
+        for ki <- iter.Range(0, if w.flow { cw.nrpo } else { nbk }) {
+            bi := if w.flow { cw.rpo[ki] } else { ki }
+            bb = BlkRef(cw.blk[bi])
+            if w.flow {
+                // 入口の状態 = 前任の出口の合併（入口のブロックは空 — スロットは入口で0）
+                for k <- iter.Range(w.oSlot * nw, w.oSite * nw) {
+                    w.cont[k] = 0
+                }
+                for j <- iter.Range(cw.pcnt[bi], cw.pcnt[bi + 1]) {
+                    pb := cw.preds[j]
+                    for k <- iter.Range(0, nsw * nw) {
+                        w.cont[w.oSlot * nw + k] = w.cont[w.oSlot * nw + k] | sout[pb * nsw * nw + k]
+                    }
+                }
+            }
+            mut ins := irBlkIHead(mut st, bb)
+            while ins != -1 {
+                if dnIns(mut st, mut w, ins, mut fns, mut ix, mut sm, mut ta, mut tb) {
+                    more = true
+                }
+                ins = irInsNext(mut st, ins)
+            }
+            if dnFlush(mut w) {
+                more = true
+            }
+            if w.flow {
+                for k <- iter.Range(0, nsw * nw) {
+                    x := w.cont[w.oSlot * nw + k]
+                    if x != sout[bi * nsw * nw + k] {
+                        sout[bi * nsw * nw + k] = x
+                        more = true
+                    }
+                }
+            }
+            if dnTerm(mut st, mut w, bb) {
+                more = true
+            }
+        }
+        if w.flow {
+            // スロットの語は周ごとに入口から数え直すので、増えたかは集合の大きさ（単調に増える）で見る
+            c := dnPop(mut w.pts) + dnPopRange(mut w.cont, 0, w.oSlot * nw) + dnPopRange(mut w.cont, w.oSite * nw, nobj * nw) + dnPop(mut w.ret) + dnPop(mut w.ld) + dnPop(mut sout)
+            more = c != pc
+            pc = c
+        }
+    }
+    w.passes = passes
+    if dnSumEnv() && passes * nobj > 200000 {
+        mut out := mut []byte{}
+        for x <- bytes("dnslow ") {
+            out = append(out, x)
+        }
+        printName(mut st, mut out, irFnName(mut st, f))
+        for x <- bytes(" passes=${passes} nobj=${nobj} nv=${nv} blocks=${nbk} flow=${w.flow}\n") {
+            out = append(out, x)
+        }
+        _ = io.WriteStderr(freeze(out))
+    }
+    if w.flow {
+        // 判定と要約の歩きは、全部の点の合併で
+        for k <- iter.Range(w.oSlot * nw, w.oSite * nw) {
+            w.cont[k] = 0
+        }
+        for bi <- iter.Range(0, nbk) {
+            for k <- iter.Range(0, nsw * nw) {
+                w.cont[w.oSlot * nw + k] = w.cont[w.oSlot * nw + k] | sout[bi * nsw * nw + k]
+            }
+        }
+    }
+    return w
+}
+
+// 値 rv の集合へ値 av の集合を足す
+func dnFlow(w mut Dn, rv int, av int) bool {
+    if !dnVal(mut w, rv) || !dnVal(mut w, av) {
+        return false
+    }
+    mut more := false
+    for k <- iter.Range(0, w.nw) {
+        x := w.pts[rv * w.nw + k] | w.pts[av * w.nw + k]
+        if x != w.pts[rv * w.nw + k] {
+            w.pts[rv * w.nw + k] = x
+            more = true
+        }
+    }
+    return dnLd(mut w, rv, av) || more
+}
+
+// 値 rv の読んだ先へ値 av の読んだ先を足す
+func dnLd(w mut Dn, rv int, av int) bool {
+    if !dnVal(mut w, rv) || !dnVal(mut w, av) {
+        return false
+    }
+    mut more := false
+    for k <- iter.Range(0, w.nw) {
+        x := w.ld[rv * w.nw + k] | w.ld[av * w.nw + k]
+        if x != w.ld[rv * w.nw + k] {
+            w.ld[rv * w.nw + k] = x
+            more = true
+        }
+    }
+    return more
+}
+
+// 確保 o の深度の引数 v がヘッダの深度の語から読んだ値なら、そのヘッダの番地の語が o を持つとみなす
+// （列の先端でその場で伸ばす確保 — 確保の番地は保持されず、元の列の続きとして届く）。
+// ヘッダ = [番地, 長さ, 深度]。スロットの語なら2語前・それ以外の対象はフィールドを区別しないのでその対象
+func dnExt(w mut Dn, v int, o int) bool {
+    if !dnVal(mut w, v) {
+        return false
+    }
+    mut more := false
+    for q <- dnBits(mut w.ld, v * w.nw, w.nw, w.oGlob) {
+        if dnBit(mut w.ld, v * w.nw, q) {
+            t := if w.slo[q] >= 0 && q - 2 >= w.slo[q] { q - 2 } else { q }
+            if dnSet(mut w.cont, t * w.nw, o) {
+                more = true
+            }
+            for k <- iter.Range(0, w.nw) {
+                x := w.ext[o * w.nw + k] | w.cont[t * w.nw + k]
+                if x != w.ext[o * w.nw + k] {
+                    w.ext[o * w.nw + k] = x
+                    more = true
+                }
+            }
+        }
+    }
+    return more
+}
+
+// 値 rv の集合へ対象 o を足す
+func dnAdd(w mut Dn, rv int, o int) bool {
+    return dnVal(mut w, rv) && dnSet(mut w.pts, rv * w.nw, o)
+}
+
+// 命令1つ。真 = 増えた
+func dnIns(st mut St, w mut Dn, ins InsRef, fns mut []int, ix mut map[int]int, sm mut DnSum, ta mut []int, tb mut []int) bool {
+    op := irInsOp(mut st, ins)
+    rv := irInsRes(mut st, ins)
+    mut fl := false
+    if op == OpAtomic || op == OpCallI || op == OpTStart || op == OpClone || op == OpTrapI || (op == OpCall && !dnIsReloc(mut st, irInsFn(mut st, ins))) {
+        fl = dnFlush(mut w)
+    }
+    return dnIns1(mut st, mut w, ins, op, rv, mut fns, mut ix, mut sm, mut ta, mut tb) || fl
+}
+
+func dnIns1(st mut St, w mut Dn, ins InsRef, op int, rv int, fns mut []int, ix mut map[int]int, sm mut DnSum, ta mut []int, tb mut []int) bool {
+    if op == OpRAlloc {
+        m1 := dnExt(mut w, irInsA(mut st, ins), dnObj(mut w, ins))
+        return dnAdd(mut w, rv, dnObj(mut w, ins)) || m1
+    }
+    if op == OpSlotaddr {
+        k := irInsA(mut st, ins)
+        return k >= 0 && k + 1 < len(w.sbase) && dnAdd(mut w, rv, w.oSlot + w.sbase[k])
+    }
+    if op == OpGlobal || op == OpWkAddr {
+        // メタの大域（W_DEST などのワード）は値を運ばない
+        // rtの状態の大域（bumpの先端など）も同じ
+        g := irInsA(mut st, ins)
+        return if g == st.meta || dnRtGlob(mut st, g) { false } else { dnAdd(mut w, rv, w.oGlob) }
+    }
+    if op == OpPtoi || op == OpItop {
+        return dnFlow(mut w, rv, irInsA(mut st, ins))
+    }
+    if op == OpGepW || op == OpGepB {
+        iv := irInsB(mut st, ins)
+        c := if dnVal(mut w, iv) && w.isc[iv] { if op == OpGepW { w.cst[iv] } else if w.cst[iv] % 8 == 0 { w.cst[iv] / 8 } else { -1000000 } } else { -1000000 }
+        return dnShift(mut w, rv, irInsA(mut st, ins), c)
+    }
+    if op == OpBin {
+        bv := irInsB(mut st, ins)
+        cv := irInsC(mut st, ins)
+        k := irInsA(mut st, ins)
+        l1 := dnLd(mut w, rv, bv)
+        l2 := dnLd(mut w, rv, cv)
+        return dnBinPts(mut w, k, rv, bv, cv) || l1 || l2
+    }
+    if op == OpLoad {
+        if !dnVal(mut w, rv) {
+            return false
+        }
+        dnPtsOff(mut w, irInsA(mut st, ins), irInsB(mut st, ins), mut ta)
+        mut more := dnOr(mut w.ld, rv * w.nw, mut ta, 0, w.nw)
+        for o <- dnBits(mut ta, 0, w.nw, w.nobj) {
+            if dnBit(mut ta, 0, o) {
+                if w.ovHas[o] {
+                    if dnOr(mut w.pts, rv * w.nw, mut w.ov, o * w.nw, w.nw) {
+                        more = true
+                    }
+                } else if dnOr(mut w.pts, rv * w.nw, mut w.cont, o * w.nw, w.nw) {
+                    more = true
+                }
+            }
+        }
+        return more
+    }
+    if op == OpStore {
+        dnPtsOff(mut w, irInsA(mut st, ins), irInsB(mut st, ins), mut ta)
+        dnPts(mut w, irInsC(mut st, ins), mut tb)
+        mut one := -1
+        mut n := 0
+        for o <- dnBits(mut ta, 0, w.nw, w.oGlob) {
+            if dnBit(mut ta, 0, o) {
+                one = o
+                n += 1
+            }
+        }
+        if n == 1 && w.slo[one] >= 0 && w.flow {
+            // スロットの語1つへの書き: 強い更新
+            mut ch := false
+            for k <- iter.Range(0, w.nw) {
+                if w.cont[one * w.nw + k] != tb[k] {
+                    w.cont[one * w.nw + k] = tb[k]
+                    ch = true
+                }
+            }
+            return false
+        }
+        if n == 1 && w.slo[one] >= 0 {
+            // スロットの語1つへの書き: 強い更新
+            if !w.ovHas[one] {
+                w.ovHas[one] = true
+                w.ovList = append(w.ovList, one)
+            }
+            for k <- iter.Range(0, w.nw) {
+                w.ov[one * w.nw + k] = tb[k]
+            }
+            return false
+        }
+        mut more := false
+        for o <- dnBits(mut ta, 0, w.nw, w.oGlob) {
+            if dnBit(mut ta, 0, o) {
+                if w.ovHas[o] {
+                    _ = dnOr(mut w.ov, o * w.nw, mut tb, 0, w.nw)
+                } else if dnOr(mut w.cont, o * w.nw, mut tb, 0, w.nw) {
+                    more = true
+                }
+            }
+        }
+        return more
+    }
+    if op == OpAtomic {
+        dnPts(mut w, irInsA(mut st, ins), mut ta)
+        ll := desugar.ListRef(irInsB(mut st, ins))
+        mut more := false
+        for k <- iter.Range(0, lenL(mut st, ll)) {
+            dnPts(mut w, latI(mut st, ll, k), mut tb)
+            if dnStoreAll(mut w, mut ta, mut tb) {
+                more = true
+            }
+        }
+        if dnVal(mut w, rv) {
+            for o <- dnBits(mut ta, 0, w.nw, w.nobj) {
+                if dnBit(mut ta, 0, o) && dnOr(mut w.pts, rv * w.nw, mut w.cont, o * w.nw, w.nw) {
+                    more = true
+                }
+            }
+        }
+        return more
+    }
+    if op == OpCall || op == OpCallI {
+        return dnCall(mut st, mut w, ins, op, mut fns, mut ix, mut sm, mut ta, mut tb)
+    }
+    if op == OpSyscall {
+        // syscallはバイトを写すだけで番地を持ち続けない（io_uringの環へ書く番地は、環の書きとして見る — 環は大域で書きの先にしない）。結果は大域
+        return dnAdd(mut w, rv, w.oGlob)
+    }
+    if op == OpTStart || op == OpClone {
+        // taskの境界（対象の外 — 1.3節の(3)）: 実引数から届く対象は大域へ・結果は大域
+        ll := desugar.ListRef(irInsB(mut st, ins))
+        mut more := false
+        for k <- iter.Range(0, lenL(mut st, ll)) {
+            if dnEscape(mut w, latI(mut st, ll, k), mut ta, mut tb) {
+                more = true
+            }
+        }
+        return dnAdd(mut w, rv, w.oGlob) || more
+    }
+    if op == OpTrapI {
+        m1 := dnEscape(mut w, irInsB(mut st, ins), mut ta, mut tb)
+        return dnAdd(mut w, rv, w.oGlob) || m1
+    }
+    return false
+}
+
+// 値 v から届く対象を大域の中身へ
+func dnEscape(w mut Dn, v int, ta mut []int, tb mut []int) bool {
+    dnPts(mut w, v, mut ta)
+    dnReach(mut w, mut ta, 0, mut tb)
+    return dnOr(mut w.cont, w.oGlob * w.nw, mut tb, 0, w.nw)
+}
+
+// 呼び出し: 呼び先の要約の辺を実引数へ写す（間接呼び出しは合う関数の要約の合併・合う関数が無ければ知らない先）
+func dnCall(st mut St, w mut Dn, ins InsRef, op int, fns mut []int, ix mut map[int]int, sm mut DnSum, ta mut []int, tb mut []int) bool {
+    ll := desugar.ListRef(irInsB(mut st, ins))
+    na := lenL(mut st, ll)
+    rv := irInsRes(mut st, ins)
+    me := dnObj(mut w, ins)
+    mut more := false
+    mut hit0 := false
+    if op == OpCall && dnIsReloc(mut st, irInsFn(mut st, ins)) {
+        return false
+    }
+    if op == OpCall {
+        g := ix[int(irInsFn(mut st, ins))]
+        if g != nil && irFnBHead(mut st, FnRef(fns[g])) != -1 {
+            hit0 = true
+            if sm.rda[g] >= 0 && sm.rda[g] < na {
+                if dnExt(mut w, latI(mut st, ll, sm.rda[g]), me) {
+                    more = true
+                }
+            } else if sm.rda[g] == -3 && sm.rdp[g] < na {
+                // 深度をヘッダから読む伸長（ヘッダの番地の語が伸ばした確保を持つ）
+                dnPtsOff(mut w, latI(mut st, ll, sm.rdp[g]), 0, mut ta)
+                for q <- dnBits(mut ta, 0, w.nw, w.oGlob) {
+                    if dnBit(mut ta, 0, q) && dnSet(mut w.cont, q * w.nw, me) {
+                        more = true
+                    }
+                }
+            }
+            if dnApply(mut st, mut w, g, ll, na, rv, me, mut sm, mut ta, mut tb) {
+                more = true
+            }
+        }
+    } else {
+        cc := irInsC(mut st, ins)
+        for ti <- iter.Range(0, len(sm.tl)) {
+            g := sm.tl[ti]
+            if irFnBHead(mut st, FnRef(fns[g])) != -1 && rfSigFits(mut st, FnRef(fns[g]), na, cc) {
+                hit0 = true
+                if dnApply(mut st, mut w, g, ll, na, rv, me, mut sm, mut ta, mut tb) {
+                    more = true
+                }
+            }
+        }
+    }
+    if !hit0 {
+        for k <- iter.Range(0, na) {
+            if dnEscape(mut w, latI(mut st, ll, k), mut ta, mut tb) {
+                more = true
+            }
+        }
+        if dnAdd(mut w, rv, w.oGlob) {
+            more = true
+        }
+    }
+    return more
+}
+
+// 要約 g の辺を1つの呼び出しへ写す
+func dnApply(st mut St, w mut Dn, g int, ll desugar.ListRef, na int, rv int, me int, sm mut DnSum, ta mut []int, tb mut []int) bool {
+    gp := sm.np[g]
+    p := 2 * gp + 3
+    mut more := false
+    // 書きの先（実引数から届く対象）は呼び出しごとに1回だけ求める（書いた後の中身の増分は次の周で拾う）
+    mut tdone := mut []bool{}
+    for k <- iter.Range(0, gp) {
+        tdone = append(tdone, false)
+    }
+    mut tc := mut []int{}
+    xFill(mut tc, gp * w.nw, 0)
+    for x <- iter.Range(0, p) {
+        if x == 2 * gp {
+            continue
+        }
+        mut has := false
+        for y <- iter.Range(0, p) {
+            if sm.m[sm.off[g] + x * p + y] {
+                has = true
+            }
+        }
+        if !has {
+            continue
+        }
+        // 源の対象の集合 → ta
+        dnClear(mut ta, w.nw)
+        if x < gp {
+            if x < na {
+                dnPts(mut w, latI(mut st, ll, x), mut ta)
+            }
+        } else if x < 2 * gp {
+            if x - gp < na {
+                // 実引数の指す対象の中身から届く全部
+                dnPts(mut w, latI(mut st, ll, x - gp), mut tb)
+                dnWiden(mut w, mut tb)
+                mut td := mut []int{}
+                dnClear(mut td, w.nw)
+                for o <- dnBits(mut tb, 0, w.nw, w.nobj) {
+                    if dnBit(mut tb, 0, o) {
+                        _ = dnOr(mut td, 0, mut w.cont, o * w.nw, w.nw)
+                    }
+                }
+                dnReach(mut w, mut td, 0, mut ta)
+            }
+        } else if x == 2 * gp + 1 {
+            _ = dnSet(mut ta, 0, me)
+        } else {
+            _ = dnSet(mut ta, 0, w.oGlob)
+        }
+        for y <- iter.Range(0, p) {
+            if !sm.m[sm.off[g] + x * p + y] {
+                continue
+            }
+            if y < gp {
+                if y < na {
+                    if !tdone[y] {
+                        dnPts(mut w, latI(mut st, ll, y), mut tb)
+                        mut tr := mut []int{}
+                        dnReach(mut w, mut tb, 0, mut tr)
+                        // 深い書きの先に大域を含めない（大域へ逃げるのは要約の大域への辺だけ）
+                        tr[w.oGlob / 64] = tr[w.oGlob / 64] & (-1 - (1 << (w.oGlob % 64)))
+                        for k <- iter.Range(0, w.nw) {
+                            tc[y * w.nw + k] = tr[k]
+                        }
+                        tdone[y] = true
+                    }
+                    for k <- iter.Range(0, w.nw) {
+                        tb[k] = tc[y * w.nw + k]
+                    }
+                    if dnStoreAll(mut w, mut tb, mut ta) {
+                        more = true
+                    }
+                }
+            } else if y < 2 * gp {
+                // 奥のポートは行き先にならない
+            } else if y == 2 * gp {
+                if dnVal(mut w, rv) && dnOr(mut w.pts, rv * w.nw, mut ta, 0, w.nw) {
+                    more = true
+                }
+            } else if y == 2 * gp + 1 {
+                if dnOr(mut w.cont, me * w.nw, mut ta, 0, w.nw) {
+                    more = true
+                }
+            } else if dnOr(mut w.cont, w.oGlob * w.nw, mut ta, 0, w.nw) {
+                more = true
+            }
+        }
+    }
+    return more
+}
+
+// 終端: 辺の実引数 → ブロックの仮引数・retの値 → 結果
+func dnTerm(st mut St, w mut Dn, bb BlkRef) bool {
+    tm := irBlkTerm(mut st, bb)
+    mut more := false
+    if tm == TmRet {
+        v := irBlkX1(mut st, bb)
+        if dnVal(mut w, v) && dnOr(mut w.ret, 0, mut w.pts, v * w.nw, w.nw) {
+            more = true
+        }
+        return more
+    }
+    if tm != TmBr && tm != TmCondbr {
+        return false
+    }
+    for sd <- iter.Range(0, if tm == TmBr { 1 } else { 2 }) {
+        toB := if tm == TmBr { irBrTo(mut st, bb) } else if sd == 0 { irCondThen(mut st, bb) } else { irCondElse(mut st, bb) }
+        bargs := if tm == TmBr { irBlkX2(mut st, bb) } else if sd == 0 { irBlkX3(mut st, bb) } else { irBlkX5(mut st, bb) }
+        if bargs >= 0 {
+            nargs := desugar.HeapGet(mut st.d, bargs)
+            mut pv := irBlkPHead(mut st, toB)
+            mut kx := 0
+            while pv >= 0 && kx < nargs {
+                if dnFlow(mut w, desugar.HeapGet(mut st.d, pv + 1), desugar.HeapGet(mut st.d, bargs + 1 + kx)) {
+                    more = true
+                }
+                pv = desugar.HeapGet(mut st.d, pv)
+                kx += 1
+            }
+        }
+    }
+    return more
+}
+
+// 関数の自前の新しい確保（確保の命令と、新しい確保が結果か実引数へ届く呼び出し）
+func dnFresh(st mut St, w mut Dn, ins InsRef, fns mut []int, ix mut map[int]int, sm mut DnSum) bool {
+    op := irInsOp(mut st, ins)
+    if op == OpRAlloc {
+        return true
+    }
+    if op != OpCall && op != OpCallI || (op == OpCall && dnIsReloc(mut st, irInsFn(mut st, ins))) {
+        return false
+    }
+    na := lenL(mut st, desugar.ListRef(irInsB(mut st, ins)))
+    mut cands := mut []int{}
+    if op == OpCall {
+        g0 := ix[int(irInsFn(mut st, ins))]
+        if g0 != nil {
+            cands = append(cands, g0)
+        }
+    } else {
+        for ti <- iter.Range(0, len(sm.tl)) {
+            g := sm.tl[ti]
+            if rfSigFits(mut st, FnRef(fns[g]), na, irInsC(mut st, ins)) {
+                cands = append(cands, g)
+            }
+        }
+    }
+    for g <- cands {
+        if irFnBHead(mut st, FnRef(fns[g])) != -1 {
+            gp := sm.np[g]
+            for y <- iter.Range(0, gp) {
+                if dnEdge(mut sm, g, 2 * gp + 1, y) {
+                    return true
+                }
+            }
+            if dnEdge(mut sm, g, 2 * gp + 1, 2 * gp) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// 要約を作り直す。真 = 変わった
+func dnSummarize(st mut St, w mut Dn, f FnRef, fi int, sm mut DnSum) bool {
+    np := w.np
+    p := 2 * np + 3
+    mutp := irFnMutP(mut st, f)
+    // 行き先ごとに届く対象の集合
+    mut sinks := mut []int{}
+    xFill(mut sinks, p * w.nw, 0)
+    mut tr := mut []int{}
+    for y <- iter.Range(0, p) {
+        if y < np {
+            dnReachIn(mut w, 0, y * w.nw, mut tr)
+        } else if y < 2 * np {
+            dnClear(mut tr, w.nw)
+        } else if y == 2 * np {
+            dnReachIn(mut w, 1, 0, mut tr)
+        } else if y == 2 * np + 1 {
+            // 自前の確保の中身（結果に届かない確保も含める — 多めは安全側）
+            mut cs := mut []int{}
+            dnClear(mut cs, w.nw)
+            for o <- iter.Range(w.oSite, w.oGlob) {
+                _ = dnOr(mut cs, 0, mut w.cont, o * w.nw, w.nw)
+            }
+            dnReach(mut w, mut cs, 0, mut tr)
+        } else {
+            dnReachIn(mut w, 0, w.oGlob * w.nw, mut tr)
+        }
+        for k <- iter.Range(0, w.nw) {
+            sinks[y * w.nw + k] = tr[k]
+        }
+    }
+    _ = mutp
+    isRt := rfIsRt(mut st, f)
+    isS := (mutp >> F_SRET_BIT) & 1 == 1
+    // 確保の本体（bumpの算術で番地を作る — 確保の命令を持たない）
+    base := f == st.rtRalloc || f == st.rtAlloc8 || f == st.rtErrAlloc
+    mut changed := false
+    for x <- iter.Range(0, p) {
+        if x == 2 * np {
+            continue
+        }
+        for y <- iter.Range(0, p) {
+            if x == y || x == y + np {
+                continue
+            }
+            mut hit := false
+            if x < 2 * np {
+                hit = dnBit(mut sinks, y * w.nw, x)
+            } else if x == 2 * np + 1 {
+                for o <- iter.Range(w.oSite, w.oGlob) {
+                    if dnHit(mut w, mut sinks, y * w.nw, o) {
+                        hit = true
+                    }
+                }
+            } else {
+                hit = dnBit(mut sinks, y * w.nw, w.oGlob)
+            }
+            // rtの本体の大域（regionの表・TCB・出力のsyscall）は値の行き先として数えない
+            if isRt && (x == 2 * np + 2 || y == 2 * np + 2) {
+                hit = false
+            }
+            // mutでない仮引数の先へは書かない（言語の保証。整数の仮引数を番地と区別しないので出る見かけの辺を消す）
+            if !isRt && y < np && !(y == 0 && isS) && !(y < F_SRET_BIT && (mutp >> y) & 1 == 1) {
+                hit = false
+            }
+            if isRt && !dnRtKeep(mut st, f, x, y, np) {
+                hit = false
+            }
+            if base && x == 2 * np + 1 && y == 2 * np {
+                hit = true
+            }
+            k := sm.off[fi] + x * p + y
+            if hit && !sm.m[k] {
+                sm.m[k] = true
+                changed = true
+            }
+        }
+    }
+    return changed
+}
+
+// 確保の点の新しい判定（関数 f・点の対象 o）。rs = 大域・結果・仮引数ごとの届く対象の集合（dnVerdictSets）
+func dnVerdict(st mut St, w mut Dn, f FnRef, o int, rs mut []int) int {
+    mutp := irFnMutP(mut st, f)
+    isS := (mutp >> F_SRET_BIT) & 1 == 1
+    if dnHit(mut w, mut rs, 0, o) {
+        return DN_TOP
+    }
+    mut toRes := dnHit(mut w, mut rs, w.nw, o)
+    mut toAnc := false
+    for pi <- iter.Range(0, w.np) {
+        if dnHit(mut w, mut rs, (2 + pi) * w.nw, o) {
+            if pi == 0 && isS {
+                toRes = true
+            } else if pi < F_SRET_BIT && (mutp >> pi) & 1 == 1 {
+                toAnc = true
+            }
+        }
+    }
+    return if toRes && toAnc { DN_MIN } else if toRes { DN_W } else if toAnc { DN_A } else { DN_IN }
+}
+
+// 判定に使う届く対象の集合: [大域, 結果, 仮引数0, 1, …]（nw語ずつ）
+func dnVerdictSets(w mut Dn) []int {
+    mut rs := mut []int{}
+    mut tr := mut []int{}
+    dnReachIn(mut w, 0, w.oGlob * w.nw, mut tr)
+    for k <- iter.Range(0, w.nw) {
+        rs = append(rs, tr[k])
+    }
+    dnReachIn(mut w, 1, 0, mut tr)
+    for k <- iter.Range(0, w.nw) {
+        rs = append(rs, tr[k])
+    }
+    for pi <- iter.Range(0, w.np) {
+        dnReachIn(mut w, 0, pi * w.nw, mut tr)
+        for k <- iter.Range(0, w.nw) {
+            rs = append(rs, tr[k])
+        }
+    }
+    return freeze(rs)
+}
+
+func dnName(c int) string {
+    return if c == DN_IN { "in" } else if c == DN_W { "dest" } else if c == DN_A { "anchor" } else if c == DN_MIN { "min" } else { "top" }
+}
+
+// いまの判定（dvfyの深度の種類）を新しい判定の形へ: D以下 = 外（宛先・anchor・D・呼び手より外）・D + k（k ≥ 1）= 自分のregion
+func dnCur(c int) int {
+    if c == DC_KW {
+        return DN_W
+    }
+    if c == DC_KA {
+        return DN_A
+    }
+    if c == DC_KD || c == DC_KC {
+        return DN_MIN
+    }
+    return if c > DC_TOP { DN_IN } else { DN_TOP }
+}
+
+// 関数1つの確保の点を判定して数え、食い違いを出す
+// cnt: 0 点・1 一致・2 新=外/今=内・3 新=内/今=外・4 外どうしで種類が違う・5 新=判定できない・6 ループの中で新=外・7 今=分からない
+func dnJudge(st mut St, w mut Dn, f FnRef, fns mut []int, ix mut map[int]int, sm mut DnSum, jo mut []int) {
+    nb := irFnNBlk(mut st, f)
+    mut bpos := mut map[int]int{}
+    mut bi := 0
+    mut bb := irFnBHead(mut st, f)
+    while bb != -1 {
+        bpos[irBlkId(mut st, bb)] = bi
+        bi += 1
+        bb = irBlkNext(mut st, bb)
+    }
+    mut k := 0
+    mut rs := clone(dnVerdictSets(mut w))
+    bb = irFnBHead(mut st, f)
+    while bb != -1 {
+        mut inLoop := -1
+        mut ins := irBlkIHead(mut st, bb)
+        while ins != -1 {
+            if dnFresh(mut st, mut w, ins, mut fns, mut ix, mut sm) {
+                if inLoop == -1 {
+                    inLoop = if rfReaches(mut st, bb, mut bpos, nb) { 1 } else { 0 }
+                }
+                nc := dnVerdict(mut st, mut w, f, dnObj(mut w, ins), mut rs)
+                // 点: 関数・番号・命令・新しい判定・ループの中か（いまの判定との突き合わせは dnReport — dvfyの後）
+                jo = append(jo, int(f))
+                jo = append(jo, k)
+                jo = append(jo, int(ins))
+                jo = append(jo, nc)
+                jo = append(jo, inLoop)
+                k += 1
+            }
+            ins = irInsNext(mut st, ins)
+        }
+        bb = irBlkNext(mut st, bb)
+    }
+}
+
+func dnLine(st mut St, f FnRef, k int, ins InsRef, cat string, nc int, cc int, loop bool) {
+    mut out := mut []byte{}
+    for x <- bytes("dnew ${cat} ") {
+        out = append(out, x)
+    }
+    printName(mut st, mut out, irFnName(mut st, f))
+    op := irInsOp(mut st, ins)
+    what := if op == OpRAlloc { "alloc" } else if op == OpCallI { "calli" } else { "call" }
+    for x <- bytes(" s${k} %${irInsRes(mut st, ins)} ${what}") {
+        out = append(out, x)
+    }
+    if op == OpCall {
+        out = append(out, ' ')
+        printName(mut st, mut out, irFnName(mut st, irInsFn(mut st, ins)))
+    }
+    lp := if loop { " loop" } else { "" }
+    for x <- bytes(" new=${dnName(nc)} cur=${dvClsName(cc)}${lp}\n") {
+        out = append(out, x)
+    }
+    _ = io.WriteStderr(freeze(out))
+}
+
+// いまの判定を記録する（dvfyの関数1つの後 — 確保の点の深度の種類と、呼び出しの直前に書いたW_DESTの深度の種類。書いていなければ今の深度）
+func dnRecord(st mut St, w mut Dv) {
+    for si <- iter.Range(0, w.ns) {
+        table.Push(mut st.dnCurI, w.sins[si])
+        table.Push(mut st.dnCurC, w.scls[si])
+    }
+    for bi <- iter.Range(0, w.nb) {
+        mut dcur := w.din[bi]
+        mut pd := DV_UNSET
+        mut ins := irBlkIHead(mut st, BlkRef(w.blk[bi]))
+        while ins != -1 {
+            op := irInsOp(mut st, ins)
+            if op == OpStore {
+                av := irInsA(mut st, ins)
+                if av >= 0 && av < w.nv && w.meta[av] && irInsB(mut st, ins) == W_DEST {
+                    pd = dvAt(mut w, irInsC(mut st, ins))
+                }
+            } else if op == OpCall || op == OpCallI {
+                table.Push(mut st.dnCurI, int(ins))
+                table.Push(mut st.dnCurC, dvCls(if pd != DV_UNSET { pd } else { dcur }))
+                pd = DV_UNSET
+            }
+            dcur = dvStep(mut st, mut w, ins, dcur)
+            ins = irInsNext(mut st, ins)
+        }
+    }
+}
+
+// 中身の集合（src 0 = 対象の中身・1 = 結果）の頭 sb から届く対象の全部を out へ
+func dnReachIn(w mut Dn, src int, sb int, out mut []int) {
+    dnClear(mut out, w.nw)
+    for k <- iter.Range(0, w.nw) {
+        out[k] = if src == 0 { w.cont[sb + k] } else { w.ret[sb + k] }
+    }
+    dnClose(mut w, mut out)
+}
+
+func dnObj(w mut Dn, ins InsRef) int {
+    o := w.obj[int(ins)]
+    return if o == nil { w.oGlob } else { o }
+}
+
+// SOBER_DEST_SUM=1: 要約の辺を「dnsum <関数> <源>><先> …」の行でstderrへ（ポート: aN・res・fresh・glob）
+func dnSumEnv() bool {
+    vv, err := os.Getenv("SOBER_DEST_SUM")
+    return err == nil && vv != nil
+}
+
+func dnPort(np int, x int) string {
+    return if x < np { "a${x}" } else if x < 2 * np { "d${x - np}" } else if x == 2 * np { "res" } else if x == 2 * np + 1 { "fresh" } else { "glob" }
+}
+
+func dnSumLine(st mut St, f FnRef, fi int, sm mut DnSum) {
+    mut out := mut []byte{}
+    for x <- bytes("dnsum ") {
+        out = append(out, x)
+    }
+    printName(mut st, mut out, irFnName(mut st, f))
+    np := sm.np[fi]
+    for x <- iter.Range(0, 2 * np + 3) {
+        for y <- iter.Range(0, 2 * np + 3) {
+            if dnEdge(mut sm, fi, x, y) {
+                for c <- bytes(" ${dnPort(np, x)}>${dnPort(np, y)}") {
+                    out = append(out, c)
+                }
+            }
+        }
+    }
+    out = append(out, 10)
+    _ = io.WriteStderr(freeze(out))
+}
+
+// SOBER_DEST_SUM=1: 関数の対象ごとの中身（「dnobj <関数> o<番号> <種類> : <中身の番号…>」）と確保の点の命令（「dnsite <関数> o<番号> %<結果> [呼び先]」）
+func dnDump(st mut St, w mut Dn, f FnRef) {
+    mut bb := irFnBHead(mut st, f)
+    while bb != -1 {
+        mut ins := irBlkIHead(mut st, bb)
+        while ins != -1 {
+            o := w.obj[int(ins)]
+            if o != nil {
+                mut out := mut []byte{}
+                for x <- bytes("dnsite ") {
+                    out = append(out, x)
+                }
+                printName(mut st, mut out, irFnName(mut st, f))
+                for x <- bytes(" o${o} %${irInsRes(mut st, ins)} ") {
+                    out = append(out, x)
+                }
+                if irInsOp(mut st, ins) == OpCall {
+                    printName(mut st, mut out, irFnName(mut st, irInsFn(mut st, ins)))
+                }
+                out = append(out, 10)
+                _ = io.WriteStderr(freeze(out))
+            }
+            ins = irInsNext(mut st, ins)
+        }
+        bb = irBlkNext(mut st, bb)
+    }
+    for o <- iter.Range(0, w.nobj) {
+        mut out := mut []byte{}
+        for x <- bytes("dnobj ") {
+            out = append(out, x)
+        }
+        printName(mut st, mut out, irFnName(mut st, f))
+        kind := if o < w.oSlot { "param" } else if o < w.oSite { "slot" } else if o < w.oGlob { "site" } else { "glob" }
+        for x <- bytes(" o${o} ${kind} :") {
+            out = append(out, x)
+        }
+        for q <- dnBits(mut w.cont, o * w.nw, w.nw, w.nobj) {
+            if dnBit(mut w.cont, o * w.nw, q) {
+                for x <- bytes(" ${q}") {
+                    out = append(out, x)
+                }
+            }
+        }
+        out = append(out, 10)
+        _ = io.WriteStderr(freeze(out))
+    }
+}
+
+// 対象 o（スロットのワード）を c ワード進めた対象を集合 out へ（範囲の外か c が分からなければスロットの全ワード）。スロットでなければ o のまま
+func dnShiftObj(slo mut []int, shi mut []int, o int, c int, out mut []int, ob int) bool {
+    if slo[o] < 0 {
+        return dnSet(mut out, ob, o)
+    }
+    t := o + c
+    if c > -1000000 && t >= slo[o] && t < shi[o] {
+        return dnSet(mut out, ob, t)
+    }
+    mut more := false
+    for q <- iter.Range(slo[o], shi[o]) {
+        if dnSet(mut out, ob, q) {
+            more = true
+        }
+    }
+    return more
+}
+
+// 値 rv の集合へ、値 av の集合を c ワード進めたものを足す
+func dnShift(w mut Dn, rv int, av int, c int) bool {
+    if !dnVal(mut w, rv) || !dnVal(mut w, av) {
+        return false
+    }
+    mut more := false
+    for o <- dnBits(mut w.pts, av * w.nw, w.nw, w.nobj) {
+        if dnBit(mut w.pts, av * w.nw, o) && dnShiftObj(mut w.slo, mut w.shi, o, c, mut w.pts, rv * w.nw) {
+            more = true
+        }
+    }
+    return more
+}
+
+// 値 v の集合をワード off 進めたもの（読み書きの先）を out へ
+func dnPtsOff(w mut Dn, v int, off int, out mut []int) {
+    dnClear(mut out, w.nw)
+    if !dnVal(mut w, v) {
+        return
+    }
+    for o <- dnBits(mut w.pts, v * w.nw, w.nw, w.nobj) {
+        if dnBit(mut w.pts, v * w.nw, o) {
+            _ = dnShiftObj(mut w.slo, mut w.shi, o, off, mut out, 0)
+        }
+    }
+}
+
+// 集合の中のスロットのワードを、そのスロットの全ワードへ広げる（呼び先・知らない先へ渡した番地）
+func dnWiden(w mut Dn, s mut []int) {
+    for o <- dnBits(mut s, 0, w.nw, w.nobj) {
+        if w.slo[o] >= 0 && dnBit(mut s, 0, o) {
+            _ = dnShiftObj(mut w.slo, mut w.shi, o, -1000000, mut s, 0)
+        }
+    }
+}
+
+// 付け替え（境界のコピー）の呼び出し: 値は同じものとして流れる（コピーは確保の点に数えない）
+func dnIsReloc(st mut St, g FnRef) bool {
+    return g == st.rtReloc || g == st.rtReloc8 || g == st.rtErrReloc
+}
+
+// 名前の頭が "rt." の大域（rtの状態 — 値の行き先でない）
+func dnRtGlob(st mut St, g int) bool {
+    sr := desugar.HeapGet(mut st.d, g + G_NAME)
+    return sr >= 0 && dat(mut st, sr) >= 3 && dat(mut st, sr + 1) == 'r' && dat(mut st, sr + 2) == 't' && dat(mut st, sr + 3) == '.'
+}
+
+// 番地の算術の点の集合（OpBin）
+func dnBinPts(w mut Dn, k int, rv int, bv int, cv int) bool {
+    if (k == BAdd || k == BSub) && dnVal(mut w, cv) && w.isc[cv] {
+        c := if w.cst[cv] % 8 == 0 { if k == BAdd { w.cst[cv] / 8 } else { 0 - w.cst[cv] / 8 } } else { -1000000 }
+        return dnShift(mut w, rv, bv, c)
+    }
+    if k == BAdd && dnVal(mut w, bv) && w.isc[bv] {
+        return dnShift(mut w, rv, cv, if w.cst[bv] % 8 == 0 { w.cst[bv] / 8 } else { -1000000 })
+    }
+    // 番地の算術は add / sub だけ（積・ビット演算・シフトの結果は添字や大きさ — 番地を運ばないとみなす）
+    if k != BAdd && k != BSub {
+        return false
+    }
+    a := dnShift(mut w, rv, bv, -1000000)
+    return dnShift(mut w, rv, cv, -1000000) || a
+}
+
+// rtの要約の辺を残すか（rtの本体は整数と番地を同じ語で扱うので、型と名前で見かけの辺を落とす）:
+//   結果の型が番地でなければ結果への辺を持たない・番地の型の仮引数があれば、整数の型の仮引数は源にならない・
+//   バイトの列の関数（名前の末尾が 8）は奥の源を持たず、実引数の先と新しい確保の中身へ書かない
+func dnRtKeep(st mut St, f FnRef, x int, y int, np int) bool {
+    if y == 2 * np && irFnRet(mut st, f) != TyPtr {
+        return false
+    }
+    pl := desugar.ListRef(irFnPtys(mut st, f))
+    mut anyPtr := false
+    for k <- iter.Range(0, np) {
+        if latI(mut st, pl, k) == TyPtr {
+            anyPtr = true
+        }
+    }
+    if x < 2 * np {
+        k := if x < np { x } else { x - np }
+        if anyPtr && latI(mut st, pl, k) != TyPtr {
+            return false
+        }
+    }
+    if y < np && anyPtr && latI(mut st, pl, y) != TyPtr {
+        return false
+    }
+    sr := irFnName(mut st, f)
+    n := if sr >= 0 { dat(mut st, sr) } else { 0 }
+    if n > 0 && dat(mut st, sr + n) == '8' {
+        if x >= np && x < 2 * np {
+            return false
+        }
+        if x < np && (y < np || y == 2 * np + 1) {
+            return false
+        }
+    }
+    return true
+}
+
+// ブロックの中のスロットの語の中身を cont へ合わせて捨てる。真 = cont が増えた
+func dnFlush(w mut Dn) bool {
+    mut more := false
+    for i <- iter.Range(0, len(w.ovList)) {
+        o := w.ovList[i]
+        if dnOr(mut w.cont, o * w.nw, mut w.ov, o * w.nw, w.nw) {
+            more = true
+        }
+        w.ovHas[o] = false
+    }
+    w.ovList = mut []int{}
+    return more
+}
+
+func dnPop(a mut []int) int {
+    return dnPopRange(mut a, 0, len(a))
+}
+
+func dnPopRange(a mut []int, lo int, hi int) int {
+    mut n := 0
+    for k <- iter.Range(lo, hi) {
+        mut x := a[k]
+        while x != 0 {
+            x = x & (x - 1)
+            n += 1
+        }
+    }
+    return n
+}
+
+// 集合 s（頭 sb）に確保 o が入るか（その場で伸ばした確保は、元の列が入るか）
+func dnHit(w mut Dn, s mut []int, sb int, o int) bool {
+    if dnBit(mut s, sb, o) {
+        return true
+    }
+    for k <- iter.Range(0, w.nw) {
+        if s[sb + k] & w.ext[o * w.nw + k] != 0 {
+            return true
+        }
+    }
+    return false
+}
+
+// 集合（頭 b・nw語）の立ったビットの位置のうち lim 未満（小さい順）
+func dnBits(s mut []int, b int, nw int, lim int) []int {
+    mut r := mut []int{}
+    for k <- iter.Range(0, nw) {
+        mut x := s[b + k]
+        while x != 0 {
+            o := k * 64 + dnLow(x)
+            if o < lim {
+                r = append(r, o)
+            }
+            x = x & (x - 1)
+        }
+    }
+    return freeze(r)
+}

@@ -1,0 +1,88 @@
+package lower
+
+import "ast"
+import "diag"
+import "lexer"
+import "loader"
+import "parser"
+import "std/io"
+import "std/iter"
+
+// ランタイムが組む syscall の番号の名前。値は持たず、埋め込みの std の std/internal/sys/sys.sober の const から読む（sysTabInit）。
+// 番号を名前で引く所はこの一覧の名前だけを使う（sysNr）
+const sysNames = []string{"SYS_ACCEPT4", "SYS_ARCH_PRCTL", "SYS_CHMOD", "SYS_CLOCK_GETTIME", "SYS_CLOSE", "SYS_DUP2", "SYS_EPOLL_CREATE1", "SYS_EPOLL_CTL", "SYS_EPOLL_WAIT", "SYS_EVENTFD2", "SYS_EXECVE", "SYS_EXIT_GROUP", "SYS_FORK", "SYS_FSTAT", "SYS_FTRUNCATE", "SYS_FUTEX", "SYS_GETDENTS64", "SYS_GETPEERNAME", "SYS_GETPID", "SYS_GETSOCKOPT", "SYS_GETTID", "SYS_IOCTL", "SYS_IO_URING_ENTER", "SYS_IO_URING_REGISTER", "SYS_IO_URING_SETUP", "SYS_KILL", "SYS_LSEEK", "SYS_MADVISE", "SYS_MINCORE", "SYS_MKDIR", "SYS_MMAP", "SYS_MPROTECT", "SYS_MUNMAP", "SYS_NANOSLEEP", "SYS_OPEN", "SYS_OPENAT", "SYS_POLL", "SYS_PRCTL", "SYS_PREAD64", "SYS_PRLIMIT64", "SYS_PWRITEV2", "SYS_READ", "SYS_RENAME", "SYS_RT_SIGACTION", "SYS_RT_SIGPROCMASK", "SYS_SCHED_GETAFFINITY", "SYS_SCHED_SETAFFINITY", "SYS_SCHED_SETATTR", "SYS_SCHED_YIELD", "SYS_SENDTO", "SYS_SETSOCKOPT", "SYS_SHUTDOWN", "SYS_SIGALTSTACK", "SYS_STAT", "SYS_TGKILL", "SYS_TIMERFD_CREATE", "SYS_TIMERFD_SETTIME", "SYS_UNLINK", "SYS_WAIT4", "SYS_WRITE"}
+
+// src のトップレベルの `const 名前 = 整数の字面` の名前と値（式・負の数・他の定数の参照は読まない）
+func sysConsts(src string) ([]string, []int) {
+    b := bytes(src)
+    t, ok := parser.Parse(b, lexer.Lex(b))
+    mut ns := mut []string{}
+    mut vs := mut []int{}
+    if !ok {
+        return freeze(ns), freeze(vs)
+    }
+    cs := t.nodes[t.file].e
+    for i <- iter.Range(0, ast.ListLen(t, cs)) {
+        c := t.nodes[ast.ListAt(t, cs, i)]
+        if c.kind == ast.KConst && c.b >= 0 && t.nodes[c.b].kind == ast.EInt {
+            ns = append(ns, loader.Name(t, c.a))
+            vs = append(vs, t.nodes[c.b].a)
+        }
+    }
+    return freeze(ns), freeze(vs)
+}
+
+// sysNames の各名前の値（sysNames と同じ順）。src に整数の字面の const として無い名前があれば、最初のものを SysConst で
+@errors(diag.SysConst)
+func sysTab(src string) ([]int, error?) {
+    ns, vs := sysConsts(src)
+    mut out := mut []int{}
+    for w <- sysNames {
+        mut at := -1
+        for j <- iter.Range(0, len(ns)) {
+            if at < 0 && ns[j] == w {
+                at = j
+            }
+        }
+        if at < 0 {
+            return []int{}, diag.SysConst{name: w}
+        }
+        out = append(out, vs[at])
+    }
+    return freeze(out), nil
+}
+
+@errors(diag.SysConst)
+func sysTabInit(st mut St, p loader.Program) error? {
+    st.sysv = sysTab(p.sys_src)?
+    return nil
+}
+
+// 名前 w の syscall の番号（w は sysNames の名前）
+func sysNr(st mut St, w string) int {
+    for i <- iter.Range(0, len(sysNames)) {
+        if sysNames[i] == w && i < len(st.sysv) {
+            return st.sysv[i]
+        }
+    }
+    _ = io.WriteStderr(bytes("lower: the runtime asks for the system call number , which is not in sysNames or was not read (sysTabInit)\n"))
+    panic(InvariantBroken{})
+}
+
+// 比較の結果 c（0 / 1）で番号 a / b を選ぶ値。a = 0 なら c × b の 1 命令
+func pickNr(st mut St, c int, a int, b int) int {
+    if a == 0 {
+        return bin(mut st, BMul, c, iconst(mut st, b))
+    }
+    return bin(mut st, BAdd, bin(mut st, BMul, c, iconst(mut st, b - a)), iconst(mut st, a))
+}
+
+// rt.uio の op（22 = IORING_OP_READ・23 = IORING_OP_WRITE）を read / write の syscall の番号へ。2つの番号が連続なら引き算の 1 命令
+func uioNr(st mut St, op int) int {
+    r := sysNr(mut st, "SYS_READ")
+    w := sysNr(mut st, "SYS_WRITE")
+    if w == r + 1 {
+        return bin(mut st, BSub, op, iconst(mut st, 22 - r))
+    }
+    return bin(mut st, BAdd, bin(mut st, BMul, bin(mut st, BSub, op, iconst(mut st, 22)), iconst(mut st, w - r)), iconst(mut st, r))
+}

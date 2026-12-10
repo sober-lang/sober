@@ -1,5 +1,5 @@
-@@full	652556f7dc071097	11415	323630
-@head	a0af67b526fe7a3c	47	3353
+@@full	92099097ec9736f7	11250	320296
+@head	c545f00b1fbbd2f7	36	2695
 const Stderr	9b222277bf92bb82	3	223
 const Stdin	283fe88ffef4a3ec	3	222
 const Stdout	0a161fd16bf44f3d	3	223
@@ -13,16 +13,16 @@ func CloseRoot	a47bc78a21829a04	7	357
 func Flush	ba8194a50da8d3f8	33	1140
 func Lines	48ae5c0a2cb35d2d	138	4746
 func Open	bc875e61ff10eedb	40	1672
-func OpenRoot	6fd1602710062a52	69	2683
-func OpenUnder	40ef7196511d2c6c	111	3972
+func OpenRoot	8c1edd9ad33a1773	74	2959
+func OpenUnder	227487a5bb418e7b	105	3840
 func Raw	4a89cd7de4c46771	6	301
 func ReadAll	439a98f513184310	39	1373
-func ReadAt	7f8e55f6d3a928c9	119	3922
+func ReadAt	0ab73a2a86f67515	113	3782
 func ReadDir	0f65e44f81944184	149	4958
 func ReadFile	8f17a3bfba0966c2	36	1292
 func ReadStdin	5867fe5f733a1935	37	1273
 func SetFile	8cc8ae29686b73b2	6	358
-func Stat	bf28f7cab5f4cce6	108	3539
+func Stat	875dbb32fa4dc539	107	3615
 func WriteByte	5a57e948761e49e0	28	1025
 func WriteBytes	28ff55138917369f	85	2839
 func WriteFile	a31de377e4ee08c6	29	1064
@@ -39,7 +39,7 @@ func joined	bfdadda5232f3d9f	33	1229
 func kindOf	b19e1ce9733dc0ec	25	1001
 func le64	24e2320f8f811c2e	30	1090
 func less	67769aee1662ddce	66	2137
-func owned	a9e4adbb3267815b	35	1122
+func owned	687422bcad17c963	31	1069
 func writerByteSlow	f0fc0dcd2b2591ce	17	695
 func writerRoom	096143e4642af5da	31	1094
 func writerSpill	771ecf66fbb3492d	98	3294

@@ -1,4 +1,4 @@
-@@full	ebc1c4c38326a277	7690	215460
+@@full	093b4bbcef0ecbdf	7691	215485
 @globals	e8c7396aa10eecdb	71	823
 main.$logTop_0_0	ecc1ad742fa7207d	28	966
 main.$logW_0_0	cac89f82eb4a82b0	26	885
@@ -16,7 +16,7 @@ rt.log_begin	8e8b8b8dd09146ad	995	29095
 rt.log_bytes	7ee5588ba0820cf9	117	3053
 rt.log_drain	3649b21dc8658cf0	6	146
 rt.log_end	34547419858dbeb8	83	2231
-rt.log_flush	0680abb1abfcf4bf	498	13957
+rt.log_flush	2073d7fc578e52ee	499	13982
 rt.log_room	ecdeecb90f860f7b	123	3190
 rt.log_word	0acd1a829801ba7f	64	1649
 rt.map_grow	1ded4e285ed15ca6	201	5153

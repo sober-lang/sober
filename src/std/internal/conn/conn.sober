@@ -5,14 +5,9 @@ package conn
 
 import "std/arg"
 import "std/internal/sec"
+import "std/internal/sys"
 import "std/io"
 import "std/task"
-
-@intrinsic("syscall")
-func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
-
-@intrinsic("addr")
-func sysAddr(b []byte) int
 
 @intrinsic("deadline")
 func sysDeadline() int
@@ -106,27 +101,27 @@ func WaitErr(w int) error {
 
 // sa の family（sockaddr の長さで決まる: 28 = AF_INET6・ほか = AF_INET）
 func Family(sa []byte) int {
-    return if len(sa) == 28 { 10 } else { 2 }
+    return if len(sa) == 28 { internal.sys.AF_INET6 } else { internal.sys.AF_INET }
 }
 
 // sockaddr sa で listen した非ブロックの socket（SO_REUSEADDR・SO_REUSEPORT・TCP_NODELAY・backlog 65535。IPv6 は IPV6_V6ONLY = v6only〔0 か 1〕）か負の errno
 func ListenFd(sa []byte, v6only int) int {
-    fd := sysCall(41, Family(sa), 526337, 0, 0, 0, 0)
+    fd := internal.sys.Socket(Family(sa), internal.sys.SOCK_STREAM | internal.sys.SOCK_NONBLOCK | internal.sys.SOCK_CLOEXEC, 0)
     if fd < 0 {
         return fd
     }
     mut one := mut []byte{1, 0, 0, 0}
-    r1 := sysCall(54, fd, 1, 2, sysAddr(one), 4, 0)
-    r1p := if r1 < 0 { r1 } else { sysCall(54, fd, 1, 15, sysAddr(one), 4, 0) }
+    r1 := internal.sys.SetSockOpt(fd, internal.sys.SOL_SOCKET, internal.sys.SO_REUSEADDR, one)
+    r1p := if r1 < 0 { r1 } else { internal.sys.SetSockOpt(fd, internal.sys.SOL_SOCKET, internal.sys.SO_REUSEPORT, one) }
     // TCP_NODELAYはlistenerに1回（受けた接続へ継承 — レスポンスは1回の送りで出し切るのでNagleのバッファは遅延だけ）
-    r1b := if r1p < 0 { r1p } else { sysCall(54, fd, 6, 1, sysAddr(one), 4, 0) }
+    r1b := if r1p < 0 { r1p } else { internal.sys.SetSockOpt(fd, internal.sys.IPPROTO_TCP, internal.sys.TCP_NODELAY, one) }
     // IPV6_V6ONLY は sysctl の bindv6only に任せず、常に明示する（同じ綴りが環境で違う意味にならない）
     mut only := mut []byte{byte(v6only), 0, 0, 0}
-    r1c := if r1b < 0 || len(sa) != 28 { r1b } else { sysCall(54, fd, 41, 26, sysAddr(only), 4, 0) }
-    r2 := if r1c < 0 { r1c } else { sysCall(49, fd, sysAddr(sa), len(sa), 0, 0, 0) }
-    r3 := if r2 < 0 { r2 } else { sysCall(50, fd, 65535, 0, 0, 0, 0) }
+    r1c := if r1b < 0 || len(sa) != 28 { r1b } else { internal.sys.SetSockOpt(fd, internal.sys.IPPROTO_IPV6, internal.sys.IPV6_V6ONLY, only) }
+    r2 := if r1c < 0 { r1c } else { internal.sys.Bind(fd, sa) }
+    r3 := if r2 < 0 { r2 } else { internal.sys.Listen(fd, 65535) }
     if r3 < 0 {
-        _ = sysCall(3, fd, 0, 0, 0, 0, 0)
+        _ = internal.sys.Close(fd)
         return r3
     }
     return fd
@@ -141,7 +136,7 @@ func CloseFd(fd int) {
 func V6onlyOf(fd int) int {
     mut v := mut []byte{1, 0, 0, 0}
     mut ln := mut []byte{4, 0, 0, 0}
-    r := sysCall(55, fd, 41, 26, sysAddr(v), sysAddr(ln), 0)
+    r := internal.sys.GetSockOpt(fd, internal.sys.IPPROTO_IPV6, internal.sys.IPV6_V6ONLY, mut v, mut ln)
     return if r < 0 { 1 } else { int(v[0]) }
 }
 
@@ -150,7 +145,7 @@ func BoundAddr(fd int) []byte {
     // カーネルが書く作業域はmutのslice（字面の定数のimmは読み出し専用の格納場所に載りうる）
     mut sa := mut []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
     mut ln := mut []byte{28, 0, 0, 0}
-    r := sysCall(51, fd, sysAddr(sa), sysAddr(ln), 0, 0, 0)
+    r := internal.sys.GetSockName(fd, mut sa, mut ln)
     n := int(ln[0])
     if r < 0 || (n != 16 && n != 28) {
         return []byte{}
@@ -272,7 +267,7 @@ func servePlan(lfd int, b int, conns int?) servePlanOf {
     mut li := 0
     mut lf := sysNetPeek(23, 0, 0, 0)
     while lf >= 0 {
-        _ = sysCall(50, lf, ab[1], 0, 0, 0, 0)
+        _ = internal.sys.Listen(lf, ab[1])
         // ランタイムの列の上限 = B（列と待ち行列を合わせて listener ごとに 2·B + 1 — multishot ACCEPT が一斉の到着を全部列へ移さない）
         _ = sysNetOp(28, lf, ab[1], 0)
         li += 1
@@ -331,7 +326,7 @@ func loopsCheck() {
         nw := sysNetOp(8, 0, 0, 0)
         least := ledgerWord(0 - 13) + 8 * need
         _ = io.WriteStderr(bytes(loopsDiag(n, (n + nw - 1) / nw, per, need, ledgerWord(1), least, 8 * nw * per)))
-        _ = sysCall(231, 102, 0, 0, 0, 0, 0)
+        internal.sys.ExitGroup(102)
     }
 }
 
@@ -443,7 +438,7 @@ func serveOn(lfd int, own bool, all []int, h func(Conn) error?, pool task.Pool, 
                     if shed {
                         // reject: 送れる分だけ 1 回（待たない — MSG_DONTWAIT）・閉じる。reject: が無ければ閉じるだけ（待っても入れない — 1本がプールの天井を越える・fd の番号が表の外）
                         if len(rj) > 0 {
-                            _ = sysCall(44, fd, sysAddr(rj), len(rj), 16448, 0, 0)
+                            _ = internal.sys.Send(fd, rj, internal.sys.MSG_DONTWAIT | internal.sys.MSG_NOSIGNAL)
                         }
                         CloseFd(fd)
                     }
@@ -455,7 +450,7 @@ func serveOn(lfd int, own bool, all []int, h func(Conn) error?, pool task.Pool, 
     if code != 0 - 110 {
         // shutdown(SHUT_RD) は listen を止める（fd は残る — 閉じるのは持ち主）。止まった listener の ACCEPT は EINVAL で終わる
         for f <- all {
-            _ = sysCall(48, f, 0, 0, 0, 0, 0)
+            _ = internal.sys.Shutdown(f, internal.sys.SHUT_RD)
         }
     }
     _ = sysNetOp(22, lfd, 0, 0)
@@ -564,7 +559,7 @@ func serveOnSec(lfd int, own bool, all []int, h func(Conn) error?, pool task.Poo
                     if shed {
                         // reject: 送れる分だけ 1 回（待たない — MSG_DONTWAIT）・閉じる。reject: が無ければ閉じるだけ（待っても入れない — 1本がプールの天井を越える・fd の番号が表の外）
                         if len(rj) > 0 {
-                            _ = sysCall(44, fd, sysAddr(rj), len(rj), 16448, 0, 0)
+                            _ = internal.sys.Send(fd, rj, internal.sys.MSG_DONTWAIT | internal.sys.MSG_NOSIGNAL)
                         }
                         CloseFd(fd)
                     }
@@ -576,7 +571,7 @@ func serveOnSec(lfd int, own bool, all []int, h func(Conn) error?, pool task.Poo
     if code != 0 - 110 {
         // shutdown(SHUT_RD) は listen を止める（fd は残る — 閉じるのは持ち主）。止まった listener の ACCEPT は EINVAL で終わる
         for f <- all {
-            _ = sysCall(48, f, 0, 0, 0, 0, 0)
+            _ = internal.sys.Shutdown(f, internal.sys.SHUT_RD)
         }
     }
     _ = sysNetOp(22, lfd, 0, 0)
@@ -685,8 +680,8 @@ func drainFd(fd int) {
 
 func peerGone(fd int) bool {
     mut one := mut []byte{0}
-    r := sysCall(45, fd, sysAddr(one), 1, 66, 0, 0)
-    return r == 0 || r == 0 - 104
+    r := internal.sys.Recv(fd, mut one, internal.sys.MSG_PEEK | internal.sys.MSG_DONTWAIT)
+    return r == 0 || r == 0 - internal.sys.ECONNRESET
 }
 
 // 使える量 m から listener ごとの backlog B を導く（返す [A, B] の A は B を導く中の入場の見積もりで、入場の上限には使わない — 入場はバイトの天井で決まる。

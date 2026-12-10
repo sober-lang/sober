@@ -111,9 +111,10 @@ func typedKinds(st mut St, p loader.Program) (loader.Program, error?) {
 }
 
 // 開発用（`build --emit=kinds`）: build が使う kind の列（関数表の添字で [関数, n, k…]）。lower の本体の前段（buildPre と typedKinds）だけを走らせる
-@errors(diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.TypeMismatch, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.NonExhaustive, diag.ImmWrite, diag.FieldType, diag.MultiBind, diag.CatchLhs, diag.FileUse, diag.FnArg, diag.FnCap, diag.Par, diag.Frozen, diag.Cell)
+@errors(diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.TypeMismatch, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.NonExhaustive, diag.ImmWrite, diag.FieldType, diag.MultiBind, diag.CatchLhs, diag.FileUse, diag.FnArg, diag.FnCap, diag.Par, diag.Frozen, diag.Cell, diag.SysConst)
 func BuildKinds(p loader.Program) ([]int, error?) {
     mut st := St{}
+    sysTabInit(mut st, p)?
     st.transparent = transpOf(false)
     buildPre(mut st, p)?
     q := typedKinds(mut st, p)?

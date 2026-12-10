@@ -200,15 +200,16 @@ func lsEnvInt(name string) int {
 
 // 子のStにコピーするインターフェース（lowerWithが立てるフィールドのうちprogramの下ろし方に効くもの）
 func lsCfg(st mut St) []int {
-    return []int{if st.transparent { 1 } else { 0 }, if st.traceErrs { 1 } else { 0 }, st.rtMut, if st.csSite { 1 } else { 0 }, if st.callStat { 1 } else { 0 }, if st.hwFold { 1 } else { 0 }, if st.cutStat { 1 } else { 0 }, if st.noVec { 1 } else { 0 }, if st.noSpec { 1 } else { 0 }, if st.slotPoison { 1 } else { 0 }, if st.traceEffs { 1 } else { 0 }, if st.errMark { 1 } else { 0 }}
+    return []int{if st.transparent { 1 } else { 0 }, if st.traceErrs { 1 } else { 0 }, mutIndex(st.rtMut), if st.csSite { 1 } else { 0 }, if st.callStat { 1 } else { 0 }, if st.hwFold { 1 } else { 0 }, if st.cutStat { 1 } else { 0 }, if st.noVec { 1 } else { 0 }, if st.noSpec { 1 } else { 0 }, if st.slotPoison { 1 } else { 0 }, if st.traceEffs { 1 } else { 0 }, if st.errMark { 1 } else { 0 }, if st.regionPoison { 1 } else { 0 }, if st.destConv { 1 } else { 0 }, if st.destCheck { 1 } else { 0 }, if st.ydOn { 1 } else { 0 }, if st.ydLow { 1 } else { 0 }}
 }
 
 func lsCfgSet(st mut St, c []int) {
     st.transparent = c[0] == 1
     st.traceErrs = c[1] == 1
-    st.rtMut = c[2]
+    st.rtMut = mutName(c[2])
     st.csSite = c[3] == 1
     st.callStat = c[4] == 1
+    st.dvMeter = dvMeterEnv()
     st.hwFold = c[5] == 1
     st.cutStat = c[6] == 1
     st.noVec = c[7] == 1
@@ -216,6 +217,12 @@ func lsCfgSet(st mut St, c []int) {
     st.slotPoison = c[9] == 1
     st.traceEffs = c[10] == 1
     st.errMark = c[11] == 1
+    st.regionPoison = c[12] == 1
+    st.destConv = c[13] == 1
+    st.destCheck = c[14] == 1
+    st.ydOn = c[15] == 1
+    st.ydLow = c[16] == 1
+    st.ydGrowOn = ydGrowKeep()
     st.ls.groups = 1
 }
 
@@ -225,12 +232,18 @@ func lsCfgSet(st mut St, c []int) {
 // 関数ごとの記録と記号の表（最後の要素）を返す。型付け（TypeAll）と検査（ParCheck / Freeze）は親が済ませている — 子は Init（節の表と合成の節 —
 // 決定的なので親と同じ）の上に親の店を載せる。dl = 親のDeadlineUse（ParCheckのマーク）・par = 親のtaskUse（buildInitの判定）。
 // role = 関数表の添字ごと（0 = 派生・1 = この子・2 = 他の子）。失敗（拒否）は空を返す — 親は直のパスへ戻る
-func lsChild(p loader.Program, fz desugar.TyFrozen, dl bool, par bool, cfg []int, role []int, own []int, rev bool, die bool) [][]int {
+func lsChild(p loader.Program, fz desugar.TyFrozen, dl bool, par bool, cfg []int, yv map[int]int, role []int, own []int, rev bool, die bool) [][]int {
     if die {
         panic(InvariantBroken{})
     }
     mut st := St{}
+    // 親は sysTabInit を通った後に子を起こすので、ここで失敗するのは親と違う表を読んだときだけ（空を返して直のパスへ）
+    st.sysv = sysTab(p.sys_src) catch return [][]int{}
     lsCfgSet(mut st, cfg)
+    // 式 → 着く先のビット（Yの表 — 親が解いた。節の番号は親と同じ）
+    st.ydV = yv
+    st.ydCur = -1
+    st.ydCallN = -1
     st.ls.dl = if dl { 2 } else { 1 }
     st.ls.par = if par { 2 } else { 1 }
     desugar.Init(mut st.d, p)
@@ -264,11 +277,13 @@ func lsChild(p loader.Program, fz desugar.TyFrozen, dl bool, par bool, cfg []int
             out = append(out, lsEntry(mut st, fi, s0))
         }
     }
+    ydLowStat(mut st, "child")
     out = append(out, lsSyms(mut st))
     return freeze(out)
 }
 
-// 下ろした関数1つの記録: [関数表の添字, 子の記録, 名前の長さ, 名前…, 引数の型の数, 型…, 戻り, mutのマーク, 参照のマーク, 事象の数, 事象…, 詰めた本体…]
+// 下ろした関数1つの記録: [関数表の添字, 子の記録, 名前の長さ, 名前…, 引数の型の数, 型…, 戻り, mutのマーク, 参照のマーク, 入口のenterの記録（entvfy.sober — 0 / 1）,
+// 事象の数, 事象…, 詰めた本体…]
 // （事象の命令の番地は詰めた本体の中の番地へ）
 func lsEntry(st mut St, fi int, s0 int) []int {
     x := infoAt(mut st, fi)
@@ -286,6 +301,7 @@ func lsEntry(st mut St, fi int, s0 int) []int {
     o = append(o, irFnRet(mut st, f))
     o = append(o, desugar.HeapGet(mut st.d, int(f) + F_MUTP))
     o = append(o, desugar.HeapGet(mut st.d, int(f) + F_REFP))
+    o = append(o, if entMarked(mut st, f) { 1 } else { 0 })
     body := mvPack(mut st, f, false)
     ne := (table.Len(mut st.ls.ev) - s0) / EVW
     o = append(o, ne)
@@ -423,7 +439,8 @@ func lsProgram(st mut St, p loader.Program) (bool, error?) {
     dl := desugar.DeadlineUse(mut st.d)
     par := st.taskUse
     fz := desugar.TyFreeze(mut st.d)
-    outs, serr := task.Map(freeze(ins), (x) => LsOut{es: lsChild(p, fz, dl, par, cfg, x.role, x.own, rev, x.die)}, budget: bud)
+    yv := st.ydV
+    outs, serr := task.Map(freeze(ins), (x) => LsOut{es: lsChild(p, fz, dl, par, cfg, yv, x.role, x.own, rev, x.die)}, budget: bud)
     if serr != nil {
         lsStat(k, "died")
         loader.ParFellBack("lower split (${nodes} nodes)", k, "on the sequential path", " or split into more groups with SOBER_LOWER_SPLIT=<n>")
@@ -542,7 +559,8 @@ func lsReplay(st mut St, outs []LsOut) error? {
         sy := es[len(es) - 1]
         mut at := 2 + 1 + en[2]
         at = at + 1 + en[at]
-        at += 3
+        ent := en[at + 3] == 1
+        at += 4
         ne := en[at]
         at += 1
         ev0 := at
@@ -700,6 +718,9 @@ func lsReplay(st mut St, outs []LsOut) error? {
         }
         base := desugar.HeapLen(mut st.d)
         mvUnpack(mut st, FnRef(prec), freeze(q))
+        if ent {
+            table.Push(mut st.entOpen, prec)
+        }
         // 2周目: 命令の即値（panicの点・spawnの点）と打ち切りのマークの配置先
         mut pn := table.Len(mut st.psites) / 3
         mut npsite := 0

@@ -8,14 +8,10 @@ func hello(r http.server.Request) http.server.Response {
     return http.server.Text("hello, ${if n != nil { n } else { "world" }}\n")
 }
 
-func app(c net.Conn) error? {
-    rs := []http.server.Route{http.server.Route{method: "GET", path: "/hello/:name", handler: hello}}
-    return http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))
-}
-
 func serve() error? {
+    rs := []http.server.Route{http.server.Route{method: "GET", path: "/hello/:name", handler: hello}}
     for l <- net.Listen("127.0.0.1:8080")? {
-        net.Serve(l, app)?
+        net.Serve(l, (c) => http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r)))?
     }
     return nil
 }

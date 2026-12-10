@@ -1,0 +1,87 @@
+package main
+
+// ServeConnの閉じる前の読み捨て（lingering close — language.md 28節）: Connection: closeのリクエストに応答して閉じると決めた後に、相手から
+// データが届いても、相手は応答を全部受け取る。サーバーは送りを閉じてから、相手のFINか上限（64 KiB・約2秒）まで受けを読み捨てて閉じる。
+// 読み捨てずに閉じると、閉じた後に届いたデータでカーネルがRSTを返し、相手はまだ読んでいない応答を失う。
+// loopbackで客の子のtaskがDial → 閉じのリクエストを送る → 50 ms後に余分を送る → 受けたバイト数を数え、親のtaskがAcceptしてServeConnに渡す
+
+import "std/http/server"
+import "std/io"
+import "std/iter"
+import "std/net"
+import "std/os"
+import "std/task"
+
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired, io.Closed, net.Bad, net.NoHost, net.NonASCIIHost)
+func fetch(port int, n mut int) error? {
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        net.Send(c, bytes("GET /big HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))?
+        os.Sleep(50)
+        // 応答を読む前に送る余分。サーバーはもう閉じると決めているので、届くかどうかは問わない
+        _ = net.Send(c, junk(4096))
+        for chunk <- net.Recv(c)? {
+            n += len(chunk)
+        }
+    }
+    return nil
+}
+
+func client(port int) string {
+    mut n := 0
+    e := fetch(port, mut n)
+    return if e == nil { "received ${n} bytes\n" } else { "fetch failed: ${errText(e)} after ${n} bytes\n" }
+}
+
+func serveOne(l net.Listener) error? {
+    // 応答はソケットのバッファに収まらない大きさ（客が読む前にサーバーが閉じを決める）
+    body := junk(200000)
+    for c <- net.Accept(l)? {
+        http.server.ServeConn(c, (r) => http.server.Response{status: 200, contentType: "text/plain", body: body})?
+        break
+    }
+    return nil
+}
+
+func junk(k int) []byte {
+    mut s := mut []byte{}
+    for _ <- iter.Range(0, k) {
+        s = append(s, 120)
+    }
+    return freeze(s)
+}
+
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired, io.Closed, net.Bad, net.NoHost, net.NonASCIIHost)
+func run() error? {
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        got, e := task.Run((s task.Scope) => {
+            x := task.Spawn(s, () => client(port))
+            se := serveOne(l)
+            "${if se == nil { "" } else { "serve failed: ${errText(se)}\n" }}${task.Join(x)}"
+        }, deadline: 5000 * task.MS)
+        if e != nil {
+            println("run failed: ${errText(e)}")
+        }
+        io.WriteStdout(bytes(got))?
+    }
+    return nil
+}
+
+func main() {
+    e := run()
+    if e != nil {
+        println("error ${errText(e)}")
+    }
+}
+
+func errText(e error) string {
+    return switch e {
+    case io.Other{errno}: "other ${errno}"
+    case io.NotFound{}: "not-found"
+    case io.Denied{}: "denied"
+    case io.Timeout{}: "timeout"
+    case io.Expired{}: "expired"
+    case io.Closed{}: "closed"
+    default: "other-kind"
+    }
+}

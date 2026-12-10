@@ -3,6 +3,7 @@ package main
 // ホストを省いた ":0" の listen は dual-stack: 1 本の listener が IPv4（127.0.0.1）と IPv6（[::1]）の両方から受ける。
 // "[::]:0" は IPv6 だけ（IPV6_V6ONLY = 1）なので、127.0.0.1 からは繋がらない。"0.0.0.0" は IPv4 だけ
 
+import "std/io"
 import "std/net"
 import "std/task"
 
@@ -23,7 +24,14 @@ func run(listenAddr string, dialHost string) (string, error?) {
     for l <- net.Listen(listenAddr)? {
         for c <- net.Dial("${dialHost}:${net.Port(l)}")? {
             net.Send(c, bytes("ping"))?
-            _, _ = task.Run((s task.Scope) => echoOne(l) catch -1, deadline: 5000 * task.MS)
+            // echo は 4 バイトだけなので、読まずに受けの終わりを待ってもバッファに収まる。受けの誤りは飲み込まずに出す
+            note, e := task.Run((s task.Scope) => echoNote(l), deadline: 5000 * task.MS)
+            if e != nil {
+                return "echo failed: ${errText(e)}", nil
+            }
+            if note != "" {
+                return note, nil
+            }
             for chunk <- net.Recv(c)? {
                 for x <- chunk { got = append(got, x) }
                 if len(got) >= 4 { break }
@@ -31,6 +39,25 @@ func run(listenAddr string, dialHost string) (string, error?) {
         }
     }
     return string(freeze(got)) catch "", nil
+}
+
+// echoOne の誤りの1語（無ければ ""）
+func echoNote(l net.Listener) string {
+    _, e := echoOne(l)
+    return if e == nil { "" } else { "echo failed: ${errText(e)}" }
+}
+
+// 誤りの中身の1語
+func errText(e error) string {
+    return switch e {
+    case io.Other{errno}: "other ${errno}"
+    case io.NotFound{}: "not-found"
+    case io.Denied{}: "denied"
+    case io.Timeout{}: "timeout"
+    case io.Expired{}: "expired"
+    case io.Closed{}: "closed"
+    default: "other-kind"
+    }
 }
 
 // 1 本だけ受けて、4 バイト届くまで送り返す

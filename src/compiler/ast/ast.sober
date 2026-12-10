@@ -59,8 +59,8 @@ const ECall = 6        // a = callee, b = args（列）
 const EPipe = 7        // a = lhs, b = callee, c = args（列、穴は -1）
 const EIndex = 8       // a = base, b = idx
 const ESlice3 = 9      // a = base, b = lo, c = hi
-const EStrlit = 10     // a = 値（文字列）
-const EInterp = 11     // a = lits（文字列の列）, b = holes（列）, c = 1 なら印字できない型の穴で全体を空文字に（assert の値の行 — loader/assert.sober。ソースには書けない）
+const EStrlit = 10     // a = 値（文字列）, b = ソースの綴り（引用符を除く）の1要素の列 + 1（0 = 無し。\x を含むリテラルだけが持つ — 整形が書かれた綴りのまま書く）
+const EInterp = 11     // a = lits（文字列の列）, b = holes（列）, c = 1 なら印字できない型の穴で全体を空文字に（assert の値の行 — loader/assert.sober。ソースには書けない）, d = 定数部ごとのソースの綴りの列 + 1（0 = 無し。\x を含むリテラルだけ）
 const ESlicelit = 12   // a = elem（型）, b = elems（列）, c = mut
 const EMaplit = 13     // a = key（型）, b = value（型）, c = entries（KEntry の列）, d = mut
 const EComposite = 14  // a = type_name（文字列）, b = elems（KElem の列）, c = type_args（列）

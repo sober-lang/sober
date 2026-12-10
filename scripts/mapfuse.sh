@@ -21,5 +21,17 @@ for want in updStr:1 updInt:1 updVal:2 updCat:2; do
         fail=$((fail + 1))
     fi
 done
-echo "mapfuse: 4 update shapes in $E — map_find calls per function, fail=$fail"
+# 入口のブロックの引きと後のブロックの同じ鍵の引き（examples/map_cond_entry.sober）: 後の引きを入口の引きへ融合して 1 回・逆向き（入口の引きを後の引きへ）は
+# 入口がほかのブロックに支配されないので不可 — 逆向きに付け替えると IR の検証器が落ちる（F-mapcond1）
+E2=examples/map_cond_entry.sober
+SOBER_VERIFY=each "$S2" build "$E2" --emit=elf --passes --stop-after=inline --dump-ir -o "$W/ir2" > /dev/null 2>&1 || { echo "FAIL: dump-ir $E2"; fail=$((fail + 1)); }
+for want in setIfAbsent:1 addOrInit:1; do
+    fn=${want%%:*}; n=${want#*:}
+    got=$(awk "/^func @main.$fn\\(/,/^}/" "$W/ir2" | grep -c "call @rt.map_find")
+    if [ "$got" != "$n" ]; then
+        echo "FAIL: $fn: $got map_find calls (want $n)"
+        fail=$((fail + 1))
+    fi
+done
+echo "mapfuse: 4 update shapes in $E and 2 entry shapes in $E2 — map_find calls per function, fail=$fail"
 [ "$fail" = 0 ]

@@ -1,4 +1,4 @@
-@@full	7d087da1c165b6d2	20838	635583
+@@full	b38c3227253e9897	20948	639316
 @head	4a96f20a79f1afcb	33	2622
 const bBad	43755103cb7c895c	1	46
 const bDead	1c04a0ede4507002	1	45
@@ -6,6 +6,7 @@ const bEof	aa913a1f4b36a878	1	46
 const bFatal	be7f94b5514eef24	1	47
 const bH11	e8098867f25b7a6e	1	45
 const bH2	878d17c7b3b3a41c	1	44
+const bNoResv	7016677a34849bf4	1	49
 const bRead	207247184b13e22c	1	45
 const bRekey	048dcd5c63a05fe5	1	46
 const bUpdate	cb11ee5aab6f00f6	1	47
@@ -61,7 +62,7 @@ func pendShift	c0ccfde7ed0a6e7d	50	1714
 func putAt	450b61ec8a208304	50	1697
 func putDir	c75d1af8a0524341	42	1505
 func putHbuf	8914e3c7d0ecf9d6	42	1482
-func putNet	86eca6f57d8b4969	87	2757
+func putNet	e4f9c766cad33b60	105	3315
 func recvNet	6efa4493a93169ca	634	20447
 func rest	4b1f877d6df9ef17	31	1144
 func sealPut	20a8ed6f561bd9d4	102	3482

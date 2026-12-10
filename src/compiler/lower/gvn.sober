@@ -380,7 +380,7 @@ func gvnBlock(st mut St, t mut GvnT, blk BlkRef, vt int, lt mut []int, ln0 int) 
 func gvnPure(st mut St, ins InsRef) bool {
     op := irInsOp(mut st, ins)
     return irInsRes(mut st, ins) >= 0 && (op == OpConst || op == OpBin || op == OpCmp || op == OpGepW || op == OpGepB ||
-        op == OpPtoi || op == OpItop || op == OpSlotaddr || op == OpGlobal || op == OpFsAddr || op == OpFuncaddr)
+        op == OpPtoi || op == OpItop || op == OpSlotaddr || opGlobalAddr(op) || op == OpFuncaddr)
 }
 
 // 可換な演算か（add / mul / and / or / xor・eq / ne）

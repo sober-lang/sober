@@ -250,51 +250,186 @@ func xSlotColor(st mut St, f FnRef, ws []int, zn []int) []int {
             runAt[evS[q]] = -1
         }
     }
-    // ブロックの gen / kill（最初の事象が全語の書きなら kill・それ以外なら gen — 専用のスロットは数えない）
+    // 生存 = 後ろ向きの不動点（入り = gen ∪ (出 − kill)・出 = 後続の入りの和）を、スロットの列（64スロット）ごとに作業の列で解く。
+    // ブロックの gen / kill はそのスロットの最初の事象で決まる（全語の書きなら kill・それ以外なら gen — 専用のスロットは数えない）。
+    // 表はブロックの数の長さの1本を列ごとに使い回し、0でない出だけを（ブロック・列・ビット）の組で残す
     nw := (ns + 63) / 64
-    mut gen := mut []int{}
-    xFill(mut gen, nb * nw, 0)
-    mut kil := mut []int{}
-    xFill(mut kil, nb * nw, 0)
+    mut sOff := mut []int{}
+    xFill(mut sOff, nb + 1, 0)
+    mut pOff := mut []int{}
+    xFill(mut pOff, nb + 1, 0)
     for id <- iter.Range(0, nb) {
-        for q <- iter.Range(evAt[id], evAt[id + 1]) {
-            k := evS[q]
-            if excl[k] == 0 && ((gen[id * nw + (k >> 6)] >> (k & 63)) & 1) == 0 && ((kil[id * nw + (k >> 6)] >> (k & 63)) & 1) == 0 {
-                if evK[q] == SC_KILL {
-                    kil[id * nw + (k >> 6)] = kil[id * nw + (k >> 6)] | (1 << (k & 63))
-                } else {
-                    gen[id * nw + (k >> 6)] = gen[id * nw + (k >> 6)] | (1 << (k & 63))
-                }
+        if bref[id] >= 0 {
+            for k <- iter.Range(0, xNSucc(mut st, BlkRef(bref[id]))) {
+                t := xSucc(mut st, BlkRef(bref[id]), k)
+                sOff[id + 1] = sOff[id + 1] + 1
+                pOff[t + 1] = pOff[t + 1] + 1
             }
         }
     }
-    // 後ろ向きの不動点（入り = gen ∪ (出 − kill)・出 = 後続の入りの和）
+    for id <- iter.Range(0, nb) {
+        sOff[id + 1] = sOff[id + 1] + sOff[id]
+        pOff[id + 1] = pOff[id + 1] + pOff[id]
+    }
+    mut sTo := mut []int{}
+    xFill(mut sTo, sOff[nb], 0)
+    mut pFr := mut []int{}
+    xFill(mut pFr, pOff[nb], 0)
+    mut pfill := mut []int{}
+    xFill(mut pfill, nb, 0)
+    for id <- iter.Range(0, nb) {
+        if bref[id] >= 0 {
+            for k <- iter.Range(0, xNSucc(mut st, BlkRef(bref[id]))) {
+                t := xSucc(mut st, BlkRef(bref[id]), k)
+                sTo[sOff[id] + k] = t
+                pFr[pOff[t] + pfill[t]] = id
+                pfill[t] = pfill[t] + 1
+            }
+        }
+    }
+    // ブロックごとのスロットの最初の事象（列・ブロック・ビット・kill）。列ごとに並べ直す（安定 — 列の中はブロックの番号の順）
+    mut fC := mut []int{}
+    mut fI := mut []int{}
+    mut fM := mut []int{}
+    mut fK := mut []int{}
+    mut seen := mut []int{}
+    xFill(mut seen, ns, -1)
+    for id <- iter.Range(0, nb) {
+        for q <- iter.Range(evAt[id], evAt[id + 1]) {
+            k := evS[q]
+            if excl[k] == 0 && seen[k] != id {
+                seen[k] = id
+                fC = append(fC, k >> 6)
+                fI = append(fI, id)
+                fM = append(fM, 1 << (k & 63))
+                fK = append(fK, if evK[q] == SC_KILL { 1 } else { 0 })
+            }
+        }
+    }
+    nf := len(fC)
+    mut cOff := mut []int{}
+    xFill(mut cOff, nw + 1, 0)
+    for e <- iter.Range(0, nf) {
+        cOff[fC[e] + 1] = cOff[fC[e] + 1] + 1
+    }
+    for w <- iter.Range(0, nw) {
+        cOff[w + 1] = cOff[w + 1] + cOff[w]
+    }
+    mut ford := mut []int{}
+    xFill(mut ford, nf, 0)
+    mut cfill := mut []int{}
+    xFill(mut cfill, nw, 0)
+    for e <- iter.Range(0, nf) {
+        ford[cOff[fC[e]] + cfill[fC[e]]] = e
+        cfill[fC[e]] = cfill[fC[e]] + 1
+    }
+    entry := xbId(mut st, xfBHead(mut st, f))
+    mut cg := mut []int{}
+    xFill(mut cg, nb, 0)
+    mut ck := mut []int{}
+    xFill(mut ck, nb, 0)
     mut lin := mut []int{}
-    xFill(mut lin, nb * nw, 0)
+    xFill(mut lin, nb, 0)
     mut lout := mut []int{}
-    xFill(mut lout, nb * nw, 0)
-    mut again := true
-    while again {
-        again = false
-        mut id := nb - 1
-        while id >= 0 {
-            if bref[id] >= 0 {
-                bb := BlkRef(bref[id])
-                for w <- iter.Range(0, nw) {
-                    mut o := 0
-                    for k <- iter.Range(0, xNSucc(mut st, bb)) {
-                        o = o | lin[xSucc(mut st, bb, k) * nw + w]
-                    }
-                    lout[id * nw + w] = o
-                    x := gen[id * nw + w] | (o & (-1 ^ kil[id * nw + w]))
-                    if x != lin[id * nw + w] {
-                        lin[id * nw + w] = x
-                        again = true
+    xFill(mut lout, nb, 0)
+    mut inq := mut []int{}
+    xFill(mut inq, nb, 0)
+    mut wq := mut []int{}
+    xFill(mut wq, nb, 0)
+    mut tch := mut []int{}
+    mut loI := mut []int{}
+    mut loW := mut []int{}
+    mut loV := mut []int{}
+    mut linE := mut []int{}
+    xFill(mut linE, nw, 0)
+    for w <- iter.Range(0, nw) {
+        for j <- iter.Range(cOff[w], cOff[w + 1]) {
+            e := ford[j]
+            if fK[e] == 1 {
+                ck[fI[e]] = ck[fI[e]] | fM[e]
+            } else {
+                cg[fI[e]] = cg[fI[e]] | fM[e]
+            }
+        }
+        // 最小の不動点: 入りが0から gen へ変わるブロックの前任から始める（作業の列は環状 — 1つのブロックは列に高々1回）
+        mut qh := 0
+        mut qn := 0
+        for j <- iter.Range(cOff[w], cOff[w + 1]) {
+            x := fI[ford[j]]
+            if cg[x] != 0 && lin[x] == 0 {
+                lin[x] = cg[x]
+                tch = append(tch, x)
+                for q <- iter.Range(pOff[x], pOff[x + 1]) {
+                    p := pFr[q]
+                    if inq[p] == 0 {
+                        inq[p] = 1
+                        wq[(qh + qn) % nb] = p
+                        qn += 1
                     }
                 }
             }
-            id -= 1
         }
+        while qn > 0 {
+            x := wq[qh]
+            qh = (qh + 1) % nb
+            qn -= 1
+            inq[x] = 0
+            mut o := 0
+            for q <- iter.Range(sOff[x], sOff[x + 1]) {
+                o = o | lin[sTo[q]]
+            }
+            if lout[x] == 0 && lin[x] == 0 && o != 0 {
+                tch = append(tch, x)
+            }
+            lout[x] = o
+            v := cg[x] | (o & (-1 ^ ck[x]))
+            if v != lin[x] {
+                lin[x] = v
+                for q <- iter.Range(pOff[x], pOff[x + 1]) {
+                    p := pFr[q]
+                    if inq[p] == 0 {
+                        inq[p] = 1
+                        wq[(qh + qn) % nb] = p
+                        qn += 1
+                    }
+                }
+            }
+        }
+        linE[w] = lin[entry]
+        for q <- iter.Range(0, len(tch)) {
+            x := tch[q]
+            if lout[x] != 0 {
+                loI = append(loI, x)
+                loW = append(loW, w)
+                loV = append(loV, lout[x])
+            }
+            lin[x] = 0
+            lout[x] = 0
+        }
+        tch = mut []int{}
+        for j <- iter.Range(cOff[w], cOff[w + 1]) {
+            e := ford[j]
+            cg[fI[e]] = 0
+            ck[fI[e]] = 0
+        }
+    }
+    // 出の組をブロックごとに（安定）
+    nlo := len(loI)
+    mut bOff := mut []int{}
+    xFill(mut bOff, nb + 1, 0)
+    for e <- iter.Range(0, nlo) {
+        bOff[loI[e] + 1] = bOff[loI[e] + 1] + 1
+    }
+    for id <- iter.Range(0, nb) {
+        bOff[id + 1] = bOff[id + 1] + bOff[id]
+    }
+    mut lord := mut []int{}
+    xFill(mut lord, nlo, 0)
+    mut bfill := mut []int{}
+    xFill(mut bfill, nb, 0)
+    for e <- iter.Range(0, nlo) {
+        lord[bOff[loI[e]] + bfill[loI[e]]] = e
+        bfill[loI[e]] = bfill[loI[e]] + 1
     }
     // 干渉（行 m[k] = k と重なるスロットのビット集合 — 書きの点で生きている集合を足し、最後に対称に）
     mut m := mut []int{}
@@ -302,8 +437,12 @@ func xSlotColor(st mut St, f FnRef, ws []int, zn []int) []int {
     mut live := mut []int{}
     xFill(mut live, nw, 0)
     for id <- iter.Range(0, nb) {
-        for w <- iter.Range(0, nw) {
-            live[w] = lout[id * nw + w]
+        if bOff[id] == bOff[id + 1] && evAt[id] == evAt[id + 1] {
+            continue
+        }
+        for j <- iter.Range(bOff[id], bOff[id + 1]) {
+            e := lord[j]
+            live[loW[e]] = loV[e]
         }
         mut q := evAt[id + 1] - 1
         while q >= evAt[id] {
@@ -322,12 +461,17 @@ func xSlotColor(st mut St, f FnRef, ws []int, zn []int) []int {
             }
             q -= 1
         }
+        for j <- iter.Range(bOff[id], bOff[id + 1]) {
+            live[loW[lord[j]]] = 0
+        }
+        for q2 <- iter.Range(evAt[id], evAt[id + 1]) {
+            live[evS[q2] >> 6] = 0
+        }
     }
-    entry := xbId(mut st, xfBHead(mut st, f))
     for k <- iter.Range(0, ns) {
-        if ((lin[entry * nw + (k >> 6)] >> (k & 63)) & 1) == 1 {
+        if ((linE[k >> 6] >> (k & 63)) & 1) == 1 {
             for w <- iter.Range(0, nw) {
-                m[k * nw + w] = m[k * nw + w] | lin[entry * nw + w]
+                m[k * nw + w] = m[k * nw + w] | linE[w]
             }
         }
     }

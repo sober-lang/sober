@@ -133,10 +133,54 @@ func run() error? {
 // net.Waiting の読みと、プールの evicted の和が変わるたびに "waiting <待っている数> <上限>" / "evicted <和>" を stderr へ出す（stdout は task の順に並ぶので、
 // 終わらない task からは出さない。slowcheck.sh が、wait-full の間に待っている数が 2 以上になったか、待っている接続のために枠を取り戻した〔evicted ≥ 1〕ことを見る —
 // io_uring の経路では待ちが次の期限の走査までで短く、2 ms ごとの読みでも見逃しうる）
+// SLOW_LEDGER_FILE があれば、台帳の1行（conns: のある節の "timeout shed tasks fail evicted waiting cut died" と、根の borrowed・ワーカー数）が
+// 変わるたびにそのファイルを書き換える（一時のファイルに書いて名前を替える）。check.ts が問い合わせの接続を張らずに読む（検査する枠にも根の天井にも入らない）
+func ledgerLine() string {
+    mut n := 0
+    mut sh := 0
+    mut fl := 0
+    mut tk := 0
+    mut ev := 0
+    mut c := 0
+    mut d := 0
+    mut b := 0
+    for p <- task.Ledger().pools {
+        if p.parent >= 0 && p.conns > 0 {
+            n += p.timeout
+            ev += p.evicted
+            sh += p.shed
+            tk += p.tasks
+            fl += p.fail
+            c += p.cut
+            d += p.died
+        }
+        if p.parent < 0 {
+            b += p.borrowed
+        }
+    }
+    return "${convert.FormatInt(n)} ${convert.FormatInt(sh)} ${convert.FormatInt(tk)} ${convert.FormatInt(fl)} ${convert.FormatInt(ev)} ${convert.FormatInt(net.Waiting().waiting)} ${convert.FormatInt(c)} ${convert.FormatInt(d)} ${convert.FormatInt(b)} ${convert.FormatInt(task.Ledger().workers)}\n"
+}
+
+func writeLedger(path string, line string) {
+    tmp := "${path}.tmp"
+    _ = os.Remove(tmp)
+    _ = os.AppendFile(tmp, bytes(line))
+    _ = os.Rename(tmp, path)
+}
+
 func watch() int {
     mut prev := -1
     mut pe := 0
+    lf := os.Getenv("SLOW_LEDGER_FILE") catch nil
+    mut pl := ""
     while true {
+        if lf != nil && lf != "" {
+            l := ledgerLine()
+            if l != pl {
+                writeLedger(lf, l)
+                pl = l
+            }
+        }
         v := net.Waiting()
         if v.waiting * 1000000000 + v.limit != prev {
             _ = io.WriteStderr(bytes("waiting ${v.waiting} ${v.limit}\n"))

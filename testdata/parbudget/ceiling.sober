@@ -5,6 +5,9 @@ package main
 //   pool   — 天井1 MiBのプールに宣言64 KiBの子: 2 MiBを積む子は死に、40 KiBの子は生きる。約500 KiBを借りる子は2回とも生きる（借りは終わりで返る）。Ledgerのdied = cut = 1
 //   scope  — scopeの天井64 KiBの中で宣言16 KiBの子が2 MiBを積む: 死なない（borrowOverScope = 1）
 //   inline — 天井1 MiBのプールで宣言64 KiBの親が、天井1のscopeで縮退した子に2 MiBを積ませる: 親が死ぬ（子の使用量は親の計上）。天井8 MiBなら生きる
+//   fallback — プールの中の親（宣言64 KiB）が、入場できずに親の上で走る宣言なしの子をTryで受ける。縮退の記帳（子の見積もり）は借りの判定に数えない:
+//     天井1 MiBで親が約684 KiBを持ち、子が約12 KiBを積む → 子は生きる（記帳を数えると天井を越えて死んだ）。
+//     天井80 KiBで子が20,000個を積む → 上限の和と固定費が天井を越えるので子が死に、親は生きる。子の死は親の節のcutとdiedに数える
 
 import "std/iter"
 import "std/os"
@@ -54,6 +57,25 @@ func inlineIn(p task.Pool, n int) int {
     return r
 }
 
+// プールpの中の親（宣言64 KiB）がpn個を持ったまま、宣言なしの子（cn個を積む — 入場できずに親の上で走る）をTryで受け、子の値（死んだら -11）を返す。
+// 親が死んだら -1
+func fbOuter(p task.Pool, pn int, cn int) int {
+    r, _ := task.Run((s task.Scope) => {
+        h, e := task.SpawnIn(s, p, () => {
+            mut own := mut []int{}
+            for i <- iter.Range(0, pn) {
+                own = append(own, i)
+            }
+            v, e2 := task.Run((t task.Scope) => {
+                outcome(task.Try(task.Spawn(t, () => work(cn))))
+            })
+            if len(own) != pn { -4 } else if e2 != nil { -11 } else { v }
+        }, budget: 64 * task.KB)
+        if e != nil || h == nil { -3 } else { outcome(task.Try(h)) }
+    })
+    return if r == -2 { -1 } else { r }
+}
+
 func main() int {
     args := os.Args() catch return 2
     mode := if len(args) > 1 { args[1] } else { "pool" }
@@ -80,6 +102,11 @@ func main() int {
         println(inlineIn(task.NewPool(8 * task.MB, nil), big))
         println(task.Ledger().pools[0].cut)
         println(task.Ledger().pools[1].cut)
+    } else if mode == "fallback" {
+        println(fbOuter(task.NewPool(1 * task.MB, nil), 87500, 1000))
+        println(fbOuter(task.NewPool(80 * task.KB, nil), 0, 20000))
+        v := task.Ledger()
+        println("${v.pools[0].cut} ${v.pools[0].died} ${v.pools[1].cut} ${v.pools[1].died}")
     }
     return 0
 }

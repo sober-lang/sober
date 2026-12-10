@@ -10,6 +10,9 @@
 // 越えが2%を超える線（実測 > 上限 × 1.02）は書き換えず「要承認」として出し、終了1。--approve のときだけ書き換える（人間の承認を得た後）。
 // 取り直した行の直前に、決まった形のコメントを1行足す。標準出力の終わりに、コミットメッセージの内訳の下書きを出す。
 // 下がった線の締め直しはしない（ゲートの note を見て人間が決める）。
+// peak RSS の線（下の RSS_PAIR）は、同じ記録の命令の実測が、前にその線を決めたときの命令（取り直しのコメントの「命令 X」）より増えていなければ上げない
+// （stages の peak RSS は2回取って低い方でも、命令が同じコミットで 5 MB 前後動く — × 1.005 の余白と同じ幅で、引き上げが続く形になっていた。report-bld-216）。
+// 上げたときは、コメントに今の命令を残す（次の取り直しの比べる先）
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -17,6 +20,8 @@ import * as path from "node:path";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const NUM = /^-?\d+(\.\d+)?$/;
 const APPROVE_OVER = 0.02;
+// peak RSS の線 → 同じゲートの記録の命令の線（RSS の引き上げは命令が増えたときだけ）
+const RSS_PAIR: Record<string, string> = { "bench/ratchet.txt self/build3 rss": "self/build3 inst" };
 
 type Meas = { gate: string; commit: string; ec: number; file: string; item: string; col: string; v: number; vs: string };
 
@@ -71,11 +76,25 @@ function retake(args: string[]): number {
         const nw = ceilTo(ru.f(m.v), decimals(old));
         const pct = (over * 100).toFixed(2);
         const what = `${m.file} ${m.item} ${m.col} ${old} → ${nw}（実測 ${m.vs}・超え +${pct}%・${ru.name}・${m.gate} の ${m.commit.slice(0, 9)} の記録）`;
+        const pair = RSS_PAIR[k];
+        let instNote = "";
+        if (pair !== undefined) {
+            const mi = meas.find((x) => x.gate === m.gate && x.commit === m.commit && x.file === m.file && x.item === pair.split(" ")[0] && x.col === pair.split(" ")[1]);
+            // 前にこの線を決めたときの命令（線の直前のコメントの列で、いちばん近い「命令 X」）
+            let prev: number | undefined;
+            for (let j = i - 1; j >= 0 && ls[j].trim().startsWith("#"); j--) {
+                const c = ls[j].match(/命令 ([\d.]+)/);
+                if (c) { prev = Number(c[1]); break; }
+            }
+            if (mi === undefined) { held.push(`${k}: 同じ記録に ${pair} の実測が無い（命令が動いたか分からないので上げない）`); continue; }
+            if (prev !== undefined && !(mi.v > prev)) { held.push(`${k}: 命令が動いていない（${pair} ${mi.vs} ≤ 前に線を決めたときの ${prev}）— peak RSS の揺れの見込みで上げない（実測 ${m.vs} > ${old}）`); continue; }
+            instNote = `・命令 ${mi.vs}`;
+        }
         if (over > APPROVE_OVER && !approve) { held.push(`要承認 ${what}`); continue; }
         // 値の列だけを置き換える（行の残りの空白・ref の印はそのまま）
         let n = 0;
         ls[i] = ls[i].replace(/(\S+)/g, (t) => (n++ === 2 ? nw : t));
-        ls.splice(i, 0, `# ${date} 取り直し（scripts/ratchet.ts retake・${ru.name}・${over > APPROVE_OVER ? "承認済み" : "事後承認"}）: ${m.item} ${m.col} ${old} → ${nw}（実測 ${m.vs}・+${pct}%）`);
+        ls.splice(i, 0, `# ${date} 取り直し（scripts/ratchet.ts retake・${ru.name}・${over > APPROVE_OVER ? "承認済み" : "事後承認"}）: ${m.item} ${m.col} ${old} → ${nw}（実測 ${m.vs}・+${pct}%${instNote}）`);
         done.push(what);
     }
     if (!dry) for (const [f, ls] of files) if (done.some((d) => d.startsWith(`${f} `))) fs.writeFileSync(path.join(ROOT, f), ls.join("\n"));

@@ -24,6 +24,51 @@ import "std/utf8"
 // 要求の検査の結果: 形の誤り（RFC 9113 8.1.1 — ストリームの誤りPROTOCOL_ERROR）
 const h2Malformed = 1
 
+// ヘッダのブロックの記憶の大きさ（ブロックのバイト・頭のテキストのバイト）
+const h2MemoBlk = 256
+const h2MemoOut = 1024
+
+// 記憶の列（h2C.hm）の中の位置
+const h2MemoGen = 0
+const h2MemoMeta = 8
+const h2MemoMh = 16
+const h2MemoKl = 24
+const h2MemoOl = 32
+const h2MemoKey = 40
+const h2MemoText = h2MemoKey + h2MemoBlk
+
+// 応答の符号器の表（記憶の列 hm の尾 — RFC 7541 2.3.2・4）: 頭の8語（今の上限・大きさの和・足した項目の通算・外した項目の通算・
+// 次のブロックで送る表の大きさの更新〔小さい方・最後・数〕・今のブロックで送った更新の数）・項目の大きさの輪（通算の番号 % h2EncEnts）・
+// 許可の一覧の欄ごとの席（前の応答の値の長さ + 1・その欄の最新の項目の通算の番号・その項目が前の値を持つか・値 h2EncVal バイトまで）。
+// 表に足すのは前の応答と同じ値の欄だけなので、欄ごとに引く価値があるのは最新の1項目だけ（古い項目は追い出しの数えにだけ残る）
+const h2EncMax = 384
+const h2EncEnts = 12
+const h2EncVal = 48
+const h2EncAt = h2MemoText + h2MemoOut
+const h2EncL = h2EncAt
+const h2EncSize = h2EncAt + 8
+const h2EncIns = h2EncAt + 16
+const h2EncEv = h2EncAt + 24
+const h2EncPMin = h2EncAt + 32
+const h2EncPFin = h2EncAt + 40
+const h2EncPend = h2EncAt + 48
+const h2EncEmit = h2EncAt + 56
+const h2EncSz = h2EncAt + 64
+const h2EncSlots = h2EncSz + h2EncEnts * 8
+const h2EncSlotW = 32 + h2EncVal
+// 書き直しの記憶: 符号器の状態の世代・前の入力の長さ（0 = 無し）・その時の世代・前の出力の長さ・前の入力・前の出力（どちらもh2EncMemoMaxまで）
+const h2EncMemoMax = 256
+const h2EncM = h2EncSlots + 5 * h2EncSlotW
+const h2EncGen = h2EncM
+const h2EncMIn = h2EncM + 8
+const h2EncMGen = h2EncM + 16
+const h2EncMOut = h2EncM + 24
+const h2EncMI = h2EncM + 32
+const h2EncMO = h2EncMI + h2EncMemoMax
+const h2EncEnd = h2EncMO + h2EncMemoMax
+// 書き直すブロックの大きさの上限（越えたらそのまま写す）
+const h2RwMax = 4096
+
 // ヘッダのブロックblkを解きながら検査し、HTTP/1.1の形の頭のテキスト（`GET /p?q HTTP/2\r\nhost: …\r\n…\r\n\r\n`）を
 // 置き場の a0 から（cs.ab[a0:]）直に書く。疑似ヘッダは普通の欄が出るまで控え（cs.pv）へ解き、最初の普通の欄でリクエスト行とhostの行を書く。
 // 結果 = (書いた後の位置, 印)。位置 < 0 はブロックが壊れている（COMPRESSION_ERROR）。印 >= 0 はリクエスト行の区切り
@@ -31,8 +76,19 @@ const h2Malformed = 1
 // 解いた量の上限（cs.mh）を越えたかはhpack.Overで見る。どの場合も置き場のa0より前は変えない（a0から先は書きかけが残りうる）。
 // 形の誤りを見つけた後も、表の同期のためにブロックの終わりまで解く。ここで見るのは欄ごとの形と疑似ヘッダの揃い方（どれも形の誤り）。
 // :pathの字・host・本文の長さ・UTF-8は、子のh2Finishが見る
+//
+// 直前に解いたブロックと同じバイト列が、同じ表の世代（dec.Gen）で来たら、解かずに前の頭のテキストを写す（記憶）。記憶するのは、解いても表を
+// 変えず（世代が進まない）、壊れていない・形の誤りが無い・上限を越えないブロックだけ: 解く結果はブロックのバイト列と表の中身だけで決まり、
+// 表の中身は世代が同じなら同じなので、写した結果は解いた結果と同じ。鍵はバイト列の全体の一致（衝突は起きない）。大きいブロックは記憶しない。
+// 初めてのブロックはバイト列だけを記憶し、同じブロックが続いた2回目に頭のテキストを記憶する（毎回違うブロックの列では、頭のテキストを写さない）
 func h2Fuse(cs mut h2C, dec mut internal.hpack.Dec, blk []byte, a0 int) (int, int) {
     internal.hpack.Begin(mut dec, cs.mh)
+    h := h2MemoHit(mut cs, dec, blk)
+    if h == 1 {
+        return h2Wm(mut cs.ab, a0, mut cs.hm, h2MemoText, h2Ld(mut cs.hm, h2MemoOl) - 1), h2Ld(mut cs.hm, h2MemoMeta)
+    }
+    g0 := dec.Gen
+
     sep := bytes(": ")
     none := bytes("")
     // 疑似ヘッダの値の位置と長さ（cs.pvの中。位置 -1 = 無い）
@@ -164,8 +220,64 @@ func h2Fuse(cs mut h2C, dec mut internal.hpack.Dec, blk []byte, a0 int) (int, in
     if nCookie > 1 {
         w = h2Cookies(mut cs.ab, lines, w, mut cs.pv)
     }
-    return h2Crlf(mut cs.ab, w), meta
+    a1 := h2Crlf(mut cs.ab, w)
+    if dec.Gen == g0 && !internal.hpack.Over(dec) && len(blk) <= h2MemoBlk && a1 - a0 <= h2MemoOut && len(cs.hm) > 0 {
+        h2MemoSave(mut cs, h, blk, a0, a1, meta, g0)
+    }
+    return a1, meta
 }
+
+// 記憶との照合: 0 = 違う（記憶が無い・バイト列か表の世代か上限が違う）・1 = 当たり（頭のテキストがある）・2 = バイト列は同じで頭のテキストがまだ無い
+func h2MemoHit(cs mut h2C, dec internal.hpack.Dec, blk []byte) int {
+    if len(cs.hm) == 0 || len(blk) == 0 || h2Ld(mut cs.hm, h2MemoKl) != len(blk) || h2Ld(mut cs.hm, h2MemoGen) != dec.Gen || h2Ld(mut cs.hm, h2MemoMh) != cs.mh {
+        return 0
+    }
+    mut i := 0
+    while i < len(blk) {
+        if cs.hm[h2MemoKey + i] != blk[i] {
+            return 0
+        }
+        i += 1
+    }
+    return if h2Ld(mut cs.hm, h2MemoOl) > 0 { 1 } else { 2 }
+}
+
+// 解いたブロックを記憶する（h = h2MemoHitの結果）。2なら頭のテキスト（ab[a0:a1]）と印を、それ以外ならバイト列と世代を
+func h2MemoSave(cs mut h2C, h int, blk []byte, a0 int, a1 int, meta int, g int) {
+    if h == 2 {
+        _ = h2Wm(mut cs.hm, h2MemoText, mut cs.ab, a0, a1 - a0)
+        h2St(mut cs.hm, h2MemoOl, a1 - a0 + 1)
+        h2St(mut cs.hm, h2MemoMeta, meta)
+    } else {
+        _ = h2W(mut cs.hm, h2MemoKey, blk, 0, len(blk))
+        h2St(mut cs.hm, h2MemoKl, len(blk))
+        h2St(mut cs.hm, h2MemoOl, 0)
+        h2St(mut cs.hm, h2MemoGen, g)
+        h2St(mut cs.hm, h2MemoMh, cs.mh)
+    }
+}
+
+// b[i:i+8]の64ビットの値（リトルエンディアン。iは記憶の列の頭の語の位置で、列の長さの内）
+func h2Ld(b mut []byte, i int) int {
+    return sysLoad64(b, i)
+}
+
+// b[i:i+8]へvを書く（リトルエンディアン。iはh2Ldと同じ）
+func h2St(b mut []byte, i int, v int) {
+    _ = sysStore64(b, i, v)
+}
+
+// ワードの読みと書きの組み込み（検査なし — 位置は記憶の列の頭の定数の語だけで、列はh2Initが固定の長さで取る）
+@intrinsic("load64")
+func sysLoad64(b []byte, i int) int
+
+@intrinsic("bstore64")
+func sysStore64(b []byte, i int, v int) int
+
+// 検査の自己検査のミュータントのビット（ビルド時の定数 — 通常のbuildは0で、分岐は畳まれる）。
+// 1 = 渡された席を返さない・2 = 返した席の語を戻さない・8 = 接続の終わりに錨を先に返す
+@intrinsic("std_mutant")
+func stdMutant() int
 
 // 控えに解いた欄の名前の種類（1 = :method・2 = :scheme・3 = :authority・4 = :path・0 = それ以外）。
 // 名前が静的表の添字1〜7から来た欄は、呼び手が添字で決める
@@ -335,7 +447,7 @@ func h2W(a mut []byte, w int, b []byte, s int, k int) int {
     return w + k
 }
 
-// h2Wと同じ（写す元をmutの持ち主から借りる）
+// h2Wと同じ（写す元をmutの持ち主から借りる）。FIXME(readonly-borrow): 読むだけの引数へ渡したmutの列は、その後ずっと凍結される（呼び出しの間だけ読ませる形が無い）。その形が入ったら、呼び手をh2Wに替えてこの関数を消す
 func h2Wm(a mut []byte, w int, b mut []byte, s int, k int) int {
     room := len(a) - w
     n1 := if k <= room { k } else { room }
@@ -352,7 +464,7 @@ func h2Wm(a mut []byte, w int, b mut []byte, s int, k int) int {
     return w + k
 }
 
-// b[s:s+n] が lit と等しい（大小を区別する。bはmutの持ち主から借りる）
+// b[s:s+n] が lit と等しい（大小を区別する。bはmutの持ち主から借りる）。FIXME(readonly-borrow): 読むだけの引数へ渡したmutの列は、その後ずっと凍結される（呼び出しの間だけ読ませる形が無い）。その形が入ったら、bを[]byteで受ける
 func h2IsM(b mut []byte, s int, n int, lit string) bool {
     l := bytes(lit)
     if n != len(l) {
@@ -368,7 +480,7 @@ func h2IsM(b mut []byte, s int, n int, lit string) bool {
     return true
 }
 
-// 値にNUL・CR・LFが無く、前後が空白でない（RFC 9113 8.2.1。bはmutの持ち主から借りる）
+// 値にNUL・CR・LFが無く、前後が空白でない（RFC 9113 8.2.1。bはmutの持ち主から借りる）。FIXME(readonly-borrow): 読むだけの引数へ渡したmutの列は、その後ずっと凍結される（呼び出しの間だけ読ませる形が無い）。その形が入ったら、bを[]byteで受ける
 func h2ValueOkM(b mut []byte, s int, n int) bool {
     if n > 0 && (b[s] == ' ' || b[s] == '\t' || b[s + n - 1] == ' ' || b[s + n - 1] == '\t') {
         return false
@@ -569,6 +681,179 @@ func h2Head(r Response, enc int, n int) []byte {
     return h2Block(freeze(h))
 }
 
+// 子が積む応答の頭: 飾りの無い応答（h2Plainの道）は、ブロックを組まずに記述（h2PlainD）を渡す。接続のtaskが符号器の表で1回で符号化する（h2EncPlain）。
+// それ以外はh2Headのブロック（接続のtaskが書き直す）
+func h2HeadD(r Response, enc int, n int) []byte {
+    if r.status == http.OK && r.validators == nil && r.headers == nil && len(r.cookies) == 0 && enc <= 1 && r.stream == nil && r.contentType != "" && len(bytes(r.contentType)) <= h2EncVal {
+        cc := h2CacheForm(r.cache)
+        if cc != 0 {
+            return h2PlainD(r.contentType, n, cc == 1, enc == 1)
+        }
+    }
+    if r.validators != nil && r.headers == nil && len(r.cookies) == 0 && (r.status == http.OK || r.status == http.NotModified) && badField(r, enc) == "" {
+        return h2ValidD(r, enc, n)
+    }
+    return h2Head(r, enc, n)
+}
+
+// 検証子つきの200 / 304（Staticの応答 — 任意ヘッダ・cookieなし）のブロックを、HTTP/1.1の頭のテキストを経ずに書く。バイト列はh2Head（putHeadの列 + Dateの行をh2Blockで）と同じ:
+// 各欄は静的表の名前の添字の、表に足さない字句
+func h2Valid(r Response, enc int, n int) []byte {
+    mut blk := mut []byte{}
+    internal.hpack.Status(mut blk, int(r.status))
+    nm := r.status == http.NotModified
+    if r.contentType != "" && !nm {
+        h2LitAt(mut blk, 31, bytes(r.contentType))
+    }
+    vs := r.validators
+    if vs != nil {
+        h2LitAt(mut blk, 34, bytes(vs.etag))
+        if vs.modified > 0 {
+            h2LitAt(mut blk, 44, bytes(httpDate(vs.modified)))
+        }
+    }
+    cv := if r.cache == nil { "private" } else { cacheValue(r.cache) }
+    if cv != "" {
+        h2LitAt(mut blk, 24, bytes(cv))
+    }
+    if enc == 2 {
+        h2LitAt(mut blk, 26, bytes("gzip"))
+    }
+    cd := r.coded
+    if enc == 3 && cd != nil && cd.encoding != "" {
+        h2LitAt(mut blk, 26, bytes(cd.encoding))
+    }
+    if enc > 0 {
+        h2LitAt(mut blk, 59, bytes("Accept-Encoding"))
+    }
+    if !nm && n >= 0 {
+        mut p := 1
+        mut nd := 1
+        while p * 10 <= n {
+            p = p * 10
+            nd += 1
+        }
+        blk = append(blk, byte(0x0f))
+        blk = append(blk, byte(28 - 15))
+        blk = append(blk, byte(nd))
+        while p > 0 {
+            blk = append(blk, byte(48 + n / p % 10))
+            p = p / 10
+        }
+    }
+    mut d0 := mut []byte{}
+    d0 = sysAppendDate(d0)
+    d := freeze(d0)
+    if len(d) > 10 {
+        h2LitAt(mut blk, 33, d[6:len(d) - 4])
+    }
+    return freeze(blk)
+}
+
+// 検証子つきの200 / 304の記述（接続のtaskが符号器の表で1回で符号化する — h2EncValid）: [0xfe][:statusの1バイト][旗][欄ごとに 長さ1バイト + 値][rtのDateの行]。
+// 旗 = 1 content-type・2 last-modified・4 cache-control・8 content-encoding・16 vary・32 content-length（etagは常に）。欄の順はh2Validと同じ。
+// 127バイト以上の値があれば記述にせず、h2Validのブロック（接続のtaskが書き直す）
+func h2ValidD(r Response, enc int, n int) []byte {
+    nm := r.status == http.NotModified
+    ct := if r.contentType != "" && !nm { r.contentType } else { "" }
+    mut et := ""
+    mut lm := 0
+    vs := r.validators
+    if vs != nil {
+        et = vs.etag
+        lm = vs.modified
+    }
+    cv := if r.cache == nil { "private" } else { cacheValue(r.cache) }
+    mut ce := if enc == 2 { "gzip" } else { "" }
+    cd := r.coded
+    if enc == 3 && cd != nil {
+        ce = cd.encoding
+    }
+    cl := !nm && n >= 0
+    if len(bytes(ct)) >= 127 || len(bytes(et)) >= 127 || lm >= dateMax || len(bytes(cv)) >= 127 || len(bytes(ce)) >= 127 {
+        return h2Valid(r, enc, n)
+    }
+    mut b := mut []byte{}
+    b = append(b, byte(0xfe))
+    b = append(b, byte(if nm { 0x8b } else { 0x88 }))
+    b = append(b, byte((if ct != "" { 1 } else { 0 }) | (if lm > 0 { 2 } else { 0 }) | (if cv != "" { 4 } else { 0 }) | (if ce != "" { 8 } else { 0 }) | (if enc > 0 { 16 } else { 0 }) | (if cl { 32 } else { 0 })))
+    if ct != "" {
+        h2DStr(mut b, bytes(ct))
+    }
+    h2DStr(mut b, bytes(et))
+    if lm > 0 {
+        b = append(b, byte(29))
+        dateInto(mut b, lm)
+    }
+    if cv != "" {
+        h2DStr(mut b, bytes(cv))
+    }
+    if ce != "" {
+        h2DStr(mut b, bytes(ce))
+    }
+    if enc > 0 {
+        h2DStr(mut b, bytes("Accept-Encoding"))
+    }
+    if cl {
+        mut p := 1
+        mut nd := 1
+        while p * 10 <= n {
+            p = p * 10
+            nd += 1
+        }
+        b = append(b, byte(nd))
+        while p > 0 {
+            b = append(b, byte(48 + n / p % 10))
+            p = p / 10
+        }
+    }
+    b = sysAppendDate(b)
+    return freeze(b)
+}
+
+// 記述の欄（長さ1バイト + 値）
+func h2DStr(b mut []byte, v []byte) {
+    b = append(b, byte(len(v)))
+    mut j := 0
+    while j < len(v) {
+        b = append(b, v[j])
+        j += 1
+    }
+}
+
+// 静的表の名前の添字idx（15以上）の、表に足さない字句（値vはHuffmanなし）
+func h2LitAt(blk mut []byte, idx int, v []byte) {
+    blk = append(blk, byte(0x0f))
+    blk = append(blk, byte(idx - 15))
+    internal.hpack.Str(mut blk, v)
+}
+
+// 飾りの無い応答の記述: [0xff][旗 — 1 = Cache-Control: private・2 = Vary: Accept-Encoding][content-typeの長さ][content-type][本文の長さnの8バイト]
+// [rtのDateの行（`Date: <値>\r\n\r\n` — 行が無ければ `\r\n` だけ）]。0xffで始まるヘッダのブロックは子のh2Headが作らない（静的表の添字は61まで）ので、
+// 接続のtaskが見分けられる
+func h2PlainD(ct string, n int, cc bool, vary bool) []byte {
+    mut b := mut []byte{}
+    b = append(b, byte(0xff))
+    b = append(b, byte((if cc { 1 } else { 0 }) | (if vary { 2 } else { 0 })))
+    cb := bytes(ct)
+    b = append(b, byte(len(cb)))
+    mut j := 0
+    while j < len(cb) {
+        b = append(b, cb[j])
+        j += 1
+    }
+    b = append(b, byte(n & 255))
+    b = append(b, byte((n >> 8) & 255))
+    b = append(b, byte((n >> 16) & 255))
+    b = append(b, byte((n >> 24) & 255))
+    b = append(b, byte((n >> 32) & 255))
+    b = append(b, byte((n >> 40) & 255))
+    b = append(b, byte((n >> 48) & 255))
+    b = append(b, byte((n >> 56) & 255))
+    b = sysAppendDate(b)
+    return freeze(b)
+}
+
 // h2Plainが書ける保存の方針か: 1 = 既定（Cache-Control: private）・2 = Unstated（欄を書かない）・0 = ほか
 func h2CacheForm(c Cache?) int {
     if c == nil {
@@ -678,7 +963,8 @@ func serveConnAny(c net.Conn, route func(Request) Response, maxHead int?, maxBod
         first = f
     }
     // TLSの接続の送り: sendFused / sendTimedがTLSの接続ではnet.Putで積む（RecvAfterが次の受けを待つ前に送る）。集めて送る形（gsend）は使わない（gp = false）
-    return serveCore((k) => internal.mux.RecvAfter(c, first, k), (b) => net.Send(c, b), route, c.fd, maxHead: maxHead, maxBody: maxBody, headWait: headWait, bodyWait: bodyWait, sendWait: sendWait, compression: compression, work: work, fsend: (b) => sendFused(c, b), tsend: (b, ms) => sendTimed(c, b, ms), gsend: (h, b) => {
+    mut cl := closeAt{kind: 0, hs: 0}
+    e := serveCore((k) => internal.mux.RecvAfter(c, first, k), (b) => net.Send(c, b), route, c.fd, mut cl, maxHead: maxHead, maxBody: maxBody, headWait: headWait, bodyWait: bodyWait, sendWait: sendWait, compression: compression, work: work, fsend: (b) => sendFused(c, b), tsend: (b, ms) => sendTimed(c, b, ms), gsend: (h, b) => {
         mut sent := false
         if gp {
             r := sendGather(c, h, b)
@@ -687,6 +973,10 @@ func serveConnAny(c net.Conn, route func(Request) Response, maxHead int?, maxBod
         }
         sent
     })
+    if e == nil {
+        closeTail(cl, c.fd, !tl, (k) => internal.mux.RecvAfter(c, first, k))
+    }
+    return e
 }
 
 // TLSの接続がALPNでh2に決まったか（本体の外 — 平文の接続の展開に状態を置かない）
@@ -871,6 +1161,11 @@ type h2C struct {
     rdyn int
     // TLS: 応答の全体のHEADERSがこの周の上限に収まらず、続きを次の周へ回した
     tmore bool
+    // 直前のh2Rewriteの出力が記憶の列（hm[h2EncMO:]）にある（記憶の当たり — cs.pvへ写していない）
+    rwHm bool
+    // TLS: h2FlushAllが次の周で回り始める枠（周の上限で止めた枠の続きから — 前の枠ばかりが先に送らないように）。
+    // 子は枠の列が空くまで次の合図を積まないので、0番から回しても順番は回り、違いを判別する題材は無い。列が詰まったままの枠が並ぶ形への備え
+    fnext int
     // 入場の待ちの列（報告2.8の(a)）: 揃ったストリーム（枠 | ストリームID << 8）をストリームIDの順に置き、入場の見込みがある間だけ頭から子を作る。
     // wb = 枠ごとの待ちの要求の置き場のバイト・wbytes = その和・resv = 接続の予約（和の上限 — 越える新しいストリームはREFUSED_STREAMでshed）
     wq mut []int
@@ -894,6 +1189,17 @@ type h2C struct {
     // 応答の符号器は表を使わないので、更新は0にして1回だけ送る（RFC 7541 4.2・6.3）
     tupd bool
     tsent bool
+    // 置き場の錨（std/internal/fcache.Anchorの値・0 = 無し）と、取りを試したか（接続の生涯に1回 — 置き場があれば最初の子のspawnの前、
+    // 無ければ最初の参照の本文を受けたとき）。mrec = muxの記録（枠ごとの渡した席の語と錨の語 — mux.WSeat・WAnchor）。
+    // 錨のある接続では、子が最後の本文の範囲の席を渡し、枠を空けるときに返す（gave = 返した数 — 接続の終わりに置き場の数えへ足す）
+    av int
+    atry bool
+    gave int
+    mrec []int
+    // ヘッダのブロックの記憶（h2Fuse）: 1本のバイト列に、解いたときの表の世代・印・解いた量の上限・ブロックの長さ（0 = 記憶なし）・
+    // 頭のテキストの長さ + 1（0 = まだ無い）の5語と、ブロックのバイト列・頭のテキストを置く（h2MemoGen〜h2MemoText）。
+    // h2Initが固定の長さで取る（取らない接続は記憶しない）。欄を1つにまとめるのは、h2Cが接続のtaskの本体の枠に載るため
+    hm mut []byte
 }
 
 // 枠ごとの列を0で満たし、窓と上限を置く（接続の初めに1回）。列は1本ずつ埋める（regionの先端で伸びる — 交互に伸ばすと伸びるたびに写しが残る）
@@ -914,6 +1220,12 @@ func h2Init(cs mut h2C, mh int, mb int, hu int) {
     h2Fill(mut cs.wb, h2Slots, 0)
     h2Fill(mut cs.q, h2Slots * 8, 0)
     h2Fill(mut cs.ovn, h2Slots, 0)
+    growLen(mut cs.hm, h2EncEnd, h2EncEnd)
+    // 最初のヘッダのブロックの頭で、表の大きさの更新（4096 → h2EncMax）を送る（RFC 7541 4.2）
+    h2St(mut cs.hm, h2EncL, h2EncMax)
+    h2St(mut cs.hm, h2EncPMin, h2EncMax)
+    h2St(mut cs.hm, h2EncPFin, h2EncMax)
+    h2St(mut cs.hm, h2EncPend, 1)
     cs.mh = mh
     cs.mb = mb
     cs.hu = hu
@@ -1028,6 +1340,7 @@ func h2Alloc(cs mut h2C, sid int) int {
 
 // 枠を空ける（置き場の区間も捨てる）
 func h2Release(cs mut h2C, slot int) {
+    h2SeatBack(mut cs, slot)
     h2DropStore(mut cs, slot)
     cs.sst[slot] = h2Free
     cs.sid[slot] = 0
@@ -1035,6 +1348,33 @@ func h2Release(cs mut h2C, slot int) {
         cs.fl = slot
     }
     cs.active -= 1
+}
+
+// 枠slotの子が渡した席（最後の本文の参照の範囲を持つ — 子はその合図を積む前に渡す）を返す。枠を空けるときに1回
+// （合図は写し終えたか捨てた後。子が渡した後に死んでも、死んだ枠の片付けがここを通る）
+func h2SeatBack(cs mut h2C, slot int) {
+    if cs.av != 0 {
+        w := internal.mux.RecWord(cs.mrec, internal.mux.WSeat + slot)
+        if w != 0 {
+            if (stdMutant() & 2) == 0 {
+                internal.mux.SetRecWord(cs.mrec, internal.mux.WSeat + slot, 0)
+            }
+            if (stdMutant() & 1) == 0 {
+                _ = internal.fcache.Give(cs.mrec, w - 1, cs.av)
+            }
+            cs.gave += 1
+        }
+    }
+}
+
+// 錨を取る（接続の生涯に1回・取れなければ子は今の形で送る）。接続のtaskのチェーンに積むので、受けのループの本体から呼ぶ（leaseの字面のブロックの中で呼ばない）
+func h2Anchor(cs mut h2C) {
+    cs.atry = true
+    v := internal.fcache.Anchor(cs.mrec)
+    if v != 0 {
+        cs.av = v
+        internal.mux.SetRecWord(cs.mrec, internal.mux.WAnchor, v)
+    }
 }
 
 // 枠の置き場の区間を捨てる。生きている区間が無くなったら置き場を空にする
@@ -1340,8 +1680,10 @@ func h2Settings(cs mut h2C, f internal.h2frame.Frame, b []byte, p int, n int, ou
         if id == internal.h2frame.MaxFrameSize {
             cs.peerMax = v
         } else if id == internal.h2frame.HeaderTableSize {
-            // 相手のデコーダの上限が下がった: 次のヘッダのブロックの頭で更新を送る（送らないと、nghttp2は次のブロックをCOMPRESSION_ERRORにする）
-            if v < 4096 && !cs.tsent {
+            // 相手のデコーダの上限が変わった: 次のヘッダのブロックの頭で更新を送る（RFC 7541 4.2・RFC 9113 6.5.2。送らないと、nghttp2は次のブロックをCOMPRESSION_ERRORにする）
+            if len(cs.hm) > 0 {
+                h2EncPeer(mut cs, v)
+            } else if v < 4096 && !cs.tsent {
                 cs.tupd = true
             }
         } else if id == internal.h2frame.InitialWindowSize {
@@ -1653,28 +1995,564 @@ func h2Dequeue(cs mut h2C) int {
     return e
 }
 
-// 次のヘッダのブロックの頭に付ける表の大きさの更新のバイト数（0か1 — 付けるなら付けたことにする）
+// 次のヘッダのブロックの頭に付ける表の大きさの更新のバイト数（0 = 付けない）。付けるなら付けたことにし、符号器の表をその上限へ縮める
+// （小さい方まで追い出してから最後の上限にする — RFC 7541 4.2: 間に縮んだら、その最小を先に送る）。記憶の列の無い接続は、相手が下げたときに0を1回
 func h2TblUpd(cs mut h2C) int {
-    if !cs.tupd {
+    if len(cs.hm) == 0 {
+        if !cs.tupd {
+            return 0
+        }
+        cs.tupd = false
+        cs.tsent = true
+        return 1
+    }
+    p := h2Ld(mut cs.hm, h2EncPend)
+    if p == 0 {
+        h2St(mut cs.hm, h2EncEmit, 0)
         return 0
     }
-    cs.tupd = false
-    cs.tsent = true
-    return 1
+    mn := h2Ld(mut cs.hm, h2EncPMin)
+    fin := h2Ld(mut cs.hm, h2EncPFin)
+    h2EncEvict(mut cs, mn)
+    h2St(mut cs.hm, h2EncL, fin)
+    h2St(mut cs.hm, h2EncPend, 0)
+    h2St(mut cs.hm, h2EncEmit, p)
+    h2EncBump(mut cs)
+    return h2UpdLen(mn) + (if p == 2 { h2UpdLen(fin) } else { 0 })
 }
 
-// 表の大きさの更新（0 — 1バイトの0x20）を積む（u = h2TblUpdの結果）
+// 表の大きさの更新（u = h2TblUpdの結果のバイト数）を積む
 func h2oUpd(fd int, cs mut h2C, out mut []byte, u int) {
     if u == 0 {
         return
     }
     if fd < 0 {
-        out = append(out, byte(0x20))
+        mut i := 0
+        while i < u {
+            out = append(out, byte(0))
+            i += 1
+        }
+        _ = h2UpdWrite(mut cs.hm, mut out, len(out) - u)
     } else {
-        h2oSpill(mut cs, mut out)
-        h2oRoom(mut cs, 1)
-        cs.ob[cs.obn] = byte(0x20)
-        cs.obn += 1
+        cs.obn = h2UpdWrite(mut cs.hm, mut cs.ob, cs.obn)
+    }
+}
+
+// h2TblUpdが決めた更新（hm = 記憶の列）をdst[at:]へ書き、書いた後の位置を返す（記憶の列の無い接続は0x20の1バイト）
+func h2UpdWrite(hm mut []byte, dst mut []byte, at int) int {
+    if len(hm) == 0 {
+        dst[at] = byte(0x20)
+        return at + 1
+    }
+    fin := h2Ld(mut hm, h2EncPFin)
+    if h2Ld(mut hm, h2EncEmit) == 2 {
+        return h2UpdOne(mut dst, h2UpdOne(mut dst, at, h2Ld(mut hm, h2EncPMin)), fin)
+    }
+    return h2UpdOne(mut dst, at, fin)
+}
+
+// 表の大きさの更新1つ（5ビットの前置きの整数 — RFC 7541 5.1・6.3）
+func h2UpdOne(dst mut []byte, at int, v int) int {
+    if v < 31 {
+        dst[at] = byte(0x20 | v)
+        return at + 1
+    }
+    dst[at] = byte(0x3f)
+    mut r := v - 31
+    mut a := at + 1
+    while r >= 128 {
+        dst[a] = byte((r & 127) | 128)
+        r = r >> 7
+        a += 1
+    }
+    dst[a] = byte(r)
+    return a + 1
+}
+
+func h2UpdLen(v int) int {
+    return if v < 31 { 1 } else if v - 31 < 128 { 2 } else if v - 31 < 16384 { 3 } else { 4 }
+}
+
+// 相手のSETTINGS_HEADER_TABLE_SIZEがvになった: 符号器の上限 = min(v, h2EncMax)。次のブロックの頭で更新を送る（間の最小と最後）
+func h2EncPeer(cs mut h2C, v int) {
+    nl := if v < h2EncMax { v } else { h2EncMax }
+    p := h2Ld(mut cs.hm, h2EncPend)
+    cur := if p > 0 { h2Ld(mut cs.hm, h2EncPFin) } else { h2Ld(mut cs.hm, h2EncL) }
+    if p == 0 && nl == cur {
+        return
+    }
+    mn := if p > 0 { imin(h2Ld(mut cs.hm, h2EncPMin), nl) } else { nl }
+    h2St(mut cs.hm, h2EncPMin, mn)
+    h2St(mut cs.hm, h2EncPFin, nl)
+    h2St(mut cs.hm, h2EncPend, if mn < nl { 2 } else { 1 })
+}
+
+// 名前（静的表の添字）ごとの、表に足してよい欄の番号（許可の一覧 — 0 = cache-control・1 = content-length・2 = content-type・3 = date・4 = vary・-1 = 足さない）。
+// 秘密になりうる欄（set-cookie・利用者が付けた任意の欄）は一覧に入れない（RFC 7541 7.1）
+func h2EncSlot(idx int) int {
+    return if idx == 24 { 0 } else if idx == 28 { 1 } else if idx == 31 { 2 } else if idx == 33 { 3 } else if idx == 59 { 4 } else { -1 }
+}
+
+func h2EncNameLen(s int) int {
+    return if s == 0 { 13 } else if s == 1 { 14 } else if s == 2 { 12 } else { 4 }
+}
+
+// 大きさの和がlim以下になるまで古い項目を外す（RFC 7541 4.3・4.4）
+func h2EncEvict(cs mut h2C, lim int) {
+    while h2Ld(mut cs.hm, h2EncIns) > h2Ld(mut cs.hm, h2EncEv) && h2Ld(mut cs.hm, h2EncSize) > lim {
+        h2EncPop(mut cs)
+    }
+}
+
+// 符号器の状態の世代を進める（書き直しの記憶を外す）
+func h2EncBump(cs mut h2C) {
+    h2St(mut cs.hm, h2EncGen, h2Ld(mut cs.hm, h2EncGen) + 1)
+}
+
+// 最も古い項目を外す
+func h2EncPop(cs mut h2C) {
+    h2EncBump(mut cs)
+    ev := h2Ld(mut cs.hm, h2EncEv)
+    h2St(mut cs.hm, h2EncSize, h2Ld(mut cs.hm, h2EncSize) - h2Ld(mut cs.hm, h2EncSz + (ev % h2EncEnts) * 8))
+    h2St(mut cs.hm, h2EncEv, ev + 1)
+}
+
+// 欄sの項目（大きさsz）を足す（足りなければ古い項目から外す — 呼び手は項目の大きさが上限以下のときだけ呼ぶ）。結果 = 足した項目の通算の番号
+func h2EncAdd(cs mut h2C, sz int) int {
+    while h2Ld(mut cs.hm, h2EncIns) > h2Ld(mut cs.hm, h2EncEv) && (h2Ld(mut cs.hm, h2EncSize) + sz > h2Ld(mut cs.hm, h2EncL) || h2Ld(mut cs.hm, h2EncIns) - h2Ld(mut cs.hm, h2EncEv) >= h2EncEnts) {
+        h2EncPop(mut cs)
+    }
+    a := h2Ld(mut cs.hm, h2EncIns)
+    h2St(mut cs.hm, h2EncSz + (a % h2EncEnts) * 8, sz)
+    h2St(mut cs.hm, h2EncIns, a + 1)
+    h2St(mut cs.hm, h2EncSize, h2Ld(mut cs.hm, h2EncSize) + sz)
+    return a
+}
+
+// a[ao:ao + n] と b[bo:bo + n] が等しい（8バイトずつ比べ、尾は1バイトずつ。aとbはmutの持ち主から借りる）。FIXME(readonly-borrow): 読むだけの引数へ渡したmutの列は、その後ずっと凍結される（呼び出しの間だけ読ませる形が無い）。その形が入ったら、aとbを[]byteで受ける
+func h2Eq(a mut []byte, ao int, b mut []byte, bo int, n int) bool {
+    mut j := 0
+    while j + 8 <= n {
+        if sysLoad64(a, ao + j) != sysLoad64(b, bo + j) {
+            return false
+        }
+        j += 8
+    }
+    while j < n {
+        if a[ao + j] != b[bo + j] {
+            return false
+        }
+        j += 1
+    }
+    return true
+}
+
+// 欄sl（許可の一覧の番号）の値 pv[vs:vs+vl] の書き方を決め、符号器の表と欄の席を進める。結果 = 62以上（その添字で引く）・
+// 1（増分の索引つきの字句で送る — 表に足した）・0（そのまま — 表に足さない）。前の応答の同じ欄と同じ値で、その欄の最新の項目が生きていて同じ値なら添字・
+// 同じ値で項目が無ければ足す・違う値ならそのまま（前の値として席に置く）
+func h2EncDecide(cs mut h2C, sl int, vs int, vl int) int {
+    b := h2EncSlots + sl * h2EncSlotW
+    if vl > h2EncVal {
+        if h2Ld(mut cs.hm, b) != 0 {
+            h2St(mut cs.hm, b, 0)
+            h2St(mut cs.hm, b + 24, 0)
+            h2EncBump(mut cs)
+        }
+        return 0
+    }
+    same := h2Ld(mut cs.hm, b) == vl + 1 && h2Eq(mut cs.hm, b + 32, mut cs.pv, vs, vl)
+    if !same {
+        h2EncBump(mut cs)
+        h2St(mut cs.hm, b, vl + 1)
+        h2St(mut cs.hm, b + 16, 0)
+        h2St(mut cs.hm, b + 24, 0)
+        _ = h2Wm(mut cs.hm, b + 32, mut cs.pv, vs, vl)
+        return 0
+    }
+    a := h2Ld(mut cs.hm, b + 8)
+    ins := h2Ld(mut cs.hm, h2EncIns)
+    if h2Ld(mut cs.hm, b + 16) == 1 && a >= h2Ld(mut cs.hm, h2EncEv) && a < ins {
+        return 62 + ins - 1 - a
+    }
+    sz := 32 + h2EncNameLen(sl) + vl
+    if sz > h2Ld(mut cs.hm, h2EncL) {
+        return 0
+    }
+    h2EncBump(mut cs)
+    h2St(mut cs.hm, b + 8, h2EncAdd(mut cs, sz))
+    h2St(mut cs.hm, b + 16, 1)
+    return 1
+}
+
+// 子のブロックの欄（表現 pv[i:e]・名前の添字idx・値の表現の始まりvq・値 pv[vs:vs+vl]）を pv[w:] へ書き直し、書いた後の位置を返す
+func h2EncField(cs mut h2C, idx int, sl int, i int, vq int, vs int, vl int, e int, w int) int {
+    r := h2EncDecide(mut cs, sl, vs, vl)
+    if r >= 62 {
+        cs.pv[w] = byte(0x80 | r)
+        return w + 1
+    }
+    if r == 1 {
+        cs.pv[w] = byte(0x40 | idx)
+        return h2Self(mut cs.pv, w + 1, vq, e - vq)
+    }
+    return h2Self(mut cs.pv, w, i, e - i)
+}
+
+// a[p:n]のHPACKの整数（前置きのビット数bits — RFC 7541 5.1）。結果 = (値, 次の位置)。壊れていれば次の位置 < 0
+func h2RdInt(a mut []byte, p int, n int, bits int) (int, int) {
+    if p >= n {
+        return 0, 0 - 1
+    }
+    m := (1 << bits) - 1
+    mut v := int(a[p]) & m
+    mut q := p + 1
+    if v < m {
+        return v, q
+    }
+    mut sh := 0
+    while true {
+        if q >= n || sh > 21 {
+            return 0, 0 - 1
+        }
+        c := int(a[q])
+        v += (c & 127) << sh
+        q += 1
+        if c < 128 {
+            return v, q
+        }
+        sh += 7
+    }
+    return 0, 0 - 1
+}
+
+// 子のブロック a[0:n] が書き直せる表現だけか（静的表の添字〔1バイト〕・表に足さない字句・決して足さない字句。名前は静的表の添字か字句）
+func h2RwOk(a mut []byte, n int) bool {
+    mut i := 0
+    while i < n {
+        b := int(a[i])
+        if b >= 0x80 {
+            if (b & 127) == 0 || (b & 127) >= 62 {
+                return false
+            }
+            i += 1
+        } else if b >= 0x20 {
+            return false
+        } else {
+            idx, q := h2RdInt(mut a, i, n, 4)
+            if q < 0 || idx > 61 {
+                return false
+            }
+            mut e := q
+            if idx == 0 {
+                l, s := h2RdInt(mut a, e, n, 7)
+                if s < 0 || s + l > n {
+                    return false
+                }
+                e = s + l
+            }
+            l2, s2 := h2RdInt(mut a, e, n, 7)
+            if s2 < 0 || s2 + l2 > n {
+                return false
+            }
+            i = s2 + l2
+        }
+    }
+    return true
+}
+
+// 合図sgの応答のヘッダのブロック（nバイト）を符号器の表で書き直し、cs.pv[n:n + 結果]に置く。書き直さない（記憶の列の無い接続・大きい・
+// 書き直せない表現がある）なら -1（呼び手は合図からそのまま写す — 表は変えない）。
+// 許可の一覧の欄の表に足さない字句だけを書き直す: 表にあれば添字、前の応答と同じ値なら表に足す字句で送って足す、それ以外はそのまま
+func h2Rewrite(cs mut h2C, sg internal.mux.Sig, n int) int {
+    if n == 0 || n > h2RwMax {
+        return 0 - 1
+    }
+    if len(cs.pv) < 2 * n + h2PlainRoom {
+        growLen(mut cs.pv, 2 * n + h2PlainRoom, 2 * n + h2PlainRoom)
+    }
+    internal.mux.CopyAt(mut cs.pv, 0, sg, 0, n)
+    cs.rwHm = false
+    if len(cs.hm) == 0 {
+        return if int(cs.pv[0]) == 0xff { h2EncPlain(mut cs, n) } else if int(cs.pv[0]) == 0xfe { h2EncValid(mut cs, n) } else { 0 - 1 }
+    }
+    ol := h2RwHit(mut cs, n)
+    if ol >= 0 {
+        cs.rwHm = true
+        return ol
+    }
+    return h2RwMiss(mut cs, n)
+}
+
+// 記述（h2PlainD）の符号化に要る作業域の余り（出力と、定数・10進の置き場）
+const h2PlainRoom = 320
+
+// 記述 pv[0:n]（h2PlainD）を符号化してpv[n:]に置き、長さを返す。欄の順はh2Plainと同じ（:status 200・content-type・cache-control・vary・content-length・date）。
+// 記憶の列の無い接続・上限0は表に足さない字句だけ
+func h2EncPlain(cs mut h2C, n int) int {
+    fl := int(cs.pv[1])
+    cl := int(cs.pv[2])
+    lo := 3 + cl
+    ln := sysLoad64(cs.pv, lo)
+    // 定数と10進の置き場（出力より後ろ）
+    sc := n + 160 + cl
+    mut p := 1
+    mut nd := 1
+    while p * 10 <= ln {
+        p = p * 10
+        nd += 1
+    }
+    mut j := sc + 32
+    while p > 0 {
+        cs.pv[j] = byte(48 + ln / p % 10)
+        p = p / 10
+        j += 1
+    }
+    mut w := n
+    cs.pv[w] = byte(0x88)
+    w += 1
+    w = h2EncPut(mut cs, 31, 2, 3, cl, w)
+    if fl & 1 != 0 {
+        w = h2EncConst(mut cs, 24, 0, "private", sc, w)
+    }
+    if fl & 2 != 0 {
+        w = h2EncConst(mut cs, 59, 4, "Accept-Encoding", sc, w)
+    }
+    w = h2EncPut(mut cs, 28, 1, sc + 32, nd, w)
+    // rtのDateの行（lo + 8から）: `Date: ` の後ろ、`\r\n\r\n` の前が値（行が無ければ `\r\n` だけで欄を書かない）
+    if n - lo - 8 > 10 {
+        w = h2EncPut(mut cs, 33, 3, lo + 14, n - lo - 18, w)
+    }
+    return w - n
+}
+
+// 記述 pv[0:n]（h2ValidD）を符号化してpv[n:]に置き、長さを返す。結果のバイト列は、同じ応答のh2Validのブロックをh2RwBufが書き直したものと同じ
+// （許可の一覧の欄はh2EncPut・etag・last-modified・content-encodingは表に足さない字句のまま）
+func h2EncValid(cs mut h2C, n int) int {
+    fl := int(cs.pv[2])
+    mut i := 3
+    mut w := n
+    cs.pv[w] = cs.pv[1]
+    w += 1
+    if fl & 1 != 0 {
+        w = h2EncPut(mut cs, 31, 2, i + 1, int(cs.pv[i]), w)
+        i += 1 + int(cs.pv[i])
+    }
+    w = h2Lit(mut cs.pv, w, 34, i + 1, int(cs.pv[i]), 0)
+    i += 1 + int(cs.pv[i])
+    if fl & 2 != 0 {
+        w = h2Lit(mut cs.pv, w, 44, i + 1, int(cs.pv[i]), 0)
+        i += 1 + int(cs.pv[i])
+    }
+    if fl & 4 != 0 {
+        w = h2EncPut(mut cs, 24, 0, i + 1, int(cs.pv[i]), w)
+        i += 1 + int(cs.pv[i])
+    }
+    if fl & 8 != 0 {
+        w = h2Lit(mut cs.pv, w, 26, i + 1, int(cs.pv[i]), 0)
+        i += 1 + int(cs.pv[i])
+    }
+    if fl & 16 != 0 {
+        w = h2EncPut(mut cs, 59, 4, i + 1, int(cs.pv[i]), w)
+        i += 1 + int(cs.pv[i])
+    }
+    if fl & 32 != 0 {
+        w = h2EncPut(mut cs, 28, 1, i + 1, int(cs.pv[i]), w)
+        i += 1 + int(cs.pv[i])
+    }
+    // rtのDateの行: `Date: ` の後ろ、`\r\n\r\n` の前が値（行が無ければ `\r\n` だけで欄を書かない）
+    if n - i > 10 {
+        w = h2EncPut(mut cs, 33, 3, i + 6, n - i - 10, w)
+    }
+    return w - n
+}
+
+// 欄（名前の静的表の添字idx・許可の一覧の番号sl）の値 pv[vs:vs+vl] を pv[w:] へ符号化し、書いた後の位置を返す（決め方はh2EncDecide。
+// そのままの形は、静的表の名前の添字の表に足さない字句）
+func h2EncPut(cs mut h2C, idx int, sl int, vs int, vl int, w int) int {
+    if len(cs.hm) == 0 || h2Ld(mut cs.hm, h2EncL) == 0 {
+        return h2Lit(mut cs.pv, w, idx, vs, vl, 0)
+    }
+    r := h2EncDecide(mut cs, sl, vs, vl)
+    if r >= 62 {
+        cs.pv[w] = byte(0x80 | r)
+        return w + 1
+    }
+    return h2Lit(mut cs.pv, w, idx, vs, vl, r)
+}
+
+// 定数の欄（記述の道のCache-Control: private・Vary: Accept-Encoding — 値v。比べる・書くときだけ pv[sc:] へ写す）を符号化する。欄の席の印（32 + h2EncVal の前の語 — b + 24）が
+// 「前の値はこの道の定数」なら比べずに同じとみなす（席の値を書くほかの道は印を消す）
+func h2EncConst(cs mut h2C, idx int, sl int, v string, sc int, w int) int {
+    vb := bytes(v)
+    vl := len(vb)
+    if len(cs.hm) > 0 && h2Ld(mut cs.hm, h2EncL) > 0 {
+        b := h2EncSlots + sl * h2EncSlotW
+        if h2Ld(mut cs.hm, b + 24) == 1 {
+            a := h2Ld(mut cs.hm, b + 8)
+            ins := h2Ld(mut cs.hm, h2EncIns)
+            if h2Ld(mut cs.hm, b + 16) == 1 && a >= h2Ld(mut cs.hm, h2EncEv) && a < ins {
+                cs.pv[w] = byte(0x80 | (62 + ins - 1 - a))
+                return w + 1
+            }
+        }
+        _ = h2W(mut cs.pv, sc, vb, 0, vl)
+        w1 := h2EncPut(mut cs, idx, sl, sc, vl, w)
+        h2St(mut cs.hm, b + 24, 1)
+        return w1
+    }
+    _ = h2W(mut cs.pv, sc, vb, 0, vl)
+    return h2EncPut(mut cs, idx, sl, sc, vl, w)
+}
+
+// 静的表の名前の添字idxの字句（inc = 1: 増分の索引つき〔6ビットの前置き〕・0: 表に足さない〔4ビットの前置き〕）と値 a[vs:vs+vl]（Huffmanなし・長さは127未満）を a[w:] へ
+func h2Lit(a mut []byte, w int, idx int, vs int, vl int, inc int) int {
+    mut o := w
+    if inc == 1 {
+        a[o] = byte(0x40 | idx)
+        o += 1
+    } else if idx < 15 {
+        a[o] = byte(idx)
+        o += 1
+    } else {
+        a[o] = byte(0x0f)
+        a[o + 1] = byte(idx - 15)
+        o += 2
+    }
+    a[o] = byte(vl)
+    return h2Self(mut a, o + 1, vs, vl)
+}
+
+// cs.pv[0:n]（子のブロックの写し — cs.pvの長さは2n以上）を書き直してcs.pv[n:]に置き、長さを返す（書き直せなければ -1・表は変えない）
+func h2RwBuf(cs mut h2C, n int) int {
+    ol := h2RwHit(mut cs, n)
+    if ol >= 0 {
+        _ = h2Wm(mut cs.pv, n, mut cs.hm, h2EncMO, ol)
+        return ol
+    }
+    return h2RwMiss(mut cs, n)
+}
+
+// 記憶の当たりなら出力の長さ（出力はhm[h2EncMO:]）・外れは -1。前の入力と同じバイト列で、その後に符号器の状態が変わっていなければ、
+// 前の出力と同じ（出力は入力と状態だけで決まる）
+func h2RwHit(cs mut h2C, n int) int {
+    g := h2Ld(mut cs.hm, h2EncGen)
+    if h2Ld(mut cs.hm, h2EncMIn) == n && h2Ld(mut cs.hm, h2EncMGen) == g && h2Eq(mut cs.hm, h2EncMI, mut cs.pv, 0, n) {
+        return h2Ld(mut cs.hm, h2EncMOut)
+    }
+    return 0 - 1
+}
+
+// 記憶の外れの書き直し（h2RwBufの残り）
+func h2RwMiss(cs mut h2C, n int) int {
+    g := h2Ld(mut cs.hm, h2EncGen)
+    if int(cs.pv[0]) == 0xff {
+        k := h2EncPlain(mut cs, n)
+        h2EncMemo(mut cs, n, k, g)
+        return k
+    }
+    if int(cs.pv[0]) == 0xfe {
+        k := h2EncValid(mut cs, n)
+        h2EncMemo(mut cs, n, k, g)
+        return k
+    }
+    if !h2RwOk(mut cs.pv, n) {
+        return 0 - 1
+    }
+    lim := h2Ld(mut cs.hm, h2EncL)
+    mut i := 0
+    mut w := n
+    while i < n {
+        b := int(cs.pv[i])
+        if b >= 0x80 {
+            cs.pv[w] = cs.pv[i]
+            w += 1
+            i += 1
+        } else {
+            // 整数は1バイトの形を先に（h2RwOkが形を確かめた後）
+            mut idx := b & 15
+            mut vq := i + 1
+            if idx == 15 {
+                x, y := h2RdInt(mut cs.pv, i, n, 4)
+                idx = x
+                vq = y
+            }
+            if idx == 0 {
+                l, s := h2RdInt(mut cs.pv, vq, n, 7)
+                vq = s + l
+            }
+            mut vl := int(cs.pv[vq]) & 127
+            mut vs := vq + 1
+            if vl == 127 {
+                x, y := h2RdInt(mut cs.pv, vq, n, 7)
+                vl = x
+                vs = y
+            }
+            e := vs + vl
+            sl := if idx > 0 { h2EncSlot(idx) } else { 0 - 1 }
+            if b >= 0x10 || (int(cs.pv[vq]) & 0x80) != 0 || sl < 0 || lim == 0 {
+                w = h2Self(mut cs.pv, w, i, e - i)
+            } else {
+                w = h2EncField(mut cs, idx, sl, i, vq, vs, vl, e, w)
+            }
+            i = e
+        }
+    }
+    h2EncMemo(mut cs, n, w - n, g)
+    return w - n
+}
+
+// 書き直しの記憶に入力 pv[0:n] と出力 pv[n:n + k] を置く（書き直しの間に符号器の状態の世代がgから進まなかったときだけ）
+func h2EncMemo(cs mut h2C, n int, k int, g int) {
+    if n <= h2EncMemoMax && k <= h2EncMemoMax && h2Ld(mut cs.hm, h2EncGen) == g {
+        h2St(mut cs.hm, h2EncMIn, n)
+        h2St(mut cs.hm, h2EncMGen, g)
+        h2St(mut cs.hm, h2EncMOut, k)
+        _ = h2Wm(mut cs.hm, h2EncMI, mut cs.pv, 0, n)
+        _ = h2Wm(mut cs.hm, h2EncMO, mut cs.pv, n, k)
+    }
+}
+
+// a[s:s + k] を a[w:] へ写して書いた後の位置を返す（w ≥ s + k — 重ならない前へ進む写し）
+func h2Self(a mut []byte, w int, s int, k int) int {
+    // 8バイトずつ（w ≥ s + k なので、語の写しも前へ進む写しと同じ）
+    mut j := 0
+    while j + 8 <= k {
+        _ = sysStore64(a, w + j, sysLoad64(a, s + j))
+        j += 8
+    }
+    while j < k {
+        a[w + j] = a[s + j]
+        j += 1
+    }
+    return w + k
+}
+
+// 書き直した出力（cs.pv[s:s + k]・記憶の当たりはhm[h2EncMO:]から）を積む（TLSはoutの尾・平文は送りのバッファの尾。平文の空きはフレームの頭を積んだh2oHeadが取ってある）
+func h2oPv(fd int, cs mut h2C, out mut []byte, s int, k int) {
+    if cs.rwHm {
+        if fd < 0 {
+            h2Cat(mut out, mut cs.hm, h2EncMO, h2EncMO + k)
+        } else {
+            cs.obn = h2Wm(mut cs.ob, cs.obn, mut cs.hm, h2EncMO, k)
+        }
+    } else if fd < 0 {
+        h2Cat(mut out, mut cs.pv, s, s + k)
+    } else {
+        cs.obn = h2Wm(mut cs.ob, cs.obn, mut cs.pv, s, k)
+    }
+}
+
+// 応答のHEADERS（合図sgの頭のnバイト）を積む: 表の大きさの更新 → 書き直し → フレームの頭 → 更新のバイト → ブロック
+func h2oBlk(fd int, cs mut h2C, out mut []byte, sg internal.mux.Sig, n int, flags int, sid int) {
+    u := h2TblUpd(mut cs)
+    k := h2Rewrite(mut cs, sg, n)
+    bl := (if k >= 0 { k } else { n }) + u
+    h2oHead(fd, mut cs, mut out, bl, bl, internal.h2frame.Headers, flags, sid)
+    h2oUpd(fd, mut cs, mut out, u)
+    if k >= 0 {
+        h2oPv(fd, mut cs, mut out, n, k)
+    } else {
+        h2oSig(fd, mut cs, mut out, sg, 0, n)
     }
 }
 
@@ -1684,7 +2562,12 @@ func h2DirectOut(cs mut h2C, out mut []byte, sid int, code int) {
     u := h2TblUpd(mut cs)
     internal.h2frame.PutHead(mut out, len(blk) + u, internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, sid)
     if u > 0 {
-        out = append(out, byte(0x20))
+        mut i := 0
+        while i < u {
+            out = append(out, byte(0))
+            i += 1
+        }
+        _ = h2UpdWrite(mut cs.hm, mut out, len(out) - u)
     }
     for x <- blk {
         out = append(out, x)
@@ -1705,7 +2588,7 @@ func h2Send(fd int, cs mut h2C, out mut []byte) error? {
     return nil
 }
 
-// 平文: outのまだ移していない分（制御フレーム）を送りのバッファの尾へ移す。送りのバッファへ書く前に呼び、フレームの順を保つ
+// 平文: outのまだ移していない分（制御フレーム）を送りのバッファの尾へ移す。送りのバッファへ書く前に呼び、フレームの順を保つ。FIXME(region-append-copy): regionの先端から外れた列へのappendは、積むたびに列の全体を写し直す。写し直しが無くなったら、送りのバッファ（ob・obn）とこの移しをやめ、平文もTLSと同じく周ごとのoutへappendで積む
 func h2oSpill(cs mut h2C, out mut []byte) {
     if cs.osent < len(out) {
         h2oRoom(mut cs, len(out) - cs.osent)
@@ -1719,7 +2602,7 @@ func h2oSpill(cs mut h2C, out mut []byte) {
     }
 }
 
-// 平文: 送りのバッファの尾にnバイトの空きを作る（足りなければ倍の大きさの新しいバッファへ写す）
+// 平文: 送りのバッファの尾にnバイトの空きを作る（足りなければ倍の大きさの新しいバッファへ写す）。FIXME(region-append-copy): regionの先端から外れた列へのappendは、積むたびに列の全体を写し直す。写し直しが無くなったら、空きの管理をやめて周ごとのoutへappendで積む
 func h2oRoom(cs mut h2C, n int) {
     if cs.obn + n > len(cs.ob) {
         mut want := len(cs.ob) * 2
@@ -1743,13 +2626,13 @@ func h2oRoom(cs mut h2C, n int) {
     }
 }
 
-// フレームの頭を積む（TLSはoutの尾・平文は送りのバッファの尾）
-func h2oHead(fd int, cs mut h2C, out mut []byte, n int, typ int, flags int, sid int) {
+// フレームの頭を積む（TLSはoutの尾・平文は送りのバッファの尾）。平文は、頭の後に続けて積むmoreバイト（h2oUpd・h2oPv・h2oSigが書く中身）の空きもここで取る
+func h2oHead(fd int, cs mut h2C, out mut []byte, n int, more int, typ int, flags int, sid int) {
     if fd < 0 {
         internal.h2frame.PutHead(mut out, n, typ, flags, sid)
     } else {
         h2oSpill(mut cs, mut out)
-        h2oRoom(mut cs, internal.h2frame.HeadLen)
+        h2oRoom(mut cs, internal.h2frame.HeadLen + more)
         o := cs.obn
         cs.ob[o] = byte((n >> 16) & 0xff)
         cs.ob[o + 1] = byte((n >> 8) & 0xff)
@@ -1764,13 +2647,11 @@ func h2oHead(fd int, cs mut h2C, out mut []byte, n int, typ int, flags int, sid 
     }
 }
 
-// 合図のバイト列の [off, off + n) を積む（TLSはoutの尾・平文は送りのバッファの尾）
+// 合図のバイト列の [off, off + n) を積む（TLSはoutの尾・平文は送りのバッファの尾。平文の空きはフレームの頭を積んだh2oHeadが取ってある）
 func h2oSig(fd int, cs mut h2C, out mut []byte, sg internal.mux.Sig, off int, n int) {
     if fd < 0 {
         internal.mux.AppendAt(mut out, sg, off, n)
     } else {
-        h2oSpill(mut cs, mut out)
-        h2oRoom(mut cs, n)
         internal.mux.CopyAt(mut cs.ob, cs.obn, sg, off, n)
         cs.obn += n
     }
@@ -1868,10 +2749,7 @@ func h2FlushSlot(fd int, m internal.mux.Mux, cs mut h2C, slot int, out mut []byt
         k := internal.mux.Kind(sg)
         if k == internal.mux.Head || k == internal.mux.HeadEnd {
             n := internal.mux.Len(sg)
-            u := h2TblUpd(mut cs)
-            h2oHead(fd, mut cs, mut out, n + u, internal.h2frame.Headers, internal.h2frame.EndHeaders | (if k == internal.mux.HeadEnd { internal.h2frame.EndStream } else { 0 }), sid)
-            h2oUpd(fd, mut cs, mut out, u)
-            h2oSig(fd, mut cs, mut out, sg, 0, n)
+            h2oBlk(fd, mut cs, mut out, sg, n, internal.h2frame.EndHeaders | (if k == internal.mux.HeadEnd { internal.h2frame.EndStream } else { 0 }), sid)
             internal.mux.Free(m, sg)
             h2Pop(mut cs, slot)
             if k == internal.mux.HeadEnd {
@@ -1883,15 +2761,12 @@ func h2FlushSlot(fd int, m internal.mux.Mux, cs mut h2C, slot int, out mut []byt
             if k == internal.mux.Whole && off == 0 {
                 // 応答の全体: 先にHEADERS（窓に依らない）。送った量は本文の頭（= ヘッダのブロックの長さ）から数える
                 hl := internal.mux.HeadLen(sg)
-                if fd < 0 && len(out) > 0 && len(out) + 10 + hl > h2TlsCap - 9 {
+                if fd < 0 && len(out) > 0 && len(out) + 112 + hl > h2TlsCap - 9 {
                     // TLS: この周の残りに収まらない。次の周で続ける（呼び手が自分へRoomの合図を積む）
                     cs.tmore = true
                     return nil
                 }
-                u := h2TblUpd(mut cs)
-                h2oHead(fd, mut cs, mut out, hl + u, internal.h2frame.Headers, internal.h2frame.EndHeaders, sid)
-                h2oUpd(fd, mut cs, mut out, u)
-                h2oSig(fd, mut cs, mut out, sg, 0, hl)
+                h2oBlk(fd, mut cs, mut out, sg, hl, internal.h2frame.EndHeaders, sid)
                 off = hl
                 cs.q[slot * 8 + 1] = off
             }
@@ -1923,13 +2798,17 @@ func h2FlushSlot(fd int, m internal.mux.Mux, cs mut h2C, slot int, out mut []byt
                 allow = 0
             }
             es := (k == internal.mux.RespEnd || k == internal.mux.Whole) && allow == rem
-            // 参照の合図はRespだけ（Whole・RespEndでは聞かない — rtへの呼び出しを応答ごとに足さない）
-            ref := k == internal.mux.Resp && internal.mux.IsRef(sg)
-            h2oHead(fd, mut cs, mut out, allow, internal.h2frame.Data, if es { internal.h2frame.EndStream } else { 0 }, sid)
+            // 参照の合図はResp・RespEnd（Wholeでは聞かない — rtへの呼び出しを応答ごとに足さない）
+            ref := (k == internal.mux.Resp || k == internal.mux.RespEnd) && internal.mux.IsRef(sg)
+            if ref && !cs.atry {
+                h2Anchor(mut cs)
+            }
+            cp := fd < 0 || allow <= h2CopyMax || ref
+            h2oHead(fd, mut cs, mut out, allow, if cp { allow } else { 0 }, internal.h2frame.Data, if es { internal.h2frame.EndStream } else { 0 }, sid)
             if fd < 0 {
                 // TLS: 本文の範囲もoutへ写す（暗号化して送る — 溜めのチャンクから直に送れない）
                 h2oSig(fd, mut cs, mut out, sg, off, allow)
-            } else if allow <= h2CopyMax || ref {
+            } else if cp {
                 // 参照の合図は写してから世代を確かめる（直に送ると、確かめる前に使い回された範囲が出ていく）
                 // 平文の小さい本文: 送りのバッファへ写す。まだ送っていない分がTLSの1周の量を越えるなら、先にそこまでを送る（1回のsendの大きさを抑える）
                 if cs.obn + allow > h2TlsCap {
@@ -2086,14 +2965,21 @@ func h2OvDrop(cs mut h2C, m internal.mux.Mux, slot int) int {
     return fins
 }
 
-// 窓が開いたかもしれない: 列の残った枠を全部送り直す
+// 窓が開いたかもしれない: 列の残った枠を全部送り直す。TLSでこの周が埋まったら、残りの枠は次の周へ回す（回り始めは止めた枠 — 毎周0番から回らない）
 func h2FlushAll(fd int, m internal.mux.Mux, cs mut h2C, out mut []byte) error? {
-    mut i := 0
-    while i < h2Slots {
+    mut n := 0
+    while n < h2Slots {
+        i := (cs.fnext + n) % h2Slots
         if cs.sst[i] != h2Free && cs.qn[i] > 0 {
+            if fd < 0 && len(out) >= h2TlsCap - 9 - 64 {
+                // TLS: この周が埋まった。残りの枠はこの枠から次の周で
+                cs.fnext = i
+                cs.tmore = true
+                return nil
+            }
             h2FlushSlot(fd, m, mut cs, i, mut out)?
         }
-        i += 1
+        n += 1
     }
     return nil
 }
@@ -2152,23 +3038,32 @@ func h2PostData(m internal.mux.Mux, sid int, slot int, q []byte, kind int) error
     return nil
 }
 
-// 置き場の記録hdの中身nバイトを、Maxずつ範囲の参照の合図で積み、最後に空のRespEndを積む（席は呼び手が持ち、これが返った後に返す。
+// 置き場の記録hdの中身nバイトを、RefMaxずつ範囲の参照の合図で積み、最後に空のRespEndを積む（席は呼び手が持ち、これが返った後に返す。
 // RespEndの枠の待ちで最後の参照の消費が分かるので、返した後に範囲を読む合図は残らない）。積めなければ（期限・孤児）io.Expired
-func h2SendRec(m internal.mux.Mux, sid int, slot int, anc []int, hd int, n int) error? {
+func h2SendRec(m internal.mux.Mux, sid int, slot int, anc []int, hd int, n int, seat int) error? {
     base := internal.fcache.DataAt(anc, hd)
     internal.mux.RefGen(m, slot, internal.fcache.EpochAt(anc, hd) | (((hd >> 48) & 65535) << 48))
+    // 接続の錨（無ければ0 — 最後まで今の形: 最後に空のRespEndを積み、その枠の待ちで最後の参照の消費を待ってから席を返す）
+    v := internal.mux.Word(m, anc, internal.mux.WAnchor)
     mut at := 0
     while at < n {
-        k := if n - at > internal.mux.Max { internal.mux.Max } else { n - at }
+        k := if n - at > internal.mux.RefMax { internal.mux.RefMax } else { n - at }
+        if v != 0 && at + k >= n {
+            // 最後の参照: 席を接続へ渡してからRespEndで積み、消費を待たずに終わる（接続が枠を空けるときに返す）。
+            // 席の印がチェーンの頭であること（Holdからここまでleaseを積まない）
+            internal.mux.SetWord(m, anc, internal.mux.WSeat + slot, seat + 1)
+            internal.fcache.HandOff(anc, seat, v)
+            return if internal.mux.PostRefEnd(m, sid, base + at, k, slot) != internal.mux.Ok { io.Expired{} } else { nil }
+        }
         if internal.mux.PostRef(m, sid, base + at, k, slot) != internal.mux.Ok {
+            internal.fcache.Release(anc, seat)
             return io.Expired{}
         }
         at += k
     }
-    if internal.mux.Post(m, internal.mux.RespEnd, sid, []byte{}, slot) != internal.mux.Ok {
-        return io.Expired{}
-    }
-    return nil
+    r := internal.mux.Post(m, internal.mux.RespEnd, sid, []byte{}, slot)
+    internal.fcache.Release(anc, seat)
+    return if r != internal.mux.Ok { io.Expired{} } else { nil }
 }
 
 // ストリームを取り消す合図（RST_STREAMの誤りの符号を1バイトで）と終わりの合図
@@ -2199,7 +3094,7 @@ func h2Child(h int, hl int, w int, route func(Request) Response, m internal.mux.
     mut hist := compress.gzip.History{}
     enc, bd := wire(resp, gz, fresh, ae, wk, mut hist)
     bl := if st == nil { len(bd) } else if ln != nil && enc != 2 { ln } else { -1 }
-    blk := h2Head(resp, enc, bl)
+    blk := h2HeadD(resp, enc, bl)
     if len(blk) > internal.mux.Max {
         if internal.mux.Post(m, internal.mux.HeadEnd, sid, h2Head(Status(http.InternalServerError), 0, 0), slot) != internal.mux.Ok {
             _ = internal.mux.Post(m, internal.mux.End, sid, []byte{}, slot)
@@ -2352,6 +3247,7 @@ func serveH2(fd int, tl bool, rx func(m internal.mux.Mux, k func([]byte)), tx fu
     _, e := task.Run((s task.Scope) => {
         mut cs := h2C{buf: mut []byte{}, bn: 0, hb: mut []byte{}, hbn: 0, hbSid: 0, hbEs: false, hbOld: false, ab: mut []byte{}, abn: 0, pv: mut []byte{}, seg: mut []int{}, segn: 0, live: 0, lastSid: 0, gone: -1, peerGone: false, acked: false, gotSet: false, peerMax: internal.h2frame.DefaultMaxFrame, peerInit: 65535, csend: 65535, crecv: h2ConnWin, active: 0, kids: 0, mh: 0, mb: 0, hu: 0, osent: 0, ob: mut []byte{}, obn: 0, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, bcl: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, rdyn: 0}
         h2Init(mut cs, mh, mb, hu + su)
+        cs.mrec = rec
         mut dec := internal.hpack.Dec{}
         internal.hpack.Init(mut dec)
         mut alive := if tl { tx(h2Settings0(mut cs)) == nil } else { h2Start(fd, mut cs) == nil }
@@ -2407,6 +3303,8 @@ func serveH2(fd int, tl bool, rx func(m internal.mux.Mux, k func([]byte)), tx fu
                 }
                 // 入場の見込みがある間だけ、列の頭から子を作る（ストリームの子を作る所はここ1つ）
                 mut spawned := false
+                // 置き場の有無は、子を作る波ごとに1回だけ引く（子ごとに引くと、置き場の無い接続で応答ごとの固定費になる）
+                mut looked := cs.atry
                 while alive && cs.wqn > 0 && internal.mux.AdmitRoom(cb) {
                     qe := h2Dequeue(mut cs)
                     slot := qe & 255
@@ -2420,6 +3318,13 @@ func serveH2(fd int, tl bool, rx func(m internal.mux.Mux, k func([]byte)), tx fu
                             if h2Inline {
                                 // 配置の印（net_op 5 の行き先 -2）: 子を今ここで先に走らせる
                                 _ = sysNetOp(5, -2, 0, 0)
+                            }
+                            // 置き場があるプロセスでは、最初の子の前に錨を取る（最初の波の子も最後の参照の席を渡して終われる）
+                            if !looked {
+                                looked = true
+                                if internal.fcache.Ready(cs.mrec) {
+                                    h2Anchor(mut cs)
+                                }
                             }
                             // 子が死ぬか切られたら、この枠の死んだビットが立つ（h2Deadが閉じる）
                             internal.mux.DieNext(m, slot, h)
@@ -2471,6 +3376,21 @@ func serveH2(fd int, tl bool, rx func(m internal.mux.Mux, k func([]byte)), tx fu
         // 登録簿から外してから終える（記録は接続のscopeのregionにある）
         internal.mux.UnregRoom(m)
         h2Drain(m, mut cs)
+        // 渡された席を全部返してから錨を返す（逆の順では、錨の返しを見た回収の走査が渡し中の席を空け、続く返しが二重になる）
+        if cs.av != 0 {
+            if (stdMutant() & 8) != 0 {
+                internal.fcache.Unanchor(cs.mrec, cs.av)
+            }
+            mut i := 0
+            while i < h2Slots {
+                h2SeatBack(mut cs, i)
+                i += 1
+            }
+            if (stdMutant() & 8) == 0 {
+                internal.fcache.Unanchor(cs.mrec, cs.av)
+            }
+            internal.fcache.Gave(cs.mrec, cs.gave)
+        }
         0
     })
     // scopeの誤り（子の死など）は返さず、接続を閉じるだけにする。HTTP/1.1でハンドラのpanicが接続を道連れにするのと同じ面で、

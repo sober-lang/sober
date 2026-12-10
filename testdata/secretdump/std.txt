@@ -1,8 +1,8 @@
 std/binary/binary.sober:14:6: secret std/binary.Load64
-std/crypto/ct.sober:26:6: secret std/crypto.Equal
-std/crypto/ct.sober:40:6: secret std/crypto.NonZero
-std/crypto/ct.sober:47:6: secret std/crypto.Select
-std/crypto/ct.sober:54:6: secret std/crypto.Wipe
+std/crypto/ct.sober:21:6: secret std/crypto.Equal
+std/crypto/ct.sober:35:6: secret std/crypto.NonZero
+std/crypto/ct.sober:42:6: secret std/crypto.Select
+std/crypto/ct.sober:49:6: secret std/crypto.Wipe
 std/crypto/aescbc/aescbc.sober:59:6: secret std/crypto/aescbc.Prepare
 std/crypto/aescbc/aescbc.sober:74:6: secret std/crypto/aescbc.Encrypt
 std/crypto/aescbc/aescbc.sober:96:6: secret std/crypto/aescbc.DecryptAt
@@ -121,28 +121,28 @@ std/pg/transport.sober:337:6: secret std/pg.putConn
 std/session/session.sober:141:6: secret std/session.KeyFrom
 std/session/session.sober:153:6: secret std/session.Mint
 std/session/session.sober:200:6: secret std/session.Open
-std/tls/tls.sober:206:6: secret std/tls.openConn
-std/tls/tls.sober:252:6: secret std/tls.stateOf
-std/tls/tls.sober:346:6: secret std/tls.newBlk
-std/tls/tls.sober:372:6: secret std/tls.putDir
-std/tls/tls.sober:395:6: secret std/tls.recvNet
-std/tls/tls.sober:560:6: secret std/tls.putAt
-std/tls/tls.sober:574:6: secret std/tls.carryTo
-std/tls/tls.sober:588:6: secret std/tls.seatUp
-std/tls/tls.sober:599:6: secret std/tls.pendAt
-std/tls/tls.sober:609:6: secret std/tls.pendCopy
-std/tls/tls.sober:630:6: secret std/tls.pendShift
-std/tls/tls.sober:680:6: secret std/tls.hbufOf
-std/tls/tls.sober:692:6: secret std/tls.putHbuf
-std/tls/tls.sober:705:6: secret std/tls.putNet
-std/tls/tls.sober:743:6: secret std/tls.sendNow
-std/tls/tls.sober:828:6: secret std/tls.flags
-std/tls/tls.sober:832:6: secret std/tls.setFlags
-std/tls/tls.sober:837:6: secret std/tls.setSeq
-std/tls/tls.sober:843:6: secret std/tls.writeDir
-std/tls/tls.sober:862:6: secret std/tls.writeBytes
-std/tls/tls.sober:882:6: secret std/tls.bview
-std/tls/tls.sober:887:6: secret std/tls.view
+std/tls/tls.sober:207:6: secret std/tls.openConn
+std/tls/tls.sober:254:6: secret std/tls.stateOf
+std/tls/tls.sober:348:6: secret std/tls.newBlk
+std/tls/tls.sober:374:6: secret std/tls.putDir
+std/tls/tls.sober:397:6: secret std/tls.recvNet
+std/tls/tls.sober:562:6: secret std/tls.putAt
+std/tls/tls.sober:576:6: secret std/tls.carryTo
+std/tls/tls.sober:590:6: secret std/tls.seatUp
+std/tls/tls.sober:601:6: secret std/tls.pendAt
+std/tls/tls.sober:611:6: secret std/tls.pendCopy
+std/tls/tls.sober:632:6: secret std/tls.pendShift
+std/tls/tls.sober:682:6: secret std/tls.hbufOf
+std/tls/tls.sober:694:6: secret std/tls.putHbuf
+std/tls/tls.sober:707:6: secret std/tls.putNet
+std/tls/tls.sober:750:6: secret std/tls.sendNow
+std/tls/tls.sober:835:6: secret std/tls.flags
+std/tls/tls.sober:839:6: secret std/tls.setFlags
+std/tls/tls.sober:844:6: secret std/tls.setSeq
+std/tls/tls.sober:850:6: secret std/tls.writeDir
+std/tls/tls.sober:869:6: secret std/tls.writeBytes
+std/tls/tls.sober:889:6: secret std/tls.bview
+std/tls/tls.sober:894:6: secret std/tls.view
 std/internal/pbkdf2/pbkdf2.sober:11:6: secret std/internal/pbkdf2.macPad
 std/internal/pbkdf2/pbkdf2.sober:25:6: secret std/internal/pbkdf2.mac
 std/internal/pbkdf2/pbkdf2.sober:39:6: secret std/internal/pbkdf2.Key
@@ -307,4 +307,4 @@ std/internal/p256/p256.sober:35:6: field fe.l1 from the @secret parameter 'key' 
 std/internal/p256/p256.sober:35:6: field fe.l2 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
 std/internal/p256/p256.sober:35:6: field fe.l3 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
 std/internal/cbcrec/cbcrec.sober:33:6: field Keys.mac from the @secret parameter 'mac' of 'std/internal/cbcrec.New'
-summary atoms=87 secret-fns=271 secret-fields=38 violations=0 walks=4513
+summary atoms=87 secret-fns=271 secret-fields=38 violations=0 walks=4675

@@ -2,7 +2,7 @@ package lower
 
 import "std/iter"
 
-const MUT_COALUP = 235 // ミュータント: 合体の段で、費用の差が正の移動だけを採る（ragapのcopyかtwoの列が上がる）
+const MUT_COALUP = "235" // ミュータント: 合体の段で、費用の差が正の移動だけを採る（ragapのcopyかtwoの列が上がる）
 
 // 合体の段: 彩色の後に、辺の実引数と仮引数（実引数が行き先で生きていないもの）の部分区間の組を重みの大きい順に1回なめ、
 // 片方を相手のレジスタへ移すとコピーの頻度の和が下がるなら移す。spillの段と置き場の段の結果（regかmemか）は変えない。
@@ -88,7 +88,7 @@ func xRa2Coal(st mut St, e mut xF, used mut []int, p mut Ra2P) {
     }
     xSortN(mut p.coI, ni)
     xSortN(mut p.coO, no)
-    up := st.rtMut == MUT_COALUP
+    up := mutIs(st.rtMut, MUT_COALUP)
     for h <- iter.Range(0, no) {
         j := p.coO[h] & 4294967295
         x := p.coX[5 * j + 1]

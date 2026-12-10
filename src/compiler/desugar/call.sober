@@ -962,6 +962,16 @@ func GenCallOf(st mut S, src NodeRef, from int) NodeRef {
     return src
 }
 
+// 呼び出し形の生成元 src（GenCallOf の後）の継続 k の仮引数の添字（CallGenFn が当たらなければ -1 — 名前付き引数を並べ直した呼び出しはマークの席）
+func CallGenSlot(st mut S, src NodeRef, from int) int {
+    fi := CallGenFn(mut st, src, from)
+    if fi < 0 {
+        return -1
+    }
+    slot := genSlotOf(mut st, lB(nodeOf(mut st, src)))
+    return if slot >= 0 { slot } else { lenL(mut st, fnParams(mut st, fi)) - 1 }
+}
+
 // 呼び出し形の生成元の関数の表の添字（isCallGen の判定。当たらなければ -1）。from は呼び出しを書いた package。
 // 束縛表は見ない: ローカル束縛がトップレベル名・import の参照名を隠す形は localnames が拒否するので、見ても同じ判定になる
 func CallGenFn(st mut S, src NodeRef, from int) int {

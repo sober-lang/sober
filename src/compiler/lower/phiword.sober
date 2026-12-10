@@ -235,7 +235,7 @@ func pwSafe(st mut St, ins InsRef, slotOf []int, inc []int) bool {
 
 // メモリを書かない・呼ばない命令
 func pwPure(op int) bool {
-    return op == OpDead || op == OpConst || op == OpBin || op == OpCmp || op == OpLoad || op == OpLoad8 || op == OpLoad16 || op == OpLoad32 || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSlotaddr || op == OpGlobal || op == OpFuncaddr || op == OpFsAddr
+    return op == OpDead || op == OpConst || op == OpBin || op == OpCmp || op == OpLoad || op == OpLoad8 || op == OpLoad16 || op == OpLoad32 || op == OpGepW || op == OpGepB || op == OpPtoi || op == OpItop || op == OpSlotaddr || opGlobalAddr(op) || op == OpFuncaddr
 }
 
 // toのj番目の仮引数v（使い道は頭のloadだけ）を、loadの結果の仮引数に置き換える。pty = vの型

@@ -18,6 +18,10 @@ import "loader"
 // 既定でカバレッジの誘導つき（テストしたpackageに計装を掛けてビルドし、新しい点を開いた試行の列をシードの格納場所 — キャッシュのfuzz/<鍵> — に貯めてミューテーションの元にする。
 // 格納場所の関数キャッシュは使わない）。--no-guideは計装なしで乱数の試行だけ
 func cmdFuzz(cl cli.Parsed) int {
+    mb := testMutantBad()
+    if mb != 0 {
+        return mb
+    }
     pkg := cli.Pos(cl, FzPkg)
     name := cli.Str(cl, FzRun)
     ms := durMs(cli.Str(cl, FzTime))
