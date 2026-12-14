@@ -1,0 +1,18 @@
+# 本家（HttpArena）の scripts/lib/profiles.sh の写し。meta.json の tests の種目だけ。scripts/benchmatrix.ts --regen が書く
+# profile	pipeline	req_per_conn	connections	endpoint	tool
+baseline	1	0	4096	baseline	gcannon
+pipelined	16	0	4096	pipeline	gcannon
+limited-conn	1	10	4096	limited-conn	gcannon
+latency-1m	1	0	1024	latency-1m	zrk
+latency-10k	1	0	1024	latency-10k	zrk
+async	1	0	32000	async	gcannon
+json-comp	1	0	4096,16384	json-compressed	gcannon
+json-tls	1	0	4096	json-tls	wrk
+8gbit	1	0	512	8gbit	zrk
+async-db	1	0	1024	async-db	gcannon
+baseline-h2c	1	0	256,1024,4096	h2c	h2load
+json-h2c	1	0	1024,4096	json-h2c	h2load
+baseline-h2	1	0	256,1024	h2	h2load
+static-h2	1	0	256,1024	static-h2	h2load
+connections-1m	1	0	1000000	connections-1m	zrk
+connections-1m-tls	1	0	1000000	connections-1m-tls	gcannon

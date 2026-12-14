@@ -1,0 +1,22 @@
+package main
+
+import "std/io"
+import "std/json"
+import "std/os"
+
+// 本文のファイルをjson.Parseし、最上位のオブジェクトのフィールドの数を出す（重複したキーの検査の伸び方を命令数で見る — scripts/iterregion.sh ⑲）
+func main() {
+    args, _ := os.Args()
+    b := io.ReadFile(args[1]) catch {
+        println("read")
+        return
+    }
+    d := json.Parse(b) catch {
+        println("bad")
+        return
+    }
+    println(switch json.At(d, json.Root(d)) {
+    case json.ViewObject{names, vals}: len(vals)
+    default: -1
+    })
+}

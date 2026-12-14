@@ -1,5 +1,5 @@
-@@full	14df68f1b06d1c83	19493	684179
-@head	21f123db81005fd6	3	369
+@@full	43921c871fb02f3e	20730	728864
+@head	3713ec52a7284e62	4	459
 const BadUtf8	52c78936c6b66cdf	1	47
 const DuplicateKey	8e3ff6f3b3c8ec46	1	52
 const MaxDepth	6a64a3acd31119fc	1	51
@@ -23,8 +23,9 @@ func Root	e695f4cf93bac34f	9	382
 func Tree	bfa3a6a0dab86668	161	5377
 func bound	920009e3f2b95ffc	42	1489
 func closeFrame	cef607ed54176496	128	4148
-func dupKey	fbd4c6ef7414fbf4	77	2513
+func dupKey	8745f737d1414871	90	2904
 func dupLarge	0e34286022fc337f	51	1768
+func dupSeedless	cd231583be613fee	201	6624
 func dupSmall	d67ca41d09982058	131	4403
 func hex4	4d54f5ec1d6e5811	51	1699
 func hexDigit	196ea3ed532611f2	18	626

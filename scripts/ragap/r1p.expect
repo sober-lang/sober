@@ -6,7 +6,7 @@ httparena std/internal/deflate.symbols 417920 326147
 httparena std/internal/deflate.pick 42112 28928
 httparena std/internal/deflate.lazy 4900943 2401608
 httparena std/http/server.frameAt 28901 7435
-httparena std/http/server.Dispatch 4658 2732
+httparena std/http/server.Dispatch 1727 1190
 httparena std/http/server.hostCheck 0 0
 httparena std/http/server.request 2688 2188
 httparena std/utf8.Check 849 592

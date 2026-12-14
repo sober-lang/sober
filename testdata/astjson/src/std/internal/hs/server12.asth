@@ -1,4 +1,4 @@
-@@full	b5964bde230a0d75	10817	322732
+@@full	07c130bdfb6173eb	10799	321985
 @head	697d72fa036e7248	0	468
 const aInappropriateFallback	6dd85cad1952f33a	1	63
 const aNoRenegotiation	95414e26d60cd8d0	1	58
@@ -33,7 +33,7 @@ func isAead12	578705e71677e9eb	18	710
 func isEcdhe12	4a50e6c444eaa301	22	848
 func kind12	7ed3383adadac3fd	59	2102
 func onClientHello12	dddf568315512f89	461	15529
-func onFinished12	fc7ec6f72b939264	144	4953
+func onFinished12	8a77933a05538cbc	138	4824
 func onKeyExchange	55aab11b16e45fd4	423	13592
 func pick12	12db184f90965c51	39	1436
 func serverHello12	334f1b2079eaefe9	134	4207

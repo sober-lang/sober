@@ -159,9 +159,10 @@ func visit(base string) []string {
 // n 本の接続を順に受ける
 func serve(l net.Listener, n int) error? {
     rs := routes()
+    t := http.server.NewTable(rs)
     mut k := 0
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))?
+        http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))?
         k = k + 1
         if k == n {
             break
@@ -1344,7 +1345,7 @@ Under HTTP/2, `ServeConn` calls the route on a child task per stream. A slow rou
 
 The route can be called concurrently, so it cannot capture a `mut` binding or `mut` contents. The rule holds whatever `proto:` is, and check and build reject it at the call site. Where state that spans requests lives is in [section 3](#3-where-state-lives--a-domain-or-an-outside-store).
 
-When a stream's child dies (the route panics or exceeds its budget), the server sends RST_STREAM (INTERNAL_ERROR) for that stream, and the other streams of the connection go on.
+When a stream's child dies (the route panics, or an allocation goes over the pool's limit or the overall limit), the server sends RST_STREAM (INTERNAL_ERROR) for that stream, and the other streams of the connection go on.
 
 ### The client side
 

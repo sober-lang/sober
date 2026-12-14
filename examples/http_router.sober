@@ -92,7 +92,8 @@ func show(b []byte) error? {
 }
 
 func serve(rs []http.server.Route, reqs string) {
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r)), (c) => {
+    t := http.server.NewTable(rs)
+    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })

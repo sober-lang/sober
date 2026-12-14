@@ -1,0 +1,35 @@
+package main
+
+// taskの子の本体が、確保したまま戻らない関数を呼ぶ形（language.md 28 節の task）。子は spawn した点の深度より深い region に確保する:
+// spawn した点の深度の region は親のもの。子の値は、親が後から確保しても壊れない（子が眠っている間に親が確保し、起きた子が自分の値を読む）
+
+import "std/os"
+import "std/task"
+
+func main() {
+    _, e := task.Run((s task.Scope) => {
+        _ = task.Spawn(s, () => dier())
+        ys := []int{99, 98, 97, 96}
+        os.Sleep(30)
+        zs := []int{55, 54, 53, 52}
+        os.Sleep(100)
+        println("parent ${ys[0]} ${zs[0]}")
+        0
+    })
+    println("died=${e != nil}")
+}
+
+// 戻らない（retが無い）: 眠る前に作った値を読んでから、添字が範囲を出るまで回って死ぬ。
+// 簡約に頼らずに戻らない呼び先になる形（葉のregionの省略の特例が、taskの入口に掛かりうる形）
+func dier() int {
+    xs := []int{7, 6, 5, 4}
+    os.Sleep(60)
+    println("dier sees ${xs[0]} ${xs[1]}")
+    mut i := 0
+    while true {
+        os.Sleep(1)
+        _ = xs[i]
+        i += 1
+    }
+    return 0
+}

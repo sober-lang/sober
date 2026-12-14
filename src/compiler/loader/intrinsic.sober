@@ -58,7 +58,7 @@ const ILogEnd = 85     // log_end() → 0（書きかけを1記録として積�
 const IBlobView = 86
 const IFeStep = 87    // festep(w, m) → 0（x25519 の ladder の 1 段 — 作業域 w の区画に std/crypto/x25519 の ladderStep と limb ごとに同じ値。m = 0 か −1 の入れ替えの mask）
 // std_mutant() → 選ばれた検査の自己検査のstdのミュータントのビット（ビルド時の定数 — 通常のbuildは0で、受け手の分岐は畳まれて消える）。
-// 1 = anchor-give-skip・2 = anchor-give-twice・4 = anchor-nomark・8 = anchor-unanchor-first（意味はlower/mutants.soberの一覧）
+// 1 = anchor-give-skip・2 = anchor-give-twice・4 = anchor-nomark・8 = anchor-unanchor-first・16 = gather-fallback-unordered・32 = gather-fallback-drop・64 = gather-tiny-always・128 = gather-off・256 = gather-pin-skip・512 = gather-unpin-early・1024 = h2-reset-active・2048 = h2-slot-refuse-count・4096 = json-dup-fnv（意味はlower/mutants.soberの一覧）
 const IStdMutant = 89
 const IFeSqrN = 88    // fesqrn(d, a, n) → 0（d = a^(2^n) — 体 2^255 − 19 の n ≥ 1 回の 2 乗。std/crypto/x25519 の fmulS の繰り返しと limb ごとに同じ値）
 const ICellReset = 58  // cell_reset() → 0（std/testing/cellの格納場所を全部空にする — std/quickの試行の頭。格納場所を使わないプログラムは何もしない）
@@ -268,13 +268,13 @@ func declSig(t ast.Tree, x ast.Node) string {
     return r
 }
 
-// 組み込みcodeをpackage pkgで宣言してよいか（kp = keyPkg。grow_nozeroとstd_mutantは2つのpackage）
+// 組み込みcodeをpackage pkgで宣言してよいか（kp = keyPkg。grow_nozeroは2つ・std_mutantは3つのpackage）
 func keyPkgOk(code int, kp string, pkg string) bool {
     if code == IGrowNoZero {
         return pkg == "std/internal/jsonw" || pkg == "std/internal/mux"
     }
     if code == IStdMutant {
-        return pkg == "std/internal/fcache" || pkg == "std/http/server"
+        return pkg == "std/internal/fcache" || pkg == "std/http/server" || pkg == "std/json"
     }
     return pkg == kp
 }

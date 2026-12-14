@@ -1,5 +1,5 @@
-@@full	5451ca3f2b38be1d	10342	314833
-@globals	8ae57426ccea1539	75	1025
+@@full	d8e4780cc1e4f590	10342	314914
+@globals	4c7fd722e5ee9390	75	1027
 main.main	51bf37d9d8716b22	61	1838
 main.run	817b427c19380854	544	19100
 main.serve	1fe2b5162d84c76a	304	10072
@@ -13,8 +13,8 @@ rt.depth_report	7626a2fd3dcb25e4	169	5192
 rt.err_relocate	53a0187cf00f29f0	8	227
 rt.extend8	d53e9ae3a3f525f5	41	1172
 rt.flush	62dd0e169a766cae	72	1742
-rt.grow_try	c3052a27d9b3efe7	87	2220
-rt.map_grow	1ded4e285ed15ca6	201	5153
+rt.grow_try	ef13bd6fe60bb8b3	87	2222
+rt.map_grow	5727b114b8719e71	203	5217
 rt.map_hash	2ff53caae4579b53	82	2132
 rt.open	65037673d01369ca	50	1378
 rt.panic	755fc3d6edf08f59	392	11876
@@ -33,8 +33,8 @@ rt.region_relocate	19beca6662c4b48d	30	840
 rt.region_relocate8	21115bb77059a9e9	29	807
 rt.sigint	40566ba77c8d8821	8	312
 rt.sigterm	868ca54ab2c08887	8	313
-rt.slice_grow	c76b8f25d0309e02	180	4738
-rt.slice_grow8	1f5e3ff94e76491b	178	4672
+rt.slice_grow	75953c7ea736b3aa	178	4709
+rt.slice_grow8	fb19eadf65951daa	176	4642
 rt.str_eq	2b992cb4523061ae	169	4298
 rt.tip8	76cad10517631b33	84	2018
 rt.tipn8	f4f2725831ce4410	84	2038
@@ -53,6 +53,6 @@ std/io.CloseRoot	669bd546ee1bc87f	20	670
 std/io.OpenRoot	542e1ce359f35ac3	495	16368
 std/io.OpenUnder	eb9105918b48d02c	794	26779
 std/io.ReadAll	7a17811437f55831	365	12103
-std/io.cstr	d9503a243d45a24a	396	13365
+std/io.cstr	280c85f603762bbf	398	13437
 std/io.errOf	2d11e1af5df4e064	242	7243
 std/io.owned	56c64878fe8f3a8a	50	1208

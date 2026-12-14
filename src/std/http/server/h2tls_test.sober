@@ -179,6 +179,15 @@ func h2lPeer(port int, req []byte, want int, mark bool?) string {
 
 // 大きい応答（/huge — 1 MiB。窓を開けた相手へ、1周の上限で止めては続ける送りを何十周もまたぐ）と、ほかはh2tRoute
 func h2lRoute(r Request) Response {
+    if r.path == "/whuge" {
+        // 待ってから天井を越える（逐次の子は待つ点で昇格してから越える）
+        os.Sleep(5)
+        mut b := mut []byte{}
+        while len(b) < 1048576 {
+            b = append(b, byte(97 + len(b) % 26))
+        }
+        return Response{status: 200, contentType: "text/plain", body: freeze(b)}
+    }
     if r.path == "/huge" {
         mut b := mut []byte{}
         while len(b) < 1048576 {
@@ -354,6 +363,51 @@ func TestH2TlsEmptyEnd() {
 // TLSの上でも、死んだストリームの子（routeのpanic・子の予算の超過）はRST_STREAM（INTERNAL_ERROR）で閉じ、ほかの要求は返る
 func TestH2TlsChildDeath() {
     assert(h2lServe(false, (port) => h2lDeadOk(h2lPeer(port, h2tRequests([]string{"/panic", "/a", "/huge"}, []byte{}), 3))) == 1)
+}
+
+// 保証2: ストリームの子の確保がServeの天井（budget: 64 KiB・conns: 4）を越えると、その子だけが切られ（RST_STREAM〔INTERNAL_ERROR〕）、
+// 同じ接続のほかの要求は返る。接続を閉じた後、Serveの節の計上（used・tasks）が張る前の値へ戻る。待たずに越える子と、待って昇格してから越える子
+func TestH2TlsCeilStream() {
+    assert(h2lServe(false, (port) => h2lCeilOk(port, "/huge")) == 1)
+}
+
+func TestH2TlsCeilWait() {
+    assert(h2lServe(false, (port) => h2lCeilOk(port, "/whuge")) == 1)
+}
+
+// 天井を越える要求pathと、その後の/aを1本の接続で送り、pathのストリームがRST_STREAMで閉じ・/aが200で返り・閉じた後にServeの節の計上が戻れば1
+func h2lCeilOk(port int, path string) int {
+    u0, t0 := h2lServeUse()
+    got := h2lPeer(port, h2tRequests([]string{path, "/a"}, []byte{}), 2)
+    dead := (strings.Contains(got, "|1:-2:") || strings.Contains(got, ",1:-2:")) && strings.Contains(got, "3:200:")
+    // 接続のtaskの終わりと、ワーカーごとの溜めの反映（暇の点）を待つ
+    mut k := 0
+    mut back := false
+    while !back && k < 200 {
+        u, t := h2lServeUse()
+        back = u == u0 && t == t0
+        if !back {
+            os.Sleep(10)
+        }
+        k += 1
+    }
+    return if dead && back { 1 } else { 0 }
+}
+
+// Serveの節（conns ≠ 0の行）の計上（used・tasks）
+func h2lServeUse() (int, int) {
+    for p <- task.Ledger().pools {
+        if p.conns != 0 {
+            return p.used, p.tasks
+        }
+    }
+    return 0, 0
+}
+
+// 保証1（途中で待って昇格した子）: Serveの接続のtaskの子が待ってからpanicするか天井を越えても、そのストリームだけRST_STREAM（INTERNAL_ERROR）で
+// 閉じ、ほかの要求は返る（待たずに死ぬ形はTestH2TlsChildDeath）
+func TestH2TlsChildDeathWait() {
+    assert(h2lServe(false, (port) => h2lDeadOk(h2lPeer(port, h2tRequests([]string{"/wpanic", "/a", "/whuge"}, []byte{}), 3))) == 1)
 }
 
 func h2lDeadOk(r string) int {

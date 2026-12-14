@@ -1,4 +1,4 @@
-@@full	b8a1ec5ed3611b43	23366	733062
+@@full	61d16330dcb4e579	23371	732791
 @head	50010b540fa9ea93	0	583
 const aCloseNotify	4762032002f7b0a4	1	52
 const aDecodeError	d2ddff6ad3c95d3f	1	53
@@ -63,11 +63,11 @@ func feedIn	41cdc5340a199603	83	3058
 func feedPlain	5160ef38c884fed3	198	6482
 func feedSealed	9364e3ae47f28fb5	232	7846
 func helloBody	6f4a0a69c1459b8e	63	2075
-func helloRetry	52844d446979afc7	199	6690
+func helloRetry	0f1468ac28c2648f	197	6666
 func hrrRandom	ad22b035f1187d4b	10	429
 func isEc	27ad6ac6fc33341e	9	384
 func none	ed6ccf90050418ce	13	655
-func onClientHello	74488082bed246ba	578	19552
+func onClientHello	53033cda49991e83	576	19562
 func onSealedMsg	5be7f0cb7d3248d5	243	8100
 func parseHello	cc1fac32a43902a0	940	31587
 func peerAlert	6c15ece00522399b	51	1885

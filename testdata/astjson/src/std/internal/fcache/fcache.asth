@@ -1,4 +1,4 @@
-@@full	046633cf414b44ff	25594	745636
+@@full	283f52939d552e4e	26827	779541
 @head	a59fe195862e17b5	23	1575
 const Absent	b359938cdad22163	1	46
 const Hit	18eb06b256504739	1	43
@@ -58,21 +58,24 @@ const xAbsent	43d95876470df2e1	1	48
 const xEpoch	eceedf68cc3de915	1	46
 const xTop	f822817d873e5c92	1	44
 func Anchor	0926bd57dc9321d5	201	6201
+func Begin	9942dd0d97016716	74	2450
 func Data	34f7852e063a7b6f	43	1588
 func DataAt	397ff09b5f8b5b00	13	547
+func End	99cf479559f434a5	64	2021
 func EpochAt	cea37053cedaff1e	24	914
 func Gave	5e712609a3492b78	29	1077
 func Get	084a2328805d5a9c	106	3351
+func GetIn	d11a072875053c65	69	2321
 func Give	bbf6681d8127dfc3	59	2003
 func HandOff	31e456ca12714141	56	1859
 func Hold	6766240ad9587e1b	78	2514
-func ModTime	a8f147bbbd317b66	15	610
+func ModTime	1484a1bfdf9f9bf5	17	666
 func Ready	778dc59e804fc227	25	850
 func Release	8cb815c007a74904	15	622
 func Root	c36e918f77d00d37	81	2640
 func Seats	717d631c70a9049a	125	3854
 func SetAnchorCap	e1145a49a097c009	34	1183
-func Size	6d2c4b13ba716d07	15	606
+func Size	b74faed9632be6b2	17	662
 func Stats	1c80e46f986d3aad	115	3719
 func Tag	c4823e64b6be0523	44	1523
 func Unanchor	696ffdf355bda0df	36	1273
@@ -103,7 +106,7 @@ func hx	2b329cd7fbb5d109	11	479
 func keyIs	38ae6f81424b989b	53	1836
 func keyOf	8d86fcaff756647e	41	1458
 func ld	aa4de7fcbcd206ad	16	611
-func lookup	458cba765e926976	177	5568
+func lookup	d0a6c4216589d740	179	5624
 func missed	ea37f267b68e6740	11	486
 func newRec	5357a18068db2a7e	343	10350
 func pad8	3195f0d10282b4c0	10	401

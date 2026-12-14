@@ -1,5 +1,5 @@
-@@full	bf42931676c7fb22	4409	82380
-@globals	24fa8a9d076450d0	50	356
+@@full	01351f6a3c387419	4477	83832
+@globals	56eeee81ec25bed5	50	358
 main.isNone	e5da88b99b6cb6fd	9	136
 main.main	26ee2ed1f18fca98	545	11207
 main.next	a345cb1378dc33c5	9	134
@@ -11,10 +11,10 @@ rt.cstr	adea5d2788671437	39	594
 rt.depth_report	82cf7487321a4fba	100	1902
 rt.extend8	07eab8594a80add3	30	524
 rt.flush	beec28d2792e8799	43	659
-rt.grow_try	9e10061b87b86cd0	48	869
+rt.grow_try	c7ef812fff069f0e	48	871
 rt.hash_seed_init	38949754befa4d75	228	4146
 rt.map_find.0.0.3.1	6c1653758d7a6799	260	4758
-rt.map_grow	f7ce73b3814ab14a	122	2126
+rt.map_grow	f042634238c59104	124	2168
 rt.map_hash	d223d44571a67549	52	981
 rt.panic	423378faa21e8ee1	202	3691
 rt.panic_mem	81af3d9454b47494	202	3821
@@ -31,8 +31,8 @@ rt.region_relocate	32841e5a58a89f8b	19	333
 rt.region_relocate8	5b90b0d4df68fa3b	18	308
 rt.sigint	ed5df01ba2a21679	7	94
 rt.sigterm	b7f34580d246066a	7	95
-rt.slice_grow	db0986ef59d3c079	105	1931
-rt.slice_grow8	531efcc1fccaaa86	103	1881
+rt.slice_grow	109d444692844df8	103	1913
+rt.slice_grow8	9216ced3479a246c	101	1862
 rt.str_eq	ea768efa2e69786d	91	1599
 rt.tip8	579ef01c83b8eb16	53	855
 rt.tipn8	98fd3832234a3134	53	873
@@ -41,4 +41,4 @@ rt.write_fd	079b825360e0fd15	8	156
 rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	24e21cfe89d1dc59	969	18980
 std/table.Get[NodeRef]	da05acd9e8dbf121	61	1085
-std/table.Push[NodeRef]	34af711aa5ecd86a	302	5912
+std/table.Push[NodeRef]	ce158dd11d9fdd66	372	7355

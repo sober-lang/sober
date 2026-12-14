@@ -387,6 +387,7 @@ func feedSealed(h mut Hs, f internal.record.Frame, ct int) (Out, error?) {
     }
     h.hbuf = cat(h.hbuf, pt)
     mut out := none()
+    // 復号した平文は record の層で公開（record.Open の @bless）。ハンドシェイクの構文はメッセージの長さで進める
     while len(h.hbuf) >= 4 {
         n := int(h.hbuf[1]) << 16 | int(h.hbuf[2]) << 8 | int(h.hbuf[3])
         if len(h.hbuf) < 4 + n {
@@ -407,6 +408,7 @@ func onSealedMsg(h mut Hs, m []byte) (Out, error?) {
     connected := IsConnected(h)
     v12 := internal.record.Is12(h.rd)
     if !connected && h.v12 {
+        // m は record の層で公開の平文（record.Open の @bless）。メッセージの型でプロトコルの状態を進める
         if t != tFinished {
             return none(), alert(aUnexpected)
         }
@@ -416,6 +418,7 @@ func onSealedMsg(h mut Hs, m []byte) (Out, error?) {
     if connected && v12 {
         return none(), alert(if t == tClientHello { aNoRenegotiation } else { aUnexpected })
     }
+    // 同じ（型で状態を進める — m は record.Open の @bless で公開の平文）
     if !connected && t == tFinished {
         // verify_dataの長さはhashの長さ。違えば構文の誤りでdecode_error、中身の不一致はdecrypt_error（RFC 9846 4.5.3・6）
         if len(m) != 4 + 32 {
@@ -765,16 +768,16 @@ func onClientHello(h mut Hs, p Params, m []byte) (Out, error?) {
     h.cAp = deriveSecret(ms, "c ap traffic", t2)
     h.sAp = deriveSecret(ms, "s ap traffic", t2)
     h.expFin = crypto.hmac.Sum256(internal.record.ExpandLabel(h.cHs, "finished", []byte{}, 32), t2)
-    mut send := mut []byte{}
-    putBytes(mut send, plain(internal.record.CtHandshake, sh))
-    if len(ch.sessid) > 0 && !h.hrr {
-        putBytes(mut send, plain(internal.record.CtCcs, []byte{1}))
-    }
+    // 送りの部品を先に作ってから1回で繋ぐ（部品の確保の間に空の列へ積むと、列が先端から外れて写しが増える）
+    p0 := plain(internal.record.CtHandshake, sh)
+    ccs := if len(ch.sessid) > 0 && !h.hrr { plain(internal.record.CtCcs, []byte{1}) } else { []byte{} }
     flight := cat(cat(ee, cert), cat(cv, fin))
-    putBytes(mut send, internal.record.Seal(mut h.wr, internal.record.CtHandshake, flight, 0))
+    sealed := internal.record.Seal(mut h.wr, internal.record.CtHandshake, flight, 0)
+    send := cat(cat(p0, ccs), sealed)
+    // 書きの向きをアプリケーションの鍵へ（sealed は握手の鍵で封じた後）
     h.wr = internal.record.NewDir(suite, h.sAp)?
     h.ph = WaitFin{}
-    return Out{send: freeze(send), app: []byte{}, done: false, closed: false, peer: 0 - 1, upd: false}, nil
+    return Out{send: send, app: []byte{}, done: false, closed: false, peer: 0 - 1, upd: false}, nil
 }
 
 // HelloRetryRequest（transcript の先頭を message_hash(ClientHello1) に置き換え — RFC 9846 4.4.1）
@@ -808,13 +811,13 @@ func helloRetry(h mut Hs, p Params, ch hello, suite int, m []byte) (Out, error?)
     }
     hrr := helloBody(hr, ch.sessid, suite, freeze(x))
     crypto.sha256.Write(mut h.th, hrr)
-    mut send := mut []byte{}
-    putBytes(mut send, plain(internal.record.CtHandshake, hrr))
-    if len(ch.sessid) > 0 {
-        putBytes(mut send, plain(internal.record.CtCcs, []byte{1}))
-    }
+    // 送りの部品を先に作ってから1回で繋ぐ（上の flight の送りと同じ）
+    p0 := plain(internal.record.CtHandshake, hrr)
+    ccs := if len(ch.sessid) > 0 { plain(internal.record.CtCcs, []byte{1}) } else { []byte{} }
+    send := cat(p0, ccs)
+    // 次は2回目の ClientHello を待つ
     h.ph = WaitCH2{}
-    return Out{send: freeze(send), app: []byte{}, done: false, closed: false, peer: 0 - 1, upd: false}, nil
+    return Out{send: send, app: []byte{}, done: false, closed: false, peer: 0 - 1, upd: false}, nil
 }
 
 // サーバの好みの順で、クライアントも出した最初の suite（無ければ 0）

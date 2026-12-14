@@ -1,4 +1,4 @@
-@@full	da6aaca3743e4660	10897	323384
+@@full	d48633c3b3b58834	11639	341010
 @head	6851576555428807	34	2325
 const End	a5c6b588d5e194c5	1	43
 const Expired	75edc5f0e1f4a600	3	107
@@ -27,12 +27,17 @@ func CountShed	d90486802525c742	8	322
 func DieNext	effbc0c7e9403f16	12	563
 func Free	a3582cf7372b9dd0	12	520
 func FreeBlob	627612929308e264	9	385
+func GatherDrop	579fc8e29ccd1ed9	9	389
+func GatherPut	599819d86d7b9d8b	17	718
+func GatherRef	bef339f0459408e1	20	788
+func GatherSend	64aa5714c1a3fbe2	23	770
 func HeadLen	fac9c92c6dc961d0	10	397
 func IsRef	5276e8a4ec18a608	12	455
 func Kind	a8f84083cc69ea2f	10	394
 func Len	d008e058e0a4e7c8	10	393
 func None	5b97429328625fde	7	324
 func Of	430c49d418e8304b	9	496
+func Pin	30ee2f34d4f29d95	14	555
 func PoolCap	33bd6cac8c297e5a	8	296
 func PoolPeak	2df0347dc225b132	8	297
 func PoolUse	f5aece898f471544	8	296
@@ -53,6 +58,7 @@ func Send	2bf88253b6af56ff	14	616
 func SendBytes	9f32aa50bc6ef054	23	872
 func SendFd	7cb6a11bb0909273	28	1068
 func SendRange	99c5044f0a6b3b17	25	1001
+func SeqNext	c93d9932ea12af3d	12	563
 func SetPoolCap	9ee0eec3077c20a2	9	387
 func SetRecWord	624f879fe5c5b5c7	12	555
 func SetWord	c065e4756e4cc310	24	951
@@ -63,6 +69,7 @@ func Take	90d82cbc9ac9b79b	11	476
 func TakeBlob	31a240b77dbc7bbb	50	1669
 func TakeDead	7bb449726cf44431	11	463
 func TakeRoom	b188b79a5a136e3d	12	458
+func Unpin	9b1bc274c5f9fb2b	12	521
 func UnregRoom	8b3a8582749618b1	10	423
 func ViewBlob	38c889f0e8caf51d	21	725
 func WaitSig	01db43fee8b6216e	10	397

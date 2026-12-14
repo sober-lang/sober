@@ -472,3 +472,38 @@ func TestStats() {
     _ = os.Remove(root + "/big.bin")
     _ = os.RemoveDir(root)
 }
+
+// 続けて引く口（Begin・GetIn・End）: 答えはGetと同じ。Endが席を返すので、席の探りの窓（64席）より多く繰り返しても外れが増えない
+func TestBeginSameAsGet() {
+    root := tmpRoot("begin")
+    put(root, "a.txt", fillStr("a", 3000))
+    put(root, "a.txt.br", fillStr("b", 1000))
+    anc := []int{0}
+    ri := Root(anc, root, tm)
+    r0, k0 := Get(anc, ri, root, "a.txt")
+    r1, k1 := Get(anc, ri, root, "a.txt.br")
+    _, k2 := Get(anc, ri, root, "a.txt.gz")
+    assert(k0 == Hit && k1 == Hit && k2 == Absent, "get")
+    m0 := Stats(anc)[2]
+    mut i := 0
+    while i < 200 {
+        mut s := mut []int{0, 0, 0, 0}
+        Begin(anc, ri, mut s)
+        q0, j0 := GetIn(anc, mut s, ri, root, "a.txt")
+        q1, j1 := GetIn(anc, mut s, ri, root, "a.txt.br")
+        _, j2 := GetIn(anc, mut s, ri, root, "a.txt.gz")
+        End(anc, mut s)
+        End(anc, mut s)
+        assert(j0 == Hit && j1 == Hit && j2 == Absent && q0 == r0 && q1 == r1, "same answers as Get")
+        i += 1
+    }
+    assert(Stats(anc)[2] == m0, "seats come back: no misses")
+    mut s2 := mut []int{0, 0, 0, 0}
+    Begin(anc, -1, mut s2)
+    _, j3 := GetIn(anc, mut s2, -1, root, "a.txt")
+    End(anc, mut s2)
+    assert(j3 == Miss && Stats(anc)[2] == m0, "no root: a miss without counting")
+    _ = os.Remove(root + "/a.txt")
+    _ = os.Remove(root + "/a.txt.br")
+    _ = os.RemoveDir(root)
+}

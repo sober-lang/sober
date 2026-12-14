@@ -1099,6 +1099,25 @@ func parSpawn(st mut St, pk int, tt SpawnTy, args desugar.ListRef, at desugar.No
         call(mut st, st.rtTaskLazy, list1(mut st, tcb))
         br(mut st, bJoin, -1)
         setCur(mut st, bNm)
+        // 逐次task（seq.sober — 配置のフラグの行き先-3）
+        okS := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, pw, WK_PLOWN), ptoi(mut st, me)), cmp(mut st, CEq, load(mut st, pw, WK_PLTO), iconst(mut st, -3))),
+            mnOn(mut st))
+        bSq := newBlock(mut st)
+        bNm2 := newBlock(mut st)
+        condbr(mut st, okS, bSq, -1, bNm2, -1)
+        setCur(mut st, bSq)
+        if !mutIs(st.rtMut, "244") {
+            store(mut st, pw, WK_PLOWN, zero)
+        }
+        if !keepKid {
+            store(mut st, tcb, TC_KOFF, zero)
+        }
+        call(mut st, st.rtTaskSeq, list1(mut st, tcb))
+        br(mut st, bJoin, -1)
+        setCur(mut st, bNm2)
+    }
+    if st.rtTaskSeq != -1 && (give || inn) {
+        seqChkPlaced(mut st, me, "seqcheck: a sequential spawn mark was taken by a spawn that cannot run as a sequential child\n")
     }
     // 生きている子の数（× 2 — 下の位は出口の待ちのフラグ・子は別のワーカーで並行に減らす — 段階6 P4-4）
     atomicXadd(mut st, rec, SR_LIVE, iconst(mut st, 2))
@@ -1306,7 +1325,9 @@ func sealMaps(st mut St, p int, off int, t int, fuel int) {
 func kidAlloc(st mut St) FnRef {
     key := strCat(mut st, strLit(mut st, "kid#"), decimal(mut st, st.nkid))
     st.nkid = st.nkid + 1
-    return addFunc(mut st, int(key), desugar.ListRef(list1(mut st, TyPtr)), -1)
+    f := addFunc(mut st, int(key), desugar.ListRef(list1(mut st, TyPtr)), -1)
+    irSetFnTaskEntry(mut st, f)
+    return f
 }
 
 // irf0 = kidAllocで取った記録（-1 = ここで取る）

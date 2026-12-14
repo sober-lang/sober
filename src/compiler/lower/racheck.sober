@@ -243,8 +243,20 @@ func xRaCheck(st mut St, e mut xF, frecs []int) bool {
                     if op == OpCall && xIsCallOp(mut st, i) {
                         g := FnRef(xiA(mut st, i))
                         if xRegCc(mut st, g, frecs) && xShCall(mut st, mut e, g, p) {
-                            xRcKeepOnly(mut cs, xCtxRegs(mut e, p, 0))
+                            rs := xCtxRegs(mut e, p, 0)
+                            xRcKeepOnly(mut cs, rs)
                             xRcClob(mut cs, mcAllFpr())
+                            // xShArmが積む語（rbpを除く）は、スタックフレームの底のレジスタの退避領域 [shAt, shAt + 8 * shWords) に収まる（越えた語はふつうのスロットを上書きする）
+                            mut nw := 0
+                            for r <- rs {
+                                if r != x86.Rbp {
+                                    nw += 1
+                                }
+                            }
+                            if nw > e.shWords {
+                                xRcBad(mut st, mut e, bi, p, -1, -1, nw, "shallow-frame")
+                                ok = false
+                            }
                         }
                         cm = xColdMask(mut e, p)
                         for r <- iter.Range(0, 16) {

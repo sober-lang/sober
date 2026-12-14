@@ -38,8 +38,9 @@ func main() {
         http.server.Route{method: "GET", path: "/private", handler: login, cache: http.server.Private{maxAge: 30}},
         http.server.Route{method: "GET", path: "/nostore", handler: login, cache: http.server.NoStore{}},
         http.server.Route{method: "GET", path: "/slow", handler: slow, cache: http.server.Fresh{maxAge: 60}}}
+    t := http.server.NewTable(rs)
     reqs := "GET /plain HTTP/1.1\r\nHost: x\r\n\r\nGET /private HTTP/1.1\r\nHost: x\r\n\r\nGET /nostore HTTP/1.1\r\nHost: x\r\n\r\nGET /slow HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
         _ = net.Send(c, bytes(reqs))
         // 受けた切片ごとに印字する（待ちの前に送ったレスポンスと、待ちの後のレスポンスは別の切片で届く）
         _ = net.Recv(c, (b) => {

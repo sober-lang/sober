@@ -1,0 +1,6 @@
+put 8 cdefgabc
+idx 7 27 0 7 0
+rev 0 4
+dst 5 15 5
+j 6 6
+far 0 5 z 10 25 3

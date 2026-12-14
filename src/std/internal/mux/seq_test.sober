@@ -1,0 +1,284 @@
+package mux
+
+// 逐次task（SeqNextで置いた子は、親の上で子のスタックで走り、待つ点でtaskへ昇格する）: 昇格の前後で子のregionと親のregionが壊れない・
+// 返った子と昇格した子が混ざる・死んだ子とfdを残した子は昇格してから後始末する。親はmainでないtaskで、regionの深度を予約ページの深度より深くしてから
+// 子を生む（浅い親・mainの親の子は遅延の子へ回る）
+
+import "std/io"
+import "std/os"
+import "std/task"
+
+// kレベルの入れ子でregionにnバイトずつ作り、最も深いレベルで題材mを走らせる。戻った後に各レベルを検算する（壊れていれば-1）
+func sqDeep(n int, k int, m int) int {
+    b := pat(11, n)
+    s0 := lzSum(b)
+    v := if k > 0 { sqDeep(n, k - 1, m) } else { sqBody(m) }
+    return if lzSum(b) == s0 { v } else { 0 - 1 }
+}
+
+func sqBody(m int) int {
+    return switch m {
+    case 0: sqRegionRound(40, 3)
+    case 1: sqRegionRound(30, 1)
+    case 2: sqRegionRound(30, 1000)
+    case 3: sqRegionRound(60, 2)
+    case 4: sqScopeRound()
+    case 5: sqDieRound()
+    case 6: sqFdRound(0 - 3, false)
+    case 9: sqFdRound(0 - 3, true)
+    case 8: sqRootRound()
+    default: sqFdRound(0 - 2, false)
+    }
+}
+
+// mainでないtaskの中で、深い深度から題材mを走らせる
+func sqIn(m int) int {
+    r, e := task.Run((s task.Scope) => {
+        h := task.Spawn(s, () => sqDeep(300, 6, m))
+        task.Join(h)
+    })
+    return if e == nil { r } else { 0 - 2 }
+}
+
+// m本の子を順に生む（m3本に1本は待たずに返り、ほかは待って昇格する）。親は子が居る間と返った後に、子より深いregionを使う
+func sqRegionRound(m int, m3 int) int {
+    mx := Of(fresh())
+    r, e := task.Run((s task.Scope) => {
+        mine := pat(3, 5000)
+        m0 := lzSum(mine)
+        mut ok := 0
+        mut i := 0
+        while i < m {
+            n := 1000 + i % 40 * 1000
+            w := i % m3 != 0
+            SeqNext(mx, 0, 0)
+            h := task.Spawn(s, () => lzKid(n, w))
+            t := lzTouch(n, 4)
+            v := task.Join(h)
+            if v == lzSum(pat(n % 13, n)) && t == lzSum(pat(7, n)) {
+                ok += 1
+            }
+            i += 1
+        }
+        if lzSum(mine) == m0 { ok } else { 0 - 1 }
+    })
+    return if e == nil { r } else { 0 - 1 }
+}
+
+func TestSeqRegion() {
+    assert(sqIn(0) == 40)
+    // 全部が昇格する子・全部が返る子
+    assert(sqIn(1) == 30)
+    assert(sqIn(2) == 30)
+}
+
+// 4本の親が並んで同じことをする
+func TestSeqRegionPar() {
+    r, e := task.Run((s task.Scope) => {
+        mut hs := mut []task.Handle[int]{}
+        mut k := 0
+        while k < 4 {
+            hs = append(hs, task.Spawn(s, () => sqDeep(200, 6, 3)))
+            k += 1
+        }
+        mut sum := 0
+        for v <- task.Gather(hs) {
+            sum += v
+        }
+        sum
+    })
+    assert(e == nil)
+    assert(r == 240)
+}
+
+// scopeの出口は昇格した子を待つ
+func TestSeqScopeWait() {
+    assert(sqIn(4) == 8)
+}
+
+func sqScopeRound() int {
+    mx := Of(fresh())
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, lzCount{n: 0})
+        _, e2 := task.Run((s2 task.Scope) => {
+            mut i := 0
+            while i < 8 {
+                SeqNext(mx, 0, 0)
+                _ = task.Spawn(s2, () => {
+                    os.Sleep(2)
+                    task.Update(d, (g mut lzCount) => {
+                        g.n += 1
+                        0
+                    })
+                    0
+                })
+                i += 1
+            }
+            0
+        })
+        assert(e2 == nil)
+        task.Read(d, (g lzCount) => g.n)
+    })
+    return if e == nil { r } else { 0 - 1 }
+}
+
+// 子の死の道（昇格前に死んだ子も昇格してからtaskの終わりを通る）: Tryが死を返す・死はscopeのerrになる・死んだ子の後も返る子と昇格する子が正しく走る
+func TestSeqDie() {
+    assert(sqIn(5) == 12)
+}
+
+func sqDieRound() int {
+    mx := Of(fresh())
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, lzCount{n: 0})
+        _, e2 := task.Run((s2 task.Scope) => {
+            mut i := 0
+            while i < 12 {
+                n := 10 + i
+                w := i % 2 == 1
+                fd := i % 3 == 2
+                SeqNext(mx, 0, 0)
+                h := task.Spawn(s2, () => lzDie(n, w, fd))
+                mut k := switch task.Try(h) {
+                case task.Ok{}: 0
+                case task.Failed{}: 0
+                // 死んだ子は、SeqNextで置いた枠0の死んだビットを立てている（ミュータント251 = 逐次の子の死の印をPへ置かない）
+                case task.Died{}: if TakeDead(mx, 0) & 1 != 0 { 1 } else { 1000 }
+                }
+                SeqNext(mx, 0, 0)
+                h2 := task.Spawn(s2, () => lzKid(n * 100, w))
+                if task.Join(h2) != lzSum(pat(n * 100 % 13, n * 100)) {
+                    k += 100
+                }
+                kk := k
+                task.Update(d, (g mut lzCount) => {
+                    g.n += kk
+                    0
+                })
+                i += 1
+            }
+            0
+        })
+        assert(e2 != nil)
+        task.Read(d, (g lzCount) => g.n)
+    })
+    return if e == nil { r } else { 0 - 1 }
+}
+
+// fdを開いたまま普通に返る子（昇格させてからtaskの終わりへ — 出口が閉じる）
+func TestSeqFdLeft() {
+    assert(sqIn(6) == 0)
+}
+
+func TestSeqFdLeftLazy() {
+    assert(sqIn(7) == 0)
+}
+
+// fdを開いてから待つ子（待つ点で昇格する — 子が積んだfdの連なりは昇格で子のものになり、子のtaskの終わりの出口が閉じる）。
+// ミュータント250 = 昇格で連なりを子へ移さない（fdが閉じずに残る）
+func TestSeqFdWait() {
+    assert(sqIn(9) == 0)
+}
+
+// /dev/nullを開き、wなら待ってからfdを返す
+func sqOpen(w bool) int {
+    fd := sysOpen("/dev/null")
+    if w {
+        os.Sleep(1)
+    }
+    return fd
+}
+
+// 内側のbudget:のscopeの中から外側のscopeへ逐次の子を生む（根だけの入場 — 子の今効いている節は根で、Pの節と違う）。子が返った後、
+// 親の欄（今効いている節を含む）が元に戻る（照合のbuild 245・ミュータント247 = 今効いている節を戻さない）
+func TestSeqRootOnly() {
+    assert(sqIn(8) == 6)
+}
+
+func sqRootRound() int {
+    mx := Of(fresh())
+    r, e := task.Run((s task.Scope) => {
+        mut ok := 0
+        mut i := 0
+        while i < 6 {
+            n := 1000 + i
+            v, e2 := task.Run((s2 task.Scope) => {
+                SeqNext(mx, 0, 0)
+                _ = task.Spawn(s, () => lzKid(n, false))
+                lzTouch(2000, 2)
+            }, budget: 4 * task.MB)
+            if e2 == nil && v == lzSum(pat(7, 2000)) {
+                ok += 1
+            }
+            i += 1
+        }
+        ok
+    })
+    return if e == nil { r } else { 0 - 1 }
+}
+
+// 8本の子がfdを開いたまま返る。scopeの出口の後で、子が開いたfdのうち開いたままの数を返す。taskの出口のcloseはringへ積まれて後で完了するので、
+// 全部が閉じるまで約2秒待つ。閉じた番号はほかのファイルに使い回されうるので、/proc/self/fdinfo/<fd>のinodeが/dev/nullのものかで見る
+func sqFdOpen(fd int, ino int) bool {
+    b := io.ReadFile("/proc/self/fdinfo/${fd}") catch return false
+    return sqIno(b) == ino
+}
+
+// fdinfoの "ino:" の行の値（無ければ -1）
+func sqIno(b []byte) int {
+    mut i := 0
+    while i + 4 <= len(b) {
+        if (i == 0 || b[i - 1] == '\n') && b[i] == 'i' && b[i + 1] == 'n' && b[i + 2] == 'o' && b[i + 3] == ':' {
+            mut j := i + 4
+            while j < len(b) && (b[j] == ' ' || b[j] == '\t') {
+                j += 1
+            }
+            mut v := 0
+            while j < len(b) && b[j] >= '0' && b[j] <= '9' {
+                v = v * 10 + int(b[j]) - '0'
+                j += 1
+            }
+            return v
+        }
+        i += 1
+    }
+    return 0 - 1
+}
+
+func sqFdRound(to int, w bool) int {
+    r := sysOpen("/dev/null")
+    rb := io.ReadFile("/proc/self/fdinfo/${r}") catch []byte{}
+    ino := sqIno(rb)
+    _ = sysClose(r)
+    mx := Of(fresh())
+    fds, e := task.Run((s task.Scope) => {
+        mut fs := mut []int{}
+        mut i := 0
+        while i < 8 {
+            if to == 0 - 3 {
+                SeqNext(mx, 0, 0)
+            } else {
+                _ = sysNetOp(5, to, 0, 0)
+            }
+            h := task.Spawn(s, () => sqOpen(w))
+            fs = append(fs, task.Join(h))
+            i += 1
+        }
+        freeze(fs)
+    })
+    assert(e == nil)
+    assert(ino >= 0)
+    mut open := len(fds)
+    mut k := 0
+    while open > 0 && k < 200 {
+        os.Sleep(10)
+        open = 0
+        for fd <- fds {
+            if sqFdOpen(fd, ino) {
+                open += 1
+            }
+        }
+        k += 1
+    }
+    return open
+}

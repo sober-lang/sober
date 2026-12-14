@@ -52,15 +52,18 @@ func cfgCleanFunc(st mut St, f FnRef) {
     // ③ 定数の畳み込み（P2 — インラインした rt の本体の定数の実引数〔n = 1 の確保の n * 8 等〕が畳める）と P3・振り直し
     optReset(mut st, irFnNVal(mut st, f), irFnNBlk(mut st, f))
     single := ccSinglePtr(mut st, f)
+    // 前任が1つのブロックの、定数の仮引数の付け替え。前任が1つになる原因はこの周回のccConstBrに限らない（上流の段がcondbrを先にbrへ畳んだ形）。
+    // 候補（前任が1つで仮引数を持つブロック）があるときだけ、同じ周回の畳みに乗せる
+    sconst := ccSingleCand(mut st, f) && ccSingleConst(mut st, f)
     // 畳みで条件が定数になった condbr（copyloop の範囲の検査の `j0 >= 0` 等）は取る側への br に — 取らない側は P4 が消す
     optFold(mut st, f)
     cbr := ccConstBr(mut st, f)
-    if removed || merged || threaded || single || cbr {
+    if removed || merged || threaded || single || sconst || cbr {
         optBlocks(mut st, f)
     }
     optDce(mut st, f)
     optRenumber(mut st, f)
-    // ③'' 定数の条件の分岐を畳んで前任が1つになったブロックの、定数の仮引数の付け替え（ccSingleConst）。前任が1つになるのはccConstBrの後で、
+    // ③'' 定数の条件の分岐を畳んで前任が1つになったブロックの、定数の仮引数の付け替え（ccSingleConst）。この周回のccConstBrで前任が1つになったものは③の付け替えより後で、
     // そこまでの付け替え（OW_AL）は振り直しまで残るのでoptResetで消せない — 振り直しの後に、付け替え → 畳み → 分岐の畳みをもう1周
     if cbr {
         optReset(mut st, irFnNVal(mut st, f), irFnNBlk(mut st, f))
@@ -590,6 +593,35 @@ func ccSingleConst(st mut St, f FnRef) bool {
         b = irBlkNext(mut st, b)
     }
     return ccSingleArgs(mut st, f, mut kc)
+}
+
+// ccSingleConstの候補（入る辺が1本だけで、入口でも自分でもなく、仮引数を持つブロックへの辺）があるか。ブロックの数だけの費用で、
+// 候補が無い関数では命令の走査を省く
+func ccSingleCand(st mut St, f FnRef) bool {
+    entry := irFnBHead(mut st, f)
+    mut nin := mut []int{}
+    xFill(mut nin, irFnNBlk(mut st, f), 0)
+    mut b := entry
+    while b != -1 {
+        t := irBlkTerm(mut st, b)
+        for e <- iter.Range(0, if t == TmBr { 1 } else if t == TmCondbr { 2 } else { 0 }) {
+            to := if t == TmBr { irBrTo(mut st, b) } else if e == 0 { irCondThen(mut st, b) } else { irCondElse(mut st, b) }
+            nin[irBlkId(mut st, to)] = nin[irBlkId(mut st, to)] + 1
+        }
+        b = irBlkNext(mut st, b)
+    }
+    b = entry
+    while b != -1 {
+        t := irBlkTerm(mut st, b)
+        for e <- iter.Range(0, if t == TmBr { 1 } else if t == TmCondbr { 2 } else { 0 }) {
+            to := if t == TmBr { irBrTo(mut st, b) } else if e == 0 { irCondThen(mut st, b) } else { irCondElse(mut st, b) }
+            if to != entry && to != b && nin[irBlkId(mut st, to)] == 1 && irBlkPHead(mut st, to) >= 0 {
+                return true
+            }
+        }
+        b = irBlkNext(mut st, b)
+    }
+    return false
 }
 
 // ccSinglePtr / ccSingleConstの本体。kc = 値ごとの定数の印（空 = ptrの仮引数を付け替える・空でない = 実引数が定数〔印が1〕の仮引数を付け替える）

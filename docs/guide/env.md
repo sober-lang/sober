@@ -38,8 +38,10 @@ Declare the variables your own program reads in a [std/env](../std/env.ja.md) ta
 | `SOBER_SCHED_SEED` | the seed of the delays injected into the scheduler (for tests) |
 | `SOBER_SCHED_TRACE` | 1 prints the scheduler events to standard error |
 | `SOBER_CHAOS_SEED` | the seed of the failures injected into network sends, receives and accepts (for tests, 0 = none) |
+| `SOBER_SEQ` | 0 runs the children of HTTP/2 streams the previous way (lazy children) (for testing; the default is the sequential task, until the previous way is removed) |
 | `SOBER_PAR_STATS` | 1 counts the usage of each task and prints it to standard error |
 | `SOBER_CONN_DUMP` | 1 prints, on each `task.Ledger()` read, the state of the connection tasks on each worker's deadline list (worker, fd, io_uring or epoll, deadline, wait kind) to standard error (for development: the record of a gate that finds a stalled connection) |
+| `SOBER_MUX_POISON` | 1 fills each chunk returned to the pool (std/internal/mux) with 0xA5 (for development: a path that reads or sends a chunk after returning it shows up as corrupt bytes; scripts/unittest.sh sets it for the white-box std tests, fusecheck for its gather-send section) |
 | `SOBER_DEPTH_REPORT` | when true, print the region depth measurement to standard error at main's normal exit |
 | `SOBER_NOAES` / `SOBER_NOCLMUL` / `SOBER_NOMULX` / `SOBER_NOSHA` | 1 falls back from the CPU's AES-NI / PCLMULQDQ / MULX / SHA-NI (for comparison) |
 | `SOBER_DATE_SEC` | fixes the clock of the Date line of HTTP responses at this value (epoch seconds; for tests. The Date in the guide's example outputs is fixed at 784111777) |

@@ -46,5 +46,8 @@ for m in 3 9; do
 done
 "$S2" build "$SP" --emit=elf --cut-stat --rt-mutant=10 -o "$W/t10" > /dev/null 2>&1 || { echo "FAIL: cut-stat mutant 10"; fail=$((fail + 1)); }
 cmp -s "$W/t10" "$(gold "$SP")" && { echo "FAIL: mutant 10 (no thinning) was not caught — the table did not change"; fail=$((fail + 1)); }
-echo "cutstat: ${#CASES[@]} tables + $SP × workers {1, 2, 8} + 3 mutants, fail=$fail"
+# taskの入口で葉のregionの省略の特例を外すと、task_cancel の子（kid#0/1/3）の本体の重みが変わる。ミュータント relide-task-entry で表が変わることを見る
+"$S2" build examples/task_cancel.sober --emit=elf --cut-stat --rt-mutant=relide-task-entry -o "$W/trel" > /dev/null 2>&1 || { echo "FAIL: cut-stat mutant relide-task-entry"; fail=$((fail + 1)); }
+cmp -s "$W/trel" "$(gold examples/task_cancel.sober)" && { echo "FAIL: mutant relide-task-entry was not caught — the task_cancel table did not change"; fail=$((fail + 1)); }
+echo "cutstat: ${#CASES[@]} tables + $SP × workers {1, 2, 8} + 4 mutants, fail=$fail"
 [ $fail = 0 ]

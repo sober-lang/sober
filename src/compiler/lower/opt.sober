@@ -695,6 +695,47 @@ func cmpConst(op int, x int, y int) int {
     return if r { 1 } else { 0 }
 }
 
+// 整数のbin / cmpの簡約（被演算子を付け替えの終点に直し、定数どうし・同じ値どうし・単位元を畳む）。
+// 畳めば、命令は定数になるか（setConst）、消えて結果が付け替わる（aliasTo）。optFoldとgvnが掛ける
+func optSimplify(st mut St, ins InsRef, r int) {
+    op := irInsOp(mut st, ins)
+    k := irInsA(mut st, ins)
+    x := resolve(mut st, irInsB(mut st, ins))
+    y := resolve(mut st, irInsC(mut st, ins))
+    irSetInsB(mut st, ins, x)
+    irSetInsC(mut st, ins, y)
+    cx := isConst(mut st, x)
+    cy := isConst(mut st, y)
+    if op == OpCmp {
+        if cx && cy && k < CFEq {
+            setConst(mut st, ins, r, cmpConst(k, constOf(mut st, x), constOf(mut st, y)))
+        } else if x == y && k < CFEq {
+            // 同じ値どうしの整数比較は値に依らない（copyloop の範囲のガードの `n <= len` が同じ値に畳まれた形）
+            setConst(mut st, ins, r, cmpConst(k, 0, 0))
+        }
+    } else if k == BAdd || k == BSub || k == BMul || k == BAnd || k == BOr || k == BXor {
+        if cx && cy {
+            setConst(mut st, ins, r, binConst(k, constOf(mut st, x), constOf(mut st, y)))
+        } else if k == BMul && (cx && constOf(mut st, x) == 0 || cy && constOf(mut st, y) == 0) {
+            // 0を掛けた積は0（包む演算なので、もう片方の値に依らない）
+            setConst(mut st, ins, r, 0)
+        } else if cy && constOf(mut st, y) == 0 && (k == BAdd || k == BSub || k == BOr || k == BXor) {
+            aliasTo(mut st, ins, r, x)
+        } else if cx && constOf(mut st, x) == 0 && (k == BAdd || k == BOr || k == BXor) {
+            aliasTo(mut st, ins, r, y)
+        } else if k == BMul && cy && constOf(mut st, y) == 1 {
+            aliasTo(mut st, ins, r, x)
+        } else if k == BMul && cx && constOf(mut st, x) == 1 {
+            aliasTo(mut st, ins, r, y)
+        } else if x == y && (k == BSub || k == BXor) {
+            // 同じ値どうしの整数の引き算・xorは0（包む演算なので溢れない）
+            setConst(mut st, ins, r, 0)
+        } else if x == y && (k == BAnd || k == BOr) {
+            aliasTo(mut st, ins, r, x)
+        }
+    }
+}
+
 func optFold(st mut St, f FnRef) {
     mut b := irFnBHead(mut st, f)
     while b != -1 {
@@ -706,33 +747,7 @@ func optFold(st mut St, f FnRef) {
                 owSet(mut st, r, OW_K, 1)
                 owSet(mut st, r, OW_C, irInsA(mut st, ins))
             } else if op == OpBin || op == OpCmp {
-                k := irInsA(mut st, ins)
-                x := resolve(mut st, irInsB(mut st, ins))
-                y := resolve(mut st, irInsC(mut st, ins))
-                irSetInsB(mut st, ins, x)
-                irSetInsC(mut st, ins, y)
-                cx := isConst(mut st, x)
-                cy := isConst(mut st, y)
-                if op == OpCmp {
-                    if cx && cy && k < CFEq {
-                        setConst(mut st, ins, r, cmpConst(k, constOf(mut st, x), constOf(mut st, y)))
-                    } else if x == y && k < CFEq {
-                        // 同じ値どうしの整数比較は値に依らない（copyloop の範囲のガードの `n <= len` が同じ値に畳まれた形）
-                        setConst(mut st, ins, r, cmpConst(k, 0, 0))
-                    }
-                } else if k == BAdd || k == BSub || k == BMul || k == BAnd || k == BOr || k == BXor {
-                    if cx && cy {
-                        setConst(mut st, ins, r, binConst(k, constOf(mut st, x), constOf(mut st, y)))
-                    } else if cy && constOf(mut st, y) == 0 && (k == BAdd || k == BSub || k == BOr || k == BXor) {
-                        aliasTo(mut st, ins, r, x)
-                    } else if cx && constOf(mut st, x) == 0 && (k == BAdd || k == BOr || k == BXor) {
-                        aliasTo(mut st, ins, r, y)
-                    } else if k == BMul && cy && constOf(mut st, y) == 1 {
-                        aliasTo(mut st, ins, r, x)
-                    } else if k == BMul && cx && constOf(mut st, x) == 1 {
-                        aliasTo(mut st, ins, r, y)
-                    }
-                }
+                optSimplify(mut st, ins, r)
             }
             ins = irInsNext(mut st, ins)
         }

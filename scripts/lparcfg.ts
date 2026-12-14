@@ -268,6 +268,7 @@ const FNOTE: Record<string, Record<string, string>> = {
   NSLOT: { lPack: BODY, lParGroup: BODY, lsEntry: BODY, lsMkFn: BODY, ckFact: BODY },
   EXPORT: { lPack: ".ll の印字（llvm.sober）だけが読む", lParGroup: "同左", lsEntry: "同左", lsMkFn: "同左", ckFact: "同左" },
   RFREE: { lPack: "親のモジュール単位の段（opt.sober の P0・rlight の〜Module）だけが読み書きする", lParGroup: "同左", lsEntry: "同左", lsMkFn: "同左", ckFact: "同左" },
+  TASKE: { lPack: "親のモジュール単位の段（rlight の reEligible）だけが、その関数自身について読む", lParGroup: "同左", lsEntry: "分割の子は読まない。親の lsReplay が EV_KID の関数を作るときに立てる", lsMkFn: "同左", ckFact: "ほかの関数の本体（バッチの子・x86の群の子）は読まない" },
   LLVT: { lPack: LOCAL, lParGroup: LOCAL, lsEntry: LOCAL, lsMkFn: LOCAL, ckFact: LOCAL },
   LLINC: { lPack: LOCAL, lParGroup: LOCAL, lsEntry: LOCAL, lsMkFn: LOCAL, ckFact: LOCAL },
   LLCS: { lPack: LOCAL, lParGroup: LOCAL, lsEntry: LOCAL, lsMkFn: LOCAL, ckFact: LOCAL },

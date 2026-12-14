@@ -666,7 +666,7 @@ func dupKey(d Doc) int {
         if d.kind[n] == kObj && d.b[n] > 1 {
             a := d.a[n]
             m := d.b[n]
-            at := if m <= 16 { dupSmall(d, a, m) } else { dupLarge(d, a, m) }
+            at := if m <= 16 { dupSmall(d, a, m) } else if (stdMutant() & 65536) != 0 { dupSeedless(d, a, m) } else { dupLarge(d, a, m) }
             if at >= 0 && (best < 0 || at < best) {
                 best = at
             }
@@ -704,6 +704,54 @@ func dupSmall(d Doc, a int, m int) int {
                 }
             }
         }
+    }
+    return -1
+}
+
+@intrinsic("std_mutant")
+func stdMutant() int
+
+// ミュータントjson-dup-fnvだけが使う: 種の無いFNV-1a（32ビット）の開番地の表。表の位置がぶつかるキーを並べた本文で探査が2乗になる
+// （scripts/iterregion.sh ⑲がキーの数を2倍にしたときの命令数の比で捕まえる）
+func dupSeedless(d Doc, a int, m int) int {
+    kind := d.kind
+    ka := d.a
+    kb := d.b
+    kids := d.kids
+    src := d.src
+    esc := d.esc
+    mut size := 32
+    while size < 2 * m {
+        size = size * 2
+    }
+    mut tab := mut []int{}
+    zeroFill(mut tab, size)
+    for i <- iter.Range(0, m) {
+        ki := kids[a + i]
+        si := ka[ki]
+        li := kb[ki] - si
+        xi := if kind[ki] == kStr { src } else { esc }
+        mut h := 2166136261
+        for t <- iter.Range(0, li) {
+            h = ((h ^ int(xi[si + t])) * 16777619) & 4294967295
+        }
+        mut p := h & (size - 1)
+        while tab[p] != 0 {
+            kj := kids[a + tab[p] - 1]
+            sj := ka[kj]
+            if kb[kj] - sj == li {
+                xj := if kind[kj] == kStr { src } else { esc }
+                mut t := 0
+                while t < li && xi[si + t] == xj[sj + t] {
+                    t += 1
+                }
+                if t == li {
+                    return d.pos[ki]
+                }
+            }
+            p = (p + 1) & (size - 1)
+        }
+        tab[p] = i + 1
     }
     return -1
 }

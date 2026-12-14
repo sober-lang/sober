@@ -634,6 +634,7 @@ func lsReplay(st mut St, outs []LsOut) error? {
                 n := st.nkid
                 st.nkid = n + 1
                 r := lsMkFn(mut st, int(strCat(mut st, strLit(mut st, "kid#"), decimal(mut st, n))), outs, byRecF, c, a)
+                irSetFnTaskEntry(mut st, FnRef(r))
                 skAdd(mut st, SK_KID, r, prec)
                 fmap[c * LS_C + a] = r
                 bo := lsBody(byRecF, byFnF, c, a, -1)

@@ -732,6 +732,61 @@ func Get(anc []int, ri int, root string, rel string) (int, int) {
 }
 
 // 記録recの手札（回収中の半分の記録は0）
+// 同じrootの下の名前を続けて引く間、引く席を1つ持ったままにする（Getを続けて呼んだときと同じ答え。席の取りと返し・置き場の頭・
+// rootのハッシュの頭を、引く回数によらず1回にする）。s = [席〔−1 = 取れなかった・−2 = rootが無い〕, 置き場の頭, rootのハッシュの頭,
+// 外れのあったroot〔−1 = 無し〕]（呼び手が4語の列を作って渡す）。引き終えたらEndで席を返す。席を持つ間はファイルを開かない（外れならEndの後で開く）
+func Begin(anc []int, ri int, s mut []int) {
+    s[0] = -2
+    s[3] = -1
+    if ri < 0 {
+        return
+    }
+    r := rawOf(anc)
+    h := peek(r)
+    eh := ld(r, ent(h, ri) + eHash)
+    seat := seatTake(r, h, -1, eh)
+    if seat < 0 {
+        missed(r, h)
+    }
+    s[0] = seat
+    s[1] = h
+    s[2] = eh
+}
+
+// Beginの席のまま rel を引く（答えはGetと同じ）
+func GetIn(anc []int, s mut []int, ri int, root string, rel string) (int, int) {
+    if s[0] < 0 {
+        return 0, Miss
+    }
+    r := rawOf(anc)
+    h := s[1]
+    hv := hashKey(s[2], rel)
+    rec, k := lookup(r, h, ri, root, rel, hv)
+    if k == pass {
+        return 0, Miss
+    }
+    if k == Miss {
+        missed(r, h)
+        s[3] = ri
+    }
+    return rec, k
+}
+
+// Beginの席を返す。外れがあったrootは、Getと同じく席を返した後で入れ替えを判定する
+func End(anc []int, s mut []int) {
+    if s[0] >= 0 {
+        r := rawOf(anc)
+        h := s[1]
+        if (stdMutant() & 4096) == 0 {
+            seatGive(r, h, s[0])
+        }
+        s[0] = -2
+        if s[3] >= 0 && stuck(r, h, s[3]) {
+            flip(r, h, s[3])
+        }
+    }
+}
+
 func handle(r Raw, h int, rec int) int {
     e := ld(r, hx(h, halfOf(h, rec)) + xEpoch)
     return if (e & 1) != 0 { 0 } else { rec | ((e & 65535) << 48) }
@@ -741,7 +796,7 @@ func lookup(r Raw, h int, ri int, root string, rel string, hv int) (int, int) {
     slot, rec := find(r, h, root, rel, hv)
     hd := if rec != 0 { handle(r, h, rec) } else { 0 }
     if hd != 0 {
-        absent := ld(r, rec + rSize) < 0
+        absent := load64(view(r, rec, rHash), rSize) < 0
         s := statx(internal.sys.AT_FDCWD, pathAt(r, rec), 0)
         if absent && len(s) == 1 && s[0] == -2 {
             return hd, Absent
@@ -935,11 +990,11 @@ func Tag(anc []int, hd int) []byte {
 
 // 手札hdの記録の大きさ・更新時刻（ns）
 func Size(anc []int, hd int) int {
-    return ld(rawOf(anc), (hd & addrMask) + rSize)
+    return load64(view(rawOf(anc), hd & addrMask, rHash), rSize)
 }
 
 func ModTime(anc []int, hd int) int {
-    return ld(rawOf(anc), (hd & addrMask) + rMtime)
+    return load64(view(rawOf(anc), hd & addrMask, rHash), rMtime)
 }
 
 // 手札hdの記録の中身の[from, to)（ancの深度の切片 — Holdの席を持つ間だけ読んでよい）

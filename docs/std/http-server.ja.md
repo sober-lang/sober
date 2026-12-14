@@ -545,8 +545,8 @@ func routes() []http.server.Route {
         http.server.Mount("/users", users.Routes(), []http.server.Middleware{auth}),
         []http.server.Route{http.server.Route{method: "GET", path: "/health", handler: health}})
 }
-rs := routes()
-http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))
+t := http.server.NewTable(routes())
+http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))
 ```
 
 フィールド:
@@ -571,14 +571,39 @@ func Merge(a []Route, b []Route) []Route
 
 a と b を繋いだ表
 
+## Table
+
+```sober
+type Table struct {
+    routes []Route
+    slots []int
+    seal tableSeal
+}
+```
+
+ルートの表と、完全一致の行の索引。NewTableが起動時に1回作る値で、欄は外から読み書きできない。作った後に元の[]Routeを変えても表は変わらない
+
+フィールド:
+
+- `slots` — 開番地法の索引。0は空、k > 0はroutes[k − 1]。大きさは2の冪で、索引に入れた行の数の2倍以上
+
+## NewTable
+
+```sober
+@effects()
+func NewTable(routes []Route) Table
+```
+
+routes の表を作る。索引に入れるのは、パラメータのセグメント（:name・\*name）を含まない静的な行だけで、同じ method と path の行が複数あれば最初の行だけ。静的な行は、字面の等しい要求に一致するほかのどの行より具体的なので、走査でもその行が選ばれる
+
 ## Dispatch
 
 ```sober
 @effects(Handler, Before, After)
-func Dispatch(routes []Route, r Request) Response
+func Dispatch(t Table, r Request) Response
 ```
 
-routes から r に一致する行を選んで middleware とハンドラを走らせる。一致は path のパターンと method（大文字小文字を区別する）。優先順は表の並びに依らない: 一致した行どうしは、先頭から見て最初に種類が違うセグメントで 静的 > :name > \*name の方が勝つ（同じ具体さなら表の先の行）。HEADのリクエストはHEADの行が無ければGETの行へ（本文はServeConnが落とす）。pathが一致する行があってmethodが合わなければ405・無ければ404。パスはデコードしない・末尾の "/" は区別する（リダイレクトしない）。どの行にも一致しないCONNECTは501、ターゲットが "\*" のリクエストはOPTIONSなら204（本文とAllowなし。RFC 9110 9.3.7）、ほかのメソッドは400。absolute-form（http://host/path）のリクエストはpathの部分で照合する
+表 t から r に一致する行を選んで middleware とハンドラを走らせる。一致は path のパターンと method（大文字小文字を区別する）。優先順は表の並びに依らない: 一致した行どうしは、先頭から見て最初に種類が違うセグメントで 静的 > :name > \*name の方が勝つ（同じ具体さなら表の先の行）。HEADのリクエストはHEADの行が無ければGETの行へ（本文はServeConnが落とす）。pathが一致する行があってmethodが合わなければ405・無ければ404。パスはデコードしない・末尾の "/" は区別する（リダイレクトしない）。どの行にも一致しないCONNECTは501、ターゲットが "\*" のリクエストはOPTIONSなら204（本文とAllowなし。RFC 9110 9.3.7）、ほかのメソッドは400。absolute-form（http://host/path）のリクエストはpathの部分で照合する。字面の等しい静的な行は索引で引き、索引に無い要求は表を先頭から走査する（どちらでも選ぶ行は同じ）
 
 ## Static
 
@@ -590,8 +615,8 @@ func Static(prefix string, root string, precompressed bool?, cache Cache?, memor
 prefix の下の GET を root の下のファイルで返すルートの表（1 行 — `GET <prefix>/*path` — Mount / Merge で合成する。prefix は "" か "/" で始まり "/" で終わらない形）:
 
 ```sober
-rs := http.server.Merge(http.server.Static("/assets", "/srv/www", precompressed: true, cache: http.server.Fresh{maxAge: 31536000, immutable: true}), app())
-http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))
+t := http.server.NewTable(http.server.Merge(http.server.Static("/assets", "/srv/www", precompressed: true, cache: http.server.Fresh{maxAge: 31536000, immutable: true}), app()))
+http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))
 ```
 
 ファイルの中身はメモリの置き場に持ち、リクエストごとにroot + pathをstatxで確かめて、記録と同じ実体（dev・ino）で大きさ・更新時刻・ctimeも同じときだけ置き場から送る（ディスクに追従。rootの付け替えにも追従）。記録を作るのはrootの下を根の外へ出ない開き（openat2のRESOLVE\_BENEATH）で読んだときだけ。答えが開く形と違う場合: rootの中のディレクトリを、同じ実体へのハードリンクを持つ外のディレクトリを指すsymlinkに替えると、開く形は404・置き場は前に返した版を返す。memory: はそのrootの記録が持つバイトの上限（省略 = プロセス全体のメモリ上限の1/16で最大64 MiB・0 = 持たない・0〜4 GiBの外はStaticを呼んだ時点でpanic(arg.OutOfRange)）。上限はrootごとで、同じrootを指すStaticが複数あれば最大の値。1ファイルの上限はmemory: の1/8。rootを初めて引いたときに上限を計上に足し、常時確保している分として持つ（返さない）。足すとプロセス全体のメモリ上限を越えるなら足さず、そのrootは持たない。状態はhttp.server.Ledger()のstatic。置き場に持てないとき（大きいファイル・置き場が尽きた）は、リクエストごとにrootをio.OpenRootし、`*path` をio.OpenUnderで開いてio.Statの大きさをContent-Lengthに、本文をstreamで送る。root の外へ出ないのはカーネルの保証（io.OpenUnder — `..`・絶対パス・外を指す symlink は拒否）で、ここは path を検査しない。無い・根の外・通常のファイルでない・権限なし・`*path` が空 = 404（存在を漏らさない）・それ以外の失敗 = 500。ドットファイルも出す（root は公開するもの）。precompressed: trueならリクエストのAccept-Encodingで `<name>.br`（brを優先）か `<name>.gz` を選んで素通しし（圧縮はしない）、Content-EncodingとVary: Accept-Encoding を付ける（元の名前のファイルが無ければ 404）。Content-Type は元の名前の拡張子（mimeOf）。条件付きGET（RFC 9110 13 節）: レスポンスに弱いETag（送る実体の更新時刻と大きさ + 変種のマーク — `W/"<ns の 16 進>-<大きさの 16 進>[-br|-gz]"`）・Last-Modified・Cache-Control（cache: — 省略は Revalidate）を付け、If-Match / If-Unmodified-Since が偽なら 412・If-None-Match が一致するか、If-None-Match が無く If-Modified-Since が Last-Modified とちょうど等しければ 304（等しいだけ — 古い版へ戻したデプロイで新しい版を使い続けさせない）。304 の頭は ETag・Cache-Control・（precompressed なら）Vary だけ。置き場から送る本文は確かめた版の全体（送る間にファイルが変わっても混ざらない）。置き場に持てずに開いた形では、開いてから送るまでの間にファイルが差し替わったら（大きさか更新時刻が変われば）接続を閉じる。FIXME(capture-identity): 値として持つラムダ（行の handler・stream）は同一性の型（io.Root）を捕捉できないので、root をパスで受けて開き直す。外れたら、Static は開いた io.Root を受けて行のラムダに捕捉させる

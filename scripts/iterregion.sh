@@ -42,6 +42,9 @@
 #      （壊れると 1.6 KB / 節点）
 #   ⑮ RSS: iter_region_optcons（optの中身を通る再帰型 — フィールドは1セルの箱・report-repr2-2）: ⑬ と同じ形・同じ基準（箱のセルとコピーの作業域が反復ごとに積もらない）
 #   ⑯ RSS: iter_region_domain_mut（mut の器を持つ domain の状態 — 本体はその場で書く）: 呼び出しを 10 倍にしても RSS は 1 MiB 以内
+#   ⑰ RSS: grow_geo（先端を失った列への一括の追記は余剰つきの台へ写す — testdata/growgeo・ミュータント growgeo-exact で2乗になること）
+#   ⑱ RSS: grow_geo（多数の列を交互に伸ばす — 列ごとの水位が rt.gcache に載る。testdata/growmany・ミュータント gcache-n64 で2乗になること）
+#   ⑲ 命令数: std/jsonの重複したキーの検査（testdata/jsondup — 表の位置をぶつけたキーの本文で、キーの数を2倍にしたときの命令数の比が2.5倍以下・ミュータント json-dup-fnv で3倍以上）
 #   ⑭ RSS: dest_append_rec（宛先構築の返る列への追記 — loader/dest.soberのフラグ3・report-repr-2）: `ks = append(ks, mk(…))` の再帰で組む深さnのチェーンが
 #      深さの数だけコピーされないこと — 90 → 900レベルで +16 MB以下（深度ごとのregionのページ ≈ 4 KB / レベルだけ。壊れると1.7 → 135 MB）
 #   scripts/iterregion.sh
@@ -267,6 +270,15 @@ if "$S2" build examples/utf8_view_param.sober --emit=elf --passes --rt-mutant=en
 elif ! grep -q 'entvfy: @main.count: the entry enter is gone' "$W/eu.log"; then
     echo "FAIL: entry-unmark: the build failed for another reason: $(tail -2 "$W/eu.log" | tr '\n' ' ')"; fail=$((fail + 1))
 fi
+# taskの入口の葉のregionの省略: 入口の深度は親のregionなので、戻らない呼び先の特例を入口には掛けない。task_entry_base の kid#0
+# （retの無い dier を呼ぶ）は llight の後も入口の enter を持つ。ミュータント relide-task-entry では enter が消えることも見る
+teb_enters() {
+    "$S2" build examples/task_entry_base.sober --emit=elf --passes --stop-after=llight --dump-ir "$@" -o "$W/teb.ir" > /dev/null 2>&1 || { echo -1; return; }
+    awk '/^func @kid#0\(/{f=1} f{print} f&&/^}/{exit}' "$W/teb.ir" | grep -c 'region\.enter\|rt\.region_enter_light'
+}
+te0=$(teb_enters); te1=$(teb_enters --rt-mutant=relide-task-entry)
+[ "$te0" = 1 ] || { echo "FAIL: task_entry_base: kid#0 has $te0 entry enters after llight (want 1)"; fail=$((fail + 1)); }
+[ "$te1" = 0 ] || { echo "FAIL: relide-task-entry: the mutant kept $te1 entry enters in kid#0 (want 0 — the check does not see the elision)"; fail=$((fail + 1)); }
 "$S2" build examples/lease_iter.sober -o "$W/lsi" > /dev/null 2>&1 || { echo "FAIL: build lease_iter"; exit 1; }
 for w in 1 4; do
     SOBER_WORKERS=$w /usr/bin/time -f %M -o "$W/l1" $(pinn $w) "$W/lsi" 2000 > /dev/null || fail=$((fail + 1))
@@ -278,5 +290,58 @@ for w in 1 4; do
     fi
     eval "pl$w=\"$l1 → $l2\""
 done
-echo "iterregion: 5 loop shapes (enters kept/removed after llight) + entry enter checker (mutant entry-unmark caught) + inline dest direct (entry-depth allocs ${got}) + RSS $r1 → $r2 KB at 10x iterations + caught errors RSS $e1 → $e2 KB + nonret RSS $n1 → $n2 KB + writer RSS $w1 → $w2 KB + map dest RSS $m1 → $m2 KB + region cell RSS $c1 → $c2 KB + inline dest RSS $d1 → $d2 KB + dest reg RSS $g1 → $g2 KB + fnval dest RSS $v1 → $v2 KB + discarded spawn residual RSS W1 $pd1 / W4 $pd4 KB + discarded deaths residual RSS W1 $pe1 / W4 $pe4 KB + lease RSS W1 $pl1 / W4 $pl4 KB + recursive cons RSS $k1 → $k2 KB + opt cons RSS $o1 → $o2 KB + dest append RSS $a1 → $a2 KB + domain mut state RSS $q1 → $q2 KB, fail=$fail"
+# ⑰ 先端を失った列への一括の追記（copyloop.sober の growN8・growN — testdata/growgeo）: 余剰つきの台へ写すので回数に比例する（2万回で 32 MB 以内）。
+# ミュータント growgeo-exact（長さちょうどの台へ写す）では毎回全体を写して回数の2乗になり、8千回で 32 MB を越える（約 500 MB）こと
+"$S2" build testdata/growgeo/main.sober --emit=elf --passes -o "$W/gg" > /dev/null 2>&1 || { echo "FAIL: build growgeo"; exit 1; }
+"$S2" build testdata/growgeo/main.sober --emit=elf --passes --rt-mutant=growgeo-exact -o "$W/ggm" > /dev/null 2>&1 || { echo "FAIL: build growgeo (mutant)"; exit 1; }
+/usr/bin/time -f %M -o "$W/gg1" "${PIN1[@]}" "$W/gg" 2000 > /dev/null || fail=$((fail + 1))
+/usr/bin/time -f %M -o "$W/gg2" "${PIN1[@]}" "$W/gg" 20000 > /dev/null || fail=$((fail + 1))
+/usr/bin/time -f %M -o "$W/ggmt" "${PIN1[@]}" "$W/ggm" 8000 > /dev/null 2>&1
+b1=$(cat "$W/gg1"); b2=$(cat "$W/gg2"); bm=$(tail -1 "$W/ggmt")
+if [ "$b2" -gt 32768 ]; then
+    echo "FAIL: grow_geo: RSS grows faster than the appends ($b1 KB at 2000 → $b2 KB at 20000 — a bulk append to a list off the region tip must copy into a block with spare room)"
+    fail=$((fail + 1))
+fi
+if [ "${bm:-0}" -le 32768 ]; then
+    echo "FAIL: grow_geo: the mutant growgeo-exact stayed within 32 MB ($bm KB at 8000 — the check is weak)"
+    fail=$((fail + 1))
+fi
+# ⑱ 多数の列を交互に伸ばす（rtgrow.sober の表 rt.gcache — testdata/growmany）: 200本の列へ1要素ずつ順に積む。列ごとの水位が表に載り、
+# 列ごとの丸ごとの写しは長さの対数回なので、RSS は積んだ量に比例する（2千回でも2万回でも 32 MB 以内）。
+# ミュータント gcache-n64（表を64項に戻す）では表に載らない列が伸ばすたびに長さちょうどの台へ写り、2千回で 32 MB を越える（約 400 MB）こと。
+# FIXME(grow-table-cliff): 表は直接写像の4,096項。交互に伸ばす列が約2,000本を越えると項の衝突で長さちょうどの写しに落ち、回数の2乗に戻る。
+# この本数は題材にしない（残っている制限）。外れたら戻す素直な形 = 台の前置き（列の台に水位と容量を持たせ、表を引かない）
+"$S2" build testdata/growmany/main.sober --emit=elf --passes -o "$W/gm" > /dev/null 2>&1 || { echo "FAIL: build growmany"; exit 1; }
+"$S2" build testdata/growmany/main.sober --emit=elf --passes --rt-mutant=gcache-n64 -o "$W/gmm" > /dev/null 2>&1 || { echo "FAIL: build growmany (mutant)"; exit 1; }
+/usr/bin/time -f %M -o "$W/gm1" "${PIN1[@]}" "$W/gm" 200 2000 > /dev/null || fail=$((fail + 1))
+/usr/bin/time -f %M -o "$W/gm2" "${PIN1[@]}" "$W/gm" 200 20000 > /dev/null || fail=$((fail + 1))
+/usr/bin/time -f %M -o "$W/gmmt" "${PIN1[@]}" "$W/gmm" 200 2000 > /dev/null 2>&1
+t1=$(cat "$W/gm1"); t2=$(cat "$W/gm2"); tm=$(tail -1 "$W/gmmt")
+if [ "$t1" -gt 32768 ] || [ "$t2" -gt 32768 ]; then
+    echo "FAIL: grow_geo: RSS of 200 lists grown in turn exceeds 32 MB ($t1 KB at 2000 → $t2 KB at 20000 — each list's mark must stay in rt.gcache)"
+    fail=$((fail + 1))
+fi
+if [ "${tm:-0}" -le 32768 ]; then
+    echo "FAIL: grow_geo: the mutant gcache-n64 stayed within 32 MB ($tm KB at 2000 — the check is weak)"
+    fail=$((fail + 1))
+fi
+# ⑲ std/jsonの重複したキーの検査が攻撃の本文で2乗にならない（testdata/jsondup）: 種の無いFNV-1a（32ビット）の下位17ビットがぶつかるキーを
+# 4,000個・8,000個並べた本文（testdata/jsondup/gen.cで作った）をjson.Parseする。キーの数が2倍で命令数が2.5倍以下（比で見る — 絶対値の上限にしない）。
+# ミュータント json-dup-fnv（検査を種の無いFNV-1aの開番地の表にする）では探査が2乗になり、比が3倍を越える（約4倍）こと
+need_perf iterregion "the json duplicate-key growth check (⑲)"; jpc=$?
+[ $jpc = 2 ] && exit 1
+"$S2" build testdata/jsondup/main.sober --emit=elf --passes -o "$W/jd" > /dev/null 2>&1 || { echo "FAIL: build jsondup"; exit 1; }
+"$S2" build testdata/jsondup/main.sober --emit=elf --passes --rt-mutant=json-dup-fnv -o "$W/jdm" > /dev/null 2>&1 || { echo "FAIL: build jsondup (mutant)"; exit 1; }
+jdins() { [ $jpc = 0 ] || { echo 1; return; }; "$PERF" stat -x, -e instructions:u "${PIN1[@]}" "$1" "$2" 2>&1 >/dev/null | awk -F, '$3=="instructions:u"{print $1}'; }
+j1=$(jdins "$W/jd" testdata/jsondup/k4000.json); j2=$(jdins "$W/jd" testdata/jsondup/k8000.json)
+jm1=$(jdins "$W/jdm" testdata/jsondup/k4000.json); jm2=$(jdins "$W/jdm" testdata/jsondup/k8000.json)
+if [ $jpc = 0 ] && { [ -z "$j1" ] || [ -z "$j2" ] || [ $(( j2 * 10 )) -gt $(( j1 * 25 )) ]; }; then
+    echo "FAIL: jsondup: json.Parse grows faster than the keys (${j1:-?} → ${j2:-?} instructions for 4000 → 8000 colliding keys — the duplicate-key check must stay linear)"
+    fail=$((fail + 1))
+fi
+if [ $jpc = 0 ] && { [ -z "$jm1" ] || [ -z "$jm2" ] || [ $(( jm2 * 10 )) -le $(( jm1 * 30 )) ]; }; then
+    echo "FAIL: jsondup: the mutant json-dup-fnv grew only ${jm1:-?} → ${jm2:-?} instructions (the check is weak)"
+    fail=$((fail + 1))
+fi
+echo "iterregion: 5 loop shapes (enters kept/removed after llight) + entry enter checker (mutant entry-unmark caught) + task entry enter kept (mutant relide-task-entry caught) + inline dest direct (entry-depth allocs ${got}) + RSS $r1 → $r2 KB at 10x iterations + caught errors RSS $e1 → $e2 KB + nonret RSS $n1 → $n2 KB + writer RSS $w1 → $w2 KB + map dest RSS $m1 → $m2 KB + region cell RSS $c1 → $c2 KB + inline dest RSS $d1 → $d2 KB + dest reg RSS $g1 → $g2 KB + fnval dest RSS $v1 → $v2 KB + discarded spawn residual RSS W1 $pd1 / W4 $pd4 KB + discarded deaths residual RSS W1 $pe1 / W4 $pe4 KB + lease RSS W1 $pl1 / W4 $pl4 KB + recursive cons RSS $k1 → $k2 KB + opt cons RSS $o1 → $o2 KB + dest append RSS $a1 → $a2 KB + domain mut state RSS $q1 → $q2 KB + bulk append off the tip RSS $b1 → $b2 KB (mutant $bm KB at 8000) + 200 lists grown in turn RSS $t1 → $t2 KB (mutant $tm KB at 2000) + json duplicate keys $j1 → $j2 instructions (mutant $jm1 → $jm2), fail=$fail"
 [ "$fail" = 0 ]

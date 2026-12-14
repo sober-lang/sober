@@ -1,0 +1,28 @@
+package main
+
+import "std/convert"
+import "std/iter"
+import "std/os"
+
+// 多数の列を交互に伸ばす（scripts/iterregion.sh の grow_geo）: C 本の列へ 1 要素ずつ順に積むと、どの伸ばしも先端でない。
+// 列ごとの水位が rt の表（rt.gcache）に載っていれば、列ごとの丸ごとの写しは長さの対数回で、RSS は積んだ量に比例する。
+// 表に載らない列は伸ばすたびに長さちょうどの台へ写り、回数の2乗になる
+func main() {
+    as, _ := os.Args()
+    c := if len(as) > 1 { convert.ParseInt(as[1]) catch 200 } else { 200 }
+    n := if len(as) > 2 { convert.ParseInt(as[2]) catch 2000 } else { 2000 }
+    mut ls := mut []mut []byte{}
+    for _ <- iter.Range(0, c) {
+        ls = append(ls, mut []byte{})
+    }
+    for i <- iter.Range(0, n) {
+        for j <- iter.Range(0, c) {
+            ls[j] = append(ls[j], byte((i + j) & 255))
+        }
+    }
+    mut t := 0
+    for j <- iter.Range(0, c) {
+        t = t + len(ls[j])
+    }
+    println(t)
+}

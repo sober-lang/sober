@@ -1,4 +1,4 @@
-@@full	5066a404e350e428	88757	3027823
+@@full	1358577ae41193bc	91278	3108812
 @head	8c1533472cce2696	19	2034
 const ceilMin	242b0693da82d323	1	51
 const chunkHole	df5153f8b8d5ed97	1	73
@@ -13,6 +13,7 @@ const hrB2	4972b225a4d14cf5	1	73
 const hrB3	12941bae62d22b1e	1	72
 const outCap	dce8987d2f644c5d	1	50
 const regTab	c08f5ff763d9a1ee	1	306
+const routeMul	6a58d5eee5cadf68	2	99
 const staticMemMax	80b68c13ece30da1	1	61
 const swColon	6e8739df6fbd54ec	1	76
 const swDEL	569c96038a6cdb6f	1	74
@@ -30,7 +31,7 @@ const wHost	6ba2ae1614cde589	1	65
 func Authorization	8f77dc276901d37a	10	424
 func Cookie	0e7002b7062ff75a	74	2442
 func Delayed	2d5c88bded579c31	11	519
-func Dispatch	610b7cf21eea4f1d	245	7889
+func Dispatch	9e2a69f05b372d5c	101	3311
 func Form	bb3827bfd304f3af	36	1260
 func FormatEvent	f449a1895c67d095	212	7003
 func Header	42d4c2eeefe4f779	49	1608
@@ -39,6 +40,7 @@ func Json	35f1f75566f3b984	10	546
 func JsonDoc	d6c9aa9ecb4338ea	10	424
 func Merge	191d769097da1ff0	33	1232
 func Mount	7e89b0c344ae2fa5	61	2391
+func NewTable	bc72aa64bb3887bd	146	4985
 func Param	f6550d6f3bb6c8fc	145	4540
 func Query	f042e4e6e7742dc2	10	449
 func ServeConn	f2e5716da661bf98	43	1661
@@ -115,6 +117,7 @@ func lineEnd	efec9ded8d0fc59b	86	2889
 func linger	cff66af7f5fc414d	33	1138
 func lingerHalf	ad820641c15b0313	32	1174
 func lo32	09b7ef1749bcedee	6	305
+func lookup	c88ca79fd1a46f2a	66	2257
 func lower	0520f64af691887a	22	770
 func lowerName	c984c7d0b7fcd94a	66	2308
 func matchKind	83388649ac5356ca	217	6818
@@ -140,6 +143,8 @@ func recTag	268f01faef0f1886	121	3948
 func regChar	3ebceb3e74a135ff	12	467
 func request	ed48320b152ed4b3	153	5438
 func respHead	807b792c1078dc0f	75	2604
+func routeHash	827020c058c6dbb3	72	2389
+func scan	b4df85cc1ae94fd3	173	5654
 func segEnd	181685924feb06ec	23	871
 func segKind	dcadf3c0177f3ae9	36	1202
 func sendArmed	90c22d0e6a5ec405	23	886
@@ -156,9 +161,10 @@ func singleField	12e365b788b4d6c0	36	1332
 func skipOWS	45b22e7ba5dafd85	28	1061
 func statUnder	25561439cd4dff18	65	2359
 func staticCode	717368094ba36815	41	1646
-func staticGet	3e894ca23a3748fa	275	8980
+func staticGet	c4caf1cf27f5dc5a	346	11206
 func staticOf	7fab11a4a3ef81a7	201	8308
 func staticOpen	ff2b116a20cc7216	116	3691
+func staticPath	db55f30e4bae5b20	39	1328
 func statusLine	06c1a54326bdc781	100	4276
 func storedPolicy	bb592a1ed67ee23f	31	1488
 func swAny2	c2c05ddfe5bef1a8	36	1320
@@ -197,6 +203,7 @@ type Route	0deba143324e0b60	8	397
 type SameSite	2f796675c6b195e3	1	179
 type SetCookie	9549779627d37871	13	603
 type Stream	ea32a6a8c967a5b2	12	427
+type Table	b0e1ea204ef8cbb2	6	296
 type Validators	d7f53d6db78ea26e	4	231
 type WorkNoCompress	51895128025f1159	1	75
 type badHost	b7c40183d02e1f10	1	68
@@ -204,4 +211,5 @@ type badTarget	952bcf487817baf7	1	70
 type carry	4a6adf1ddc091e98	15	740
 type closeAt	a144aaaaad28bb6c	3	164
 type frame	35ab14c9262521a6	10	502
+type tableSeal	fdb7a7f86c061f5e	1	71
 type validSeal	de736f69014fe2f7	1	71

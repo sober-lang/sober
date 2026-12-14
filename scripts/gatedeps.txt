@@ -83,7 +83,7 @@ xpar: examples testdata/xparbig   # 題材 = examplesの大きい例4本（群�
 lparcfg: scripts/lparcfg.ts
 schedvec: examples scripts/schedvec.list scripts/schedvec.ts
 schedfuzz: examples scripts/schedfuzz.list testdata/readyspill bench/spawn scripts/flight.ts
-parbudget: bench/skynet examples scripts/schedfuzz.list testdata/parbudget
+parbudget: bench/skynet examples scripts/schedfuzz.list testdata/parbudget scripts/ssmres.ts
 cutstat: bench/par bench/skynet examples testdata/cutstat
 vecchk: examples
 mapfuse: examples
@@ -93,7 +93,7 @@ outline: examples src/stage1 testdata/outline
 doclead: examples scripts/doclead.ts src/stage1
 docsync: README.ja.md README.md docs examples scripts/docsync.ts testdata/checkverdict testdata/guide testdata/mod ~testdata   # 本文の testdata/mod/${…} は規則の参照の題材の黄金（宣言の testdata/mod の中）
 confsync: docs/conformance examples testdata/conformance testdata/crypto testdata/pg testdata/ctcheck testdata/httpcheck testdata/stdtest testdata/tls testdata/wycheproof testdata/x509 scripts/confsync.ts ~scripts ~testdata/tls12   # std の _test.sober が @embed で読む testdata と主張の証拠の黄金・~scripts = 文書と道具の注が名指す相互接続の道具（読まない — 記録は testdata/conformance）・~testdata/tls12: 本文が言及するのは相互接続の記録の名前 tls12（testdata/conformance/interop/tls12.txt）で、testdata/tls12は読まない
-benchsync: README.ja.md README.md bench docs scripts/bench.sh scripts/benchchart.ts scripts/benchfetch.sh scripts/benchsync.ts
+benchsync: README.ja.md README.md bench docs scripts/bench.sh scripts/benchchart.ts scripts/benchfetch.sh scripts/benchsync.ts scripts/benchmatrix.ts scripts/benchok.ts scripts/benchruns.ts scripts/resruns.ts
 maprepr: bench examples testdata ?out/bench/measurements-1000000.txt ?out/bench/fasta-250000.txt scripts/omit/maprepr.list   # out/bench の入力は有るときだけ題材に足す（木によって有無が違う）
 streq: bench examples testdata ?out/bench/logagg-500000.txt ?out/bench/routing-500000.txt ?out/bench/jsonapi-100000.ndjson scripts/omit/streq.list   # out/bench の入力は有るときだけ題材に足す（木によって有無が違う）
 strix: examples src/stage1
@@ -109,13 +109,13 @@ keepcheck: testdata/keepcheck scripts/stagelib.sh   # 変異103を焼いたコ�
 jcleancheck: testdata/jclean
 jsonmark: examples testdata/jsonmark testdata/httpcheck   # 題材 = testdata/jsonmark（dataset.jsonを読む）と、json.Encodeを使うexamples
 flatecheck: examples testdata/flatecheck testdata/httpcheck
-ctcheck: testdata/ctcheck testdata/secretdump
+ctcheck: testdata/ctcheck testdata/secretdump scripts/ctcls.ts
 cryptocheck: examples testdata/crypto testdata/wycheproof   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
 tlsfsm: lean lean/.lake/build/bin/sober-gen testdata/tls
 tlsfuzz: examples testdata/crypto testdata/tlsfuzz scripts/tlsfuzz-fetch.sh ~scripts   # ~scripts: 本文のscripts/〈名前〉.pyはtlsfuzzerの中のパス。tlsfuzzerの取得物（out/tlsfuzz）は、取得のスクリプトの固定のcommitと版で決まる
 tls12interop: testdata/crypto testdata/tls12   # opensslのs_client（環境の道具の版）と、testdata/tls12/srv.soberのサーバー
-h2spec: examples testdata/h2spec testdata/h2flood scripts/h2spec-fetch.sh   # h2specの取得物（out/h2spec）は、取得のスクリプトの固定のURLとsha256で決まる（使う時点でもsha256を照合）
-iterregion: examples
+h2spec: examples testdata/h2spec testdata/h2flood testdata/httpcheck scripts/flight.ts scripts/h2spec-fetch.sh   # h2specの取得物（out/h2spec）は、取得のスクリプトの固定のURLとsha256で決まる（使う時点でもsha256を照合）
+iterregion: examples testdata/growgeo testdata/growmany testdata/jsondup
 rflowmeter: bench/httparena testdata/rflowmeter   # ゴミ計つきのコンパイラで build する題材・ゴミ計つきで build して走らせる小さい題材（std は stage2 の鍵に入る）
 fitcheck: bench examples src/stage1 testdata
 profcov: bench/httparena bin/sober ~scripts/profgen.sh ~scripts/profgen.ts ~scripts/reqinst.ts ~testdata/httpcheck ~src/stage1   # main.prof（プロファイル）と main.sober（題材）。~ = 取り直しの手順として profgen.sh を名指すだけ（profgen.sh が読む reqinst.ts・testdata/httpcheck も同じ）・~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及

@@ -304,8 +304,13 @@ func gvnBlock(st mut St, t mut GvnT, blk BlkRef, vt int, lt mut []int, ln0 int) 
     mut ln := ln0
     mut ins := irBlkIHead(mut st, blk)
     while ins != -1 {
-        op := irInsOp(mut st, ins)
+        mut op := irInsOp(mut st, ins)
         r := irInsRes(mut st, ins)
+        if op == OpBin || op == OpCmp {
+            // mem2reg・展開の後に現れる定数どうし・同じ値どうしの形を畳む（畳めば定数か消えた命令になる）
+            optSimplify(mut st, ins, r)
+            op = irInsOp(mut st, ins)
+        }
         if op == OpLoad {
             p := resolve(mut st, irInsA(mut st, ins))
             irSetInsA(mut st, ins, p)

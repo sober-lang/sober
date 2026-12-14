@@ -1307,6 +1307,7 @@ type xF struct {
     nofr bool
     // 接続のtaskの本体でシャロースリープ（rt.netwaitの呼び出し）を持つ: 跨いで生きるcallee-savedを置く枠のワードの始まり（rbpからの変位 — 0 = 持たない）
     shAt int
+    shWords int   // shAtから積める語数（xShWordsが点ごとのxCtxRegsの最大で決める）
     // 入口の零初期化の区間（zeroinit.sober）: 位置zTop（rbp - 8 × zTop）から上へzCntワード。0ワードなら零初期化を出さない
     zTop int
     zCnt int
@@ -2053,8 +2054,10 @@ func xFuncBody(st mut St, c mut XCode, fx mut table.Table[int], wb mut table.Tab
         xR11Busy(mut e)
     }
     areaIn := xAreaEntry(mut st, f)
-    // シャロースリープの点を持つ本体は、跨いで生きるcallee-savedを置くワードを枠の底に足す（optはcallee-saved 5本・写しのバックエンドは10本ぜんぶ）
-    e.shAt = if areaIn && xShallowFn(mut st, f) { bottom - 8 * (if e.opt { 5 } else { 10 }) } else { 0 }
+    // シャロースリープ（shallow sleep）の点を持つ本体は、xShArmが積むレジスタの退避領域をスタックフレームの底に取る。語数は点ごとのxCtxRegs（rbpを除く）の最大で、
+    // 点をまたいで生きる値のレジスタと偶奇の詰め物を含む。足りないと、積む語がふつうのスロットに重なり、そこに置かれた生きている値を上書きする
+    e.shWords = if areaIn && xShallowFn(mut st, f) { xShWords(mut st, mut e) } else { 0 }
+    e.shAt = if e.shWords > 0 { bottom - 8 * e.shWords } else { 0 }
     // ミュータント60は全関数の枠を512 B太らせる（意味は変えない — framestatの @roomの自己検査）
     frame := (0 - (if e.shAt != 0 { e.shAt } else { bottom }) + 15) / 16 * 16 + if mutIs(st.rtMut, "60") { 512 } else { 0 }
     if st.memRep {
@@ -2488,6 +2491,34 @@ func xShCall(st mut St, e mut xF, fnr FnRef, p int) bool {
 
 // シャロースリープの記し（rt.netwaitの呼び出しの前 — area.sober）: 切替が積む汎用レジスタ（rbpを除く — 跨いで生きる値と、本体の呼び手のcallee-saved）を
 // 枠の格納場所へ・TCBに本体のrbpと戻り先（呼び出しの直後 — 返るleaのrel32の位置を返す）・TC_ONWのbit 3。r11 / rcxだけを使う（実引数はこの後に置く）
+// 本体のシャロースリープの点（rt.netwaitの呼び出し）ごとに、xShArmが積む語数（rbpを除くxCtxRegsの本数）を数え、その最大を返す（点が無くても1）。
+// 呼び出しの点の位置は吐く順と同じ数え方（xEmitBlk）。点になるかの残りの条件（xShCall・xRegCc）は見ずに、rt.netwaitの呼び出しを全部数える
+func xShWords(st mut St, e mut xF) int {
+    if mutIs(st.rtMut, MUT_SHFRAME) {
+        return if e.opt { 5 } else { 10 }
+    }
+    mut w := 1
+    for bi <- iter.Range(0, e.nb) {
+        mut i := xbIHead(mut st, BlkRef(e.blk[bi]))
+        mut n := 0
+        while i != -1 {
+            if xiOp(mut st, i) == OpCall && FnRef(xiA(mut st, i)) == st.xNWait {
+                rs := xCtxRegs(mut e, e.bpos[bi] + 2 * (n + 1), 0)
+                mut k := 0
+                for r <- rs {
+                    if r != x86.Rbp {
+                        k += 1
+                    }
+                }
+                w = if k > w { k } else { w }
+            }
+            n += 1
+            i = xiNext(mut st, i)
+        }
+    }
+    return w
+}
+
 func xShArm(st mut St, e mut xF, c mut XCode, fx mut table.Table[int], grecs []int, rs []int) int {
     mMovRegFs(mut c, xT11(mut e), 0)
     xFixAdd(mut fx, mcHereD(mut c, -4), 5, xIndex(grecs, st.taskG))
@@ -2498,6 +2529,9 @@ func xShArm(st mut St, e mut xF, c mut XCode, fx mut table.Table[int], grecs []i
             mMovMemReg(mut c, x86.Rbp, e.shAt + 8 * k, r)
             k += 1
         }
+    }
+    if k > e.shWords && !mutIs(st.rtMut, MUT_SHFRAME) {
+        panic(InvalidIR{after: "x86", fn: "", msg: "shallow sleep: the mark saves more words than the frame reserves"})
     }
     mMovMemReg(mut c, xT11(mut e), 8 * TC_SRBP, x86.Rbp)
     at := mLeaRegRip(mut c, x86.Rcx)
@@ -2526,6 +2560,9 @@ func xShLand(st mut St, e mut xF, c mut XCode, fx mut table.Table[int], grecs []
             mMovRegMem(mut c, r, x86.Rbp, e.shAt + 8 * k)
             k += 1
         }
+    }
+    if k > e.shWords && !mutIs(st.rtMut, MUT_SHFRAME) {
+        panic(InvalidIR{after: "x86", fn: "", msg: "shallow sleep: the landing reloads more words than the frame reserves"})
     }
 }
 
@@ -10491,6 +10528,8 @@ func xBlkPos(e mut xF, c mut XCode, bi int) int {
     return if e.blockAt[bi] < 0 { 0 } else { mcRes(mut c, e.blockAt[bi]) }
 }
 
+// ミュータント: シャロースリープのレジスタの退避領域を固定の語数（opt 5・写し 10）に戻し、書く側の検査も外す（racheckと例 shallow_frame が捕まえる）
+const MUT_SHFRAME = "shframe-fixed5"
 const MUT_B1RD = "227" // ミュータント: まとめるコピーの書き先を辺のほかのコピーが読む場合もまとめる（racheckが鳴る）
 
 // 条件分岐のブロックの終わり（比較の後・分岐の前）に、出ていく両方の辺に並ぶ同じ割れた値のコピー（書き先 ≠ 読み元）を1回だけ置く。

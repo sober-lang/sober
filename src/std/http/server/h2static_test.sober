@@ -33,7 +33,7 @@ func h2fsRoute(r Request) Response {
         n := 3 * internal.mux.Max
         return Response{status: 200, contentType: "text/plain", length: n, stream: (out, emit) => h2fsStale(n, mut out)}
     }
-    return Dispatch(Static("/s", h2fsDir), r)
+    return Dispatch(NewTable(Static("/s", h2fsDir)), r)
 }
 
 // 世代の語を変えた後の参照をn / Max本と、空のRespEndを積む（sendRecのHTTP/2の形と同じ並び）

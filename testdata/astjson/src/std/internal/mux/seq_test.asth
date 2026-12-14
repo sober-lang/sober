@@ -1,0 +1,21 @@
+@@full	fc305081098a5d30	6540	250533
+@head	386d6f459eb47700	0	316
+func TestSeqDie	45d0587451de66e1	8	321
+func TestSeqFdLeft	91bdb0d52cf9e3bc	8	323
+func TestSeqFdLeftLazy	741308ce82664419	8	327
+func TestSeqFdWait	1d934c3fcbfe5ebb	8	323
+func TestSeqRegion	30b408445df85d0e	24	768
+func TestSeqRegionPar	b5fdcc31d348e5de	61	2060
+func TestSeqRootOnly	dcc83f953141cc93	8	325
+func TestSeqScopeWait	99680e2fa2c2287f	8	326
+func sqBody	65d194ab61625a07	73	2374
+func sqDeep	b5485312b7a5ae72	45	1514
+func sqDieRound	d1475d65e0b4f584	182	5967
+func sqFdOpen	f522259693fa490f	18	744
+func sqFdRound	7d9bfb5a6bee7883	145	4789
+func sqIn	79c2bceca5760300	37	1241
+func sqIno	1cba20ba46b4cf10	126	4009
+func sqOpen	e10da59da017b2a6	16	616
+func sqRegionRound	639a84ae7bc3699c	125	4053
+func sqRootRound	642ea8ae6840136e	93	2989
+func sqScopeRound	dca3066bb261a914	100	3236

@@ -13,7 +13,9 @@ import "diag"
 //   (B) `while j < E { D[a + j] = S[b + j]; j += 1 }`           — 添字のコピー（a・bは無くてもよい・Dは mut slice の束縛かフィールドの経路・Sは別の名前）
 //   (C) `while j < E { dst = append(dst, x); j += 1 }`          — 同じ値の詰め（x は名前 — Builder.Push の chunk の確保がこれ — か整数の字面 —
 //       定数〔constFill〕— 0 埋めの初期化のループ〔std/json の zeroFill〕がこれ）
-// Eは名前（本体で代入しない）・整数・フィールド読み（根の名前が本体で代入されない）・`len(X)`（Xは本体で代入しない名前）。範囲の検査を先に1回（j0 ≥ 0・終わり ≤ len）して、通れば
+//   (E) `while len(dst) < N { dst = append(dst, x) }`         — 積む先の長さを条件にする詰め（本体は1文・x は (C) と同じ・N は E と同じ形で dst を読まない）。
+//       N − len(dst) > 0 なら、その数だけ詰める（std/http/server の h2Room がこれ）
+// Eは本体で代入しない名前（dst・j でない）だけから作る整数の式（字面・名前・フィールド読み・`len(X)`・+ / − / *・括弧 — invariantBound）。範囲の検査を先に1回（j0 ≥ 0・終わり ≤ len）して、通れば
 // まとめてコピーしてj = E。通らなければ元のループ（panicの点も同じ — コピーの途中で落ちる入力は元の形で落とす）。前向きのコピーなので重なりの意味も元と同じ
 
 // 見分けた形: kind（0 = 違う・1 = A・2 = B）と節（j・E・dst / D・src / S・a・b — 無ければ -1）
@@ -31,6 +33,10 @@ type CopyLoop struct {
 func matchCopyLoop(st mut St, s desugar.NodeRef) CopyLoop {
     no := CopyLoop{kind: 0, j: -1, e: -1, dst: -1, src: -1, a: -1, b: -1}
     c := nA(nodeOf(mut st, s))
+    fl := matchFillLen(mut st, s)
+    if fl.kind != 0 {
+        return fl
+    }
     if kindN(mut st, c) != ast.EBinary || nodeOf(mut st, c).a != lexer.Less || kindN(mut st, nB(nodeOf(mut st, c))) != ast.EIdent {
         return no
     }
@@ -104,6 +110,89 @@ func matchCopyLoop(st mut St, s desugar.NodeRef) CopyLoop {
     return CopyLoop{kind: 2, j: j, e: e, dst: d, src: sv, a: da, b: sb}
 }
 
+// (E) `while len(dst) < N { dst = append(dst, x) }` の形か（kind 4・j は無い）
+func matchFillLen(st mut St, s desugar.NodeRef) CopyLoop {
+    no := CopyLoop{kind: 0, j: -1, e: -1, dst: -1, src: -1, a: -1, b: -1}
+    c := nA(nodeOf(mut st, s))
+    if kindN(mut st, c) != ast.EBinary || nodeOf(mut st, c).a != lexer.Less {
+        return no
+    }
+    l := nB(nodeOf(mut st, c))
+    if kindN(mut st, l) != ast.ECall || kindN(mut st, nA(nodeOf(mut st, l))) != ast.EIdent || !strIs(mut st, sA(nodeOf(mut st, nA(nodeOf(mut st, l)))), "len") || lenL(mut st, lB(nodeOf(mut st, l))) != 1 {
+        return no
+    }
+    d := latN(mut st, lB(nodeOf(mut st, l)), 0)
+    e := nC(nodeOf(mut st, c))
+    if kindN(mut st, d) != ast.EIdent {
+        return no
+    }
+    body := lA(nodeOf(mut st, nB(nodeOf(mut st, s))))
+    if lenL(mut st, body) != 1 {
+        return no
+    }
+    s1 := latN(mut st, body, 0)
+    if kindN(mut st, s1) != ast.SAssign || nodeOf(mut st, s1).b != lexer.Equal || lenL(mut st, lA(nodeOf(mut st, s1))) != 1 || lenL(mut st, lC(nodeOf(mut st, s1))) != 1 {
+        return no
+    }
+    t1 := latN(mut st, lA(nodeOf(mut st, s1)), 0)
+    v1 := latN(mut st, lC(nodeOf(mut st, s1)), 0)
+    if !sameName(mut st, t1, d) || kindN(mut st, v1) != ast.ECall || kindN(mut st, nA(nodeOf(mut st, v1))) != ast.EIdent || !strIs(mut st, sA(nodeOf(mut st, nA(nodeOf(mut st, v1)))), "append") {
+        return no
+    }
+    args := lB(nodeOf(mut st, v1))
+    if lenL(mut st, args) != 2 || !sameName(mut st, latN(mut st, args, 0), d) {
+        return no
+    }
+    x := latN(mut st, args, 1)
+    if !(constFill(mut st, x) || kindN(mut st, x) == ast.EIdent && !sameName(mut st, x, d)) || !invariantBound(mut st, e, d, d) {
+        return no
+    }
+    return CopyLoop{kind: 4, j: -1, e: e, dst: d, src: x, a: -1, b: -1}
+}
+
+// (E) を下ろす: n = N − len(dst) > 0 なら n 個詰める（x と N の評価は1回 — どちらも副作用が無く本体で変わらない）
+func fillLenStmt(st mut St, m CopyLoop) (bool, error?) {
+    ld := lookup(mut st, sA(nodeOf(mut st, m.dst)))
+    if ld < 0 || desugar.HeapGet(mut st.d, ld + 2) != LCell {
+        return false, nil
+    }
+    dt := desugar.HeapGet(mut st.d, ld + 3)
+    if !isTag(mut st, dt, TSlice) || desugar.HeapGet(mut st.d, dt + 2) == 0 {
+        return false, nil
+    }
+    elem := desugar.HeapGet(mut st.d, dt + 1)
+    if containsSlice(mut st, elem) {
+        return false, nil
+    }
+    haddr := desugar.HeapGet(mut st.d, ld + 4)
+    ev := expr(mut st, m.e)?
+    if !isTag(mut st, ev.t, TInt) {
+        return false, nil
+    }
+    done := newBlock(mut st)
+    go_b := newBlock(mut st)
+    ln := load(mut st, haddr, 1)
+    // 引く前に比べる（N − len は N が負で大きいと溢れる）。N > len ≥ 0 の側では溢れない。
+    // ミュータント fill-len-sub-first: 引いてから比べる（optdiff の fsneg が捕まえる）
+    if mutIs(st.rtMut, "fill-len-sub-first") {
+        condbr(mut st, cmp(mut st, CLe, bin(mut st, BSub, ev.v, ln), iconst(mut st, 0)), done, -1, go_b, -1)
+    } else {
+        condbr(mut st, cmp(mut st, CLe, ev.v, ln), done, -1, go_b, -1)
+    }
+    setCur(mut st, go_b)
+    // ミュータント fill-len-off: 詰める数を1つ多く数える（optdiff の flneg が捕まえる）
+    n0 := bin(mut st, BSub, ev.v, ln)
+    n := if mutIs(st.rtMut, "fill-len-off") { bin(mut st, BAdd, n0, iconst(mut st, 1)) } else { n0 }
+    xv := exprExpecting(mut st, m.src, elem, m.src)?
+    if isTag(mut st, xv.t, TNever) || !tEql(mut st, xv.t, elem) {
+        return false, diag.Mismatch{at: posOf(mut st, m.src)}
+    }
+    fillBulk(mut st, dt, haddr, xv.t, copyVal(mut st, xv.t, xv.v), n)
+    br(mut st, done, -1)
+    setCur(mut st, done)
+    return true, nil
+}
+
 // 添字の式 x が `j`（-1）か `a + j`（a = 名前か整数の節）か — 違えば -2
 func offsetOf(st mut St, x desugar.NodeRef, j desugar.NodeRef) desugar.NodeRef {
     if sameName(mut st, x, j) {
@@ -118,29 +207,57 @@ func offsetOf(st mut St, x desugar.NodeRef, j desugar.NodeRef) desugar.NodeRef {
     return -2
 }
 
-// E が本体で変わらない形か（整数・名前〔dst / j でない〕・`len(X)`〔X は dst / j でない名前〕）
+// E が本体で変わらない形か: 呼び出し（len(名前) を除く）・割り算・添字読みを持たない整数の式（字面・名前・フィールド読み・len(名前)・+ / − / *・括弧）で、
+// dst・j の名前を含まない（本体が代入するのは dst と j だけなので、残りの名前の値は回る間変わらない。添字読みは除く — 別の名前の列が dst と台を共有しうる）。
+// 一括の側は E を 1 回だけ評価する。元のループも 1 回目の判定で E を評価するので、panic の点（あふれ）も同じ
 func invariantBound(st mut St, e desugar.NodeRef, dst desugar.NodeRef, j desugar.NodeRef) bool {
-    k := kindN(mut st, e)
-    if k == ast.EInt {
+    if !boundShape(mut st, e) {
+        return false
+    }
+    // ミュータント copyloop-bound-names: dst・j を含む上限も変わらないとみなす（回るたびに変わる上限を 1 回で評価してしまう — optdiff の clneg が捕まえる）
+    if mutIs(st.rtMut, "copyloop-bound-names") {
         return true
     }
+    return !usesName(mut st, e, dst) && !usesName(mut st, e, j)
+}
+
+// pureInt から添字読みを除いた形
+func boundShape(st mut St, x desugar.NodeRef) bool {
+    k := kindN(mut st, x)
+    if k == ast.EParen {
+        return boundShape(mut st, nA(nodeOf(mut st, x)))
+    }
+    if k == ast.EIndex {
+        return false
+    }
+    if k == ast.EBinary {
+        op := nodeOf(mut st, x).a
+        return (op == lexer.Plus || op == lexer.Minus || op == lexer.Star) && boundShape(mut st, nB(nodeOf(mut st, x))) && boundShape(mut st, nC(nodeOf(mut st, x)))
+    }
+    return pureInt(mut st, x)
+}
+
+// 整数の式 x（boundShape の形）が名前 n を読むか（フィールド読みは根の名前・len(X) は X）
+func usesName(st mut St, x desugar.NodeRef, n desugar.NodeRef) bool {
+    k := kindN(mut st, x)
     if k == ast.EIdent {
-        return !sameName(mut st, e, dst) && !sameName(mut st, e, j)
+        return sameName(mut st, x, n)
+    }
+    if k == ast.EParen {
+        return usesName(mut st, nA(nodeOf(mut st, x)), n)
     }
     if k == ast.ESelector {
-        // フィールド読み（`b.cap` — 根の名前がdst / jでない）
-        mut r := e
+        mut r := x
         while kindN(mut st, r) == ast.ESelector {
             r = nA(nodeOf(mut st, r))
         }
-        return kindN(mut st, r) == ast.EIdent && !sameName(mut st, r, dst) && !sameName(mut st, r, j)
+        return sameName(mut st, r, n)
     }
-    if k == ast.ECall && kindN(mut st, nA(nodeOf(mut st, e))) == ast.EIdent && strIs(mut st, sA(nodeOf(mut st, nA(nodeOf(mut st, e)))), "len") {
-        args := lB(nodeOf(mut st, e))
-        if lenL(mut st, args) == 1 && kindN(mut st, latN(mut st, args, 0)) == ast.EIdent {
-            x := latN(mut st, args, 0)
-            return !sameName(mut st, x, dst) && !sameName(mut st, x, j)
-        }
+    if k == ast.EBinary {
+        return usesName(mut st, nB(nodeOf(mut st, x)), n) || usesName(mut st, nC(nodeOf(mut st, x)), n)
+    }
+    if k == ast.ECall {
+        return usesName(mut st, latN(mut st, lB(nodeOf(mut st, x)), 0), n)
     }
     return false
 }
@@ -151,6 +268,9 @@ func sameName(st mut St, x desugar.NodeRef, y desugar.NodeRef) bool {
 
 // 見分けたコピーのループmを下ろす: 範囲が通れば一括・でなければ元のループ（whileLoop）。下ろせない形（束縛が引けない・型が合わない）はfalse
 func copyLoopStmt(st mut St, s desugar.NodeRef, m CopyLoop) (bool, error?) {
+    if m.kind == 4 {
+        return fillLenStmt(mut st, m)
+    }
     lj := lookup(mut st, sA(nodeOf(mut st, m.j)))
     if lj < 0 || desugar.HeapGet(mut st.d, lj + 2) != LCell || !isTag(mut st, desugar.HeapGet(mut st.d, lj + 3), TInt) {
         return false, nil
@@ -202,25 +322,40 @@ func copyLoopStmt(st mut St, s desugar.NodeRef, m CopyLoop) (bool, error?) {
         bv = bx.v
     }
     j0 := load(mut st, jaddr, 0)
-    n := bin(mut st, BSub, ev.v, j0)
     fast := newBlock(mut st)
     slow := newBlock(mut st)
     done := newBlock(mut st)
     zero := iconst(mut st, 0)
-    // 範囲: n ≤ 0（回らない — 元のループも 1 回も回らない）は終わりへ。j0 ≥ 0・src の [b + j0, b + E) と（B なら）dst の [a + j0, a + E) が範囲の中
+    // 回らない（E ≤ j0 — 元のループも 1 回も回らない）は終わりへ。引く前に比べる（E − j0 は溢れうる）
     nonempty := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CLe, n, zero), done, -1, nonempty, -1)
+    condbr(mut st, cmp(mut st, CLe, ev.v, j0), done, -1, nonempty, -1)
     setCur(mut st, nonempty)
-    srcLen := load(mut st, sx.v, 1)
-    s0 := bin(mut st, BAdd, bv, j0)
-    clGuard(mut st, cmp(mut st, CGe, s0, zero), slow)
-    clGuard(mut st, cmp(mut st, CLe, bin(mut st, BAdd, bv, ev.v), srcLen), slow)
+    // 範囲: j0 ≥ 0・src の [b + j0, b + E) と（B なら）dst の [a + j0, a + E) が範囲の中。足さずに b ≥ −j0・b ≤ len − E で比べる
+    // （j0 ≥ 0・E > j0・len ≥ 0 なので、どの引き算も溢れない。b + E は溢れうる）
     clGuard(mut st, cmp(mut st, CGe, j0, zero), slow)
+    n := bin(mut st, BSub, ev.v, j0)
+    srcLen := load(mut st, sx.v, 1)
+    nj0 := bin(mut st, BSub, zero, j0)
+    s0 := bin(mut st, BAdd, bv, j0)
+    // ミュータント copyloop-range-add: 範囲の検査を足し算（b + E ≤ len）に戻す（b + E が溢れて検査を通り、範囲の外を読み書きする —
+    // 例 copyloop_ovf_src・copyloop_ovf_dst の期待値〔添字の範囲の panic〕と食い違う — optdiff の obs と rgneg が捕まえる）
+    addForm := mutIs(st.rtMut, "copyloop-range-add")
+    if addForm {
+        clGuard(mut st, cmp(mut st, CGe, s0, zero), slow)
+        clGuard(mut st, cmp(mut st, CLe, bin(mut st, BAdd, bv, ev.v), srcLen), slow)
+    } else {
+        clGuard(mut st, cmp(mut st, CGe, bv, nj0), slow)
+        clGuard(mut st, cmp(mut st, CLe, bv, bin(mut st, BSub, srcLen, ev.v)), slow)
+    }
     if m.kind == 2 {
         dlen := load(mut st, haddr, 1)
-        d0 := bin(mut st, BAdd, av, j0)
-        clGuard(mut st, cmp(mut st, CGe, d0, zero), slow)
-        clGuard(mut st, cmp(mut st, CLe, bin(mut st, BAdd, av, ev.v), dlen), slow)
+        if addForm {
+            clGuard(mut st, cmp(mut st, CGe, bin(mut st, BAdd, av, j0), zero), slow)
+            clGuard(mut st, cmp(mut st, CLe, bin(mut st, BAdd, av, ev.v), dlen), slow)
+        } else {
+            clGuard(mut st, cmp(mut st, CGe, av, nj0), slow)
+            clGuard(mut st, cmp(mut st, CLe, av, bin(mut st, BSub, dlen, ev.v)), slow)
+        }
     }
     br(mut st, fast, -1)
     // 一括
@@ -370,11 +505,21 @@ func forAppendStmt(st mut St, e desugar.NodeRef) (bool, error?) {
         if !isTag(mut st, lo.t, TInt) || !isTag(mut st, hi.t, TInt) || !tEql(mut st, xv.t, elem) {
             return false, diag.Mismatch{at: posOf(mut st, e)}
         }
-        nf := bin(mut st, BSub, hi.v, lo.v)
-        condbr(mut st, cmp(mut st, CLe, nf, zero), done, -1, go_b, -1)
+        // 引く前に比べる。lo < 0 は hi − lo が溢れうるので元の for（回数が lo ≥ 0 の形より多い — 一括にしない）
+        zslow := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CLe, hi.v, lo.v), done, -1, go_b, -1)
         setCur(mut st, go_b)
+        zgo := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CLt, lo.v, zero), zslow, -1, zgo, -1)
+        setCur(mut st, zgo)
+        nf := bin(mut st, BSub, hi.v, lo.v)
         fillBulk(mut st, dt, haddr, xv.t, copyVal(mut st, xv.t, xv.v), nf)
         br(mut st, done, -1)
+        setCur(mut st, zslow)
+        forGenStmt(mut st, e)?
+        if cur(mut st) != -1 {
+            br(mut st, done, -1)
+        }
         setCur(mut st, done)
         return true, nil
     }
@@ -382,15 +527,16 @@ func forAppendStmt(st mut St, e desugar.NodeRef) (bool, error?) {
     if !isTag(mut st, lo.t, TInt) || !isTag(mut st, hi.t, TInt) || !isTag(mut st, sx.t, TSlice) || !tEql(mut st, desugar.HeapGet(mut st.d, sx.t + 1), desugar.HeapGet(mut st.d, dt + 1)) || isBytes(mut st, sx.t) != isBytes(mut st, dt) {
         return false, diag.Mismatch{at: posOf(mut st, e)}
     }
-    n := bin(mut st, BSub, hi.v, lo.v)
     slow := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CLe, n, zero), done, -1, go_b, -1)
+    // 引く前に比べる（hi − lo は溢れうる）。範囲の検査（lo ≥ 0）の後なら hi − lo は溢れない
+    condbr(mut st, cmp(mut st, CLe, hi.v, lo.v), done, -1, go_b, -1)
     setCur(mut st, go_b)
     fast := newBlock(mut st)
     clGuard(mut st, cmp(mut st, CGe, lo.v, zero), slow)
     clGuard(mut st, cmp(mut st, CLe, hi.v, load(mut st, sx.v, 1)), slow)
     br(mut st, fast, -1)
     setCur(mut st, fast)
+    n := bin(mut st, BSub, hi.v, lo.v)
     appendBulk(mut st, dt, haddr, sx.v, lo.v, n)
     br(mut st, done, -1)
     // 元の for（範囲の外 — 途中の panic の点も元のまま）
@@ -421,6 +567,15 @@ func constFill(st mut St, x0 desugar.NodeRef) bool {
     }
     if k == ast.EBinary {
         return nodeOf(mut st, x).a == lexer.Minus && kindN(mut st, nB(nodeOf(mut st, x))) == ast.EInt && kindN(mut st, nC(nodeOf(mut st, x))) == ast.EInt
+    }
+    // 変換 `byte(字面)`（0〜255 — 範囲の外の変換は落ちうるので受けない）・`int(定数)`
+    if k == ast.ECall && kindN(mut st, nA(nodeOf(mut st, x))) == ast.EIdent && lenL(mut st, lB(nodeOf(mut st, x))) == 1 {
+        f := sA(nodeOf(mut st, nA(nodeOf(mut st, x))))
+        a := latN(mut st, lB(nodeOf(mut st, x)), 0)
+        if strIs(mut st, f, "byte") {
+            return kindN(mut st, a) == ast.EInt && nodeOf(mut st, a).a >= 0 && nodeOf(mut st, a).a <= 255
+        }
+        return strIs(mut st, f, "int") && constFill(mut st, a)
     }
     return false
 }
@@ -502,18 +657,19 @@ func forWriteStmt(st mut St, e desugar.NodeRef) (bool, error?) {
     bufp := fieldPtr(mut st, wv, desugar.HeapGet(mut st.d, fb + 2))
     np := fieldPtr(mut st, wv, desugar.HeapGet(mut st.d, fnn + 2))
     zero := iconst(mut st, 0)
-    n := bin(mut st, BSub, hi.v, lo.v)
     done := newBlock(mut st)
     go_b := newBlock(mut st)
     fast := newBlock(mut st)
     slow := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CLe, n, zero), done, -1, go_b, -1)
+    // 引く前に比べる（hi − lo は溢れうる）。lo ≥ 0 の検査の後なら溢れない。枠の空きも足さずに n ≤ len(buf) − n0 で（n0 ≥ 0 の後なら溢れない）
+    condbr(mut st, cmp(mut st, CLe, hi.v, lo.v), done, -1, go_b, -1)
     setCur(mut st, go_b)
     n0 := load(mut st, np, 0)
     clGuard(mut st, cmp(mut st, CGe, lo.v, zero), slow)
     clGuard(mut st, cmp(mut st, CLe, hi.v, load(mut st, sx.v, 1)), slow)
     clGuard(mut st, cmp(mut st, CGe, n0, zero), slow)
-    clGuard(mut st, cmp(mut st, CLe, bin(mut st, BAdd, n0, n), load(mut st, bufp, 1)), slow)
+    n := bin(mut st, BSub, hi.v, lo.v)
+    clGuard(mut st, cmp(mut st, CLe, n, bin(mut st, BSub, load(mut st, bufp, 1), n0)), slow)
     br(mut st, fast, -1)
     setCur(mut st, fast)
     call(mut st, st.rtCopy8, list3(mut st, gepByte(mut st, hdrPtr(mut st, bufp), n0), gepByte(mut st, hdrPtr(mut st, sx.v), lo.v), n))
@@ -576,14 +732,24 @@ func fillLoopStmt(st mut St, s desugar.NodeRef, m CopyLoop, lj int, ld int, dt i
     }
     v := copyVal(mut st, xv.t, xv.v)
     j0 := load(mut st, jaddr, 0)
-    n := bin(mut st, BSub, ev.v, j0)
     done := newBlock(mut st)
     go_b := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CLe, n, iconst(mut st, 0)), done, -1, go_b, -1)
+    cgo := newBlock(mut st)
+    cslow := newBlock(mut st)
+    // 引く前に比べる。j0 < 0 は E − j0 が溢れうるので元のループ
+    condbr(mut st, cmp(mut st, CLe, ev.v, j0), done, -1, go_b, -1)
     setCur(mut st, go_b)
+    condbr(mut st, cmp(mut st, CLt, j0, iconst(mut st, 0)), cslow, -1, cgo, -1)
+    setCur(mut st, cgo)
+    n := bin(mut st, BSub, ev.v, j0)
     fillBulk(mut st, dt, haddr, xv.t, v, n)
     store(mut st, jaddr, 0, ev.v)
     br(mut st, done, -1)
+    setCur(mut st, cslow)
+    whileLoop(mut st, s)?
+    if cur(mut st) != -1 {
+        br(mut st, done, -1)
+    }
     setCur(mut st, done)
     return true, nil
 }
@@ -682,8 +848,12 @@ func growN(st mut St, h int, cellw int, d int, n int) (int, int) {
     tipJoin(mut st, cell, end, bs, join, copy_b)
     setCur(mut st, copy_b)
     w := bin(mut st, BMul, ln, iconst(mut st, cellw))
-    p := regionAlloc(mut st, d, bin(mut st, BAdd, w, bin(mut st, BMul, n, iconst(mut st, cellw))))
-    call(mut st, st.rtCopy, list3(mut st, p, itop(mut st, bs), w))
+    // 先端でない: rt.slice_grow（表の水位でその場・表に載った列の2回目の写しから余剰容量つき）。長さちょうどの台へ写す形は、先端を失った列への
+    // 一括の追記が毎回全体を写して追記の輪が2乗になる（ミュータント growgeo-exact）
+    p := if mutIs(st.rtMut, "growgeo-exact") { regionAlloc(mut st, d, bin(mut st, BAdd, w, bin(mut st, BMul, n, iconst(mut st, cellw)))) } else { call(mut st, st.rtGrow, list6(mut st, bs, ln, iconst(mut st, cellw), d, iconst(mut st, 1), n)) }
+    if mutIs(st.rtMut, "growgeo-exact") {
+        call(mut st, st.rtCopy, list3(mut st, p, itop(mut st, bs), w))
+    }
     br(mut st, join, list2(mut st, p, gepWord(mut st, p, w)))
     setCur(mut st, join)
     return np, dst
@@ -733,8 +903,11 @@ func growN8(st mut St, h int, d int, n int) (int, int) {
     base := itop(mut st, bs)
     br(mut st, join, list2(mut st, base, gepByte(mut st, base, ln)))
     setCur(mut st, copy_b)
-    p := call(mut st, st.rtAlloc8, list2(mut st, d, bin(mut st, BAdd, ln, n)))
-    call(mut st, st.rtCopy8, list3(mut st, p, itop(mut st, bs), ln))
+    // 先端でない: rt.slice_grow8（growN と同じ — ミュータント growgeo-exact は長さちょうどの台へ写す前の形）
+    p := if mutIs(st.rtMut, "growgeo-exact") { call(mut st, st.rtAlloc8, list2(mut st, d, bin(mut st, BAdd, ln, n))) } else { call(mut st, st.rtGrow8, list5(mut st, bs, ln, d, iconst(mut st, 1), n)) }
+    if mutIs(st.rtMut, "growgeo-exact") {
+        call(mut st, st.rtCopy8, list3(mut st, p, itop(mut st, bs), ln))
+    }
     br(mut st, join, list2(mut st, p, gepByte(mut st, p, ln)))
     setCur(mut st, join)
     return np, dst

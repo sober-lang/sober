@@ -1,4 +1,4 @@
-@@full	006a1684ee856314	2723	76110
+@@full	3d01e1dfa67edb80	2759	77045
 @head	e3f171731daead7f	0	225
 func app	d638fb14d877bb9e	70	2878
 func auth	2aff6e5e6b21a8c5	27	983
@@ -13,7 +13,7 @@ func main	49d7d4243cf50c24	56	2356
 func me	27400a38bcd8f180	8	402
 func or	01410288ef3a70dd	13	459
 func readAll	f5c560cbc949d739	28	1057
-func serve	41058fcc26842082	44	1642
+func serve	f004d1609f61dc09	50	1864
 func show	62bd2a266e93f744	35	1205
 func static	cc4ff20f41cc2b99	16	686
 func top	e21dba6df21d2db9	16	680

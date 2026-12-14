@@ -70,12 +70,12 @@ func TestHeaderList() {
 // どの行にも一致しないCONNECTは501・asterisk-formはOPTIONSだけ（204。ほかは400）
 func TestUnroutedMethod() {
     rs := []Route{Route{method: "GET", path: "/", handler: (r) => Text("ok"), middleware: []Middleware{}}}
-    assert(Dispatch(rs, rq("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")).status == http.NotImplemented)
-    assert(Dispatch(rs, rq("GET * HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.BadRequest)
-    assert(Dispatch(rs, rq("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NoContent)
-    assert(Dispatch(rs, rq("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")).headers == nil)
-    assert(Dispatch(rs, rq("POST / HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.MethodNotAllowed)
-    assert(Dispatch(rs, rq("GET /x HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
+    assert(Dispatch(NewTable(rs), rq("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")).status == http.NotImplemented)
+    assert(Dispatch(NewTable(rs), rq("GET * HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.BadRequest)
+    assert(Dispatch(NewTable(rs), rq("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NoContent)
+    assert(Dispatch(NewTable(rs), rq("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")).headers == nil)
+    assert(Dispatch(NewTable(rs), rq("POST / HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.MethodNotAllowed)
+    assert(Dispatch(NewTable(rs), rq("GET /x HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
 }
 
 func TestCacheDefault() {
@@ -96,14 +96,14 @@ func TestRouteCache() {
         Route{method: "GET", path: "/b", handler: (r) => Response{status: http.OK, contentType: "", body: []byte{}, cache: NoStore{}}, middleware: []Middleware{}, cache: Fresh{maxAge: 60}},
         Route{method: "GET", path: "/c", handler: (r) => Text("c"), middleware: []Middleware{}},
         Route{method: "GET", path: "/d", handler: (r) => Status(http.NotFound), middleware: []Middleware{}, cache: Fresh{maxAge: 60}}}
-    assert(cacheValue(Dispatch(rs, rq("GET /a HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "max-age=60")
-    assert(cacheValue(Dispatch(rs, rq("GET /b HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "no-store")
-    assert(cacheValue(Dispatch(rs, rq("GET /c HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "private")
+    assert(cacheValue(Dispatch(NewTable(rs), rq("GET /a HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "max-age=60")
+    assert(cacheValue(Dispatch(NewTable(rs), rq("GET /b HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "no-store")
+    assert(cacheValue(Dispatch(NewTable(rs), rq("GET /c HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "private")
     // 404には行の方針をコピーしない
-    assert(cacheValue(Dispatch(rs, rq("GET /d HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "private")
+    assert(cacheValue(Dispatch(NewTable(rs), rq("GET /d HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "private")
     // Mount はルートの cache を保つ
     m := Mount("/p", rs, []Middleware{})
-    assert(cacheValue(Dispatch(m, rq("GET /p/a HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "max-age=60")
+    assert(cacheValue(Dispatch(NewTable(m), rq("GET /p/a HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "max-age=60")
 }
 
 func TestUnstated() {
@@ -112,13 +112,13 @@ func TestUnstated() {
         Route{method: "GET", path: "/u", handler: (r) => Text("u"), middleware: []Middleware{}, cache: Unstated{}},
         Route{method: "GET", path: "/d", handler: (r) => Text("d"), middleware: []Middleware{}},
     }
-    u := Dispatch(rs, rq("GET /u HTTP/1.1\r\nHost: x\r\n\r\n"))
+    u := Dispatch(NewTable(rs), rq("GET /u HTTP/1.1\r\nHost: x\r\n\r\n"))
     assert(cacheLine(u.cache) == "")
     h := string(respHead(u, true, false, 0)) catch ""
     assert(h == "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\n")
     g := string(respHead(u, true, false, 2)) catch ""
     assert(!strings.Contains(g, "Cache-Control"))
-    d := Dispatch(rs, rq("GET /d HTTP/1.1\r\nHost: x\r\n\r\n"))
+    d := Dispatch(NewTable(rs), rq("GET /d HTTP/1.1\r\nHost: x\r\n\r\n"))
     assert(string(respHead(d, true, false, 0)) catch "" == "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: private\r\nContent-Length: 1\r\n\r\n")
 }
 

@@ -1,0 +1,3 @@
+# 前の版（リリースの前の比較の基点）: 版の名前とそのコミット。scripts/releaseok.sh が読み、scripts/benchok.sh <コミット> <候補> を回す。リリースのコミットで、出した版へ更新する
+# version	commit
+v0.7.11	aa0e3eb8b0ba3a3fac5f398bbcc130e032fa3fc6

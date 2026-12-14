@@ -1,0 +1,32 @@
+package main
+
+// 同じ値どうしの整数の演算の簡約（lower/opt.sober の optSimplify — optFold と gvn が掛ける）:
+// x − x と x xor x は 0、x and x と x or x は x。同じ値に見えても別の値（y）との演算は畳まない。
+// 被演算子は mem2reg と展開の後に同じ値になる形（局所の変数を経る・小さい関数の展開）
+
+func twice(a int) int {
+    return a
+}
+
+func self(x int, y int) string {
+    mut p := x
+    q := twice(p)
+    s := p - q
+    t := x ^ twice(x)
+    u := (x & q) + (x | p)
+    w := x - y
+    v := (x ^ y) + (x & y) + (x | y)
+    return "${s} ${t} ${u} ${w} ${v}"
+}
+
+func main() {
+    mut i := -3
+    while i < 4 {
+        println(self(i * 37, i * 5 + 1))
+        i += 1
+    }
+    // 長さの差（同じ列の長さの読みどうし）
+    c := []int{4, 5, 6}
+    d := c
+    println("${len(c) - len(d)} ${len(c) ^ len(d)}")
+}

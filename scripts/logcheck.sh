@@ -46,4 +46,15 @@ if [ "${1:-}" = "--mutants" ]; then
     exit 1
 fi
 build "$W/ok" "" || exit 1
-LOGCHECK_PID1=$pid1 node --experimental-strip-types --no-warnings scripts/logcheck.ts "$W/ok"
+LOGCHECK_PID1=$pid1 node --experimental-strip-types --no-warnings scripts/logcheck.ts "$W/ok"; rc=$?
+# 整数の綴り（spec 11章 I-21）: testdata/logcheck/ints は同じ記録を print.Log（標準エラー）と json.Encode（標準出力）で書く。記録の欄の部分が1文字も違わないこと
+"$S2" build testdata/logcheck/ints.sober -o "$W/ints" > "$W/ints.blog" 2>&1 || { echo "logcheck: FAIL build ints ($(head -c 200 "$W/ints.blog"))"; exit 1; }
+"$W/ints" > "$W/ints.out" 2> "$W/ints.err" || { echo "logcheck: FAIL ints exited $?"; exit 1; }
+node -e '
+const fs = require("fs"), out = fs.readFileSync(process.argv[1], "utf8").trim().split("\n"), err = fs.readFileSync(process.argv[2], "utf8").trim().split("\n");
+const body = (l) => { const i = l.indexOf("\"R\":"); return i < 0 ? null : l.slice(i + 4, -1); };
+let bad = out.length !== err.length || out.length === 0 ? [`lines ${err.length} vs ${out.length}`] : [];
+out.forEach((o, i) => { const b = body(err[i] ?? ""); if (b !== o) bad.push(`log ${b} / json ${o}`); else { try { JSON.parse(err[i]); } catch (e) { bad.push(`not JSON: ${err[i]}`); } } });
+if (bad.length) { console.log("logcheck: FAIL ints — print.Log and json.Encode spell an integer differently: " + bad.join(" | ")); process.exit(1); }
+console.log(`logcheck: ints ok (${out.length} records · negative 1 and 8 digits · -10^8 ± 1 · min and max int)`);' "$W/ints.out" "$W/ints.err" || rc=1
+exit $rc

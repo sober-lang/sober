@@ -30,6 +30,8 @@ if (process.argv[3] === "flood") {
   // tls64 は big64 を TLS（環境変数 MAPCAP_TLS_PORT のポート・張れるまで待つ）で・stream は GET /stream（4 KiB の送りの連続）を送って読まない。
   // h2c は HTTP/2 の前置きの後に、窓を最大に広げて（SETTINGS_INITIAL_WINDOW_SIZE・接続の WINDOW_UPDATE）GET /big/f64 を送り、最初の応答で
   // SETTINGS の ACK を返してから読むのをやめる（DATA は相手の既定の MAX_FRAME_SIZE 16 KiB ずつ）。
+  // 環境変数 MAPCAP_UNTIL_MS（ミュータントの段）: 張り終えてから5秒で閉じずに、攻撃の接続が全部閉じる（サーバーが殺された）か、張り終えてからこのミリ秒数まで持ち続ける。
+  // サーバーの送りの速さは並走の負荷で変わるので、溜まりが天井に届くかを時間の窓でなく状態で決める
   // 張り終えて1秒の後に、新しい正常な接続（送り元127.0.0.10）を1本張って GET / を送り、3秒の内の決着を見る
   // （ok = 200・shed = 応答の頭が200でないか、何も返さずに閉じられた・timeout = 3秒で決着なし）。
   // nap では、最後に張れた接続の5秒後（ハンドラが終わる時）から100 msごとに新しい接続で GET /ledger を送り、最初の200までのミリ秒（1秒で無ければ never）と
@@ -132,7 +134,7 @@ if (process.argv[3] === "flood") {
     c.on("close", () => fin("shed"));
     c.on("error", () => fin("shed"));
   });
-  const tEnd = Date.now() + 5000;
+  const tOpen = Date.now(), tEnd = tOpen + 5000;
   await new Promise((r) => setTimeout(r, 1000));
   // 攻撃の間の新しい接続は、入場か断りで決着する（待たせ続けない）。決着までの時間は負荷で延びるので、30秒はハングの保険だけ
   // （待つ受け入れ〔ミュータント230〕では、攻撃の接続が残る間は決着しない）
@@ -154,6 +156,8 @@ if (process.argv[3] === "flood") {
     }
   } else {
     await new Promise((r) => setTimeout(r, Math.max(0, tEnd - Date.now())));
+    const until = Number(process.env.MAPCAP_UNTIL_MS || 0);
+    while (until > 0 && live > 0 && Date.now() < tOpen + until) await new Promise((r) => setTimeout(r, 100));
   }
   console.log(`live ${live} lost ${lost} probe ${probe} back ${back} ledger ${ledger}`);
   console.log(`held ${held}`);

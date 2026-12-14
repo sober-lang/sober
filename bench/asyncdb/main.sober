@@ -116,9 +116,10 @@ func main() int {
 func serve(gzw task.Local, port string, p pg.Pool) error? {
     none := []http.server.Middleware{}
     rs := []http.server.Route{http.server.Route{method: "GET", path: "/pipeline", handler: (r) => http.server.Text("ok"), middleware: none}}
+    t := http.server.NewTable(rs)
     for l <- net.Listen("0.0.0.0:${port}")? {
         io.WriteStdout(bytes("ready ${net.Port(l)}\n"))?
-        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => if r.path == "/async-db" && r.method == "GET" { asyncDb(p, r) } else { http.server.Dispatch(rs, r) }, maxBody: maxBody, compression: http.server.Gzip{}, work: gzw), conns: 40000)?
+        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => if r.path == "/async-db" && r.method == "GET" { asyncDb(p, r) } else { http.server.Dispatch(t, r) }, maxBody: maxBody, compression: http.server.Gzip{}, work: gzw), conns: 40000)?
     }
     return nil
 }

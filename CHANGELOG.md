@@ -2,6 +2,37 @@
 
 This file records user-facing changes per public release. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/) (no backward-compatibility promise while on 0.x).
 
+## v0.7.12 (2026-12-14)
+
+A fix and performance release, mostly for HTTP/2. One standard-library change needs a code change: `http.server.Dispatch` now takes an `http.server.Table` built once with `http.server.NewTable`, not a `[]http.server.Route`.
+
+### Changed
+
+- `http.server.Dispatch(t Table, r Request)` takes a route table. Build it once, when the server starts, with `t := http.server.NewTable(routes)` and pass `t` to `Dispatch`; passing a `[]http.server.Route` is now a type error. Matching rules are unchanged: routes without parameters are looked up by method and path, the others are tried in order as before. The table is a copy: changing the `[]Route` after `NewTable` does not change it
+- HTTP/2: the concurrent-stream limit now counts the streams that are open from the peer's point of view (RFC 9113 section 5.1.2). A stream the peer cancelled with RST_STREAM no longer counts against the limit, though its slot is reused only after its handler finishes. A stream opened above the limit is refused with REFUSED_STREAM, and these refusals now draw on the same budget as RST_STREAM (1,000, refilled at about 20 per 0.54 s); a peer that exhausts it gets GOAWAY with ENHANCE_YOUR_CALM. Refusals because the server is out of stream slots (128) are not counted
+
+### Performance
+
+Numbers are from HttpArena profiles run on our own machine (the server on 8 cores with 16 hardware threads, the load generator on the other 8 cores), compared with v0.7.11: the median of 8 builds with different code layouts. Where the load generator, not the server, is the limit, requests per second say little, so for HTTP/2 we also give the numbers with the server limited to 4 cores (8 hardware threads) and the load generator on the other 8 cores, so that the server's CPU is the limit.
+
+- Plaintext HTTP/2 (h2c) sends the frames of one round with a single gather send (sendmsg). json-h2c serves about 181% more requests per second at 1,024 connections and 231% more at 4,096 (157% more with the server's CPU as the limit), and its peak memory at 4,096 connections is about 54% lower
+- Tasks run sequentially by default: a child runs on its parent until it first waits
+- HTTP/2 request headers: header blocks decoded before on the connection are reused from a cache with up to 32 entries, so clients that rotate between URLs hit it too, and frame headers are written a word at a time. With the server's CPU as the limit, baseline-h2c serves about 17% more requests per second and baseline-h2 about 20% more; both run 15% to 19% fewer instructions per request
+- HTTP/2 static files run about 9% to 11% fewer instructions per request (static-h2 serves 3.8% to 4.6% more requests per second; 1.8% more with the server's CPU as the limit), and clients that rotate between 20 URLs keep about 3.4 KB less memory per connection
+- Routing with `http.server.Table` looks up routes without parameters by method and path instead of scanning the list. A route with parameters is still found by scanning, after the lookup misses
+- latency-1m: the 99th percentile latency at a fixed 1M requests per second is about 41% lower
+- A slice grown in alternation with more than about 48 others no longer makes growth quadratic: the per-worker growth cache holds 4,096 entries instead of 64 (about 160 KB per worker). Appending in bulk to a slice that is not at the end of its region is no longer quadratic either
+- The TLS handshake no longer leaves an extra copy of its buffers on the connection; a TLS connection held idle uses about 2.4% less memory (connections-1m-tls)
+- Known: json-tls uses about 6 KB more peak memory per connection than v0.7.11 (8.6% at 4,096 connections), and baseline-h2c at 1,024 connections serves about 1.7% fewer requests per second when the load generator is the limit (the cause is not yet identified), although the server runs 19% fewer instructions per request
+
+### Fixed
+
+- A connection task that kept many values live across a wait could see them overwritten after the wait (wrong output, or a child dying at the region depth limit). The register save area of a shallow sleep, where a waiting task drops the stack frames below its body, was fixed at 5 words, and a 6th value shared a slot with something else. The save area is now sized for the largest wait point. Present since v0.7.2
+- A task started with `task.Spawn` whose body calls a function that does not return could put its values in the parent's region, then crash with a null reference or silently share memory with the parent's later allocations. The leaf-region optimization no longer applies at a task's entry. Present since v0.7.2 at least
+- Loops that copy or fill slices, compiled into one bulk operation, could overflow when computing the count or the bounds check with limits or indices near the minimum or maximum integer: a loop that should not run at all ran without end, and an access that should panic (exit 101) read or wrote out of range instead. The bulk form now compares before subtracting and behaves exactly as the loop. Present since v0.7.6 at least
+- `print.Log` wrote negative integers with an absolute value below 10^8 zero-padded (`-1` as `-000000001`). They are now written as `json.Encode` writes them. Present since v0.7.6, which added `print.Log`
+- HTTP/2: a client that stayed within the concurrent-stream limit could have new streams refused with REFUSED_STREAM. This happened when it cancelled a long-running handler with RST_STREAM and opened a new stream right away: the cancelled stream was counted until its handler finished. See Changed
+
 ## v0.7.11 (2026-12-10)
 
 A performance and fix release, mostly for HTTP/2. One language change rejects string literals that were accepted before: a string literal must now decode to valid UTF-8. Linux 4.11 or later is now required.

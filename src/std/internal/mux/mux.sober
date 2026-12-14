@@ -241,9 +241,20 @@ func CopyAt(dst mut []byte, at int, s Sig, off int, n int) {
     }
 }
 
-// 合図のチャンクを溜めへ返す（枠の応答なら、その枠の次のPostが進める）
+// 合図のチャンクを溜めへ返す（枠の応答なら、その枠の次のPostが進める）。Pinで留めている間は返さず、Unpinが返す
 func Free(m Mux, s Sig) {
     _ = sysNetOp(54, m.at, s.at, 0)
+}
+
+// 合図のチャンクを、送りの完了まで留める（集める送りが範囲を参照している間）。留めている間のFreeは、Unpinまで遅れる。
+// 留めたらtrue・もう留めていたらfalse
+func Pin(m Mux, s Sig) bool {
+    return sysNetOp(80, m.at, s.at, 0) == 1
+}
+
+// Pinの留めを外す。留めている間にFreeされていれば、ここで返す
+func Unpin(m Mux, s Sig) {
+    _ = sysNetOp(81, m.at, s.at, 0)
 }
 
 // 合図のバイト列の [off, off + n) をcへ送る（コピーしない — 溜めのチャンクから直に）。送り終えてからFreeする
@@ -271,6 +282,33 @@ func SendBytes(fd int, b []byte) error? {
         return io.Expired{}
     }
     return sendAt(fd, sysAddr(b), len(b))
+}
+
+// 集める送り（平文のHTTP/2の1つの波を1回の送りに）: bの [off, off + n) をワーカーの送り場の予約へ写して積む。
+// 1 = 積んだ・0 = 入らない（予約が満ちた・送り場が尽きた — 呼び手は今の送りへ倒すか、GatherSendしてから積み直す）・−1 = この接続では使えない
+func GatherPut(fd int, b mut []byte, off int, n int) int {
+    return sysNetOp(34, fd, sysAddr(b) + off, n)
+}
+
+// 合図sのバイト列の [off, off + n) を写さずに予約へ積む（結果はGatherPutと同じ）。GatherSendが返るまでsをFreeしない
+func GatherRef(fd int, s Sig, off int, n int) int {
+    return sysNetOp(35, fd, sysNetOp(52, s.at, 3, 0) + off, n)
+}
+
+// 予約に積んだ分を1回の送り（SENDMSG）で送り、完了を待つ。予約のチャンクは送りの完了で返る（誤り・期限で終わっても完了の後）
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, nondet)
+func GatherSend(fd int) error? {
+    r := sysNetOp(36, fd, 0, 0)
+    if r < 0 {
+        return errOf(0 - r)
+    }
+    return nil
+}
+
+// 予約に積んだ分を送らずに捨てる（接続の終わり — 予約のチャンクを返す）
+func GatherDrop(fd int) {
+    _ = sysNetOp(13, fd, 1, 0)
 }
 
 // bの [off, off + n) をfdへ写さずに送る（範囲は呼び手が長さの内に収める。送り終えるまでbを書き換えない）
@@ -600,6 +638,13 @@ func CountShed() {
 // blob（0 = 無し）が小さいチャンク1つの塊なら、その子が塊を持つ: 子はViewBlobで写さずに参照し、塊は子のtaskの終わり（死んでも）に溜めへ返る
 func DieNext(m Mux, slot int, blob int) {
     _ = sysNetOp(69, m.at, slot, blob)
+}
+
+// 今のtaskが次にspawnする子1つを逐次の子にし、その子にDieNextと同じ死の印（枠slot）と塊blobを持たせる。逐次の子は今のtaskの上で先に走り、
+// 待つ点で昇格する（ワーカーが1本なら普通の子）。task.Spawnの直前に置く。照合のbuildは、2回置く・置いた後にspawnせずに待つか終わる・
+// 逐次にできないspawn（SpawnIn・give:）が印を取る、の3つを止める
+func SeqNext(m Mux, slot int, blob int) {
+    _ = sysNetOp(79, m.at, slot, blob)
 }
 
 // 死んだ枠のビットのw番目のワード（w = 0: 枠0〜63・1: 枠64〜127）を読んで0にする。立っている枠は、ここで読むまで空かない

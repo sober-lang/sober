@@ -105,8 +105,8 @@ func buildPoolNew(st mut St) {
     setCur(mut st, bFull)
     ret(mut st, iconst(mut st, -1))
     setCur(mut st, bOk)
-    // 最初の節（i = 0）で1度: 返した小さいスロットに残す常駐（ワーカーごとにRES_HIまで — task.sober smallPush）は、taskの計上の外にある。
-    // 根の計上に定数（ワーカー数 × 上限 — 上限は根の天井から決める。task.sober RES_HIの注記）として入れる（プールの節の天井には数えない — 常駐はワーカーごとの量で、プールをまたいで共有される）。
+    // 最初の節（i = 0）で1度: 返した小さいスロットに残す常駐（ワーカーごとにRES_HIまでと、共有の列にワーカー数 × RES_HIまで — task.sober smallPush・
+    // rt.sm_give）は、taskの計上の外にある。根の計上に定数（2 × ワーカー数 × 上限 — 上限は根の天井から決める。task.sober RES_HIの注記）として入れる（プールの節の天井には数えない — 常駐はワーカーごとの量で、プールをまたいで共有される）。
     // 小さいスロットはプールから入場するtaskだけが持つので、プールを作らないプログラムには残る常駐が無い。入口（mnInit）では足せない: 入口は本体より先に組むので、
     // プールのrtが要るかがまだ決まっていない
     bFirst := newBlock(mut st)
@@ -122,7 +122,11 @@ func buildPoolNew(st mut St) {
     smR := globaladdr(mut st, st.ssmG)
     store(mut st, smR, SSM_RLO, bin(mut st, BDiv, bin(mut st, BMul, rhi, iconst(mut st, RES_CAP >> 13)), iconst(mut st, RES_HI >> 13)))
     store(mut st, smR, SSM_RHI, rhi)
-    atomicXadd(mut st, mnR, MN_LED, bin(mut st, BMul, load(mut st, mnR, MN_N), bin(mut st, BShl, rhi, iconst(mut st, 13))))
+    // 共有の列の常駐の上限 = ワーカー数 × 上限（戻す先も同じ比）。根の計上の定数はワーカーごとの分と共有の列の分の和
+    nwM := load(mut st, mnR, MN_N)
+    store(mut st, smR, SSM_SHI, bin(mut st, BMul, nwM, rhi))
+    store(mut st, smR, SSM_SLO, bin(mut st, BMul, nwM, load(mut st, smR, SSM_RLO)))
+    atomicXadd(mut st, mnR, MN_LED, bin(mut st, BMul, nwM, bin(mut st, BShl, rhi, iconst(mut st, 14))))
     br(mut st, bRest, -1)
     setCur(mut st, bRest)
     slot := gepWord(mut st, pg, bin(mut st, BAdd, bin(mut st, BMul, i, iconst(mut st, POOL_W)), iconst(mut st, 1)))
@@ -1126,22 +1130,45 @@ func admitReturn(st mut St, tcb int) {
         // 溜めるのは: 節がWK_PNODEと同じ・待ち手がいない（溜めた返しは待ち手を起こさない）・溜めがPARK_Qに届かない。届かなければ溜めを反映してから今の返し。
         // ミュータント130 = 待ち手がいても溜める（入場の待ちと天井の待ちが、古い台帳のまま起こされない）
         wk := globaladdr(mut st, st.wkG)
+        // 溜めの節を自分の節へ付け替える（違えば前の節の溜めを先に反映する。parkShrinkと同じ）。付け替えないと、parkShrinkが一度も走らない
+        // ワーカーではWK_PNODEが0のままで、子の返しも次の子の入場の打ち消しも溜めを通らない。ミュータント242 = 付け替えない
+        plain := cmp(mut st, CNe, bin(mut st, BAnd, a0, iconst(mut st, ADM_PLAIN)), iconst(mut st, 0))
+        noW := cmp(mut st, CEq, ledWaiters(mut st), iconst(mut st, 0))
+        if !mutIs(st.rtMut, "242") {
+            rt := bin(mut st, BAnd, bin(mut st, BAnd, plain, cmp(mut st, CNe, load(mut st, wk, WK_PNODE), n0)), noW)
+            bRt := newBlock(mut st)
+            bRj := newBlock(mut st)
+            condbr(mut st, rt, bRt, -1, bRj, -1)
+            setCur(mut st, bRt)
+            parkFlush(mut st)
+            store(mut st, wk, WK_PNODE, n0)
+            br(mut st, bRj, -1)
+            setCur(mut st, bRj)
+        }
         nd := bin(mut st, BAdd, load(mut st, wk, WK_PDEBT), a)
-        okD := bin(mut st, BAnd, bin(mut st, BAnd, cmp(mut st, CNe, bin(mut st, BAnd, a0, iconst(mut st, ADM_PLAIN)), iconst(mut st, 0)), cmp(mut st, CEq, load(mut st, wk, WK_PNODE), n0)),
-            cmp(mut st, CLt, bin(mut st, BAnd, nd, iconst(mut st, LED_BMAX)), iconst(mut st, PARK_Q)))
-        ok := if mutIs(st.rtMut, "135") { okD } else { bin(mut st, BAnd, okD, cmp(mut st, CEq, ledWaiters(mut st), iconst(mut st, 0))) }
+        // 付け替えた後は、印ADM_PLAINがあり待ち手がいなければWK_PNODE = n0。それ以外はokが偽なので、節の比較は付け替えないとき（242）と
+        // 待ち手がいても溜めるとき（135）だけ要る
+        same := if mutIs(st.rtMut, "242") || mutIs(st.rtMut, "135") { cmp(mut st, CEq, load(mut st, wk, WK_PNODE), n0) } else { iconst(mut st, 1) }
+        okD := bin(mut st, BAnd, bin(mut st, BAnd, plain, same), cmp(mut st, CLt, bin(mut st, BAnd, nd, iconst(mut st, LED_BMAX)), iconst(mut st, PARK_Q)))
+        ok := if mutIs(st.rtMut, "135") { okD } else { bin(mut st, BAnd, okD, noW) }
         bEnd = newBlock(mut st)
         bD := newBlock(mut st)
         bX := newBlock(mut st)
         condbr(mut st, ok, bD, -1, bX, -1)
         setCur(mut st, bD)
         if ledChk(mut st) {
-            ledChkFail(mut st, ledWaiters(mut st), "led-check: a child's return was deferred while a waiter was registered\n")
+            // 判定に使った読み（noW）で見る。読み直すと、判定の後に登録された待ち手で鳴る（溜めた返しは暇の点の反映が知らせる）
+            ledChkFail(mut st, bin(mut st, BSub, iconst(mut st, 1), noW), "led-check: a child's return was deferred while a waiter was registered\n")
         }
         store(mut st, wk, WK_PDEBT, nd)
         br(mut st, bEnd, -1)
         setCur(mut st, bX)
         parkFlush(mut st)
+        // 計測のカウンタ（SOBER_PAR_STATS）: 印ADM_PLAINの子の返しを溜めずに加算した数
+        bLx := branchIf(mut st, bin(mut st, BAnd, plain, pstatOn(mut st)))
+        atomicXadd(mut st, globaladdr(mut st, st.pstatG), PS_LEDX, iconst(mut st, 1))
+        br(mut st, bLx, -1)
+        setCur(mut st, bLx)
     }
     atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LED, bin(mut st, BSub, iconst(mut st, 0), a))
     bU := newBlock(mut st)

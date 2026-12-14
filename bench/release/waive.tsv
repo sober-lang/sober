@@ -1,0 +1,3 @@
+# 測らない行の免除（ユーザーの承認つき・行はナビが足す）。benchok は免除の行に「代わりの記録」を求める: instead の tool= と同じ道具の、同じ行のIDの記録
+# id	instead	reason	approved
+connections-1m@1000000	tool=gcannon	本家の客zrk 3.0.2は1本あたり約41 KiBで、100万本がこの機械のメモリーを越える。本家のCON-5Mと同じgcannon 0.12.0の形（--rate 250000・--addr-span 32・--connect-limit 64・--settle 30s・-d 20s）で代える	user 2026-12-10 08:47

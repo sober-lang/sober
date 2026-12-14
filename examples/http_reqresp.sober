@@ -63,6 +63,7 @@ func main() {
         http.server.Route{method: "POST", path: "/login", handler: login},
         http.server.Route{method: "POST", path: "/users", handler: create},
         http.server.Route{method: "GET", path: "/static/*rest", handler: (r) => static(d, r), cache: http.server.Fresh{maxAge: 60}}}
+    t := http.server.NewTable(rs)
     form := "user=kr&pass=x%21"
     js := "{\"name\":\"ann\",\"age\":7}"
     reqs := "POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${len(bytes(form))}\r\n\r\n${form}" +
@@ -73,7 +74,7 @@ func main() {
         "GET /static/../secret HTTP/1.1\r\nHost: x\r\n\r\n" +
         "GET /static/none.tmp HTTP/1.1\r\nHost: x\r\n\r\n" +
         "DELETE /users HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })

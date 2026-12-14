@@ -1,4 +1,4 @@
-@@full	8ab4f69cf2ae4623	23354	726587
+@@full	6fbc0d4132501a00	23179	721334
 @head	e5c840b59e4ab612	0	100
 const Bad	19a1b1699607556e	1	43
 const CkName	15ab57279032199d	1	46
@@ -27,7 +27,7 @@ func Begin	a10f1c8cf2495166	18	768
 func Decode	4bda791678459b5f	124	4084
 func Field	24fc37be30a29903	67	2231
 func Fields	0b71bf6b9d1f1e66	11	481
-func Init	cbcc87d241a90a16	95	3178
+func Init	58fb343fa0ee36f1	65	2221
 func Mark	91f8990e4e40497d	23	889
 func Next	e7156b104c9e95fb	191	6086
 func Over	a5043bbca313d2d1	5	268

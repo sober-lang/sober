@@ -77,6 +77,10 @@ const MUX_SMAX = MUX_SMALL - MXC_DATA * 8
 const MUX_UNITS = MUX_CHUNK / MUX_SMALL
 const MUX_NCLS = 6
 const MXC_KSHIFT = 40
+// 送りの完了まで留める印（MXC_IDXの61ビット目 — op 80が立て、op 81が外す）と、留めている間に返された印（60ビット目 — 返すのはop 81）。
+// 返すとき（mpFree）と取るとき（MXC_IDXを書き直す）には、どちらも立っていない
+const MXC_PIN = 2305843009213693952
+const MXC_PFREE = 1152921504606846976
 // 参照の合図の印（MXC_TAGの62ビット目 — op 76）と、その中身の語（MXC_DATAから）: 範囲の番地・世代の語の番地・世代の値・数えに足した量（最小のチャンクの単位）
 const MXC_REF = 4611686018427387904
 const MXR_ADDR = MXC_DATA
@@ -375,6 +379,29 @@ func muxOpBody(st mut St, k int) {
         ret(mut st, zero)
         return
     }
+    // 80: 送りの完了まで留める印を立てる（1 = 立てた・0 = 立っていた）
+    if k == 80 {
+        cp80 := itop(mut st, a)
+        ix80 := load(mut st, cp80, MXC_IDX)
+        bP80 := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, ix80, iconst(mut st, MXC_PIN)), zero))
+        ret(mut st, zero)
+        setCur(mut st, bP80)
+        store(mut st, cp80, MXC_IDX, bin(mut st, BOr, ix80, iconst(mut st, MXC_PIN)))
+        ret(mut st, iconst(mut st, 1))
+        return
+    }
+    // 81: 留める印を外す。留めている間に返されていたら、ここで返す
+    if k == 81 {
+        cp81 := itop(mut st, a)
+        ix81 := load(mut st, cp81, MXC_IDX)
+        store(mut st, cp81, MXC_IDX, bin(mut st, BAnd, ix81, iconst(mut st, 0 - MXC_PIN - MXC_PFREE - 1)))
+        bF81 := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, ix81, iconst(mut st, MXC_PFREE)), zero))
+        muxFreeNow(mut st, mp, cp81)
+        br(mut st, bF81, -1)
+        setCur(mut st, bF81)
+        ret(mut st, zero)
+        return
+    }
     // 55: 待つ
     if k == 55 {
         muxWait(mut st, mp)
@@ -452,6 +479,29 @@ func muxOpBody(st mut St, k int) {
             store(mut st, cur69, TC_DNEXT, bin(mut st, BOr, m, bin(mut st, BShl, a, iconst(mut st, 48))))
             store(mut st, mp, MX_OWN, ptoi(mut st, cur69))
             blobHand(mut st, cur69, b)
+        }
+        ret(mut st, zero)
+        return
+    }
+    // 79: 次のspawn 1回はその場で先に走る子で、その子に死の印と塊を持たせる（印と塊は69と同じ）。印は配置のフラグ（持ち主 = 今のtask・行き先は
+    // 既定は-3 = 逐次task〔seq.sober〕・SOBER_SEQ=0なら-2 = 遅延の子〔lazy.sober〕）に置く。
+    // ワーカーが1本なら逐次の印は置かない（印と塊だけ）
+    if k == 79 {
+        if st.dieOn {
+            cur79 := itop(mut st, waitSelf(mut st))
+            if st.taskUse {
+                pw := globaladdr(mut st, st.wkG)
+                seqChkPlaced(mut st, cur79, "seqcheck: a sequential spawn was placed again before a spawn took the mark\n")
+                bPw := branchIf(mut st, cmp(mut st, CGt, load(mut st, globaladdr(mut st, st.mnG), MN_N), iconst(mut st, 1)))
+                store(mut st, pw, WK_PLOWN, ptoi(mut st, cur79))
+                // 行き先: 既定は-3（逐次task）・SOBER_SEQ=0なら-2（遅延の子）
+                store(mut st, pw, WK_PLTO, bin(mut st, BSub, iconst(mut st, -2), load(mut st, globaladdr(mut st, st.mnG), MN_SEQ)))
+                br(mut st, bPw, -1)
+                setCur(mut st, bPw)
+            }
+            store(mut st, cur79, TC_DNEXT, bin(mut st, BOr, m, bin(mut st, BShl, a, iconst(mut st, 48))))
+            store(mut st, mp, MX_OWN, ptoi(mut st, cur79))
+            blobHand(mut st, cur79, b)
         }
         ret(mut st, zero)
         return
@@ -1005,8 +1055,29 @@ func mpWakeOne(st mut St) {
     setCur(mut st, bAny)
 }
 
-// op 54: チャンクcp（ptr）を返す。応答で枠があれば、枠の数えを戻して待っている子を起こす（muxの記録mpの鍵の下で）
+// op 54: チャンクcp（ptr）を返す。送りの完了まで留める印（op 80）が立っていれば、返さずに返された印を立てる（返すのは印を外すop 81）。
+// ミュータントgather-pin-ignore（テスト群）: 印を見ずに返す
 func muxFree(st mut St, mp int, cp int) {
+    if mutIs(st.rtMut, "gather-pin-ignore") {
+        muxFreeNow(mut st, mp, cp)
+        return
+    }
+    ix := load(mut st, cp, MXC_IDX)
+    bNow := newBlock(mut st)
+    bPin := newBlock(mut st)
+    bJ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, bin(mut st, BAnd, ix, iconst(mut st, MXC_PIN)), iconst(mut st, 0)), bNow, -1, bPin, -1)
+    setCur(mut st, bPin)
+    store(mut st, cp, MXC_IDX, bin(mut st, BOr, ix, iconst(mut st, MXC_PFREE)))
+    br(mut st, bJ, -1)
+    setCur(mut st, bNow)
+    muxFreeNow(mut st, mp, cp)
+    br(mut st, bJ, -1)
+    setCur(mut st, bJ)
+}
+
+// チャンクcpを今返す。応答で枠があれば、枠の数えを戻して待っている子を起こす（muxの記録mpの鍵の下で）
+func muxFreeNow(st mut St, mp int, cp int) {
     tg := load(mut st, cp, MXC_TAG)
     s1 := bin(mut st, BAnd, bin(mut st, BSar, tg, iconst(mut st, 40)), iconst(mut st, 255))
     isR := muxIsData(mut st, bin(mut st, BAnd, tg, iconst(mut st, 255)))
@@ -1026,7 +1097,27 @@ func muxFree(st mut St, mp int, cp int) {
     }
     br(mut st, bNr, -1)
     setCur(mut st, bNr)
+    muxPoison(mut st, cp)
     mpFree(mut st, cp)
+}
+
+// SOBER_MUX_POISON=1（開発用）: 返すチャンクのバイト列を0xA5で塗る（返した後に読む・送る道を、壊れたバイトとして見えるようにする）
+func muxPoison(st mut St, cp int) {
+    if !st.taskUse {
+        return
+    }
+    bOff := branchIf(mut st, cmp(mut st, CNe, load(mut st, globaladdr(mut st, st.mnG), MN_POISON), iconst(mut st, 0)))
+    end := bin(mut st, BAdd, ptoi(mut st, cp), bin(mut st, BShl, iconst(mut st, MUX_SMALL), bin(mut st, BSar, load(mut st, cp, MXC_IDX), iconst(mut st, MXC_KSHIFT))))
+    l := newBlock(mut st)
+    p := param(mut st, l, TyI64)
+    body := newBlock(mut st)
+    br(mut st, l, list1(mut st, bin(mut st, BAdd, ptoi(mut st, cp), iconst(mut st, MXC_DATA * 8))))
+    setCur(mut st, l)
+    condbr(mut st, cmp(mut st, CLt, p, end), body, -1, bOff, -1)
+    setCur(mut st, body)
+    store(mut st, itop(mut st, p), 0, iconst(mut st, -6510615555426900571))
+    br(mut st, l, list1(mut st, urAdd(mut st, p, 8)))
+    setCur(mut st, bOff)
 }
 
 // op 59: 長さnのバイト列（番地addr）をチャンクの連なりへ写す。最初のチャンクのMXC_TAGに全体の長さ、各チャンクのMXC_LENにその分の長さ、

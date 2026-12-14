@@ -9,7 +9,10 @@ import "desugar"
 // 容量・水位は観測不能。世代（rt.rgen — 深度ごと）は region の enter（full・軽い）が 1 進める（入り直した region で同じ番地が別の割り当てになる）。
 // 表の項の衝突は全コピーに落ちるだけ（正しさは変わらない）。交互に 2 本を伸ばす形の 2 乗（時間・RSS）を償却 O(1) に
 
-const GC_N = 64
+// 項の数: 交互に伸ばす列が項の数の約半分を越えると、項の衝突で長さちょうどの写しに落ちる（64項で約48本・4,096項で約2,000本）。
+// 表はワーカーごと（4,096 × 5 ワード = 160 KB）で、接続の数に依らない。引く費用は項の数に依らない（直接写像）。
+// FIXME(grow-table-cliff): 約2,000本を越えて交互に伸ばすと、回数の2乗に戻る（残っている制限）。外れたら戻す素直な形 = 台の前置き（列の台に水位と容量を持たせ、表を引かない）
+const GC_N = 4096
 const GC_W = 5
 
 // 宣言（installRt から — 本体は program の最後に buildGrowRt）
@@ -17,8 +20,8 @@ func needGrowRt(st mut St) {
     lsNeed(mut st, NEED_GROW, 0)
     st.gcache = addWorkerGlobal(mut st, int(strLit(mut st, "rt.gcache")), GC_N * GC_W)
     st.rgen = addWorkerGlobal(mut st, int(strLit(mut st, "rt.rgen")), MAX_DEPTH + 1)
-    st.rtGrow = addFunc(mut st, int(strLit(mut st, "rt.slice_grow")), desugar.ListRef(list5(mut st, TyI64, TyI64, TyI64, TyI64, TyI64)), TyPtr)
-    st.rtGrow8 = addFunc(mut st, int(strLit(mut st, "rt.slice_grow8")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), TyPtr)
+    st.rtGrow = addFunc(mut st, int(strLit(mut st, "rt.slice_grow")), desugar.ListRef(list6(mut st, TyI64, TyI64, TyI64, TyI64, TyI64, TyI64)), TyPtr)
+    st.rtGrow8 = addFunc(mut st, int(strLit(mut st, "rt.slice_grow8")), desugar.ListRef(list5(mut st, TyI64, TyI64, TyI64, TyI64, TyI64)), TyPtr)
     st.rtMapGrow = addFunc(mut st, int(strLit(mut st, "rt.map_grow")), desugar.ListRef(list2(mut st, TyPtr, TyI64)), TyPtr)
     st.rtGrowTry = addFunc(mut st, int(strLit(mut st, "rt.grow_try")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), TyI64)
 }
@@ -76,12 +79,15 @@ func gcHitCheck(st mut St, e int, bs int, d int, gen int, end int, cellb int, mi
 
 // 番地 p の表の項の番地
 func gcEntry(st mut St, p int) int {
-    h := bin(mut st, BAnd, bin(mut st, BXor, bin(mut st, BSar, p, iconst(mut st, 4)), bin(mut st, BSar, p, iconst(mut st, 11))), iconst(mut st, GC_N - 1))
+    // ミュータント gcache-n64: 64項の表と同じ添字（iterregion の grow_geo が捕まえる）
+    mask := if mutIs(st.rtMut, "gcache-n64") { 63 } else { GC_N - 1 }
+    h := bin(mut st, BAnd, bin(mut st, BXor, bin(mut st, BSar, p, iconst(mut st, 4)), bin(mut st, BSar, p, iconst(mut st, 11))), iconst(mut st, mask))
     return gepWord(mut st, globaladdr(mut st, st.gcache), bin(mut st, BMul, h, iconst(mut st, GC_W)))
 }
 
-// rt.slice_grow(bs, ln, cellw, d) ptr（ワードの列 — 要素はcellwワード）/ rt.slice_grow8(bs, ln, d) ptr（byteの列）:
-// 長さ ln の列（先頭 bs）を 1 要素伸ばした先の列の先頭を返す（呼び手が終わりに書き、ヘッダを付け替える）
+// rt.slice_grow(bs, ln, cellw, d, geo, k) ptr（ワードの列 — 要素はcellwワード）/ rt.slice_grow8(bs, ln, d, geo, k) ptr（byteの列）:
+// 長さ ln の列（先頭 bs）を k 要素（k ≥ 1 — append は 1・一括の追記〔copyloop.sober の growN・growN8〕は追記する数）伸ばした先の列の先頭を返す
+// （呼び手が終わりに書き、ヘッダを付け替える）。geo = 余剰容量を取ってよいか
 func buildSliceGrow(st mut St, b8 bool) {
     begin(mut st, if b8 { st.rtGrow8 } else { st.rtGrow })
     bs := 0
@@ -90,7 +96,9 @@ func buildSliceGrow(st mut St, b8 bool) {
     d := if b8 { 2 } else { 3 }
     // geo = 0 なら表に載っていても余剰容量つきにしない（map の成長で先端に居るのが自分の索引のとき — 競合ではない）
     geo := if b8 { 3 } else { 4 }
+    k := if b8 { 4 } else { 5 }
     cellb := if b8 { iconst(mut st, 1) } else { bin(mut st, BMul, cellw, iconst(mut st, 8)) }
+    addb := bin(mut st, BMul, k, cellb)
     end := bin(mut st, BAdd, bs, bin(mut st, BMul, ln, cellb))
     gen := load(mut st, gepWord(mut st, globaladdr(mut st, st.rgen), d), 0)
     e := gcEntry(mut st, bs)
@@ -109,7 +117,7 @@ func buildSliceGrow(st mut St, b8 bool) {
     setCur(mut st, c3)
     condbr(mut st, cmp(mut st, CNe, load(mut st, e, 3), end), miss, -1, c4, -1)
     setCur(mut st, c4)
-    nend := bin(mut st, BAdd, end, cellb)
+    nend := bin(mut st, BAdd, end, addb)
     condbr(mut st, cmp(mut st, CGt, nend, load(mut st, e, 4)), miss, -1, hit, -1)
     setCur(mut st, hit)
     store(mut st, e, 3, nend)
@@ -120,7 +128,7 @@ func buildSliceGrow(st mut St, b8 bool) {
     if st.dvMeter {
         dvmGrowAdd(mut st, d, bin(mut st, BMul, ln, cellb))
     }
-    n1 := bin(mut st, BAdd, ln, iconst(mut st, 1))
+    n1 := bin(mut st, BAdd, ln, k)
     capB := newBlock(mut st)
     cap := param(mut st, capB, TyI64)
     seen := newBlock(mut st)
@@ -155,7 +163,7 @@ func buildSliceGrow(st mut St, b8 bool) {
     store(mut st, e2, 0, pi)
     store(mut st, e2, 1, d)
     store(mut st, e2, 2, gen)
-    store(mut st, e2, 3, bin(mut st, BAdd, pi, bin(mut st, BMul, bin(mut st, BAdd, ln, iconst(mut st, 1)), cellb)))
+    store(mut st, e2, 3, bin(mut st, BAdd, pi, bin(mut st, BMul, n1, cellb)))
     store(mut st, e2, 4, bin(mut st, BAdd, pi, bin(mut st, BMul, cap, cellb)))
     ret(mut st, p)
 }
@@ -184,7 +192,7 @@ func buildMapGrow(st mut St) {
     condbr(mut st, cmp(mut st, CLt, n1, iconst(mut st, MAP_IDX_MIN)), smallM, -1, bigM, -1)
     setCur(mut st, smallM)
     sb0 := if mutIs(st.rtMut, "13") { ptoi(mut st, regionBump(mut st, d)) } else { 0 }
-    ps := call(mut st, st.rtGrow, list5(mut st, bs, ln, cellw, d, iconst(mut st, 1)))
+    ps := call(mut st, st.rtGrow, list6(mut st, bs, ln, cellw, d, iconst(mut st, 1), iconst(mut st, 1)))
     if mutIs(st.rtMut, "13") {
         msAdd(mut st, MS_CELLB, bin(mut st, BSub, ptoi(mut st, regionBump(mut st, d)), sb0))
     }
@@ -268,7 +276,7 @@ func buildMapGrow(st mut St) {
     n := bin(mut st, BMul, ln, cellw)
     // 初回（表に載っていない）は長さちょうどで先端へコピーして表に載せる・載っていればその場か余剰容量つき
     cb0 := if mutIs(st.rtMut, "13") { ptoi(mut st, regionBump(mut st, d)) } else { 0 }
-    p := call(mut st, st.rtGrow, list5(mut st, bs, ln, cellw, d, geo))
+    p := call(mut st, st.rtGrow, list6(mut st, bs, ln, cellw, d, geo, iconst(mut st, 1)))
     if mutIs(st.rtMut, "13") {
         msAdd(mut st, MS_CELLB, bin(mut st, BSub, ptoi(mut st, regionBump(mut st, d)), cb0))
     }

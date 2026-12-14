@@ -1,0 +1,103 @@
+package main
+
+// コピーのループの一括化（lower/copyloop.sober）の上限の形: 上限は、本体で代入しない名前だけから作る整数の式でよい
+// （`while j < s + k { a = append(a, b[j]); j += 1 }` — std/http/server の h2W の形）。
+// 上限が積む先の列や添字の名前を読むときは、回るたびに上限が変わるので、元のループのまま回る
+
+import "std/iter"
+
+// b[s:s+k] を a の末尾へ積む
+func put(a mut []byte, b []byte, s int, k int) {
+    mut j := s
+    while j < s + k {
+        a = append(a, b[j])
+        j += 1
+    }
+}
+
+type Win struct {
+    lo int
+    n int
+}
+
+func sum(xs []int) int {
+    mut t := 0
+    for x <- xs {
+        t += x
+    }
+    return t
+}
+
+func main() {
+    src := bytes("abcdefghijklmnopqrstuvwxyz")
+    mut a := mut []byte{}
+    put(mut a, src, 2, 5)
+    put(mut a, src, 20, 0)
+    put(mut a, src, 0, 3)
+    println("put ${len(a)} ${string(a) catch "?"}")
+    // 添字のコピー (B)・フィールドと積と括弧の上限
+    w := Win{lo: 1, n: 3}
+    xs := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+    mut d := mut []int{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+    mut i := w.lo
+    while i < (w.lo + w.n) * 2 - 1 {
+        d[i] = xs[i]
+        i += 1
+    }
+    println("idx ${i} ${sum(d)} ${d[0]} ${d[6]} ${d[7]}")
+    // 逆向きの区間（1つも積まない）
+    mut e := mut []int{}
+    mut j := 4
+    while j < w.n - w.lo {
+        e = append(e, xs[j])
+        j += 1
+    }
+    println("rev ${len(e)} ${j}")
+    // 上限が積む先の長さを読む: 積むたびに上限が下がる
+    mut f := mut []int{}
+    mut p := 0
+    while p < 10 - len(f) {
+        f = append(f, xs[p])
+        p += 1
+    }
+    println("dst ${len(f)} ${sum(f)} ${p}")
+    // 上限が添字を読む
+    ys := []int{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}
+    mut g := mut []int{}
+    mut q := 0
+    while q < 12 - q {
+        g = append(g, ys[q])
+        q += 1
+    }
+    println("j ${len(g)} ${q}")
+    farBelow()
+}
+
+// 上限が最小の整数に近い負の値・下限が負の値: 回数を引き算で出す前に比べる（引き算は溢れうる）
+func farBelow() {
+    lim := -9223372036854775807
+    src := []int{1, 2, 3, 4, 5, 6, 7, 8}
+    mut a := mut []int{}
+    mut j := 5
+    while j < lim {
+        a = append(a, src[j])
+        j += 1
+    }
+    for k <- iter.Range(5, lim) {
+        a = append(a, src[k])
+    }
+    for _ <- iter.Range(5, lim) {
+        a = append(a, 1)
+    }
+    // 下限が負: 元のループのまま回る（詰めの数は上限 − 下限）
+    mut z := mut []int{}
+    for _ <- iter.Range(0 - 3, 2) {
+        z = append(z, 4)
+    }
+    mut i := 0 - 2
+    while i < 3 {
+        z = append(z, 1)
+        i += 1
+    }
+    println("far ${len(a)} ${j} z ${len(z)} ${sum(z)} ${i}")
+}

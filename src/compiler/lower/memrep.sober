@@ -851,8 +851,15 @@ func mrSiteSize(st mut St, w MrW, ins InsRef, names map[int]string, U [][]int) [
     l := irInsB(mut st, ins)
     // 確保したての列（成長の結果でない）の成長は長さちょうど（rt.gcache の項は成長の結果の番地だけを持つ — 同じ世代の確保したての番地とは重ならない）
     if (n == "rt.slice_grow" || n == "rt.slice_grow8") && lenL(mut st, desugar.ListRef(l)) > 0 && (mrMut() == 7 || mrFresh(mut st, w, names, latI(mut st, desugar.ListRef(l), 0))) {
-        n1 := mpAdd(mrArgU(mut st, l, 1, U), mpConst(1))
+        n1 := mpAdd(mrArgU(mut st, l, 1, U), mrArgU(mut st, l, if n == "rt.slice_grow8" { 4 } else { 5 }, U))
         return if n == "rt.slice_grow8" { mpRound8(n1) } else { mpScale(mpMul(mrArgU(mut st, l, 2, U), n1), 8) }
+    }
+    // 余剰容量つき: max(2 × (長さ + k), 4) ≤ 2 × 長さ + 2 × k + 2（k ≥ 1）
+    if n == "rt.slice_grow8" {
+        return mpRound8(mpAdd(mpScale(mpAdd(mrArgU(mut st, l, 1, U), mrArgU(mut st, l, 4, U)), 2), mpConst(2)))
+    }
+    if n == "rt.slice_grow" {
+        return mpScale(mpMul(mrArgU(mut st, l, 2, U), mpAdd(mpScale(mpAdd(mrArgU(mut st, l, 1, U), mrArgU(mut st, l, 5, U)), 2), mpConst(2))), 8)
     }
     return if n == "rt.region_alloc" { mpScale(mrArgU(mut st, l, 1, U), 8) } else if n == "rt.region_alloc8" { mpRound8(mrArgU(mut st, l, 1, U)) } else if n == "rt.cat8" { mpRound8(mpAdd(mrArgU(mut st, l, 1, U), mrArgU(mut st, l, 4, U))) } else if n == "rt.slice_grow8" { mpRound8(mpAdd(mpScale(mrArgU(mut st, l, 1, U), 2), mpConst(4))) } else if n == "rt.slice_grow" { mpScale(mpMul(mrArgU(mut st, l, 2, U), mpAdd(mpScale(mrArgU(mut st, l, 1, U), 2), mpConst(4))), 8) } else if n == "rt.tip8" { mpConst(8) } else if n == "rt.tipn8" { mpRound8(mpAdd(mrArgU(mut st, l, 2, U), mpConst(7))) } else { mpTop() }
 }

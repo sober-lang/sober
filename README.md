@@ -70,8 +70,9 @@ func hello(r http.server.Request) http.server.Response {
 
 func serve() error? {
     rs := []http.server.Route{http.server.Route{method: "GET", path: "/hello/:name", handler: hello}}
+    t := http.server.NewTable(rs)
     for l <- net.Listen("127.0.0.1:8080")? {
-        net.Serve(l, (c) => http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r)))?
+        net.Serve(l, (c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)))?
     }
     return nil
 }

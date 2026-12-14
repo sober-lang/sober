@@ -22,6 +22,7 @@
 | `SOBER_MADV_MB` | 捨てたregionのページをOSへ返すときに、先頭から触れたまま残す量（MiB・0 = 全部返す） |
 | `SOBER_COVER` | カバレッジの計装つき（`sober build --cover`）の実行ファイルが、終わりに、実行された箇所のフラグを書くファイル（無ければ書かない） |
 | `SOBER_BUDGET_MB` | メモリの上限を固定する（試験用 — 既定はcgroupのmemory.maxと搭載量から決める） |
+| `SOBER_SMALL_LOCAL` | ワーカーごとに手元に置く、返した小さいregion（接続のtaskの）の本数の上限（1〜256・試験用。既定はワーカー数から決める。越えた分はワーカーの間で共有する列へ移す） |
 | `SOBER_HASH_SEED` | mapのハッシュのシード（10進 — 再現用） |
 | `SOBER_IO` | ioのパスを選ぶ（1 / 2でio_uringを使わない同期のread — 照合用） |
 | `SOBER_NET` | 1でネットワークをepollのパスに固定する（照合用） |
@@ -38,8 +39,10 @@
 | `SOBER_SCHED_SEED` | スケジューラへの遅延注入のシード（試験用） |
 | `SOBER_SCHED_TRACE` | 1でスケジューラの出来事を標準エラーへ |
 | `SOBER_CHAOS_SEED` | ネットワークの送り・受け・acceptへの失敗注入のシード（試験用・0 = 注入しない） |
+| `SOBER_SEQ` | 0で、HTTP/2のストリームの子を前の走らせ方（遅延の子）で走らせる（試験用・既定は逐次task。前の走らせ方を消すまでの切り替え） |
 | `SOBER_PAR_STATS` | 1でtaskごとの使用量を数えて標準エラーへ |
 | `SOBER_CONN_DUMP` | 1で、`task.Ledger()` を読むたびに、各ワーカーの期限の列に居る接続のtaskの状態（ワーカー・fd・io_uringかepollか・期限・待ちの種類）を標準エラーへ（開発用。止まった接続を調べるゲートの記録） |
+| `SOBER_MUX_POISON` | 1で、溜め（std/internal/muxのチャンク）へ返すチャンクのバイト列を0xA5で塗る（開発用。返した後に読む・送る道を、壊れたバイトとして見えるようにする。scripts/unittest.shがstdのwhite-boxのテストに、fusecheckが集める送りの節に付ける） |
 | `SOBER_DEPTH_REPORT` | 真ならmainの正常終了でregionの深さの計測を標準エラーへ |
 | `SOBER_NOAES` / `SOBER_NOCLMUL` / `SOBER_NOMULX` / `SOBER_NOSHA` | 1でCPUのAES-NI / PCLMULQDQ / MULX / SHA-NIを使わないパスにフォールバックする（照合用） |
 | `SOBER_DATE_SEC` | HTTPのレスポンスのDateの行の時計を、この値（エポック秒）に固定する（試験用。ガイドの例の出力のDateは、784111777で固定した値） |

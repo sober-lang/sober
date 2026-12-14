@@ -90,7 +90,7 @@
 #         例題を含む全件でELFに出ない — 周ごとの値の読む道は m56 が照合で見る）
 #   m56 = 特化の引き金のマークの周ごとの値の読む道（bxCSprnd）が1周目の値の代わりに中継の前の値を読む — 鳴らす編集none（FAIL const）
 #   m59 = 軽い enter の書き換え（rlRewrite）が、rt.region_enter_light を宣言させた事実（BX_RTNEED）を積まない — 鳴らす題材は例題の列（4 本に 1 本・
-#         c1_view_keep まで — 格納場所を共有）
+#         c1_view_keep まで — 格納場所を共有）と、logs_stdout・effects_neg_obs（書き換えを必ず通る小さい例。列の例題は、葉のregionの省略の判断が変わると書き換えを通らなくなる）
 #         （本体を捨てた関数が宣言させるはずだった rt の関数が出力から欠ける — FAIL examples/… use）
 #   m60 = 純な子の判定（cutPatch）が、本体を捨てた関数の「Serve のプログラム」の旗（rt.netop 5）を束から立てない — 鳴らす題材は例題の列
 #         （net_region_mix の1本 — sober_entry の即値が変わる — FAIL examples/net_region_mix.sober use）
@@ -489,7 +489,7 @@ one() {
                 m81|m82|m83|m84|m85|m86|m87|m88|m89|m90) ed=""; vf="" ;;
                 m64|m65|m67) ed="dead"; vf="" ;;
                 m66) ed=""; vf=""; fs="examples/type_recursive_fnret.sober" ;;
-                m59) ed=""; vf=""; fs="examples/abstraction_dict.sober examples/alias_expanded.sober examples/alias_neg_dup.sober examples/alias_neg_shadow.sober examples/alias_pkg.sober examples/annot.sober examples/assert_outside.sober examples/binary_load64_oob.sober examples/bits.sober examples/block_return.sober examples/borrow_cross_f.sober examples/borrow_mut_count.sober examples/borrow_mut_neg_frozen.sober examples/borrow_mut_store.sober examples/borrow_neg_spawn.sober examples/borrow_pend.sober examples/build_diag_other_decl.sober examples/builder_string.sober examples/builtin_rebind_fn.sober examples/byte_cond.sober examples/byte_mapkey.sober examples/byte_range.sober examples/bytes_scalar.sober examples/c1_view_keep.sober" ;;
+                m59) ed=""; vf=""; fs="examples/abstraction_dict.sober examples/alias_expanded.sober examples/alias_neg_dup.sober examples/alias_neg_shadow.sober examples/alias_pkg.sober examples/annot.sober examples/assert_outside.sober examples/binary_load64_oob.sober examples/bits.sober examples/block_return.sober examples/borrow_cross_f.sober examples/borrow_mut_count.sober examples/borrow_mut_neg_frozen.sober examples/borrow_mut_store.sober examples/borrow_neg_spawn.sober examples/borrow_pend.sober examples/build_diag_other_decl.sober examples/builder_string.sober examples/builtin_rebind_fn.sober examples/byte_cond.sober examples/byte_mapkey.sober examples/byte_range.sober examples/bytes_scalar.sober examples/c1_view_keep.sober examples/logs_stdout.sober examples/effects_neg_obs.sober" ;;
                 m60) ed=""; vf=""; fs="examples/net_region_mix.sober" ;;
             esac
             SOBER_PKG_FIN=$(case "$m" in m75|m76|m77|m78) echo 1 ;; *) echo 0 ;; esac) INCR_PKG_DECL=$(case "$m" in m81|m82|m83|m84|m85|m86|m87|m88|m89|m90) echo 1 ;; *) echo 0 ;; esac) INCR_D2CHAIN=$(case "$m" in m81|m82|m83|m84|m85|m86|m87|m88|m89|m90) echo 1 ;; *) echo 0 ;; esac) INCR_COMPILER=$D/$m INCR_SRC=$D/t INCR_EDITS="$ed" INCR_VFY="$vf" INCR_REJECTS="$rj" INCR_ONLY_FILES="$fs" INCR_SWAP=$([ "$m" = m6 ] || [ "$m" = m27 ] && echo 1 || echo 0) INCR_SELF_ONLY=1 \

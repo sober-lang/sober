@@ -1,0 +1,24 @@
+package main
+
+import "std/http/server"
+import "std/io"
+import "std/net"
+
+// fusecheckの集める送りの節の題材: h2c（平文のHTTP/2）で /tiny（2バイト）と /mid（4000バイト）を返す。待ち受けのポートを "ready <port>" で出す
+func main() int {
+    mut b := mut []byte{}
+    while len(b) < 4000 {
+        b = append(b, byte(97 + len(b) % 26))
+    }
+    mid := freeze(b)
+    none := []http.server.Middleware{}
+    rs := http.server.NewTable([]http.server.Route{
+        http.server.Route{method: "GET", path: "/tiny", handler: (r) => http.server.Text("ok"), middleware: none},
+        http.server.Route{method: "GET", path: "/mid", handler: (r) => http.server.Response{status: 200, contentType: "text/plain", body: mid}, middleware: none},
+    })
+    e := net.Listen("127.0.0.1:0", (l) => {
+        _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
+        _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), proto: http.server.H2))
+    })
+    return if e != nil { 1 } else { 0 }
+}

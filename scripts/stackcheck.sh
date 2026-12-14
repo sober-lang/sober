@@ -44,7 +44,7 @@ grep -q 'path: "/ledger"' "$W/arena.sober" || { echo "stackcheck: FAIL — the /
 cat >> "$W/arena.sober" <<'SRC'
 
 // kが名前つきの関数を呼ぶだけの形（受けの待ちはこの関数の中 — ディープスリープで、エリアを持って待つ）
-func deepTlsConn(rs []http.server.Route, c net.Conn) error? {
+func deepTlsConn(rs http.server.Table, c net.Conn) error? {
     return http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, headWait: 2000 * task.MS)
 }
 SRC

@@ -14,6 +14,7 @@
 #   ⑬〜⑮ 天井の約束（testdata/parbudget/ceiling.soberの節）・⑯ 小さい根の天井（testdata/parbudget/smallroot.soberの節・ミュータント217）
 #   ⑰ 待ち受けのループの和の検査（testdata/parbudget/loops.soberの節・ミュータント218・219・cgroupに書けない環境ではSKIP）
 #   ⑱ プールの入場は根も見る（testdata/parbudget/rootshed.soberの節・ミュータント220）
+#   ⑲ 共有の列の常駐（testdata/parbudget/ssmres.soberの節・ミュータントssm-nocount・ssm-notrim・ssm-always）
 #   全体の上限が0の実行（SOBER_BUDGET_MB=0）で別の期待を持つ例は testdata/parbudget/<名前>.budget0.out と照合する（examples/task_shed.sober — 大きいプールも全部 shed）
 #   scripts/parbudget.sh
 set -uo pipefail
@@ -333,5 +334,33 @@ for w in 1 8; do
 done
 got=$(SOBER_WORKERS=8 SOBER_BUDGET_MB=64 timeout 60 "$W/rs.m220" | tr '\n' ' ')
 [ "$got" = "shed false fits false r 0 " ] || { echo "FAIL: mutant 220 (over-admission at the root) was not caught — got [$got]"; fail=$((fail + 1)); }
-echo "parbudget: $n programs × budget {0, 2 MiB, default} × workers {1, 2, 8} + 4 mutants + ceiling promise + small root (mutant 217) + listen loops [$lpr] + root shed (mutant 220) + inline promise (inlined $inlw) + wait promise (waits $waits) + wait × deadline (waits $dwaits), inlined under budget 0 = $inl0, runs cut at the ceiling = $cut, tcb_mmaps ${tm[0]:-?} → ${tm[1]:-?}, skynet W1 live_peak $lp (mutant 100: $lpm), fail=$fail"
+# ⑲ 共有の列の常駐（testdata/parbudget/ssmres.sober・scripts/ssmres.ts）: h2cの待つ子を64接続 × 多重度8で2万要求流して一斉に閉じ、期限でServeを止めて
+#   `#par admit` を読む。手元の列の上限を2本（SOBER_SMALL_LOCAL）にして共有の列へ移す道を通し、根の天井32 MiB（共有の列の上限2 MiB）・ワーカー4で:
+#   共有の列の項目の常駐の和（ssm_res）= 数えた和（ssm_cnt）・0 < ssm_res ≤ 上限（ssm_cap）。自己点検: ssm-nocount（数えない）は ssm_cnt ≠ ssm_res・
+#   ssm-notrim（上限を越えても返さない）は ssm_res > ssm_cap・ssm-always（移す分を常に返す — 直す前の形）は ssm_res = 0
+ssmrun() {
+    local bin=$1 port="" p
+    SOBER_PAR_STATS=1 SSMRES_MS=4000 SOBER_WORKERS=4 SOBER_SMALL_LOCAL=2 SOBER_BUDGET_MB=32 timeout 60 "$bin" > "$W/ssm.out" 2>&1 &
+    p=$!
+    for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/ssm.out"); [ -n "$port" ] && break; sleep 0.1; done
+    timeout 60 node --experimental-strip-types --no-warnings scripts/ssmres.ts "$port" 64 8 20000 > "$W/ssm.cl" 2>&1
+    wait $p
+    grep -oE 'ssm_(res|cnt|cap)=[0-9]+' "$W/ssm.out" | sed 's/.*=//' | tr '\n' ' '
+}
+ssmr=""
+for m in ok ssm-nocount ssm-notrim ssm-always; do
+    o=""; [ $m = ok ] || o="--rt-mutant=$m"
+    "$S2" build testdata/parbudget/ssmres.sober --emit=elf $o -o "$W/ssm.$m" > /dev/null 2>&1 || { echo "FAIL: build ssmres $m"; fail=$((fail + 1)); continue; }
+    chmod +x "$W/ssm.$m"
+    read -r res cnt cap <<< "$(ssmrun "$W/ssm.$m")"
+    ssmr="$ssmr $m=${res:-?}/${cnt:-?}/${cap:-?}"
+    [ -n "${cap:-}" ] || { echo "FAIL: ssmres $m printed no #par admit ssm fields ($(tail -c 300 "$W/ssm.out" | tr '\n' ' '))"; fail=$((fail + 1)); continue; }
+    case $m in
+        ok) { [ "$res" = "$cnt" ] && [ "$res" -gt 0 ] && [ "$res" -le "$cap" ]; } || { echo "FAIL: ssmres: shared list residency $res B, counted $cnt B, cap $cap B (want equal, > 0, ≤ cap)"; fail=$((fail + 1)); } ;;
+        ssm-nocount) [ "$cnt" != "$res" ] || { echo "FAIL: mutant ssm-nocount was not caught — residency $res B counted $cnt B"; fail=$((fail + 1)); } ;;
+        ssm-notrim) [ "$res" -gt "$cap" ] || { echo "FAIL: mutant ssm-notrim was not caught — residency $res B ≤ cap $cap B"; fail=$((fail + 1)); } ;;
+        ssm-always) [ "$res" = 0 ] || { echo "FAIL: mutant ssm-always was not caught — residency $res B"; fail=$((fail + 1)); } ;;
+    esac
+done
+echo "parbudget: $n programs × budget {0, 2 MiB, default} × workers {1, 2, 8} + 4 mutants + ceiling promise + small root (mutant 217) + listen loops [$lpr] + root shed (mutant 220) + shared small-slot residency [res/cnt/cap$ssmr] + inline promise (inlined $inlw) + wait promise (waits $waits) + wait × deadline (waits $dwaits), inlined under budget 0 = $inl0, runs cut at the ceiling = $cut, tcb_mmaps ${tm[0]:-?} → ${tm[1]:-?}, skynet W1 live_peak $lp (mutant 100: $lpm), fail=$fail"
 [ $fail = 0 ]

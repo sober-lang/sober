@@ -191,6 +191,15 @@ const SSM_CW = SSM_L + 8   // 鍵の行と分ける（smallPush が毎回読む 
 // SSM_CWと同じ行に置く（smallPushが毎回読む）
 const SSM_RHI = SSM_CW + 1
 const SSM_RLO = SSM_CW + 2
+// 共有の列の項目に残した常駐の和・その上限・越えたときに戻す先（8 KiB単位）。和は鍵SSM_Lの下で読み書きするので鍵の行に置く。
+// 上限と戻す先は最初のプールを作るときに決める（ワーカー数 × SSM_RHI・ワーカー数 × SSM_RLO — admit.sober buildPoolNew。RES_HIの注記）
+const SSM_RSH = SSM_L + 1
+const SSM_SHI = SSM_L + 2
+const SSM_SLO = SSM_L + 3
+// 共有の列rの底の水位（DP_MASK + 1語 — 列rの [0, 水位) の項目は常駐が0）。共有の列の刈り込みが冷えた底を毎回走査し直さないための印で、鍵の下で読み書きする。
+// 積みは末尾へ足すので水位を変えない。取りで数が水位を割れば数へ下げる
+const SSM_W = SSM_CW + 8
+const SSM_END = SSM_W + DP_MASK + 1
 const SM_TOT = 2048
 const SM_MIN = 16
 const SLOT_FREE_CAP = 4096
@@ -787,6 +796,7 @@ func taskWaitFn(st mut St, fnr FnRef, trim bool, kw bool) {
     begin(mut st, fnr)
     me := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
     lazyChkWait(mut st, me)
+    seqChkPlaced(mut st, me, "seqcheck: a task waited holding a sequential spawn mark that no spawn took\n")
     // M:N: 次のtask（自分がウェイクアップされて積まれていれば自分 — 切り替えずに返る）
     bMn := newBlock(mut st)
     bCo := newBlock(mut st)
@@ -935,7 +945,8 @@ const WK_WORK = BOR_UNIT
 // 1回の返しでRES_SLACK以上を空けるので、返しの回数は積みの量のRES_SLACK分ごとに高々1回の列の走査になる。
 // 実際の上限は、根の天井の1/RES_DIVをワーカーで割った値とRES_HIの小さい方（8 KiBに切り下げ — 返す量の目安は同じ比で縮める）。
 // 天井と比べない定数のままだと、小さい天井ではプールを1つ作っただけで根が天井を越え、以後のspawnが全部縮退する。
-// 根の計上に、最初のプールを作るときの定数（ワーカー数 × 上限）として入れる（admit.sober buildPoolNew — Serveの天井の余白WK_WORKには入れない。入れるとその分を借りられる）
+// 共有の列へ移すスロットも常駐を持ったまま移り、共有の列の和（SSM_RSH）をワーカー数 × 上限で別に限る（rt.sm_give）。
+// 根の計上に、最初のプールを作るときの定数（2 × ワーカー数 × 上限 — ワーカーごとの分と共有の列の分）として入れる（admit.sober buildPoolNew — Serveの天井の余白WK_WORKには入れない。入れるとその分を借りられる）
 const RES_CAP = 4194304
 const RES_SLACK = 2097152
 const RES_HI = RES_CAP + RES_SLACK
@@ -1416,7 +1427,7 @@ func wmRaiseTo(st mut St, meta int, sg int, d int, r int, need int) {
     done := newBlock(mut st)
     sum0 := param(mut st, done, TyI64)
     chg := param(mut st, done, TyI64)
-    br(mut st, loop, list3(mut st, bin(mut st, BAdd, load(mut st, tp, TC_BASE), iconst(mut st, 1)), iconst(mut st, 0), iconst(mut st, 0)))
+    br(mut st, loop, list3(mut st, bin(mut st, BAdd, acctBase(mut st, tp), iconst(mut st, 1)), iconst(mut st, 0), iconst(mut st, 0)))
     setCur(mut st, loop)
     condbr(mut st, cmp(mut st, CLe, k, own), body, -1, done, list2(mut st, acc, cacc))
     setCur(mut st, body)
@@ -2030,6 +2041,13 @@ func parkRelease(st mut St, me int, trim bool, kw bool) {
     setCur(mut st, bSkip)
 }
 
+// 計上の基底（計上済みの上限の和と使用量はこれより深い深度を数える）: 逐次の子（seq.sober）の間はTC_ABASE = d0（子の計上は親の浅い深度を数えない）・
+// ほかはTC_ABASE = 0でTC_BASE
+func acctBase(st mut St, tp int) int {
+    b0 := load(mut st, tp, TC_BASE)
+    return if st.rtTaskSeq != -1 { imax(mut st, b0, load(mut st, tp, TC_ABASE)) } else { b0 }
+}
+
 // 自前の深度 (TC_BASE, own] の計上済みの上限の和（上限 − 本物の先頭 — 今のtaskの表）
 func wmCharged(st mut St, meta int, sg int, tcb int) int {
     sz := load(mut st, meta, W_SLOT_SIZE)
@@ -2040,7 +2058,7 @@ func wmCharged(st mut St, meta int, sg int, tcb int) int {
     body := newBlock(mut st)
     done := newBlock(mut st)
     res := param(mut st, done, TyI64)
-    br(mut st, loop, list2(mut st, bin(mut st, BAdd, load(mut st, itop(mut st, tcb), TC_BASE), iconst(mut st, 1)), iconst(mut st, 0)))
+    br(mut st, loop, list2(mut st, bin(mut st, BAdd, acctBase(mut st, itop(mut st, tcb)), iconst(mut st, 1)), iconst(mut st, 0)))
     setCur(mut st, loop)
     condbr(mut st, cmp(mut st, CLe, k, own), body, -1, done, list1(mut st, a))
     setCur(mut st, body)
@@ -3021,15 +3039,20 @@ func smallPush(st mut St, sg int, k int, p int, sz int, used int) {
     store(mut st, col, SLOT_SMH, bin(mut st, BAdd, c, iconst(mut st, 1)))
     br(mut st, bDone, -1)
     setCur(mut st, bGive)
-    // 共有の列へ行くスロットは冷えた分: 残す分も返す
-    bAdv2 := newBlock(mut st)
-    bGo := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CNe, a8, iconst(mut st, 0)), bAdv2, -1, bGo, -1)
-    setCur(mut st, bAdv2)
-    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), p, bin(mut st, BShl, a8, iconst(mut st, 13)), iconst(mut st, 4)))
-    br(mut st, bGo, -1)
-    setCur(mut st, bGo)
-    call(mut st, st.rtSmGive, list3(mut st, p, sz, r))
+    // 共有の列へ移すスロットも常駐を残す（量a8を渡す — 共有の列の和に数える）
+    if mutIs(st.rtMut, "ssm-always") {
+        // ミュータントssm-always: 共有の列へ移す分は常に返す（直す前の形）
+        bAdv2 := newBlock(mut st)
+        bGo := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CNe, a8, iconst(mut st, 0)), bAdv2, -1, bGo, -1)
+        setCur(mut st, bAdv2)
+        syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), p, bin(mut st, BShl, a8, iconst(mut st, 13)), iconst(mut st, 4)))
+        br(mut st, bGo, -1)
+        setCur(mut st, bGo)
+        call(mut st, st.rtSmGive, list4(mut st, p, sz, r, iconst(mut st, 0)))
+    } else {
+        call(mut st, st.rtSmGive, list4(mut st, p, sz, r, a8))
+    }
     br(mut st, bDone, -1)
     setCur(mut st, bDone)
 }
@@ -3043,8 +3066,8 @@ func smTag(st mut St, sz int) int {
 // 小さいスロットの列の宣言（名前つきプールを使うプログラムだけ — needPoolRt から）
 func needSmallRt(st mut St) {
     st.smG = addWorkerGlobal(mut st, int(strLit(mut st, "rt.smslots")), SM_RES + 1)
-    st.ssmG = addGlobalInit(mut st, int(strLit(mut st, "rt.ssm")), SSM_RLO + 1, -1)
-    st.rtSmGive = addFunc(mut st, int(strLit(mut st, "rt.sm_give")), desugar.ListRef(list3(mut st, TyI64, TyI64, TyI64)), -1)
+    st.ssmG = addGlobalInit(mut st, int(strLit(mut st, "rt.ssm")), SSM_END, -1)
+    st.rtSmGive = addFunc(mut st, int(strLit(mut st, "rt.sm_give")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), -1)
     st.rtSmTake = addFunc(mut st, int(strLit(mut st, "rt.sm_take")), desugar.ListRef(list3(mut st, TyI64, TyI64, TyI64)), TyI64)
     st.rtSmTrim = addFunc(mut st, int(strLit(mut st, "rt.sm_trim")), desugar.ListRef(list1(mut st, TyI64)), -1)
     if !st.winOn {
@@ -3059,10 +3082,13 @@ func needSmallRt(st mut St) {
     st.rtWinIs = addFunc(mut st, int(strLit(mut st, "rt.win_is")), desugar.ListRef(list1(mut st, TyI64)), TyI64)
 }
 
-// rt.sm_give(p, sz, r): 手元の列 r が満杯（上限 SSM_CW）のときの返し — 列の下半分（古い側 c / 2 本）と p（大きさ sz）を共有の列 r へまとめて移し
-// （鍵SSM_L — 既定のスロットの鍵MN_RLOCKとは別・全列の和がSSM_CAP本まで）、手元の残りを下へ詰める。1本ずつ移す形は鍵の往復がリクエストの頻度に
-// 乗り、keep-alive 4096でcycles +20%。共有も満杯かフラグが0ならpをmunmap（既定のスロットの切り出しは既定のプールへ返さないので、
-// 切り出しの 1 本だけを返してよい）。上限が未設定（0 — 最初の呼び出し）なら決めてから、手元に空きがあれば積んで返る
+// rt.sm_give(p, sz, r, a8): 手元の列 r が満杯（上限 SSM_CW）のときの返し — 列の下半分（古い側 H = c / 2 本）と p（大きさ sz・残した常駐 a8）を共有の列 r へ
+// まとめて移し（鍵SSM_L — 既定のスロットの鍵MN_RLOCKとは別・全列の和がSSM_CAP本まで）、手元の残りを下へ詰める。1本ずつ移す形は鍵の往復がリクエストの頻度に
+// 乗り、keep-alive 4096でcycles +20%。移す項目は残した常駐を持ったまま移り、その量をワーカーの和（SM_RES）から共有の列の和（SSM_RSH）へ移す。
+// 共有の列の和が上限SSM_SHIを越えたら、鍵の下で共有の列の底から返して戻す先SSM_SLO以下にする（smShTrim）。移すたびに返す形は、手元の列を溢れさせて
+// 別のワーカーが取る往復（待つ子の多い逐次task）で、返しと取り直しのフォルトが要求の率に乗った。共有も満杯かフラグが0ならpをmunmap
+// （既定のスロットの切り出しは既定のプールへ返さないので、切り出しの 1 本だけを返してよい）。上限が未設定（0 — 最初の呼び出し）なら決めてから、
+// 手元に空きがあれば積んで返る（pの常駐は返す — 手元の和の上限を見ない道なので）
 func buildSmGive(st mut St) {
     begin(mut st, st.rtSmGive)
     zero := iconst(mut st, 0)
@@ -3071,6 +3097,15 @@ func buildSmGive(st mut St) {
     smg := globaladdr(mut st, st.smG)
     sg := globaladdr(mut st, st.slotsG)
     tag := smTag(mut st, 1)
+    // 項目のビットに収まらない常駐は返す（W_MADVがSM_RESM × 8 KiBを越える設定のとき）
+    bBigA := newBlock(mut st)
+    bA := newBlock(mut st)
+    a := param(mut st, bA, TyI64)
+    condbr(mut st, cmp(mut st, CGt, 3, iconst(mut st, SM_RESM)), bBigA, -1, bA, list1(mut st, 3))
+    setCur(mut st, bBigA)
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), 0, bin(mut st, BShl, 3, iconst(mut st, 13)), iconst(mut st, 4)))
+    br(mut st, bA, list1(mut st, zero))
+    setCur(mut st, bA)
     // 上限（SSM_CWの注記 — 同じ値を書くので競合は無害）
     bInit := newBlock(mut st)
     bGo := newBlock(mut st)
@@ -3079,7 +3114,10 @@ func buildSmGive(st mut St) {
     condbr(mut st, cmp(mut st, CEq, cw0, zero), bInit, -1, bGo, list1(mut st, cw0))
     setCur(mut st, bInit)
     nw := imax(mut st, load(mut st, globaladdr(mut st, st.mnG), MN_N), one)
-    cv := imin(mut st, imax(mut st, bin(mut st, BDiv, iconst(mut st, SM_TOT), nw), iconst(mut st, SM_MIN)), iconst(mut st, SM_CAP))
+    cv0 := imin(mut st, imax(mut st, bin(mut st, BDiv, iconst(mut st, SM_TOT), nw), iconst(mut st, SM_MIN)), iconst(mut st, SM_CAP))
+    // 試験のオプションSOBER_SMALL_LOCAL（1〜SM_CAP）があればその値（共有の列へ移す道を小さい負荷で通す — scripts/parbudget.shの⑲）。読むのは最初の1回だけ
+    ov := envNum(mut st, itop(mut st, load(mut st, globaladdr(mut st, st.meta), W_ARGV)), "SOBER_SMALL_LOCAL=", 0, false, SM_CAP)
+    cv := bin(mut st, BAdd, ov, bin(mut st, BMul, cmp(mut st, CEq, ov, zero), cv0))
     store(mut st, sm, SSM_CW, cv)
     br(mut st, bGo, list1(mut st, cv))
     setCur(mut st, bGo)
@@ -3090,6 +3128,13 @@ func buildSmGive(st mut St) {
     bOver := newBlock(mut st)
     condbr(mut st, bin(mut st, BAnd, cmp(mut st, CLt, c, cw), cmp(mut st, CNe, tag, zero)), bLocal, -1, bOver, -1)
     setCur(mut st, bLocal)
+    bLa := newBlock(mut st)
+    bLp := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, a, zero), bLa, -1, bLp, -1)
+    setCur(mut st, bLa)
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), 0, bin(mut st, BShl, a, iconst(mut st, 13)), iconst(mut st, 4)))
+    br(mut st, bLp, -1)
+    setCur(mut st, bLp)
     store(mut st, gepWord(mut st, smg, bin(mut st, BAdd, lb, c)), 0, bin(mut st, BAdd, 0, tag))
     store(mut st, col, SLOT_SMH, bin(mut st, BAdd, c, one))
     ret(mut st, -1)
@@ -3099,30 +3144,34 @@ func buildSmGive(st mut St) {
     bPut := newBlock(mut st)
     bFull := newBlock(mut st)
     bDrop := newBlock(mut st)
+    qd := newBlock(mut st)
     condbr(mut st, cmp(mut st, CNe, tag, zero), bLk, -1, bDrop, -1)
     setCur(mut st, bLk)
-    // 共有の列へ移す手元の [0, H) は冷えた分: 残した常駐を返して項目の量を0にし、ワーカーの和から引く（鍵の外 — 手元は持ち主だけが触る）
-    ql := newBlock(mut st)
-    qi := param(mut st, ql, TyI64)
-    qb := newBlock(mut st)
-    qa := newBlock(mut st)
-    qn := newBlock(mut st)
-    qd := newBlock(mut st)
-    br(mut st, ql, list1(mut st, zero))
-    setCur(mut st, ql)
-    condbr(mut st, cmp(mut st, CLt, qi, hh), qb, -1, qd, -1)
-    setCur(mut st, qb)
-    qp := gepWord(mut st, smg, bin(mut st, BAdd, lb, qi))
-    qx := load(mut st, qp, 0)
-    qr := bin(mut st, BAnd, bin(mut st, BSar, qx, iconst(mut st, SM_RESSH)), iconst(mut st, SM_RESM))
-    condbr(mut st, cmp(mut st, CNe, qr, zero), qa, -1, qn, -1)
-    setCur(mut st, qa)
-    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAnd, qx, iconst(mut st, SM_BASEM)), bin(mut st, BShl, qr, iconst(mut st, 13)), iconst(mut st, 4)))
-    store(mut st, qp, 0, bin(mut st, BSub, qx, bin(mut st, BShl, qr, iconst(mut st, SM_RESSH))))
-    store(mut st, smg, SM_RES, bin(mut st, BSub, load(mut st, smg, SM_RES), qr))
-    br(mut st, qn, -1)
-    setCur(mut st, qn)
-    br(mut st, ql, list1(mut st, bin(mut st, BAdd, qi, one)))
+    if mutIs(st.rtMut, "ssm-always") {
+        // ミュータントssm-always（直す前の形）: 共有の列へ移す手元の [0, H) の残した常駐を返して項目の量を0にし、ワーカーの和から引く
+        ql := newBlock(mut st)
+        qi := param(mut st, ql, TyI64)
+        qb := newBlock(mut st)
+        qa := newBlock(mut st)
+        qn := newBlock(mut st)
+        br(mut st, ql, list1(mut st, zero))
+        setCur(mut st, ql)
+        condbr(mut st, cmp(mut st, CLt, qi, hh), qb, -1, qd, -1)
+        setCur(mut st, qb)
+        qp := gepWord(mut st, smg, bin(mut st, BAdd, lb, qi))
+        qx := load(mut st, qp, 0)
+        qr := bin(mut st, BAnd, bin(mut st, BSar, qx, iconst(mut st, SM_RESSH)), iconst(mut st, SM_RESM))
+        condbr(mut st, cmp(mut st, CNe, qr, zero), qa, -1, qn, -1)
+        setCur(mut st, qa)
+        syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAnd, qx, iconst(mut st, SM_BASEM)), bin(mut st, BShl, qr, iconst(mut st, 13)), iconst(mut st, 4)))
+        store(mut st, qp, 0, bin(mut st, BSub, qx, bin(mut st, BShl, qr, iconst(mut st, SM_RESSH))))
+        store(mut st, smg, SM_RES, bin(mut st, BSub, load(mut st, smg, SM_RES), qr))
+        br(mut st, qn, -1)
+        setCur(mut st, qn)
+        br(mut st, ql, list1(mut st, bin(mut st, BAdd, qi, one)))
+    } else {
+        br(mut st, qd, -1)
+    }
     setCur(mut st, qd)
     spinLock(mut st, sm, SSM_L)
     tot := load(mut st, sm, 0)
@@ -3131,22 +3180,45 @@ func buildSmGive(st mut St) {
     np := gepWord(mut st, sm, bin(mut st, BAdd, 2, one))
     n := load(mut st, np, 0)
     eb := bin(mut st, BAdd, bin(mut st, BAdd, bin(mut st, BMul, 2, iconst(mut st, SSM_CAP)), n), iconst(mut st, SSM_S))
-    // 手元の列 r の [0, H) を共有の列 r の末尾へ
+    // 手元の列 r の [0, H) を共有の列 r の末尾へ（残した常駐の量maccを数える）
     ml := newBlock(mut st)
     mi := param(mut st, ml, TyI64)
+    macc := param(mut st, ml, TyI64)
     mb := newBlock(mut st)
     md := newBlock(mut st)
-    br(mut st, ml, list1(mut st, zero))
+    br(mut st, ml, list2(mut st, zero, zero))
     setCur(mut st, ml)
     condbr(mut st, cmp(mut st, CLt, mi, hh), mb, -1, md, -1)
     setCur(mut st, mb)
-    store(mut st, gepWord(mut st, sm, bin(mut st, BAdd, eb, mi)), 0, load(mut st, gepWord(mut st, smg, bin(mut st, BAdd, lb, mi)), 0))
-    br(mut st, ml, list1(mut st, bin(mut st, BAdd, mi, one)))
+    mx := load(mut st, gepWord(mut st, smg, bin(mut st, BAdd, lb, mi)), 0)
+    store(mut st, gepWord(mut st, sm, bin(mut st, BAdd, eb, mi)), 0, mx)
+    mr := bin(mut st, BAnd, bin(mut st, BSar, mx, iconst(mut st, SM_RESSH)), iconst(mut st, SM_RESM))
+    br(mut st, ml, list2(mut st, bin(mut st, BAdd, mi, one), bin(mut st, BAdd, macc, mr)))
     setCur(mut st, md)
-    store(mut st, gepWord(mut st, sm, bin(mut st, BAdd, eb, hh)), 0, bin(mut st, BAdd, 0, tag))
+    store(mut st, gepWord(mut st, sm, bin(mut st, BAdd, eb, hh)), 0, bin(mut st, BAdd, bin(mut st, BAdd, 0, tag), bin(mut st, BShl, a, iconst(mut st, SM_RESSH))))
     store(mut st, np, 0, bin(mut st, BAdd, n, bin(mut st, BAdd, hh, one)))
     store(mut st, sm, 0, bin(mut st, BAdd, tot, bin(mut st, BAdd, hh, one)))
+    // 残した常駐をワーカーの和から共有の列の和へ移す。ミュータントssm-nocount: 共有の列の和に数えない（刈り込みも走らない）
+    bUl := newBlock(mut st)
+    if !mutIs(st.rtMut, "ssm-nocount") {
+        rsh := bin(mut st, BAdd, load(mut st, sm, SSM_RSH), bin(mut st, BAdd, macc, a))
+        store(mut st, sm, SSM_RSH, rsh)
+        if mutIs(st.rtMut, "ssm-notrim") {
+            // ミュータントssm-notrim: 上限を越えても返さない
+            br(mut st, bUl, -1)
+        } else {
+            bTr := newBlock(mut st)
+            condbr(mut st, cmp(mut st, CGt, rsh, load(mut st, sm, SSM_SHI)), bTr, -1, bUl, -1)
+            setCur(mut st, bTr)
+            smShTrim(mut st, sm)
+            br(mut st, bUl, -1)
+        }
+    } else {
+        br(mut st, bUl, -1)
+    }
+    setCur(mut st, bUl)
     lockGive(mut st, sm, SSM_L)
+    store(mut st, smg, SM_RES, bin(mut st, BSub, load(mut st, smg, SM_RES), macc))
     // 手元の残り [H, c) を [0, c − H) へ詰める（手元は持ち主だけが触る — 鍵の外）
     rest := bin(mut st, BSub, c, hh)
     sl := newBlock(mut st)
@@ -3171,8 +3243,59 @@ func buildSmGive(st mut St) {
     ret(mut st, -1)
 }
 
+// 共有の列の和（SSM_RSH）を戻す先SSM_SLO以下へ: 列ごとに底の水位（SSM_W）から上へ、残した常駐を返して項目の量を0にする。鍵SSM_Lを持って呼ぶ
+// （返すスロットを別のワーカーが取って使い始めないように、返し終えるまで鍵を持つ）。底は列を往復していない冷えた分（取りは末尾から）。
+// 1回で上限 − 戻す先（ワーカーごとにRES_SLACK）以上を空けるので、刈り込みは移した常駐の量のその分ごとに高々1回
+func smShTrim(st mut St, sm int) {
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    lo := load(mut st, sm, SSM_SLO)
+    bR := newBlock(mut st)
+    ri := param(mut st, bR, TyI64)
+    bRb := newBlock(mut st)
+    bI := newBlock(mut st)
+    ii := param(mut st, bI, TyI64)
+    bIb := newBlock(mut st)
+    bA := newBlock(mut st)
+    bIn := newBlock(mut st)
+    bRe := newBlock(mut st)
+    wv := param(mut st, bRe, TyI64)
+    bStop := newBlock(mut st)
+    ws := param(mut st, bStop, TyI64)
+    bRet := newBlock(mut st)
+    br(mut st, bR, list1(mut st, zero))
+    setCur(mut st, bR)
+    condbr(mut st, cmp(mut st, CLt, ri, iconst(mut st, DP_MASK + 1)), bRb, -1, bRet, -1)
+    setCur(mut st, bRb)
+    cn := load(mut st, gepWord(mut st, sm, bin(mut st, BAdd, ri, one)), 0)
+    wp := gepWord(mut st, sm, bin(mut st, BAdd, ri, iconst(mut st, SSM_W)))
+    br(mut st, bI, list1(mut st, load(mut st, wp, 0)))
+    setCur(mut st, bI)
+    condbr(mut st, cmp(mut st, CLt, ii, cn), bIb, -1, bRe, list1(mut st, cn))
+    setCur(mut st, bIb)
+    qp := gepWord(mut st, sm, bin(mut st, BAdd, bin(mut st, BAdd, bin(mut st, BMul, ri, iconst(mut st, SSM_CAP)), ii), iconst(mut st, SSM_S)))
+    qx := load(mut st, qp, 0)
+    qr := bin(mut st, BAnd, bin(mut st, BSar, qx, iconst(mut st, SM_RESSH)), iconst(mut st, SM_RESM))
+    condbr(mut st, cmp(mut st, CNe, qr, zero), bA, -1, bIn, -1)
+    setCur(mut st, bA)
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), bin(mut st, BAnd, qx, iconst(mut st, SM_BASEM)), bin(mut st, BShl, qr, iconst(mut st, 13)), iconst(mut st, 4)))
+    store(mut st, qp, 0, bin(mut st, BSub, qx, bin(mut st, BShl, qr, iconst(mut st, SM_RESSH))))
+    nr := bin(mut st, BSub, load(mut st, sm, SSM_RSH), qr)
+    store(mut st, sm, SSM_RSH, nr)
+    condbr(mut st, cmp(mut st, CLe, nr, lo), bStop, list1(mut st, bin(mut st, BAdd, ii, one)), bIn, -1)
+    setCur(mut st, bIn)
+    br(mut st, bI, list1(mut st, bin(mut st, BAdd, ii, one)))
+    setCur(mut st, bRe)
+    store(mut st, wp, 0, wv)
+    br(mut st, bR, list1(mut st, bin(mut st, BAdd, ri, one)))
+    setCur(mut st, bStop)
+    store(mut st, wp, 0, ws)
+    br(mut st, bRet, -1)
+    setCur(mut st, bRet)
+}
+
 // rt.sm_take(r, tag, c) i64: 手元の列r（数c）に合う小さいスロットが無いときの取り — 共有の列rの末尾がフラグtagなら1本を返し
-// （基底 — フラグを引いた値）、手元が空（c = 0）なら続く同じフラグの分をSM_CAP − 1本まで手元へ移す（鍵を取る回数を減らす）。無ければ0（呼び手は切り出し）
+// （基底 — フラグと残した常駐のビットを落とした値）、手元が空（c = 0）なら続く同じフラグの分をSM_CAP − 1本まで手元へ移す（鍵を取る回数を減らす）。無ければ0（呼び手は切り出し）
 // rt.sm_trim(need): 手元の列の残した常駐を、底（項目の番号の小さい側）から全列を横に1段ずつ返し、和 + need がRES_CAP以下になったら止める。
 // 底のスロットは列を往復していない冷えた分（列は末尾から取る）。持ち主のワーカーだけが呼ぶ（手元の列とSM_RESは持ち主だけが触る）
 func buildSmTrim(st mut St) {
@@ -3256,11 +3379,12 @@ func buildSmTake(st mut St) {
     lb := bin(mut st, BMul, 0, iconst(mut st, SM_CAP))
     ml := newBlock(mut st)
     mi := param(mut st, ml, TyI64)
+    macc := param(mut st, ml, TyI64)
     mb := newBlock(mut st)
     mb2 := newBlock(mut st)
     md := newBlock(mut st)
     mdn := param(mut st, md, TyI64)
-    br(mut st, ml, list1(mut st, zero))
+    br(mut st, ml, list2(mut st, zero, zero))
     setCur(mut st, ml)
     condbr(mut st, cmp(mut st, CLt, mi, lim), mb, -1, md, list1(mut st, mi))
     setCur(mut st, mb)
@@ -3268,7 +3392,8 @@ func buildSmTake(st mut St) {
     condbr(mut st, cmp(mut st, CEq, bin(mut st, BAnd, x, iconst(mut st, SM_TAGM)), 1), mb2, -1, md, list1(mut st, mi))
     setCur(mut st, mb2)
     store(mut st, gepWord(mut st, smg, bin(mut st, BAdd, lb, mi)), 0, x)
-    br(mut st, ml, list1(mut st, bin(mut st, BAdd, mi, one)))
+    xr := bin(mut st, BAnd, bin(mut st, BSar, x, iconst(mut st, SM_RESSH)), iconst(mut st, SM_RESM))
+    br(mut st, ml, list2(mut st, bin(mut st, BAdd, mi, one), bin(mut st, BAdd, macc, xr)))
     setCur(mut st, md)
     // 手元の数 = 移した本数（手元は空だった — 空でなければ移していない）・共有の列から 1 + 移した本数を引く
     bSet := newBlock(mut st)
@@ -3279,10 +3404,32 @@ func buildSmTake(st mut St) {
     br(mut st, bSet2, -1)
     setCur(mut st, bSet2)
     took := bin(mut st, BAdd, mdn, one)
-    store(mut st, np, 0, bin(mut st, BSub, n, took))
+    left := bin(mut st, BSub, n, took)
+    store(mut st, np, 0, left)
     store(mut st, sm, 0, bin(mut st, BSub, load(mut st, sm, 0), took))
+    // 残した常駐: 手元へ移した分（macc）はワーカーの和へ、返す1本の分は取ったtaskの計上へ移る。どちらも共有の列の和から引く
+    tr := bin(mut st, BAnd, bin(mut st, BSar, tv, iconst(mut st, SM_RESSH)), iconst(mut st, SM_RESM))
+    if !mutIs(st.rtMut, "ssm-nocount") {
+        store(mut st, sm, SSM_RSH, bin(mut st, BSub, load(mut st, sm, SSM_RSH), bin(mut st, BAdd, macc, tr)))
+    }
+    // 底の水位は数を越えない
+    wp := gepWord(mut st, sm, bin(mut st, BAdd, 0, iconst(mut st, SSM_W)))
+    store(mut st, wp, 0, imin(mut st, load(mut st, wp, 0), left))
     lockGive(mut st, sm, SSM_L)
-    ret(mut st, bin(mut st, BSub, tv, 1))
+    // 手元へ移した常駐でワーカーの和が上限を越えたら、手元の列の底から返す（rt.sm_trim — smallPushの積みと同じ）
+    bAdd := newBlock(mut st)
+    bTr := newBlock(mut st)
+    bOut := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, macc, zero), bAdd, -1, bOut, -1)
+    setCur(mut st, bAdd)
+    rs := bin(mut st, BAdd, load(mut st, smg, SM_RES), macc)
+    store(mut st, smg, SM_RES, rs)
+    condbr(mut st, cmp(mut st, CGt, rs, load(mut st, sm, SSM_RHI)), bTr, -1, bOut, -1)
+    setCur(mut st, bTr)
+    call(mut st, st.rtSmTrim, list1(mut st, zero))
+    br(mut st, bOut, -1)
+    setCur(mut st, bOut)
+    ret(mut st, bin(mut st, BAnd, tv, iconst(mut st, SM_BASEM)))
 }
 
 // 終わるtaskの自前の深度kのスロット（フィールドs・使った量used）の返しの分け: 既定の大きさ → bDef・既定より大きい → bBig・

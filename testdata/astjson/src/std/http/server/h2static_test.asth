@@ -1,4 +1,4 @@
-@@full	f0a5e4863f609404	10996	402957
+@@full	d1cec94af2adcf13	11007	403365
 @head	9a87d26a2147a096	3	649
 const h2fsDir	8e1e8e1d353f5b03	1	68
 func TestH2StaticAnchorCap	447e4ec234b37d14	235	7460
@@ -12,7 +12,7 @@ func h2fsClient	350e09c99b2935d8	522	17378
 func h2fsFile	bd5c96be1acb64dc	26	943
 func h2fsRequests	e31b69077e007dee	10	439
 func h2fsRequestsAt	ab1154147ada92ef	111	3894
-func h2fsRoute	6e4f61d1f17102ef	32	1331
+func h2fsRoute	3eacb41791c4ae80	34	1394
 func h2fsRun	ee899def0160c082	19	739
 func h2fsRun2	a171edd10afd88c7	91	3169
 func h2fsServe	a6859a925ec8b7ca	24	808

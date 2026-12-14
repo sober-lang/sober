@@ -7,12 +7,26 @@
 # 引き継ぎ: そのコミットの行が無くても、行のある最も近い祖先からの差（git diff --name-only）が CHANGELOG.md と CHANGELOG.ja.md だけなら、
 # 祖先の行を OK として引き継ぐ（出力に引き継ぎ元を書く — ELF に入らない文書だけの差で、リリースの組を回し直さない）。許すファイルはこの2つだけ。
 # 祖先は first-parent の鎖を最大 50 個まで遡る
+# 先に、前の版（bench/release/base.tsv）からのリリース前の比較の判定（scripts/benchok.sh）が OK かを見る。満たさない行があれば断る
+# その前に、resilience の HTTP/2 の攻撃の記録（res-runs.tsv）を前の版と並べて出す（記録だけ・終了コードに関わらない）
 #   scripts/releaseok.sh [コミット（既定 HEAD）]
 # 終了コード: 0 = OK・1 = 記録が無い・2 = 引数の誤り
 set -u
 cd "$(dirname "$0")/.."
 rev=$(git rev-parse --verify "${1:-HEAD}^{commit}" 2> /dev/null) || { echo "releaseok: NG — コミットが見つからない: ${1:-HEAD}"; exit 2; }
 runs=${GATES_RUNS:-$(git rev-parse --path-format=absolute --git-common-dir)/gates-runs.tsv}
+# リリース前の比較（scripts/benchok.sh）: 前の版 = bench/release/base.tsv の行。正の一覧の全部の行が記録で満たされなければ断る
+bv=$(awk -F'\t' '!/^#/ && NF >= 2 { print $1 "\t" $2; exit }' bench/release/base.tsv 2> /dev/null)
+[ -n "$bv" ] || { echo "releaseok: NG — bench/release/base.tsv に前の版の行が無い"; exit 1; }
+bo=$(scripts/benchok.sh "$(cut -f2 <<< "$bv")" "$rev"); brc=$?
+# resilience の HTTP/2 の攻撃を、前の版と候補で並べる（比較の合否に関わらず出す・記録だけ・判定しない — scripts/resruns.ts・記録は res-runs.tsv）
+node --experimental-strip-types scripts/resruns.ts table "$(cut -f2 <<< "$bv")" "$rev" | sed 's/^/releaseok: /' || true
+if [ "$brc" != 0 ]; then
+    echo "releaseok: NG — リリース前の比較が満たされない（前の版 $(cut -f1 <<< "$bv") → ${rev:0:12}・scripts/benchok.sh）:"
+    grep -E '^(benchok|満たさない)' <<< "$bo" | sed 's/^/  /'
+    exit 1
+fi
+echo "releaseok: 比較 OK — $(tail -n 1 <<< "$bo")（前の版 $(cut -f1 <<< "$bv")）"
 sel=$(scripts/gatesrun.sh sel "$rev") || { echo "releaseok: NG — ${rev:0:12} のゲートの列のハッシュを計算できない"; exit 1; }
 # コミット $1・ハッシュ $2 の clean・リリースの組・ALL PASS の最後の行
 passRow() { [ -f "$runs" ] && awk -F'\t' -v r="$1" -v h="sel=$2" '$2 == r && $3 == "clean" && ($4 == "lv=4" || $4 == "release") && $6 == "ALL PASS" && $8 == h' "$runs" | tail -n 1; }

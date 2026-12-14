@@ -30,16 +30,9 @@ fail=0
 # モード: h2 = proto: H2（落ちてよい項目なし）・both = proto: Both（expect.tsvのboth の行だけ落ちてよい）
 # 通った項目の一覧: proto: H2・workers 1の回で通った項目のID（h2specの番号 — package/パッケージの中の順番）と題を、testdata/h2spec/pass.txt と照合する
 # （準拠文書の証拠 gold:testdata/h2spec/pass.txt:<ID>_ok が引く — 「ok」までで1つの項目に決まる）。`scripts/h2spec.sh --regen` は照合の代わりに書き直す
-for mw in "h2 1" "h2 2" "both 2"; do
-    mode=${mw% *}; w=${mw#* }
-    SOBER_WORKERS=$w "$W/srv" live "$PORT" $([ $mode = h2 ] && echo h2) > "$W/server.$w.log" 2>&1 &
-    SPID=$!
-    for _ in $(seq 600); do
-        python3 -I -c "import socket; socket.create_connection(('127.0.0.1', $PORT), 1)" 2>/dev/null && break
-        sleep 0.05
-    done
-    timeout 300 "$H" -h 127.0.0.1 -p "$PORT" -o 30 -j "$W/j.$w.xml" > "$W/h2spec.$w.txt" 2>&1
-    bad=$(python3 -I - "$W/j.$w.xml" "$T" "$mode" <<'PY'
+# JUnitのxmlのうち、expect.tsvのモードの行が許さない落ちた項目を1行ずつ出す（項目が140未満なら、その旨）
+h2bad() {
+    python3 -I - "$1" "$T" "$2" <<'PY'
 import sys, xml.etree.ElementTree as ET
 j, t, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 allow = set()
@@ -63,7 +56,17 @@ for tc in root.iter('testcase'):
 if n < 140:
     print('(only %d test cases)' % n)
 PY
-)
+}
+for mw in "h2 1" "h2 2" "both 2"; do
+    mode=${mw% *}; w=${mw#* }
+    SOBER_WORKERS=$w "$W/srv" live "$PORT" $([ $mode = h2 ] && echo h2) > "$W/server.$w.log" 2>&1 &
+    SPID=$!
+    for _ in $(seq 600); do
+        python3 -I -c "import socket; socket.create_connection(('127.0.0.1', $PORT), 1)" 2>/dev/null && break
+        sleep 0.05
+    done
+    timeout 300 "$H" -h 127.0.0.1 -p "$PORT" -o 30 -j "$W/j.$w.xml" > "$W/h2spec.$w.txt" 2>&1
+    bad=$(h2bad "$W/j.$w.xml" "$mode")
     if [ "$mode $w" = "h2 1" ]; then
         python3 -I - "$W/j.$w.xml" > "$W/pass.txt" <<'PY'
 import sys, xml.etree.ElementTree as ET
@@ -102,6 +105,32 @@ PY
     fi
     kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; SPID=
 done
+# 集める送りの段: http_h2cの本文は小さく（256バイト以下は写す）集める送りを通らないので、h2specの要求の宛先を
+# testdata/httpcheck/h2gather の /mid（4000バイト）にして、ワーカー2本（netのring）で掛ける。サーバーはSOBER_MUX_POISON=1（返したチャンクを0xA5で塗る）。
+# 落ちてよい項目はproto: H2と同じ。飛行記録で集める送り（POSTのres = 8）が1回以上あることも見る
+"$SOBER" build testdata/httpcheck/h2gather.sober -o "$W/gsrv" > "$W/gbuild.log" 2>&1 || { cat "$W/gbuild.log"; echo "FAIL: build testdata/httpcheck/h2gather"; exit 1; }
+SOBER_WORKERS=2 SOBER_MUX_POISON=1 SOBER_FLIGHT="$W/gfl" "$W/gsrv" > "$W/gsrv.out" 2> "$W/gsrv.err" &
+SPID=$!
+gp=
+for _ in $(seq 200); do gp=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/gsrv.out"); [ -n "$gp" ] && break; sleep 0.05; done
+if [ -z "$gp" ]; then
+    echo "FAIL h2spec gather: the server did not start"; fail=1
+else
+    timeout 300 "$H" -h 127.0.0.1 -p "$gp" -P /mid -o 30 -j "$W/j.g.xml" > "$W/h2spec.g.txt" 2>&1
+    bad=$(h2bad "$W/j.g.xml" h2)
+    kill -0 "$SPID" 2>/dev/null || { echo "FAIL h2spec gather: the server died"; tail -5 "$W/gsrv.err"; fail=1; }
+fi
+kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; SPID=
+if [ -n "$gp" ]; then
+    ng=$(node --experimental-strip-types --no-warnings scripts/flight.ts "$W/gfl" 2>/dev/null | grep -c ' POST .*res=8$')
+    if [ -n "$bad" ]; then
+        echo "FAIL h2spec gather (/mid, SOBER_WORKERS=2, SOBER_MUX_POISON=1): $(echo "$bad" | wc -l) unexpected: $(echo "$bad" | head -3 | tr '\n' ';')"; fail=1
+    elif [ "$ng" -eq 0 ]; then
+        echo "FAIL h2spec gather: no gather send was taken (flight POST res=8: 0)"; fail=1
+    else
+        echo "ok   h2spec gather (/mid, SOBER_WORKERS=2, SOBER_MUX_POISON=1): $(tail -1 "$W/h2spec.g.txt"), gather sends $ng"
+    fi
+fi
 # h2floodの段: testdata/h2flood/srv（proto: H2・頭2秒・送りの間隔1秒）に、HttpArenaのResilienceのHTTP/2の8つの攻撃を小さい規模で掛け、
 # 種目ごとの守りの形（閉じられる・shedに数えられる・攻撃の後も同じ接続で応じる・sendWaitの内に閉じられる）と、攻撃の最中の別の接続の生存を見る
 # （testdata/h2flood/check.ts）。メモリの量は見ない
@@ -185,5 +214,5 @@ for w in 1 2; do
     fi
     kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; SPID=
 done
-echo "h2spec: examples/http_h2c × {proto H2 × workers 1・2, proto Both × workers 2} + h2flood × workers {1, 2} × {h2c, tls, tls12} + h2spec tls12 × workers {1, 2} + nghttp tls × workers {1, 2}, fail=$fail"
+echo "h2spec: examples/http_h2c × {proto H2 × workers 1・2, proto Both × workers 2} + h2gather /mid × workers 2 + h2flood × workers {1, 2} × {h2c, tls, tls12} + h2spec tls12 × workers {1, 2} + nghttp tls × workers {1, 2}, fail=$fail"
 [ $fail = 0 ]

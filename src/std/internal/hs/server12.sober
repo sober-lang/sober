@@ -351,12 +351,12 @@ func onFinished12(h mut Hs, m []byte) (Out, error?) {
     }
     crypto.sha256.Write(mut h.th, m)
     fin := msg(tFinished, internal.rec12.Prf(h.ms, "server finished", crypto.sha256.Sum(h.th), 12))
-    mut send := mut []byte{}
-    putBytes(mut send, plain(internal.record.CtCcs, []byte{1}))
-    putBytes(mut send, internal.record.Seal(mut h.wr, internal.record.CtHandshake, fin, 0))
+    ccs := plain(internal.record.CtCcs, []byte{1})
+    sealed := internal.record.Seal(mut h.wr, internal.record.CtHandshake, fin, 0)
+    send := cat(ccs, sealed)
     h.keyed = true
     h.ph = Connected{}
-    return Out{send: freeze(send), app: []byte{}, done: true, closed: false, peer: 0 - 1, upd: false}, nil
+    return Out{send: send, app: []byte{}, done: true, closed: false, peer: 0 - 1, upd: false}, nil
 }
 
 func hasInt(xs []int, v int) bool {

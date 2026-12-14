@@ -13,6 +13,10 @@ import "std/task"
 import "std/utf8"
 
 func h2tRoute(r Request) Response {
+    if r.path == "/hold" {
+        os.Sleep(1500)
+        return Text("hold")
+    }
     if r.path == "/slow" {
         os.Sleep(150)
         return Text("slow")
@@ -35,6 +39,12 @@ func h2tRoute(r Request) Response {
         return Response{status: http.OK, contentType: "text/plain", body: freeze(b)}
     }
     if r.path == "/panic" {
+        xs := []int{1}
+        return Text("x${xs[len(bytes(r.path))]}")
+    }
+    if r.path == "/wpanic" {
+        // 待ってから死ぬ（逐次の子は待つ点で昇格してから死ぬ）
+        os.Sleep(5)
         xs := []int{1}
         return Text("x${xs[len(bytes(r.path))]}")
     }
@@ -1030,6 +1040,140 @@ func TestH2RapidResetChunk() {
     assert(ok, "results ${len(r)}")
 }
 
+// ---- 同時の数と、断るREFUSED_STREAMの数え: 長く走る子（/hold）を取り消した後の開き直し
+
+// 送る列の部品: 前置き・空のSETTINGS（headがtrueのとき）・sidsの各ストリームのRST_STREAM（CANCEL）・opensの各ストリームのpathのHEADERS（END_STREAM）
+func h2pPart(head bool, rsts []int, opens []int, path string) []byte {
+    mut out := mut []byte{}
+    if head {
+        for x <- bytes(internal.h2frame.Preface) {
+            out = append(out, x)
+        }
+        internal.h2frame.PutSettings(mut out, []int{}, []int{})
+    }
+    for sid <- rsts {
+        internal.h2frame.PutRst(mut out, sid, internal.h2frame.Cancel)
+    }
+    blk := h2tBlock("GET", path)
+    for sid <- opens {
+        h2tPut(mut out, blk, sid, true)
+    }
+    return freeze(out)
+}
+
+// 奇数のストリームIDをfromからn個
+func h2pSids(from int, n int) []int {
+    mut r := mut []int{}
+    mut i := 0
+    while i < n {
+        r = append(r, from + i * 2)
+        i += 1
+    }
+    return freeze(r)
+}
+
+// 相手の役: parts[i]を送ってgaps[i]ミリ秒待つのを繰り返し、ストリームlastが終わるかGOAWAYか閉じるまで読む。
+// 結果 = [受けたREFUSED_STREAMの数, GOAWAYの符号（-1 = 無し）, lastの終わり（1 = END_STREAM・-符号 = RST_STREAM・0 = 終わらない）]
+func h2pClient(port int, parts [][]byte, gaps []int, last int) ([]int, error?) {
+    mut refused := 0
+    mut code := -1
+    mut done := 0
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        mut i := 0
+        while i < len(parts) {
+            _ = net.Send(c, parts[i])
+            os.Sleep(gaps[i])
+            i += 1
+        }
+        mut buf := mut []byte{}
+        for chunk <- net.Recv(c)? {
+            for x <- chunk {
+                buf = append(buf, x)
+            }
+            mut at := 0
+            b := freeze(buf)
+            while len(b) - at >= 9 && len(b) - at >= 9 + internal.h2frame.Len(internal.h2frame.Head(b, at)) {
+                f := internal.h2frame.Head(b, at)
+                t := internal.h2frame.Type(f)
+                if t == internal.h2frame.Goaway {
+                    _, gc := internal.h2frame.GoawayInfo(b, at + 9)
+                    code = gc
+                } else if t == internal.h2frame.RstStream {
+                    rc := int(b[at + 9]) * 16777216 + int(b[at + 10]) * 65536 + int(b[at + 11]) * 256 + int(b[at + 12])
+                    if rc == internal.h2frame.RefusedStream {
+                        refused += 1
+                    }
+                    if internal.h2frame.Sid(f) == last {
+                        done = 0 - rc
+                    }
+                } else if (t == internal.h2frame.Headers || t == internal.h2frame.Data) && internal.h2frame.Sid(f) == last && internal.h2frame.Has(f, internal.h2frame.EndStream) {
+                    done = 1
+                }
+                at += 9 + internal.h2frame.Len(f)
+            }
+            mut rest := mut []byte{}
+            while at < len(b) {
+                rest = append(rest, b[at])
+                at += 1
+            }
+            buf = rest
+            if code >= 0 || done != 0 {
+                break
+            }
+        }
+        break
+    }
+    return []int{refused, code, done}, nil
+}
+
+func h2pRun(parts [][]byte, gaps []int, last int) []int {
+    return h2pRun2(parts, gaps, last) catch []int{-2, -2, -2}
+}
+
+func h2pRun2(parts [][]byte, gaps []int, last int) ([]int, error?) {
+    mut r := []int{-3, -3, -3}
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        v, e := task.Run((s task.Scope) => {
+            h := task.Spawn(s, () => h2pClient(port, parts, gaps, last) catch []int{-1, -1, -1})
+            _ = h2tServe(l) catch -1
+            task.Join(h)
+        }, deadline: 10000 * task.MS)
+        if e == nil {
+            r = v
+        }
+    }
+    return r, nil
+}
+
+// 取り消しの多い正当な客: 長く走る子を100本開き、28本を取り消してすぐ28本を開く（相手から見た同時の数は100以下）。
+// 取り消したストリームは同時の数に入らないので、REFUSED_STREAMを受けず、開き直したストリームが答えられる
+func TestH2CancelReopen() {
+    p0 := h2pPart(true, []int{}, h2pSids(1, 100), "/hold")
+    p1 := h2pPart(false, h2pSids(1, 28), h2pSids(201, 28), "/a")
+    r := h2pRun([][]byte{p0, p1}, []int{100, 0}, 255)
+    assert(r[0] == 0 && r[1] == -1 && r[2] == 1, "refused ${r[0]} goaway ${r[1]} last ${r[2]}")
+}
+
+// 広告した同時の数（100）を無視して開き続ける客は、断るREFUSED_STREAMが予算を使い切ったところでGOAWAY（ENHANCE_YOUR_CALM）で閉じる
+func TestH2OverLimit() {
+    p0 := h2pPart(true, []int{}, h2pSids(1, h2MaxStreams + h2RstBurst + 200), "/hold")
+    r := h2pRun([][]byte{p0}, []int{0}, 0 - 1)
+    assert(r[1] == internal.h2frame.EnhanceYourCalm, "refused ${r[0]} goaway ${r[1]}")
+}
+
+// 枠の不足（取り消したストリームの子が全部の枠で走っている）で断るREFUSED_STREAMは予算で数えない: 予算の本数を越えて断っても閉じず、
+// 子が終わって枠が空いた後の要求に答える
+func TestH2SlotShortNoClose() {
+    p0 := h2pPart(true, []int{}, h2pSids(1, 100), "/hold")
+    p1 := h2pPart(false, h2pSids(1, 100), h2pSids(201, h2Slots - 100), "/hold")
+    p2 := h2pPart(false, h2pSids(201, h2Slots - 100), h2pSids(201 + (h2Slots - 100) * 2, h2RstBurst + 200), "/a")
+    last := 201 + (h2Slots - 100 + h2RstBurst + 200) * 2
+    p3 := h2pPart(false, []int{}, []int{last}, "/a")
+    r := h2pRun([][]byte{p0, p1, p2, p3}, []int{100, 100, 1800, 0}, last)
+    assert(r[0] >= h2RstBurst + 200 && r[1] == -1 && r[2] == 1, "refused ${r[0]} goaway ${r[1]} last ${r[2]}")
+}
+
 // 結果の列（[sid, status, 本文の長さ, …]）のストリームsidのstatus（無ければ -100）
 func h2tStat(r []int, sid int) int {
     mut i := 0
@@ -1052,6 +1196,17 @@ func TestH2ChildDeath() {
     assert(h2tStat(r, 7) == 200)
 }
 
+
+// 待ってからpanicしたストリームの子も、そのストリームだけRST_STREAM（INTERNAL_ERROR）で閉じ、同じ接続のほかの要求は返る（待たずにpanicする形は
+// TestH2ChildDeath）。h2tRunは接続をmainのtaskの上で受けるので、子はSOBER_SEQ=1でも遅延の子で走る。逐次taskの道はh2tls_testのServeの接続で見る
+// （TestH2TlsChildDeath・TestH2TlsChildDeathWait・TestH2TlsCeil*）
+func TestH2ChildDeathWait() {
+    r := h2tRun(h2tRequests([]string{"/wpanic", "/a", "/wpanic", "/b"}, []byte{}), 4)
+    assert(h2tStat(r, 1) == 0 - internal.h2frame.InternalError)
+    assert(h2tStat(r, 3) == 200)
+    assert(h2tStat(r, 5) == 0 - internal.h2frame.InternalError)
+    assert(h2tStat(r, 7) == 200)
+}
 
 func h2nConn(c net.Conn) error? {
     return ServeConn(c, h2tRoute, proto: H2)

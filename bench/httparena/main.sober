@@ -100,7 +100,42 @@ func echo(r http.server.Request) http.server.Response {
     return http.server.Response{status: 200, contentType: "application/octet-stream", body: r.body}
 }
 
+// 本文の上限は、解析の前に断る大きさ。上げると、解析器向けの攻撃（フォームのキーの多い本文・深い入れ子のJSON）の本文が上限の内に入り、/parseで最後まで解析される。
+// FIXME(F-bodylim1): 経路ごとの本文の上限が書けるようになったら、POST /jsonだけ1 MiBに上げる（本家のjsonの検証が1 MiBちょうどの本文を送る）
 const maxBody = 131072
+
+// POST /json?k=: the body is parsed whole into a value tree, every array at every depth is reversed and then rotated right by
+// k mod n (its last k mod n items move to the front), and the tree is written back. 400 when the body is not JSON
+func reorder(r http.server.Request) http.server.Response {
+    d := json.Parse(r.body) catch return http.server.Status(http.BadRequest)
+    k := num(http.server.Query(r, "k"))
+    return http.server.Json(json.Encode[json.Value](turn(json.Tree(d, json.Root(d)), if k < 0 { 0 } else { k })))
+}
+
+func turn(v json.Value, k int) json.Value {
+    switch v {
+    case json.Array{items: xs}: {
+        n := len(xs)
+        if n == 0 {
+            return v
+        }
+        r := k % n
+        mut out := mut []json.Value{}
+        for i <- iter.Range(0, n) {
+            out = append(out, turn(xs[n - 1 - (i - r + n) % n], k))
+        }
+        return json.Array{items: freeze(out)}
+    }
+    case json.Object{names, vals}: {
+        mut out := mut []json.Value{}
+        for x <- vals {
+            out = append(out, turn(x, k))
+        }
+        return json.Object{names: names, vals: freeze(out)}
+    }
+    default: return v
+    }
+}
 
 func delay(r http.server.Request) http.server.Response {
     ms := num(http.server.Param(r, "ms"))
@@ -200,6 +235,7 @@ func routes(ds []Item) []http.server.Route {
         http.server.Route{method: "GET", path: "/baseline2", handler: baseline, middleware: none, cache: http.server.Unstated{}},
         http.server.Route{method: "GET", path: "/delay/:ms", handler: delay, middleware: none},
         http.server.Route{method: "GET", path: "/json/:count", handler: (r) => items(ds, r), middleware: none, cache: http.server.Unstated{}},
+        http.server.Route{method: "POST", path: "/json", handler: reorder, middleware: none},
         http.server.Route{method: "POST", path: "/echo", handler: echo, middleware: none},
         http.server.Route{method: "POST", path: "/parse", handler: parse, middleware: none},
         http.server.Route{method: "GET", path: "/spec", handler: specText, middleware: none},
@@ -226,7 +262,7 @@ func serveTls(ds []Item, cfg tls.Config, tport string) int {
     // ServeConn is written straight in the lambda: k is expanded into the connection task's body, so a connection
     // waiting for its next request holds no stack. The route table is built once for the listener (not per connection:
     // a table built per connection would stay in the connection task's region while it waits)
-    rs := routes(ds)
+    rs := http.server.NewTable(routes(ds))
     e := tls.Serve("0.0.0.0:${tport}", cfg, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody))
     return endRc(e)
 }
@@ -339,7 +375,7 @@ func run(port string, tport string, h2port string, h2tls string) int {
         _ = task.Spawn(s, (up) => {
             le := net.Listen("0.0.0.0:${h2port}", (l) => {
                 task.Send(up, 0)
-                _ = h2c(routes(ds), gzw, l)
+                _ = h2c(http.server.NewTable(routes(ds)), gzw, l)
             })
             if le != nil {
                 task.Send(up, 1)
@@ -350,7 +386,7 @@ func run(port string, tport string, h2port string, h2tls string) int {
         if !(h2up != nil && h2up == 0) {
             stop("cannot listen on the h2c port ${h2port}")
         }
-        _ = task.Spawn(s, () => down(d, endRc(plain(routes(ds), gzw, port)), 3))
+        _ = task.Spawn(s, () => down(d, endRc(plain(http.server.NewTable(routes(ds)), gzw, port)), 3))
         w := waitDown(d, if cfg != nil { 3 } else { 1 })
         if w != 0 {
             stop(downMsg(w, port, tport, h2tls))
@@ -373,7 +409,7 @@ func ledgerLoop(ms int) error? {
 }
 
 // HTTP/2 with prior knowledge (h2c) on the third port: the same routes, ServeConn with proto: H2 (the baseline-h2c and json-h2c profiles)
-func h2c(rs []http.server.Route, gzw task.Local, l net.Listener) error? {
+func h2c(rs http.server.Table, gzw task.Local, l net.Listener) error? {
     io.WriteStdout(bytes("h2c-ready ${net.Port(l)}\n"))?
     net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, compression: http.server.Gzip{}, work: gzw, proto: http.server.H2), conns: 1100000)?
     return nil
@@ -432,7 +468,7 @@ func downMsg(w int, port string, tport string, h2tls string) string {
     return if w == 1 { "cannot listen or serve on the TLS port ${tport}" } else if w == 2 { "cannot listen or serve on the h2 TLS port ${h2tls}" } else { "cannot listen or serve on the port ${port}" }
 }
 
-func plain(rs []http.server.Route, gzw task.Local, port string) error? {
+func plain(rs http.server.Table, gzw task.Local, port string) error? {
     for l <- net.Listen("0.0.0.0:${port}")? {
         io.WriteStdout(bytes("ready ${net.Port(l)}\n"))?
         net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, compression: http.server.Gzip{}, work: gzw), conns: 1100000)?
@@ -455,7 +491,7 @@ func serveDb(ds []Item, gzw task.Local, cfg tls.Config?, port string, tport stri
         _ = task.Spawn(s, (up) => {
             le := net.Listen("0.0.0.0:${h2port}", (l) => {
                 task.Send(up, 0)
-                _ = h2c(routes(ds), gzw, l)
+                _ = h2c(http.server.NewTable(routes(ds)), gzw, l)
             })
             if le != nil {
                 task.Send(up, 1)
@@ -466,7 +502,7 @@ func serveDb(ds []Item, gzw task.Local, cfg tls.Config?, port string, tport stri
         if !(h2up != nil && h2up == 0) {
             stop("cannot listen on the h2c port ${h2port}")
         }
-        _ = task.Spawn(s, () => down(d, endRc(plainDb(routes(ds), gzw, port, p)), 3))
+        _ = task.Spawn(s, () => down(d, endRc(plainDb(http.server.NewTable(routes(ds)), gzw, port, p)), 3))
         w := waitDown(d, if cfg != nil { 3 } else { 1 })
         if w != 0 {
             stop(downMsg(w, port, tport, h2tls))
@@ -476,7 +512,7 @@ func serveDb(ds []Item, gzw task.Local, cfg tls.Config?, port string, tport stri
     return if se != nil { 1 } else { 0 }
 }
 
-func plainDb(rs []http.server.Route, gzw task.Local, port string, p pg.Pool) error? {
+func plainDb(rs http.server.Table, gzw task.Local, port string, p pg.Pool) error? {
     for l <- net.Listen("0.0.0.0:${port}")? {
         io.WriteStdout(bytes("ready ${net.Port(l)}\n"))?
         net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => if r.path == "/async-db" && r.method == "GET" { asyncDb(p, r) } else { http.server.Dispatch(rs, r) }, maxBody: maxBody, compression: http.server.Gzip{}, work: gzw), conns: 1100000)?
@@ -489,12 +525,12 @@ func plainDb(rs []http.server.Route, gzw task.Local, port string, p pg.Pool) err
 // for the listener: built per request, Merge and Static cost about as much as the rest of a baseline-h2 response
 func h2Tls(ds []Item, cfg tls.Config, port string) int {
     _ = io.WriteStdout(bytes("h2-tls-ready ${port}\n"))
-    rs := h2Routes(ds)
+    rs := http.server.NewTable(h2Routes(ds))
     e := tls.Serve("0.0.0.0:${port}", tls.Alpn(cfg, []string{"h2", "http/1.1"}), (c net.Conn) => serveH2TlsConn(rs, c))
     return endRc(e)
 }
 
-func serveH2TlsConn(rs []http.server.Route, c net.Conn) error? {
+func serveH2TlsConn(rs http.server.Table, c net.Conn) error? {
     return http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, proto: http.server.Both)
 }
 

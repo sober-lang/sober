@@ -1,10 +1,11 @@
-@@full	932fae2fdbcdbbd5	14769	421305
+@@full	fbc32ab65b4f7441	16033	457003
 @head	9f1d9735605157af	0	325
 const tm	5d21396255442b9a	1	49
 func TestAbsentAndOutside	17b4b5331ba69936	99	3291
 func TestAbsentBounded	35545a411bc22369	107	3497
 func TestAbsentBoundedLong	e6a4669eef07f93f	161	5274
 func TestAbsentFloodKeepsRecords	60364b940646d7e9	127	4213
+func TestBeginSameAsGet	2448dd06c59d0a20	229	7246
 func TestDeadReader	cec5e749f715899b	120	3922
 func TestFlipClearsSlots	6eeb7dabaf1acec0	254	8136
 func TestFlipKeepsHeld	d037ed02a230033a	116	3682

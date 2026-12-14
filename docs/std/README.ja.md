@@ -563,7 +563,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`server.Coded`](http-server.ja.md#coded) — レスポンスの本文がリクエストのAccept-Encodingで選ばれたこと（encoding = 選んだ符号化〔"br" / "gzip"〕・"" = 候補を見たが元のまま）。
 - [`server.Cookie`](http-server.ja.md#cookie) — r の Cookie ヘッダの name の値（認証の源 — RFC 6265 5.4 の `name=value; name2=value2` を `;` で切り、前後の空白を除いて名前がちょうど等しい〔大文字小文字を区別する〕最初の組の値。
 - [`server.Delayed`](http-server.ja.md#delayed) — rをmsミリ秒待ってから送るレスポンス（ms ≤ 0は待たない）。
-- [`server.Dispatch`](http-server.ja.md#dispatch) — routes から r に一致する行を選んで middleware とハンドラを走らせる。
+- [`server.Dispatch`](http-server.ja.md#dispatch) — 表 t から r に一致する行を選んで middleware とハンドラを走らせる。
 - [`server.Event`](http-server.ja.md#event) — Server-Sent Events のイベント 1 つ（WHATWG HTML 9.2 の text/event-stream — FormatEvent で組んで stream の emit に渡す）。
 - [`server.Form`](http-server.ja.md#form) — 本文（Content-Type が application/x-www-form-urlencoded のとき）の key の値（Query と同じ切り方 — `k=v&…` の最初の一致・デコードしない。
 - [`server.FormatEvent`](http-server.ja.md#formatevent) — e の text/event-stream の 1 イベント（`event:`・`id:`・`retry:`・`data:` の行と、終わりの空行）。
@@ -582,6 +582,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`server.Middleware`](http-server.ja.md#middleware) — ルートの前後に挟む処理（beforeとafterの組 — どちらも省ける）。
 - [`server.Mount`](http-server.ja.md#mount) — routes の各行の path の前に prefix を付け、mw を各行の middleware の列の頭に足した表（純関数 — 足した mw は元の行の mw より外側で走る）。
 - [`server.Multipart`](http-server.ja.md#multipart) — r の本文（Content-Type が multipart/form-data — boundary つき）の部分の列（本文の順）。
+- [`server.NewTable`](http-server.ja.md#newtable) — routes の表を作る。
 - [`server.Out`](http-server.ja.md#out) — stream の送りの状態（圧縮する stream の符号器・送った合計・長さ既知なら length・超えたか）。
 - [`server.Param`](http-server.ja.md#param) — rのパターンの :key / \*keyの値（Dispatchが一致させたパターンとpathを並べて歩く — パターンにkeyが無い・ルーターを通らないリクエストはnil）
 - [`server.Part`](http-server.ja.md#part) — multipart/form-data の部分 1 つ（Multipart の結果 — 本文の順）
@@ -598,6 +599,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`server.Status`](http-server.ja.md#status) — 本文なしのレスポンス（http.NotFound / http.MethodNotAllowed …）
 - [`server.Stream`](http-server.ja.md#stream) — レスポンスの本文の供給（emitは借り — 呼ぶ・借りの位置へ渡すだけ。
 - [`server.StreamView`](http-server.ja.md#streamview) — HTTP/2のストリームの応答を置くバッファ（プロセスで1つ）
+- [`server.Table`](http-server.ja.md#table) — ルートの表と、完全一致の行の索引。
 - [`server.Text`](http-server.ja.md#text) — 200・text/plainのレスポンス
 - [`server.Validators`](http-server.ja.md#validators) — レスポンスの検証子（ETagとLast-Modified — Staticが作る。
 - [`server.WorkNoCompress`](http-server.ja.md#worknocompress) — ServeConn の work: を compression: なしで渡した（作業域は圧縮の符号器のもの — 呼び手の契約違反。

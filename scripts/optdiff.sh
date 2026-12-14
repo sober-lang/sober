@@ -16,6 +16,9 @@
 #   regionの毒（種類expp — --mut では回さない）: obsのentryを既定 + SOBER_REGION_POISON=1でビルドして期待値と照合する。深度を下ろす点で出る深度の
 #     [先頭, bump) を0x5a… で塗るので、regionを出た後の読み（古い読みでも中身が残っていて観測に出ない形）がSEGV・panic・出力の食い違いになる。
 #     自己検査（種類rpneg）: testdata/rpoisonを出口のrelocateを飛ばすミュータントskip-result-relocateでビルドし、毒ありで期待値と食い違い・毒なしで一致することを見る
+#   コピーのループの上限の判定の自己検査（種類clneg — --mut では回さない）: examples/copyloop_boundを、積む先・添字を読む上限も変わらないとみなすミュータント
+#     copyloop-bound-namesでビルドし、出力が期待値と食い違うことを見る（flneg: examples/copyloop_filllenを、積む先の長さを条件にする詰めの数を1つ多く数える
+#     ミュータントfill-len-offで、同じく。fsneg: 同じ題材を、上限 − 長さを引いてから比べるミュータントfill-len-sub-firstで、同じく）
 # 規律: 1件で足りる検証（ミューテーション・負例）と全数が要る検証（受理集合の照合）を同じ形で回さない — --mut は前者の形
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -55,8 +58,8 @@ mkdir -p "$W/src" "$W/r" "$W/bt"
 list=()
 if [ "$MUT" = 1 ]; then
     # 代表: 集約（slice / map / struct）・ループ・panic・error を突く例（hdr_mut2 = hdr の自分のヘッダの書き込み — 他の例は素通りした・
-    # callconv_cold = 冷たい呼び出しの退避 — report-463・opt_hloop = mut slice の仮引数へループでappend — hloop / rlim・opt_cpfwd = コピーと使い道の間の書き換え — cpfwd・opt_bce_const = 小さい定数添字の後の大きい定数添字が範囲外 — bce ⑤・opt_bver = 長さがちょうど最大の定数添字 — 版分けの入口の判定・opt_slp = nbodyの形のまとめ — SLPのレーン・結合・opt_count = 等値の数え上げ — 畳む間隔・重なるK・opt_spec = 定数引数の特化 — 鍵の位置・定数の仮引数の位置・opt_spec_panic = 特化した複製の中のpanicの点・task_scope_try = scopeの本体の `?` — 戻りの文脈の出口と合流・copyloop_for / copyloop_for_oob = コピーのforの一括化 — 形の判定・区間の範囲の検査・copyloop_writer / copyloop_writer_oob = Writerへのコピー — 枠の空き・フィールドの経路の (B)・copyloop_fill / copyloop_fill_edge = 定数の詰め — (C) / (Z) の形・空と逆向きの区間・Rangeの評価の順・iter_region_inner / iter_region_outer_assign = 反復のregionのenterの残し方 — llightの本体の範囲と外の深度へのコピー〔観測はiterregion.shの形とRSS〕・fnval_err = 関数型の結果のerror? と η 展開 — クロージャの `?` の合流・寄せたT? の包み・sret_defer_mut / sret_defer_mut_fnval = 受け皿を書いた後にdeferがmutの実引数を書く — slotcolorの受け皿とmut仮引数の干渉〔直 / 間接〕）
-    for n in opt_cse opt_bce opt_rlight_depth opt_divpow2 opt_vec_scan opt_vec_scan_panic map_key_slice map_index slice panic_slice errparse panic_label catch arith_edge bytes_packed for_stmt hdr_mut2 opt_promote opt_promote_panic opt_unroll opt_unroll_panic utf8_std utf8_simd map_update map_keyreloc callconv_cold opt_hloop opt_cpfwd opt_bce_const opt_bver opt_slp opt_count opt_spec opt_spec_panic task_scope_try copyloop_for copyloop_for_oob copyloop_writer copyloop_writer_oob copyloop_fill copyloop_fill_edge iter_region_inner iter_region_outer_assign fnval_err sret_defer_mut sret_defer_mut_fnval; do
+    # callconv_cold = 冷たい呼び出しの退避 — report-463・opt_hloop = mut slice の仮引数へループでappend — hloop / rlim・opt_cpfwd = コピーと使い道の間の書き換え — cpfwd・opt_bce_const = 小さい定数添字の後の大きい定数添字が範囲外 — bce ⑤・opt_selfop = 同じ値どうしの演算の簡約 — optSimplify（optFoldとgvn）・別の値との演算は畳まない・opt_bver = 長さがちょうど最大の定数添字 — 版分けの入口の判定・opt_slp = nbodyの形のまとめ — SLPのレーン・結合・opt_count = 等値の数え上げ — 畳む間隔・重なるK・opt_spec = 定数引数の特化 — 鍵の位置・定数の仮引数の位置・opt_spec_panic = 特化した複製の中のpanicの点・task_scope_try = scopeの本体の `?` — 戻りの文脈の出口と合流・copyloop_for / copyloop_for_oob = コピーのforの一括化 — 形の判定・区間の範囲の検査・copyloop_writer / copyloop_writer_oob = Writerへのコピー — 枠の空き・フィールドの経路の (B)・copyloop_fill / copyloop_fill_edge = 定数の詰め — (C) / (Z) の形・空と逆向きの区間・Rangeの評価の順・copyloop_bound = 上限の式の形 — 積む先と添字を読む上限・copyloop_filllen = 積む先の長さを条件にする詰め — (E) の形・詰めない場合・copyloop_ovf_src / copyloop_ovf_dst = 範囲の検査の溢れ — 始まりが整数の最大に近い (B)・iter_region_inner / iter_region_outer_assign = 反復のregionのenterの残し方 — llightの本体の範囲と外の深度へのコピー〔観測はiterregion.shの形とRSS〕・fnval_err = 関数型の結果のerror? と η 展開 — クロージャの `?` の合流・寄せたT? の包み・sret_defer_mut / sret_defer_mut_fnval = 受け皿を書いた後にdeferがmutの実引数を書く — slotcolorの受け皿とmut仮引数の干渉〔直 / 間接〕）
+    for n in opt_cse opt_bce opt_rlight_depth opt_divpow2 opt_vec_scan opt_vec_scan_panic map_key_slice map_index slice panic_slice errparse panic_label catch arith_edge bytes_packed for_stmt hdr_mut2 opt_promote opt_promote_panic opt_unroll opt_unroll_panic utf8_std utf8_simd map_update map_keyreloc callconv_cold opt_hloop opt_cpfwd opt_bce_const opt_selfop opt_bver opt_slp opt_count opt_spec opt_spec_panic task_scope_try copyloop_for copyloop_for_oob copyloop_writer copyloop_writer_oob copyloop_fill copyloop_fill_edge copyloop_bound copyloop_filllen copyloop_ovf_src copyloop_ovf_dst iter_region_inner iter_region_outer_assign fnval_err sret_defer_mut sret_defer_mut_fnval; do
         [ -f "examples/$n.out" ] && list+=("exp ex_$n examples/$n.sober")
     done
 else
@@ -75,6 +78,14 @@ else
     list+=("dcneg dcneg examples/borrow_mut_store.sober")
     # 毒の自己検査（rpneg）: 出口のrelocateを飛ばすミュータントskip-result-relocateの題材が、毒ありで期待値と食い違い・毒なしで一致する
     list+=("rpneg rpneg testdata/rpoison/main.sober")
+    # 上限の判定の自己検査（clneg）: 積む先・添字を読む上限も変わらないとみなすミュータントcopyloop-bound-namesで、題材の出力が期待値と食い違う
+    list+=("clneg clneg examples/copyloop_bound.sober")
+    # 積む先の長さを条件にする詰めの自己検査（flneg）: 詰める数を1つ多く数えるミュータントfill-len-offで、題材の出力が期待値と食い違う
+    list+=("clneg flneg examples/copyloop_filllen.sober")
+    # 同じ題材で、上限 − 長さを引いてから比べるミュータントfill-len-sub-first（上限が最小の整数に近いと詰めに入って止まらない — timeoutで食い違う）
+    list+=("clneg fsneg examples/copyloop_filllen.sober")
+    # 範囲の検査を足し算に戻すミュータントcopyloop-range-add（始まりが整数の最大に近いと範囲の外を読み書きする）で、添字の範囲のpanicの期待値と食い違う
+    list+=("clneg rgneg_src examples/copyloop_ovf_src.sober" "clneg rgneg_dst examples/copyloop_ovf_dst.sober")
 fi
 list+=("pair bench_fannkuch bench/fannkuch/main.sober 8" "pair bench_binarytrees bench/binarytrees/main.sober 10" "pair bench_1brc bench/1brc/main.sober testdata/bench1brc.txt")
 # floatの3題材（小さい規模 — xmmの割り当て・SLPのまとめ・比較の融合を突く）
@@ -86,11 +97,50 @@ for z in 3 4; do
         timeout 10 "$W/progen" "$s" "$z" float > "$W/src/pf${s}_$z.sober" 2> /dev/null && list+=("pair pgf_${s}_$z $W/src/pf${s}_$z.sober")
     done
 done
+# --mut の回のメモリの上限（cgroup の memory.max）: 壊した木の題材は止まらない確保に入りうる（同じ時間に走るほかのゲートや計測をメモリの圧迫で落とす）。
+# 上限 MEMLIM_MB は、壊していない木の --mut の回の題材の memory.peak の最大の数倍（根拠の数字は下の行）。上限に当たって殺された題材は
+# 「捕まえた」と数えず、MEMORY LIMIT として別に出す（壊した版がメモリを食い尽くして落ちたのか、検査が比べて捕まえたのかを分ける）。
+# 子の cgroup を作れない環境（自分の cgroup の親に memory のコントローラが無いか書けない）では、上限なしで走り、その旨を1行出す
+# 64 MB = 壊していない木の --mut の回（94 実行・2026-12-11）の memory.peak の最大 5 MB（ex_copyloop_fill）の約13倍
+MEMLIM_MB=${OPTDIFF_MEMLIM_MB:-64}
+MCG=
+if [ "$MUT" = 1 ]; then
+    cgUp=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup 2> /dev/null)
+    cgP=$(dirname "$cgUp")
+    if [ -w "$cgP" ] && grep -qw memory "$cgP/cgroup.subtree_control" 2> /dev/null; then
+        MCG=$cgP
+    else
+        echo "optdiff --mut: no writable cgroup with the memory controller at $cgP — runs without a memory limit"
+    fi
+fi
 run() { # run <実行ファイル> <出力の前置き> <引数…> → 前置き.o / .e / .c（標準入力 = $RUNIN〔例の .in〕か /dev/null）
     # timeoutはKILL（壊した最適化の暴走はTERMを受けないことがある — 深度の検査を外したミュータントM9-cで外側ごと止まった）
+    # ミュータントは止まらない確保に入りうる（上限の溢れの詰めは数秒で数十 GB）。RUN_DLIM（KiB）があればデータの上限を付けて、確保が尽きた点で落とす —
+    # 小さい題材の自己検査（rpneg・dcneg・clneg）だけに付ける。データの上限は rt のスロットの書き込める予約も数えるので、大きい region を使う題材
+    # （--mut の回の例など — copyloop_fill の big は peak 3 MB でも 2 GiB の上限で RegionExceeded）には付けない
     local x=$1 o=$2
     shift 2
-    timeout -s KILL "$TO" "$x" "$@" > "$o.o" 2> "$o.e" < "${RUNIN:-/dev/null}"
+    # --mut の回はメモリの上限を cgroup で掛ける（MCG = 子を作れる親・mapcap.sh の ⑤ と同じ形）。上限に当たって殺された回は 前置き.oom を置く
+    local cg=
+    if [ -n "${MCG:-}" ] && [ -z "${RUN_DLIM:-}" ]; then
+        cg=$MCG/optdiff-$$-${o##*/}-$RANDOM
+        if mkdir "$cg" 2> /dev/null && echo $((MEMLIM_MB * 1048576)) > "$cg/memory.max"; then
+            { echo 0 > "$cg/memory.swap.max"; } 2> /dev/null
+        else
+            rmdir "$cg" 2> /dev/null; cg=
+        fi
+    fi
+    if [ -n "$cg" ]; then
+        sh -c "echo \$\$ > $cg/cgroup.procs; exec timeout -s KILL $TO \"\$0\" \"\$@\"" "$x" "$@" > "$o.o" 2> "$o.e" < "${RUNIN:-/dev/null}"
+        echo $? > "$o.c"
+        local oom
+        oom=$(awk '$1 == "oom_kill" {print $2}' "$cg/memory.events" 2> /dev/null)
+        [ "${oom:-0}" -gt 0 ] && : > "$o.oom"
+        echo "$(($(cat "$cg/memory.peak" 2> /dev/null || echo 0) / 1048576)) ${o##*/}" >> "$W/peaks"
+        rmdir "$cg" 2> /dev/null
+        return
+    fi
+    ( [ -n "${RUN_DLIM:-}" ] && ulimit -d "$RUN_DLIM"; exec timeout -s KILL "$TO" "$x" "$@" > "$o.o" 2> "$o.e" < "${RUNIN:-/dev/null}" )
     echo $? > "$o.c"
 }
 one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たない）
@@ -106,7 +156,7 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
                 if ! env $pe timeout "$BTO" "$S2" build "$src" --emit=elf --passes --rt-mutant=skip-result-relocate -o "$W/$n.$p" > /dev/null 2> "$W/$n.be$p"; then
                     echo "BUILD FAIL $n (poison=$p): $(tail -n 2 "$W/$n.be$p" | tr '\n' ' ' | cut -c1-200)"; continue
                 fi
-                run "$W/$n.$p" "$W/$n.r$p"
+                RUN_DLIM=2097152 run "$W/$n.$p" "$W/$n.r$p"
                 if cmp -s "$W/$n.r$p.o" "$exp.out"; then
                     [ "$p" = 1 ] && echo "POISON NOT CAUGHT $n: mutant skip-result-relocate with SOBER_REGION_POISON matches .out"
                 else
@@ -117,12 +167,32 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
         rm -f "$W/$n".*
         return
     fi
+    if [ "$kind" = clneg ]; then
+        local mu=copyloop-bound-names
+        [ "$n" = flneg ] && mu=fill-len-off
+        [ "$n" = fsneg ] && mu=fill-len-sub-first
+        case $n in rgneg_*) mu=copyloop-range-add ;; esac
+        {
+            if ! timeout "$BTO" "$S2" build "$src" --emit=elf --passes --rt-mutant=$mu -o "$W/$n.x" > /dev/null 2> "$W/$n.be"; then
+                echo "BUILD FAIL $n: $(tail -n 2 "$W/$n.be" | tr '\n' ' ' | cut -c1-200)"
+            else
+                # 壊した一括化は上限の溢れで止まらない詰めに入る（fsneg — 数秒で数十 GB）。データの上限 2 GiB で、確保が尽きた点で落とす
+                RUN_DLIM=2097152 run "$W/$n.x" "$W/$n.r"
+                # 期待値の終了コード（.exit — 無ければ 0）も比べる（範囲の外を読み書きしても出力が変わらない形がある）
+                local ex=0
+                [ -f "${src%.sober}.exit" ] && ex=$(cat "${src%.sober}.exit")
+                cmp -s "$W/$n.r.o" "${src%.sober}.out" && [ "$(cat "$W/$n.r.c")" = "$ex" ] && echo "COPYLOOP CHECK NOT CAUGHT $n: mutant $mu matches .out and exit $ex"
+            fi
+        } > "$W/r/$n"
+        rm -f "$W/$n".*
+        return
+    fi
     if [ "$kind" = dcneg ]; then
         {
             if ! SOBER_DEST_CONV=1 SOBER_DEST_CHECK=1 timeout "$BTO" "$S2" build "$src" --emit=elf --passes --rt-mutant=dest-conv-skip -o "$W/$n.x" > /dev/null 2> "$W/$n.be"; then
                 echo "BUILD FAIL $n: $(tail -n 2 "$W/$n.be" | tr '\n' ' ' | cut -c1-200)"
             else
-                run "$W/$n.x" "$W/$n.r"
+                RUN_DLIM=2097152 run "$W/$n.x" "$W/$n.r"
                 grep -q 'unreachable' "$W/$n.r.e" || echo "DEST CHECK NOT CAUGHT $n: mutant dest-conv-skip did not panic (rc $(cat "$W/$n.r.c"))"
             fi
         } > "$W/r/$n"
@@ -154,6 +224,11 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
         local RUNIN=/dev/null
         [ -f "$exp.in" ] && RUNIN=$exp.in
         run "$W/$n.raw" "$W/$n.1" "$@"
+        if [ -f "$W/$n.1.oom" ]; then
+            echo "MEMORY LIMIT $n: killed at the --mut memory limit ${MEMLIM_MB} MB (rc $(cat "$W/$n.1.c"))" > "$W/r/$n"
+            rm -f "$W/$n".*
+            return
+        fi
         local want=0
         [ -f "$exp.exit" ] && want=$(tr -d ' \n' < "$exp.exit")
         {
@@ -180,6 +255,11 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
     if [ "$b1" != "$b2" ]; then echo "BUILD DIFF $n" > "$W/r/$n"; return; fi
     run "$W/$n.raw" "$W/$n.1" "$@"
     run "$W/$n.opt" "$W/$n.2" "$@"
+    if [ -f "$W/$n.1.oom" ] || [ -f "$W/$n.2.oom" ]; then
+        echo "MEMORY LIMIT $n: killed at the --mut memory limit ${MEMLIM_MB} MB" > "$W/r/$n"
+        rm -f "$W/$n".*
+        return
+    fi
     {
         cmp -s "$W/$n.1.o" "$W/$n.2.o" || echo "STDOUT DIFF $n"
         cmp -s "$W/$n.1.e" "$W/$n.2.e" || echo "STDERR DIFF $n"
@@ -187,17 +267,22 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
     } > "$W/r/$n"
     rm -f "$W/$n".*
 }
-caught() { # 食い違いの出た結果があれば最初の 1 行
+caught() { # 食い違いの出た結果があれば最初の 1 行（メモリの上限で殺された題材は数えない）
     for f in "$W"/r/*; do
         case "$f" in *.skip) continue ;; esac
-        [ -s "$f" ] && { head -1 "$f"; return 0; }
+        [ -s "$f" ] && ! grep -q '^MEMORY LIMIT' "$f" && { head -1 "$f"; return 0; }
     done
     return 1
+}
+memlim() { # メモリの上限で殺された題材の行と、memory.peak の最大
+    cat "$W"/r/* 2> /dev/null | grep '^MEMORY LIMIT' | head -5 | sed 's/^/optdiff --mut: /'
+    [ -s "$W/peaks" ] && echo "optdiff --mut: memory.peak max $(sort -n "$W/peaks" | tail -1 | awk '{print $1 " MB (" $2 ")"}') · limit ${MEMLIM_MB} MB · $(wc -l < "$W/peaks") runs"
 }
 for l in "${list[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do wait -n || true; done
     if [ "$MUT" = 1 ] && c=$(caught); then
         echo "optdiff --mut: caught — $c"
+        memlim
         exit 0
     fi
     one $l &
@@ -205,11 +290,12 @@ done
 if [ "$MUT" = 1 ]; then
     # 走りきるのを待たず、食い違いが出た時点で打ち切る
     while [ "$(jobs -rp | wc -l)" -gt 0 ]; do
-        if c=$(caught); then echo "optdiff --mut: caught — $c"; exit 0; fi
+        if c=$(caught); then echo "optdiff --mut: caught — $c"; memlim; exit 0; fi
         sleep 0.2
     done
-    if c=$(caught); then echo "optdiff --mut: caught — $c"; exit 0; fi
+    if c=$(caught); then echo "optdiff --mut: caught — $c"; memlim; exit 0; fi
     echo "optdiff --mut: NOT caught (${#list[@]} programs)"
+    memlim
     exit 1
 fi
 wait

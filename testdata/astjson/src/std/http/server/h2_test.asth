@@ -1,11 +1,12 @@
-@@full	5f27d3c5d44af845	60351	2202189
+@@full	cdfbe72539576ef5	80778	2890609
 @head	a97965aa59a55673	0	458
 const h2gAuths	28beb14fa28dd5e4	1	130
 const h2gMethods	c218ce6d1d7be287	1	105
 const h2gNames	a81fbad9e457b073	1	262
 const h2gPaths	15f617f8c1519224	1	133
 const h2gValues	2b48411452799407	1	251
-func TestFuseMemo	6ba21f770cc418cc	305	11177
+func TestFuseMemo	3cb4ac957b3219b6	324	11749
+func TestFuseMemoChecked	6a95599f058ca323	471	16471
 func TestH2Alloc	16b17c86901985a6	174	5781
 func TestH2CkTwice	6da5b154b029bd2c	284	9153
 func TestH2ComposeGolden	53b30890ff1a8efe	726	23091
@@ -17,13 +18,22 @@ func TestH2FuseGolden	fe741083dbfab4f5	1106	35821
 func TestH2Head	43ec5314fa269226	134	4914
 func TestH2OwnerOverflow	3e1baefa1cf3cc5c	315	10632
 func TestH2PlainSame	13e37e3f3ba19117	117	4118
-func TestH2PutReq	415948d2c163cda5	369	11846
+func TestH2PutReq	9838c5c461375235	369	11870
 func TestH2Request	6c689824f348c9a5	128	4184
 func TestH2RequestBad	d2829190608fedf3	300	9903
 func TestH2RequestCookieBody	dde1d4a24c5250f0	177	5885
 func TestH2TableUpdate	564426a1f58a3955	221	7812
 func TestH2Take	1119f72746c6c8ee	332	10517
 func TestH2ValidSame	df939ca3ed9056e0	225	8117
+func TestMemoMultiChecked	258c0cb581348c47	423	15072
+func TestMemoMultiCycle	89a442d487770987	268	9794
+func TestMemoMultiDistinct	51fcd66d73055521	237	8824
+func TestMemoMultiGen	c53b948297149ca8	217	8343
+func TestMemoMultiRef	5b743fae2e39ef85	495	17093
+func TestMemoMultiSize	289d5de273c10f5f	230	8563
+func TestMemoRef	35c70c9dd2c22578	525	17931
+func TestOHeadBytes	64686ad96a728fc1	163	5899
+func TestPlainDBytes	79399e45fa49c852	198	6296
 func h1Expect	8e94caece5478ad1	130	4179
 func h2Blob	ba4edc4ed8936fc8	33	1227
 func h2Cat2	35cb723de44265fc	33	1217
@@ -41,6 +51,9 @@ func h2FuseSeq	0295c9d2d354a615	102	3993
 func h2Grow	0c242af97f3430a5	17	676
 func h2Hex	c611a760dc840656	20	693
 func h2LineRef	970b695ee0a7bceb	86	3051
+func h2LoadBlk	49e8214df63c9edd	155	4993
+func h2MemoBlkOf	7d2b4618c565e424	38	1377
+func h2MemoSame	8971f3145488cbe1	63	2177
 func h2NameOk	67a2c557b39cbea4	38	1391
 func h2Pack	b4accc3ee574fedc	96	3239
 func h2Pool	244324d7bd5fddd3	102	3313
@@ -49,7 +62,7 @@ func h2PutRef	318358c30422c327	25	1008
 func h2RawBlock	f45656e93ded115d	76	2455
 func h2Req	b3961aa88b4a51ff	16	669
 func h2ReqLineRef	9352d391a5a54bce	213	6779
-func h2ReqNew	afa8e7b37c5a838d	137	5052
+func h2ReqNew	3fa76c81f24a3921	138	5074
 func h2RequestRef	206cb99b232b42d8	717	22685
 func h2Rnd	b76c7e20e289f89f	8	357
 func h2RwOf	b51c463dbc54377c	80	2715

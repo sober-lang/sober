@@ -1,0 +1,444 @@
+package server
+
+import "std/http"
+import "std/internal/h2frame"
+import "std/internal/hpack"
+import "std/internal/mux"
+import "std/net"
+import "std/os"
+import "std/task"
+
+// 平文のHTTP/2の集める送り（1つの波の応答を1回のSENDMSGに）と、送り場が満ちて今の送りへ倒れる道: どちらでも、全部のストリームの
+// 応答の本文がバイトの並びまで期待どおりであること。倒れる道は、送り場を小さく見せるrtのミュータント（gather-small）の下で同じテストを回して通す。
+// scripts/unittest.shは、このファイルのテストをSOBER_MUX_POISON=1（返した溜めのチャンクを塗る）で回す: 集める送りが参照している本文を
+// 送りの前に返す道があれば、塗ったバイトが客に出て、本文の和が合わなくなる
+
+// 本文の重みつきの和（欠け・取り違え・並びの崩れで変わる）
+func gathStep(sum int, x int, off int) int {
+    return (sum + x * (off + 1)) % 1000000007
+}
+
+func gathWant(path string) int {
+    if path == "/big" {
+        return gathPatSum(40000)
+    }
+    mut s := 0
+    if path == "/mid" {
+        mut i := 0
+        while i < 4000 {
+            s = gathStep(s, 97 + i % 26, i)
+            i += 1
+        }
+        return s
+    }
+    b := bytes("hello ${path}")
+    mut j := 0
+    while j < len(b) {
+        s = gathStep(s, int(b[j]), j)
+        j += 1
+    }
+    return s
+}
+
+func gathClient(port int, req []byte, want int) ([]int, error?) {
+    return gathClientX(port, req, []byte{}, []int{}, 0, want, 0)
+}
+
+// h2tClientと同じ読みに、ストリームごとの本文の重みつきの和を足す。結果 = [sid, status, 本文の長さ, 和]の並び（RST_STREAMはstatusの欄に −誤りの番号）。
+// req2が空でなければ、ストリームsidsの全部が本文をatバイト以上受けた時点でreq2を送る。pause > 0 なら、送った後pause ms読まずに待つ
+func gathClientX(port int, req []byte, req2 []byte, sids []int, at2 int, want int, pause int) ([]int, error?) {
+    mut res := mut []int{}
+    mut sent2 := len(req2) == 0
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        net.Send(c, req)?
+        if pause > 0 {
+            os.Sleep(pause)
+        }
+        mut buf := mut []byte{}
+        mut d := internal.hpack.Dec{}
+        internal.hpack.Init(mut d)
+        mut st := mut []int{}
+        mut bl := mut []int{}
+        mut sm := mut []int{}
+        mut ids := mut []int{}
+        mut done := 0
+        for chunk <- net.Recv(c)? {
+            for x <- chunk {
+                buf = append(buf, x)
+            }
+            mut at := 0
+            b := freeze(buf)
+            while len(b) - at >= 9 && len(b) - at >= 9 + internal.h2frame.Len(internal.h2frame.Head(b, at)) {
+                f := internal.h2frame.Head(b, at)
+                n := internal.h2frame.Len(f)
+                typ := internal.h2frame.Type(f)
+                sid := internal.h2frame.Sid(f)
+                p := at + 9
+                mut k := 0
+                while k < len(ids) && ids[k] != sid {
+                    k += 1
+                }
+                if k == len(ids) && sid != 0 {
+                    ids = append(ids, sid)
+                    st = append(st, 0)
+                    bl = append(bl, 0)
+                    sm = append(sm, 0)
+                }
+                if typ == internal.h2frame.Settings && !internal.h2frame.Has(f, internal.h2frame.Ack) {
+                    mut ack := mut []byte{}
+                    internal.h2frame.PutSettingsAck(mut ack)
+                    net.Send(c, freeze(ack))?
+                } else if typ == internal.h2frame.Headers {
+                    mut ho := mut []byte{}
+                    mut fs := mut []int{}
+                    _ = internal.hpack.Decode(mut d, b[p:p + n], mut ho, mut fs, 65536)
+                    hv := freeze(ho)
+                    st[k] = (int(hv[fs[2]]) - 48) * 100 + (int(hv[fs[2] + 1]) - 48) * 10 + int(hv[fs[2] + 2]) - 48
+                } else if typ == internal.h2frame.Data {
+                    mut i := 0
+                    while i < n {
+                        sm[k] = gathStep(sm[k], int(b[p + i]), bl[k] + i)
+                        i += 1
+                    }
+                    bl[k] = bl[k] + n
+                } else if typ == internal.h2frame.RstStream {
+                    res = append(res, sid)
+                    res = append(res, 0 - internal.h2frame.RstCode(b, p))
+                    res = append(res, bl[k])
+                    res = append(res, sm[k])
+                    done += 1
+                }
+                if (typ == internal.h2frame.Headers || typ == internal.h2frame.Data) && internal.h2frame.Has(f, internal.h2frame.EndStream) {
+                    res = append(res, sid)
+                    res = append(res, st[k])
+                    res = append(res, bl[k])
+                    res = append(res, sm[k])
+                    done += 1
+                }
+                at += 9 + n
+            }
+            mut rest := mut []byte{}
+            while at < len(b) {
+                rest = append(rest, b[at])
+                at += 1
+            }
+            buf = rest
+            if !sent2 {
+                mut got := 0
+                for x <- sids {
+                    mut j := 0
+                    while j < len(ids) {
+                        if ids[j] == x && bl[j] >= at2 {
+                            got += 1
+                        }
+                        j += 1
+                    }
+                }
+                if got == len(sids) {
+                    net.Send(c, req2)?
+                    sent2 = true
+                }
+            }
+            if done >= want {
+                break
+            }
+        }
+        break
+    }
+    return freeze(res), nil
+}
+
+func gathRun(paths []string) []int {
+    return gathRun2(paths) catch []int{-3}
+}
+
+func gathRun2(paths []string) ([]int, error?) {
+    req := h2tRequests(paths, []byte{})
+    mut r := mut []int{}
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        v, e := task.Run((s task.Scope) => {
+            h := task.Spawn(s, () => gathClient(port, req, len(paths)) catch []int{-1})
+            _ = h2tServe(l) catch -1
+            task.Join(h)
+        }, deadline: 10000 * task.MS)
+        if e == nil {
+            for x <- v {
+                r = append(r, x)
+            }
+        }
+    }
+    return freeze(r), nil
+}
+
+// 全部のストリームが200で、本文の長さと和が期待どおりか
+func gathAllOk(paths []string, r []int) bool {
+    if len(r) != len(paths) * 4 {
+        return false
+    }
+    mut i := 0
+    while i < len(r) {
+        sid := r[i]
+        path := paths[(sid - 1) / 2]
+        want := if path == "/mid" { 4000 } else if path == "/big" { 40000 } else { len(bytes("hello ${path}")) }
+        if r[i + 1] != 200 || r[i + 2] != want || r[i + 3] != gathWant(path) {
+            return false
+        }
+        i += 4
+    }
+    return true
+}
+
+// 1つの波に、写さずに参照する本文（/mid — 4000バイト）と小さい本文を混ぜて積む（集める送りの項が多い・波の途中で送り場が満ちうる）
+func TestH2GatherMixed() {
+    mut ps := mut []string{}
+    mut i := 0
+    while i < 30 {
+        ps = append(ps, if i % 3 == 0 { "/mid" } else { "/s${i}" })
+        i += 1
+    }
+    paths := freeze(ps)
+    assert(gathAllOk(paths, gathRun(paths)))
+}
+
+// 集める送りを途中で止める客の要求: 大きい窓（ストリームの初期の窓と接続の窓）を広告し、大きい本文（/big — 40000バイト）の要求をk本送る
+func gathStallReq(k int) []byte {
+    mut out := mut []byte{}
+    for x <- bytes(internal.h2frame.Preface) {
+        out = append(out, x)
+    }
+    internal.h2frame.PutSettings(mut out, []int{4}, []int{2147483647})
+    internal.h2frame.PutWindowUpdate(mut out, 0, 2147483647 - 65535)
+    mut i := 0
+    while i < k {
+        blk := h2tBlock("GET", "/big")
+        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, i * 2 + 1)
+        for x <- blk {
+            out = append(out, x)
+        }
+        i += 1
+    }
+    return freeze(out)
+}
+
+// 要求を送って、1バイトも読まずにms待ってから閉じる（未読のデータを持った閉じはresetになる）
+func gathStallClient(port int, req []byte, ms int) (int, error?) {
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        net.Send(c, req)?
+        os.Sleep(ms)
+        break
+    }
+    return 0, nil
+}
+
+// 接続1本を送りの期限swで受ける。ServeConnが戻ったら1
+func gathServeWait(l net.Listener, sw int?) (int, error?) {
+    for c <- net.Accept(l)? {
+        _ = ServeConn(c, h2tRoute, sendWait: sw, proto: Both)
+        break
+    }
+    return 1, nil
+}
+
+// 客が読まずにhold ms保つ間に、サーバーが limit ms以内に接続を終えて戻るか（送りの期限sw）
+func gathStallRun(hold int, sw int?, limit int) bool {
+    return gathStallRun2(hold, sw, limit) catch false
+}
+
+func gathStallRun2(hold int, sw int?, limit int) (bool, error?) {
+    req := gathStallReq(100)
+    mut ok := false
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        v, e := task.Run((s task.Scope) => {
+            h := task.Spawn(s, () => gathStallClient(port, req, hold) catch -1)
+            r, e2 := task.Run((s2 task.Scope) => gathServeWait(l, sw) catch -1, deadline: limit * task.MS)
+            _ = task.Join(h)
+            if e2 == nil && r == 1 { 1 } else { 0 }
+        }, deadline: (hold + limit + 5000) * task.MS)
+        ok = e == nil && v == 1
+    }
+    return ok, nil
+}
+
+// 送りの期限: 客が読まずに4秒保つ間に、送りの期限（300 ms）で集める送りを取り消して接続を終える。その後の接続の本文はバイトまで正しい
+func TestH2GatherDeadline() {
+    assert(gathStallRun(4000, 300 * task.MS, 2000))
+    paths := []string{"/mid", "/a", "/mid", "/b", "/mid", "/c"}
+    assert(gathAllOk(paths, gathRun(paths)))
+}
+
+// reset: 客が読まずに閉じる（reset）と、集める送りは誤りで終わり、接続を終える。その後の接続の本文はバイトまで正しい
+func TestH2GatherReset() {
+    assert(gathStallRun(300, nil, 3000))
+    paths := []string{"/mid", "/a", "/mid", "/b", "/mid", "/c"}
+    assert(gathAllOk(paths, gathRun(paths)))
+}
+
+// 本文の並び（/mid・/bigと同じ形）のn バイト
+func gathPat(n int) []byte {
+    mut b := mut []byte{}
+    while len(b) < n {
+        b = append(b, byte(97 + len(b) % 26))
+    }
+    return freeze(b)
+}
+
+func gathPatSum(n int) int {
+    mut s := 0
+    mut i := 0
+    while i < n {
+        s = gathStep(s, 97 + i % 26, i)
+        i += 1
+    }
+    return s
+}
+
+// /edie: 本文を1回emit（10000バイト — 溜めのチャンク1つ）してから死ぬ子
+func gathRoute(r Request) Response {
+    if r.path == "/edie" {
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            e := emit(mut out, gathPat(10000))
+            xs := []int{1}
+            if e != nil { e } else { emit(mut out, bytes("x${xs[len(bytes(r.path))]}")) }
+        }}
+    }
+    return h2tRoute(r)
+}
+
+// 前置き・SETTINGS（ストリームの初期の窓 win）・GETの列（ストリーム1・3・5…）
+func gathReqWin(paths []string, win int) []byte {
+    mut out := mut []byte{}
+    for x <- bytes(internal.h2frame.Preface) {
+        out = append(out, x)
+    }
+    internal.h2frame.PutSettings(mut out, []int{4}, []int{win})
+    mut i := 0
+    while i < len(paths) {
+        blk := h2tBlock("GET", paths[i])
+        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, i * 2 + 1)
+        for x <- blk {
+            out = append(out, x)
+        }
+        i += 1
+    }
+    return freeze(out)
+}
+
+func gathRunX(req []byte, req2 []byte, sids []int, at2 int, want int, pause int) []int {
+    return gathRunX2(req, req2, sids, at2, want, pause) catch []int{-3}
+}
+
+func gathRunX2(req []byte, req2 []byte, sids []int, at2 int, want int, pause int) ([]int, error?) {
+    mut r := mut []int{}
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        v, e := task.Run((s task.Scope) => {
+            h := task.Spawn(s, () => gathClientX(port, req, req2, sids, at2, want, pause) catch []int{-1})
+            _ = gathServe(l) catch -1
+            task.Join(h)
+        }, deadline: 10000 * task.MS)
+        if e == nil {
+            for x <- v {
+                r = append(r, x)
+            }
+        }
+    }
+    return freeze(r), nil
+}
+
+func gathServe(l net.Listener) (int, error?) {
+    for c <- net.Accept(l)? {
+        _ = ServeConn(c, gathRoute, proto: Both)
+        break
+    }
+    return 0, nil
+}
+
+// 結果の列の中のストリームsidの4つ組（無ければ空）
+func gathOf(r []int, sid int) []int {
+    mut i := 0
+    while i + 3 < len(r) {
+        if r[i] == sid {
+            return r[i:i + 4]
+        }
+        i += 4
+    }
+    return []int{}
+}
+
+// 本文の途中で死ぬ子: 窓（3000バイト）で切った前の部分を集める送りに積み、同じ周の死の片付けがその合図を返す。
+// 送ったバイトは、返す前の本文のまま（RST_STREAMの前の3000バイトの和）。前後の小さい応答も正しい
+func TestH2GatherDieMidBody() {
+    r := gathRunX(gathReqWin([]string{"/a", "/edie", "/b"}, 3000), []byte{}, []int{}, 0, 3, 0)
+    d := gathOf(r, 3)
+    assert(len(d) == 4 && d[1] == 0 - internal.h2frame.InternalError && d[2] == 3000 && d[3] == gathPatSum(3000))
+    a := gathOf(r, 1)
+    b := gathOf(r, 5)
+    assert(len(a) == 4 && a[1] == 200 && a[3] == gathWant("/a") && len(b) == 4 && b[1] == 200 && b[3] == gathWant("/b"))
+}
+
+// 取り消しと誤り: /midを3本（窓3000で前の部分を集める送りに積んで止まる）。全部が3000バイト届いたら、1回の書きで
+// ストリーム1へWINDOW_UPDATEとRST_STREAM・ストリーム3へ増分0のWINDOW_UPDATE（ストリームの誤り）・ストリーム5へWINDOW_UPDATE・/aの要求を送る。
+// 5と7は本文がバイトまで正しく、3はRST_STREAM（PROTOCOL_ERROR）
+func TestH2GatherCancelErr() {
+    mut q := mut []byte{}
+    internal.h2frame.PutWindowUpdate(mut q, 1, 2000)
+    internal.h2frame.PutRst(mut q, 1, internal.h2frame.Cancel)
+    internal.h2frame.PutHead(mut q, 4, internal.h2frame.WindowUpdate, 0, 3)
+    mut z := 0
+    while z < 4 {
+        q = append(q, byte(0))
+        z += 1
+    }
+    internal.h2frame.PutWindowUpdate(mut q, 5, 2000)
+    blk := h2tBlock("GET", "/a")
+    internal.h2frame.PutHead(mut q, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, 7)
+    for x <- blk {
+        q = append(q, x)
+    }
+    r := gathRunX(gathReqWin([]string{"/mid", "/mid", "/mid"}, 3000), freeze(q), []int{1, 3, 5}, 3000, 3, 0)
+    e := gathOf(r, 3)
+    m := gathOf(r, 5)
+    a := gathOf(r, 7)
+    assert(len(e) == 4 && e[1] == 0 - internal.h2frame.ProtocolError && e[2] == 3000 && e[3] == gathPatSum(3000))
+    assert(len(m) == 4 && m[1] == 200 && m[2] == 4000 && m[3] == gathWant("/mid"))
+    assert(len(a) == 4 && a[1] == 200 && a[3] == gathWant("/a"))
+}
+
+// 1つの合図（溜めのチャンク1つ）の本文は、相手のMAX_FRAME_SIZEの下限より短い: 平文の1つの周の中で、窓のほかに1つの合図を2つに切るものが無い
+// （集める送りに前の部分を積んだ合図の残りは、次の周 = 積んだ分を送った後にしか出ない）
+func TestH2GatherSigBound() {
+    assert(internal.mux.Max < internal.h2frame.DefaultMaxFrame)
+}
+
+// 窓を最大にして（ストリームと接続）pathsを要求する
+func gathReqOpen(paths []string) []byte {
+    mut out := mut []byte{}
+    for x <- bytes(internal.h2frame.Preface) {
+        out = append(out, x)
+    }
+    internal.h2frame.PutSettings(mut out, []int{4}, []int{2147483647})
+    internal.h2frame.PutWindowUpdate(mut out, 0, 2147483647 - 65535)
+    mut i := 0
+    while i < len(paths) {
+        blk := h2tBlock("GET", paths[i])
+        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, i * 2 + 1)
+        for x <- blk {
+            out = append(out, x)
+        }
+        i += 1
+    }
+    return freeze(out)
+}
+
+// 読みの遅い客: /big（40000バイト）を100本（4 MB — 並べられるストリームの上限）要求して300 ms読まない。ソケットの送りのバッファが満ち、集める送りは
+// 提出の時点で送り終えずに完了が遅れる。その間も参照した本文を返さず、本文はバイトまで正しい
+func TestH2GatherSlowReader() {
+    mut ps := mut []string{}
+    while len(ps) < 100 {
+        ps = append(ps, "/big")
+    }
+    paths := freeze(ps)
+    assert(gathAllOk(paths, gathRunX(gathReqOpen(paths), []byte{}, []int{}, 0, len(paths), 300)))
+}

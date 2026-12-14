@@ -165,8 +165,9 @@ func noted(note string, b []byte) []byte {
 func serveOne(l net.Listener, w string) (int, error?) {
     rs := http.server.Merge(http.server.Merge(http.server.Static("/s", w + "/www", precompressed: true), http.server.Static("/f", w + "/www", cache: http.server.Fresh{maxAge: 60, immutable: true})),
         http.server.Merge(http.server.Static("/n", w + "/www", cache: http.server.NoStore{}), []http.server.Route{http.server.Route{method: "GET", path: "/none", handler: (r) => http.server.Status(204), middleware: []http.server.Middleware{}}}))
+    t := http.server.NewTable(rs)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))?
+        http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))?
         break
     }
     return 0, nil

@@ -16,6 +16,10 @@
 #      自己点検（決定的な段 — scripts/parkres.ts）: 同じ形の接続を1本ずつ張って閉じ、縮めが台帳へ反映された回の増えを見る。直した版は PARK_RES（16 KiB）より
 #      12 KiB 以上多く、ミュータント221（持ち続ける分を見ない）では PARK_RES 以下。反映された回の増えは配置に依らず決まる（2,000本の統計の増えは、
 #      ワーカーごとの溜めに残る量の分だけ振れる）
+#   ⑦ 子の返しは溜めを通る（admit.sober admitReturn — 溜めの節を子の節へ付け替える）: ワーカー1本で、要求ごとに子を1本走らせる要求を1本の接続で50回
+#      送り、計測のカウンタ led_direct（印ADM_PLAINの子の返しのうち溜めずに直に加算した数 — SOBER_PAR_STATS=1）がちょうど1。1回は最初の子で、
+#      spawnの点の入場の見積もりがまだ初期値の1 MiB（PARK_Q）なので、その返しは溜めに入らない（2本目からは学習した見積もり）。ワーカー1本では
+#      子が1本ずつ順に終わるので回数が決まる。自己点検: ミュータント242（付け替えない）では子の数と同じ50
 #   scripts/parkres.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -31,7 +35,7 @@ fail=0
 N=2000
 "$S2" build testdata/parkres/main.sober --emit=elf --passes -o "$W/ok" > "$W/b.log" 2>&1 || { echo "parkres: FAIL build ($(head -c 200 "$W/b.log"))"; exit 1; }
 "$S2" build testdata/parkres/main.sober --emit=elf --passes --rt-mutant=122 -o "$W/m122" > "$W/b.log" 2>&1 || { echo "parkres: FAIL build mutant 122"; exit 1; }
-for m in 131 134 135 136 137 221; do
+for m in 131 134 135 136 137 221 242; do
     "$S2" build testdata/parkres/main.sober --emit=elf --passes --rt-mutant=$m -o "$W/m$m" > "$W/b.log" 2>&1 || { echo "parkres: FAIL build mutant $m"; exit 1; }
 done
 # run <bin> [env…] → "<1本あたりの増え B> <閉じた後の差 B> <閉じた後の Serve の節の task の数の差> …"（張り方は MODE = hold〔既定〕か headhold）
@@ -103,7 +107,8 @@ chk() {
     fi
     if kill -0 $p 2> /dev/null; then kill $p 2> /dev/null; wait $p 2> /dev/null; echo alive; else wait $p 2> /dev/null; echo $?; fi
 }
-r134a=$(chk 64 "$W/m134" SOBER_WORKERS=4); r134b=$(chk 64 "$W/m134" SOBER_WORKERS=4 PARKRES_CONNS=8); r134c=$(chk 8 "$W/m134" SOBER_WORKERS=4)
+r134a=$(chk 64 "$W/m134" SOBER_WORKERS=4); cp "$W/c.out" "$W/c134a"; r134b=$(chk 64 "$W/m134" SOBER_WORKERS=4 PARKRES_CONNS=8); cp "$W/c.out" "$W/c134b"
+r134c=$(chk 8 "$W/m134" SOBER_WORKERS=4); cp "$W/c.out" "$W/c134c"
 r135=$(PARKRES_WANT=exit chk 64 "$W/m135" SOBER_WORKERS=4 PARKRES_CONNS=8); r136=$(PARKRES_WANT=exit chk 8 "$W/m136" SOBER_WORKERS=4)
 # 137 が鳴るのは、子の入場の打ち消しの点（同じワーカーに溜めた子の返しがあるうちに次の子が同じ節に入場する）に来たときだけで、来るかは負荷の下の
 # スケジューリングに依る。照合のbuildは打ち消しの点に来るたびに "led-check: at the netting point" を書くので、生きていてその行が無い回は「場面が
@@ -116,9 +121,22 @@ for k137 in 1 2 3; do
     echo "parkres: mutant 137 run $k137 did not reach the netting point (alive) — run again"
 done
 [ "$r137" = alive ] && [ "$n137" = 0 ] && r137="alive without reaching the netting point in 3 runs"
-[ "$r134a" = alive ] && [ "$r134b" = alive ] && [ "$r134c" = alive ] || { echo "parkres: FAIL check build 134 broke an invariant (exit $r134a / $r134b / $r134c)"; fail=1; }
+[ "$r134a" = alive ] && [ "$r134b" = alive ] && [ "$r134c" = alive ] || { echo "parkres: FAIL check build 134 broke an invariant (exit $r134a / $r134b / $r134c): $(grep -h "^led-check" "$W/c134a" "$W/c134b" "$W/c134c" | grep -v "at the netting point" | sort | uniq -c | tr "\n" " ")"; fail=1; }
 [ "$r135" = 103 ] || { echo "parkres: FAIL mutant 135 (130 + check) not caught: $r135"; fail=1; }
 [ "$r136" = 103 ] || { echo "parkres: FAIL mutant 136 (132 + check) not caught: $r136"; fail=1; }
 [ "$r137" = 103 ] || { echo "parkres: FAIL mutant 137 (133 + check) not caught: $r137"; fail=1; }
+# ledx <bin> → led_direct（PARKRES_SECS=2で期限つきのServeが返り、mainが返るときの計測の行から）
+ledx() {
+    env SOBER_WORKERS=1 SOBER_PAR_STATS=1 PARKRES_SECS=2 "$1" > "$W/x.out" 2> "$W/x.err" &
+    local p=$! port=""
+    for _ in $(seq 100); do port=$(sed -n "s/^ready //p" "$W/x.out"); [ -n "$port" ] && break; sleep 0.05; done
+    [ -n "$port" ] && curl -s -o /dev/null "http://127.0.0.1:$port/a?[1-50]"
+    wait $p 2> /dev/null
+    sed -n "s/.*led_direct=\([0-9]*\).*/\1/p" "$W/x.err"
+}
+x0=$(ledx "$W/ok"); x242=$(ledx "$W/m242")
+[ "$x0" = 1 ] || { echo "parkres: FAIL child returns not deferred: led_direct $x0 (want 1 — only the first child, whose estimate is still 1 MiB)"; fail=1; }
+[ "$x242" = 50 ] || { echo "parkres: FAIL mutant 242 not caught: led_direct $x242 (want 50)"; fail=1; }
+echo "  deferred returns: led_direct $x0 · mutant 242: $x242" >> "$W/sum"
 echo "parkres: $(tr '\n' ' ' < "$W/sum")· mutant 122: $per B/conn · mutant 131: tasks $tb2 · check 134: $r134a/$r134b/$r134c · 135/136/137: $r135/$r136/$r137, fail=$fail"
 exit $fail

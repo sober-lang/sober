@@ -242,6 +242,8 @@ type St struct {
     rtTaskLazy FnRef
     rtTaskLazyRun FnRef
     rtTaskPromote FnRef
+    rtTaskSeq FnRef
+    rtTaskSeqRun FnRef
     // waitSelfを組んだ関数（lazy.sober — rt.task_wait / task_wait_kの呼び出しの検査）
     waitSelfFn FnRef
     cutSites int
@@ -795,6 +797,8 @@ func initScalars(st mut St) {
     st.rtTaskLazy = -1
     st.rtTaskLazyRun = -1
     st.rtTaskPromote = -1
+    st.rtTaskSeq = -1
+    st.rtTaskSeqRun = -1
     st.waitSelfFn = -1
     st.rtShLand = -1
     st.rtAreaRaw = -1
@@ -915,6 +919,18 @@ func list5(st mut St, x int, y int, z int, w int, v int) int {
     desugar.HeapPush(mut st.d, z)
     desugar.HeapPush(mut st.d, w)
     desugar.HeapPush(mut st.d, v)
+    return at
+}
+
+func list6(st mut St, x int, y int, z int, w int, v int, u int) int {
+    at := desugar.HeapLen(mut st.d)
+    desugar.HeapPush(mut st.d, 6)
+    desugar.HeapPush(mut st.d, x)
+    desugar.HeapPush(mut st.d, y)
+    desugar.HeapPush(mut st.d, z)
+    desugar.HeapPush(mut st.d, w)
+    desugar.HeapPush(mut st.d, v)
+    desugar.HeapPush(mut st.d, u)
     return at
 }
 

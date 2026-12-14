@@ -63,6 +63,13 @@ for f in "${FUNCS[@]}"; do grep -q "^$f:" "$W/got" || { echo "ctcheck: FAIL — 
 # 負例 @main.negPrefix（可変時間の rt.matchlen を呼ぶ見本）は捕まること・それ以外の関数は呼ばないこと
 grep -qxF "@main.negPrefix" "$W/vt" || { echo "ctcheck: FAIL — the variable-time call check did not catch @main.negPrefix"; exit 1; }
 if grep -qvxF "@main.negPrefix" "$W/vt"; then echo "ctcheck: FAIL — constant-time functions call the variable-time rt.matchlen / rt.jclean:"; grep -vxF "@main.negPrefix" "$W/vt"; exit 1; fi
+# 中身を読む比べ（scripts/ctcls.ts — 比べのオペランドの葉に列の中身の読みがある分岐）の本数が、表 $D/contents.txt を越えないこと。--regen でも照らす
+# （分岐の列が変わったときに、足された比べが公開の値だけに依ることを、期待値を書き直す前に確かめる — 表は書き直さない）。負例 @main.negEqEarly は鳴ること
+"$S2" build $D/app.sober --emit=ir --passes -o "$W/app.ir" > /dev/null || { echo "ctcheck: FAIL build (ir)"; exit 1; }
+CTCLS_COUNTS=1 node --experimental-strip-types scripts/ctcls.ts "$W/app.ir" "${FUNCS[@]}" > "$W/cls" || true
+awk -v t=$D/contents.txt 'BEGIN { while ((getline l < t) > 0) if (l !~ /^#/) { split(l, f, " "); lim[f[1]] = f[2] } } $1 == "count" && $3 > (lim[$2] + 0) { print "  " $2 ": " $3 " > " (lim[$2] + 0) }' "$W/cls" > "$W/clsover"
+if [ -s "$W/clsover" ]; then echo "ctcheck: FAIL — compares that read slice contents increased (scripts/ctcls.ts vs $D/contents.txt):"; cat "$W/clsover"; grep -v '^count ' "$W/cls" | head -20; exit 1; fi
+awk '$1 == "count" && $2 == "@main.negEqEarly" && $3 > 0 { f = 1 } END { exit !f }' "$W/cls" || { echo "ctcheck: FAIL — the contents check did not catch @main.negEqEarly"; exit 1; }
 n=$(wc -l < "$W/got")
 if [ "${1:-}" = --regen ]; then cp "$W/got" $D/expect.txt; echo "ctcheck: regen $n functions"; exit 0; fi
 if ! diff -u $D/expect.txt "$W/got"; then echo "ctcheck: FAIL — conditional branches / DIV of constant-time functions changed ($n functions)"; exit 1; fi

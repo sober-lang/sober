@@ -1,0 +1,30 @@
+@@full	3684e506f8e4a109	12007	429322
+@head	943d0eed50d71868	0	410
+func TestH2GatherCancelErr	cec6603388761500	212	6715
+func TestH2GatherDeadline	5ec079dd22cb31c6	29	1004
+func TestH2GatherDieMidBody	f3d6b45b13c6cbf1	107	3365
+func TestH2GatherMixed	d44818e9751ed493	42	1455
+func TestH2GatherReset	9e583f71805bb6bf	26	887
+func TestH2GatherSigBound	c68693786a9a664d	10	458
+func TestH2GatherSlowReader	6ff1063eb0e5a474	39	1371
+func gathAllOk	5f7bb1056fbd29a7	93	3031
+func gathClient	64e4a7a66765c952	20	800
+func gathClientX	543b81a21c9d1f52	552	18256
+func gathOf	3ad5f94a70f6e055	35	1223
+func gathPat	ff6b6c1606141a06	30	1056
+func gathPatSum	75ab022f808d000c	26	932
+func gathReqOpen	8ea501e067ba82b2	99	3408
+func gathReqWin	a83dc0976daf4af2	90	3148
+func gathRoute	03597f45bf6813e2	53	1926
+func gathRun	3ab04a01c12b07d8	13	527
+func gathRun2	a46b02a9e773f84e	91	3074
+func gathRunX	d8b4e2d2c46e9307	25	1061
+func gathRunX2	f4069ba538db2908	94	3299
+func gathServe	c41c3c1a095760b7	24	832
+func gathServeWait	e3b977e892af5aa3	28	987
+func gathStallClient	6c49b29db3a9ba0f	32	1133
+func gathStallReq	f7738a54b1128058	94	3253
+func gathStallRun	7b5102fc26abeba9	13	566
+func gathStallRun2	1858e3f85aeac775	106	3581
+func gathStep	0d6151972cbf5271	14	610
+func gathWant	f1719edb1e174432	69	2297

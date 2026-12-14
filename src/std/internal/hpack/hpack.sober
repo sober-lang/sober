@@ -88,10 +88,12 @@ const hmB = ringSize
 const hmL = entMax * 3
 
 func Init(d mut Dec) {
-    for i <- iter.Range(0, ringSize) {
+    // 輪の後ろに控えの欄（hmE × hmW）・entsの後ろに控えの番号（hmE + 1）。どちらの列も続けて積み終える
+    // （2つの列へ交互に積むと、後の側が region の先端を外れて、1要素ごとに伸長の呼び出しになる）
+    for i <- iter.Range(0, ringSize + hmE * hmW) {
         d.ring = append(d.ring, byte(0))
     }
-    for i <- iter.Range(0, entMax * 3) {
+    for i <- iter.Range(0, entMax * 3 + hmE + 1) {
         d.ents = append(d.ents, 0)
     }
     d.first = 0
@@ -99,12 +101,6 @@ func Init(d mut Dec) {
     d.wpos = 0
     d.size = 0
     d.max = TableMax
-    for i <- iter.Range(0, hmE * hmW) {
-        d.ring = append(d.ring, byte(0))
-    }
-    for i <- iter.Range(0, hmE + 1) {
-        d.ents = append(d.ents, 0)
-    }
 }
 
 // ヘッダのブロックblkを解く。解いたヘッダは、名前と値のバイトをoutに積み、fsに (名前の位置, 名前の長さ, 値の位置, 値の長さ) の4つを書く（位置はoutの中）。

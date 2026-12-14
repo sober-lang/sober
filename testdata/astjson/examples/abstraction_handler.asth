@@ -1,8 +1,8 @@
-@@full	249a9b7b3ef7a4e7	1245	36453
+@@full	f98b625f00749f78	1281	37388
 @head	e3f171731daead7f	0	225
 const Auth	47d235353e44f9a2	20	718
 func greeter	f31e0b1eda1e9de0	18	760
-func main	b30bb3fb048e8efa	50	1958
+func main	56c7924187196acc	56	2180
 func or	01410288ef3a70dd	13	459
 func readAll	f5c560cbc949d739	28	1057
 func routes	19ef6540647f71d5	25	1182

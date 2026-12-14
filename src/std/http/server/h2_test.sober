@@ -54,7 +54,7 @@ func h2ReqNew(out []byte, fs []int, body []byte) (Request, int) {
     hl := if meta >= 0 { w - 3 } else { 0 }
     mut o := mut []byte{}
     h2Cat(mut o, mut cs.ab, 3, 3 + hl)
-    return h2FromBlob(h2Blob(freeze(o), body), hl, meta)
+    return h2FromBlob(h2Blob(freeze(o), body), hl, meta, 0)
 }
 
 
@@ -341,17 +341,17 @@ func TestH2PutReq() {
     cs.sfa[5] = 0 - h2Malformed
     cs.sfa[6] = 0 - h2Malformed
     cs.blen[4] = -1
-    h1, big1, hl1, w1 := h2PutReq(mut cs, 1)
+    h1, big1, hl1, w1, _ := h2PutReq(mut cs, 1)
     assert(h1 != 0 && !big1 && hl1 == 2 && w1 == 1 | 2 << 32 && h2SameBytes(internal.mux.TakeBlob(h1), bytes("aa")))
-    h2, big2, hl2, w2 := h2PutReq(mut cs, 2)
+    h2, big2, hl2, w2, _ := h2PutReq(mut cs, 2)
     assert(h2 != 0 && !big2 && hl2 == 3 && w2 == 3 | 4 << 32 && h2SameBytes(internal.mux.TakeBlob(h2), bytes("BBBDD")))
-    h3, _, hl3, w3 := h2PutReq(mut cs, 3)
+    h3, _, hl3, w3, _ := h2PutReq(mut cs, 3)
     assert(h3 != 0 && hl3 == 7 && w3 == 5 | 6 << 32 && h2SameBytes(internal.mux.TakeBlob(h3), bytes("ccceeee")))
-    h4, big4, _, _ := h2PutReq(mut cs, 4)
+    h4, big4, _, _, _ := h2PutReq(mut cs, 4)
     assert(h4 == 0 && big4)
-    h5, _, hl5, w5 := h2PutReq(mut cs, 5)
+    h5, _, hl5, w5, _ := h2PutReq(mut cs, 5)
     assert(h5 != 0 && hl5 == 0 && w5 == 0 - h2Malformed && len(internal.mux.TakeBlob(h5)) == 0)
-    h6, _, hl6, w6 := h2PutReq(mut cs, 6)
+    h6, _, hl6, w6, _ := h2PutReq(mut cs, 6)
     assert(h6 != 0 && hl6 == 0 && w6 == 0 - h2Malformed && h2SameBytes(internal.mux.TakeBlob(h6), bytes("aa")))
     assert(cs.live == 0 && internal.mux.PoolUse() == 0)
 }
@@ -1470,7 +1470,7 @@ func TestFuseMemo() {
         cp.ab = mut []byte{}
         wm, mm := h2Fuse(mut cm, mut dm, b, 0)
         wp, mp := h2Fuse(mut cp, mut dp, b, 0)
-        assert(wm == wp && mm == mp && wm > 0)
+        assert(wm == wp && mm & (h2Checked - 1) == mp && wm > 0)
         mut i := 0
         while i < wm {
             assert(cm.ab[i] == cp.ab[i])
@@ -1479,11 +1479,76 @@ func TestFuseMemo() {
     }
     // 当たるのは、表が変わらずに3つ続いたrefの3つ目だけ（3回。2つ目で頭のテキストを記憶する）
     assert(hits == 3)
-    // 当たりの道は記憶を写す: 記憶の頭のテキストを書き換えると、次の同じブロックはその中身になる
-    cm.hm[h2MemoText] = 'X'
+    // 当たりの道はメモを写す: 当たるエントリのヘッダのテキストを書き換えると、次の同じブロックはその中身になる
+    assert(h2MemoHit(mut cm, dm, ref) == 1)
+    cm.hx[h2Ld(mut cm.hm, h2MemoCur) + h2MemoEText] = 'X'
     cm.ab = mut []byte{}
     w, _ := h2Fuse(mut cm, mut dm, ref, 0)
     assert(w > 0 && cm.ab[0] == 'X')
+}
+
+// 記憶の検査の結果（h2Checked）: 記憶のある接続の要求の結果（印のビットで検査を省く）が、記憶の無い接続で毎回検査した結果と同じこと。
+// 外れの道（違う頭・不正な頭・表の世代が変わった後）と、本文の長さが効く頭（content-length）では、ビットが立たずに検査を通す
+func TestFuseMemoChecked() {
+    pre := []byte{0x82, 0x86, 0x04, 0x02, '/', 'a'}
+    ref := h2Cat2(pre, []byte{0xbe})
+    // host: ok を足す・host: a b（Hostの形の誤り — 400）を足す
+    addOk := h2Cat2(pre, []byte{0x40, 0x04, 'h', 'o', 's', 't', 0x02, 'o', 'k'})
+    addBad := h2Cat2(pre, []byte{0x40, 0x04, 'h', 'o', 's', 't', 0x03, 'a', ' ', 'b'})
+    // :pathの空白（400）・content-length: 0（足さない字句）
+    sp := []byte{0x82, 0x86, 0x04, 0x04, '/', 'a', ' ', 'b'}
+    cl := h2Cat2(pre, []byte{0x00, 0x0e, 'c', 'o', 'n', 't', 'e', 'n', 't', '-', 'l', 'e', 'n', 'g', 't', 'h', 0x01, '0'})
+    seq := [][]byte{addOk, ref, ref, ref, ref, addBad, ref, ref, ref, ref, sp, sp, sp, sp, cl, cl, cl, cl, addOk, ref, ref, ref}
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    // 印のビットが立った要求の数・結果の符号の並び（0 = 通る）
+    mut flagged := 0
+    mut codes := mut []int{}
+    mut n := 0
+    for b <- seq {
+        cm.pv = mut []byte{}
+        cm.ab = mut []byte{}
+        cp.pv = mut []byte{}
+        cp.ab = mut []byte{}
+        wm, mm := h2Fuse(mut cm, mut dm, b, 0)
+        wp, mp := h2Fuse(mut cp, mut dp, b, 0)
+        assert(wm == wp && mp >= 0 && mp & h2Checked == 0 && mm & (h2Checked - 1) == mp)
+        flagged += if mm & h2Checked != 0 { 1 } else { 0 }
+        mut bm := mut []byte{}
+        h2Cat(mut bm, mut cm.ab, 0, wm)
+        mut bp := mut []byte{}
+        h2Cat(mut bp, mut cp.ab, 0, wp)
+        hm := freeze(bm)
+        hp := freeze(bp)
+        lens := []int{0, 5}
+        // 本文は0バイトと5バイトの両方で
+        for bl <- lens {
+            body := if bl == 0 { []byte{} } else { bytes("hello") }
+            rm, km := h2FromBlob(h2Cat2(hm, body), wm, mm, 0)
+            rp, kp := h2FromBlob(h2Cat2(hp, body), wp, mp, 0)
+            assert(km == kp && rm.method == rp.method && rm.path == rp.path && len(rm.headers) == len(rp.headers))
+            if bl == 0 {
+                codes = append(codes, km)
+            }
+        }
+        n += 1
+    }
+    // 当たって立つのは、表が変わらないrefの3つ目以降（1回目の4つ目まで2回・最後の3つ目で1回）だけ。不正な頭とcontent-lengthの頭は当たっても立たない
+    assert(flagged == 3)
+    want := []int{0, 0, 0, 0, 0, 400, 400, 400, 400, 400, 400, 400, 400, 400, 0, 0, 0, 0, 0, 0, 0, 0}
+    assert(len(codes) == len(want))
+    mut i := 0
+    while i < len(want) {
+        assert(codes[i] == want[i])
+        i += 1
+    }
 }
 
 func h2Cat2(a []byte, b []byte) []byte {
@@ -1839,4 +1904,434 @@ func TestH2EncValid() {
         k += 1
     }
     assert(nIdx > 1000)
+}
+
+// 記述（h2PlainD）のバイト列が、1バイトずつ積んだ形と同じこと（content-typeの長さ0〜20・旗の4通り・長さの端の値）。Dateの行はrtの行の写しなので、その前までを比べる
+func TestPlainDBytes() {
+    lens := []int{0, 1, 255, 256, 65536, 1 << 40, 0x0102030405060708}
+    mut k := 0
+    while k <= 20 {
+        mut cb := mut []byte{}
+        mut i := 0
+        while i < k {
+            cb = append(cb, byte('a' + i))
+            i += 1
+        }
+        ct := bytesToString(freeze(cb))
+        for n <- lens {
+            mut f := 0
+            while f < 4 {
+                d := h2PlainD(ct, n, f & 1 != 0, f & 2 != 0)
+                mut r := mut []byte{}
+                r = append(r, byte(0xff))
+                r = append(r, byte(f))
+                r = append(r, byte(k))
+                for c <- bytes(ct) {
+                    r = append(r, c)
+                }
+                mut s := 0
+                while s < 64 {
+                    r = append(r, byte((n >> s) & 255))
+                    s += 8
+                }
+                assert(len(d) > len(r) + 1)
+                mut j := 0
+                while j < len(r) {
+                    assert(d[j] == r[j])
+                    j += 1
+                }
+                assert(d[len(r)] == 'D' || (d[len(r)] == '\r' && len(d) == len(r) + 2))
+                f += 1
+            }
+        }
+        k += 1
+    }
+}
+
+// 平文の送りのバッファへのフレームの頭（h2oHead）が、h2frame.PutHeadの9バイトと同じこと（長さ・種類・旗・ストリームの番号の端の値）
+func TestOHeadBytes() {
+    ns := []int{0, 1, 0xff, 0x100, 0xffff, 0x10000, 0xffffff}
+    ids := []int{0, 1, 0x7f, 0x80, 0xffff, 0x10000, 0x7fffffff, 0xffffffff}
+    tf := []int{0, 1, 0x7f, 0x80, 0xff}
+    mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    mut out := mut []byte{}
+    mut cnt := 0
+    for n <- ns {
+        for sid <- ids {
+            for t <- tf {
+                mut ref := mut []byte{}
+                internal.h2frame.PutHead(mut ref, n, t, 0xff - t, sid)
+                o := cs.obn
+                h2oHead(3, mut cs, mut out, n, 0, t, 0xff - t, sid)
+                assert(cs.obn == o + 9 && len(ref) == 9)
+                mut j := 0
+                while j < 9 {
+                    assert(cs.ob[o + j] == ref[j])
+                    j += 1
+                }
+                cnt += 1
+            }
+        }
+    }
+    assert(cnt == 7 * 8 * 5)
+}
+
+// 記憶への参照の区間（h2FuseIn → h2Keep → h2PutReq → h2FromBlob）: 記憶のある接続の要求が、記憶の無い接続の要求と同じRequest（頭のバイト・欄の位置の表・
+// 符号）になること。参照を持ったまま記憶が書き換わる列（外れの後に別の頭のテキストが記憶される）では、参照の区間が置き場へ写されてから書き換わる
+func TestMemoRef() {
+    pre := []byte{0x82, 0x86, 0x04, 0x02, '/', 'a'}
+    ref := h2Cat2(pre, []byte{0xbe})
+    addOk := h2Cat2(pre, []byte{0x40, 0x04, 'h', 'o', 's', 't', 0x02, 'o', 'k'})
+    addBad := h2Cat2(pre, []byte{0x40, 0x04, 'h', 'o', 's', 't', 0x03, 'a', ' ', 'b'})
+    // 0 = 積むだけ・1 = 積んでから、積んだ枠を全部要求の塊にする
+    seq := [][]byte{addOk, ref, ref, ref, ref, ref, addBad, ref, ref, ref, addOk, ref, ref, ref, ref}
+    fl := []int{0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cp, 0, 0, 0)
+    cp.hm = mut []byte{}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    cm.hbEs = true
+    cp.hbEs = true
+    mut held := 0
+    mut viaRef := 0
+    mut maxRef := 0
+    mut codes := mut []int{}
+    mut n := 0
+    while n < len(seq) {
+        b := seq[n]
+        a0, a1, mm := h2FuseIn(mut cm, mut dm, b, true)
+        q0, q1, mp := h2FuseIn(mut cp, mut dp, b, true)
+        assert(a1 >= 0 && q1 >= 0 && !cp.fref)
+        h2Keep(mut cm, held, a0, a1)
+        cm.sfa[held] = mm
+        h2Keep(mut cp, held, q0, q1)
+        cp.sfa[held] = mp
+        held += 1
+        maxRef = if cm.mref > maxRef { cm.mref } else { maxRef }
+        if fl[n] == 1 {
+            mut s := 0
+            while s < held {
+                h, _, hl, w, tl := h2PutReq(mut cm, s)
+                hq, _, hlq, wq, tlq := h2PutReq(mut cp, s)
+                assert(tlq == 0 && h != 0 && hq != 0)
+                viaRef += if tl > 0 { 1 } else { 0 }
+                rm, km := h2FromBlob(internal.mux.ViewBlob(h), hl, w, tl)
+                rp, kp := h2FromBlob(internal.mux.ViewBlob(hq), hlq, wq, 0)
+                assert(km == kp && rm.method == rp.method && rm.path == rp.path && len(rm.body) == 0)
+                assert(len(rm.headers) == len(rp.headers) && h2SameBytes(utf8.Bytes(rm.head), utf8.Bytes(rp.head)))
+                mut j := 0
+                while j < len(rm.headers) {
+                    assert(rm.headers[j] == rp.headers[j])
+                    j += 1
+                }
+                codes = append(codes, km)
+                s += 1
+            }
+            held = 0
+        }
+        n += 1
+    }
+    // 参照になるのは表の変わらないrefの3つ目以降: 1回目の列で3本（addBadの前に置き場へ写される）・最後の列で2本（参照のまま塊へ）
+    assert(maxRef == 3 && cm.mref == 0 && viaRef == 2)
+    want := []int{0, 0, 0, 0, 0, 0, 400, 400, 400, 400, 0, 0, 0, 0, 0}
+    assert(len(codes) == len(want))
+    mut i := 0
+    while i < len(want) {
+        assert(codes[i] == want[i])
+        i += 1
+    }
+}
+
+// ---- ヘッダのブロックのメモの複数のエントリ: メモのある接続（cm）と無い接続（cp）で同じブロックの列を解き、結果が毎回同じこと
+
+// :method GET・:scheme http・:authority a.b・:path /m<i>（どれも足さない字句）の後に tail を続けたブロック（iは0〜99）
+func h2MemoBlkOf(i int, tail []byte) []byte {
+    head := []byte{0x82, 0x86, 0x01, 0x03, 'a', '.', 'b', 0x04, 0x04, '/', 'm', byte(48 + i / 10), byte(48 + i % 10)}
+    return h2Cat2(head, tail)
+}
+
+// cmとcpで同じブロックbを解き、ヘッダのテキストとフラグ（h2Checkedの他）が同じことを確かめる → (cmのメモが当たったか, cmのフラグ, 書いた長さ)
+func h2MemoSame(cm mut h2C, dm mut internal.hpack.Dec, cp mut h2C, dp mut internal.hpack.Dec, b []byte) (bool, int, int) {
+    hit := h2MemoHit(mut cm, dm, b) == 1
+    wm, mm := h2Fuse(mut cm, mut dm, b, 0)
+    wp, mp := h2Fuse(mut cp, mut dp, b, 0)
+    assert(wm == wp && mm & (h2Checked - 1) == mp && wm > 0)
+    assert(h2Eq(mut cm.ab, 0, mut cp.ab, 0, wm))
+    return hit, mm, wm
+}
+
+// 20個のブロックを巡回する接続: 1巡目は見かけたブロックの輪に入れるだけ・2巡目でエントリを足し・3巡目から全部当たる。
+// 上限を越える数のブロックを2回ずつ続けて送ると、満ちてからはいちばん古く足したエントリから外れる
+func TestMemoMultiCycle() {
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    mut hits := 0
+    for c <- iter.Range(0, 5) {
+        for i <- iter.Range(0, 20) {
+            hit, mm, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
+            assert(hit == (c >= 2) && (mm & h2Checked != 0) == hit)
+            hits += if hit { 1 } else { 0 }
+        }
+    }
+    assert(hits == 60 && h2Ld(mut cm.hm, h2MemoN) == 20 && len(cm.hx) <= h2MemoLim)
+    for i <- iter.Range(20, 60) {
+        x1, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
+        x2, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
+        assert(!x1 && !x2)
+    }
+    assert(h2Ld(mut cm.hm, h2MemoN) == h2MemoCap && len(cm.hx) <= h2MemoLim)
+    // 残るのは最後に足した h2MemoCap 個
+    for i <- iter.Range(0, 60) {
+        hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
+        assert(hit == (i >= 60 - h2MemoCap))
+    }
+}
+
+// 毎回違うブロックを送る接続: エントリは増えず（同じブロックを続けた1つのまま）、hxも伸びない
+func TestMemoMultiDistinct() {
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    for k <- iter.Range(0, 3) {
+        hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(0, []byte{}))
+        assert(hit == (k == 2))
+    }
+    assert(h2Ld(mut cm.hm, h2MemoN) == 1 && len(cm.hm) == h2MemoEnd && len(cm.hx) == h2Ld(mut cm.hm, h2MemoUsed))
+    used := h2Ld(mut cm.hm, h2MemoUsed)
+    for i <- iter.Range(1, 100) {
+        hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
+        assert(!hit)
+    }
+    assert(h2Ld(mut cm.hm, h2MemoN) == 1 && len(cm.hm) == h2MemoEnd && len(cm.hx) == used && h2Ld(mut cm.hm, h2MemoUsed) == used)
+    hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(0, []byte{}))
+    assert(hit)
+}
+
+// 表の世代が変わった後は、どのエントリも当たらない: 動的表の62番を引くブロック8個を巡回させ、62番を替えるブロック（足す形の字句）と
+// 表の大きさの更新の後の1巡目は全部外れ（解いた結果は同じ）、3巡目から当たる
+func TestMemoMultiGen() {
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    // x-k: v を足す・x-k: w を足す・表の大きさの更新（4096のまま）
+    addV := h2MemoBlkOf(90, []byte{0x40, 0x03, 'x', '-', 'k', 0x01, 'v'})
+    addW := h2MemoBlkOf(91, []byte{0x40, 0x03, 'x', '-', 'k', 0x01, 'w'})
+    upd := h2Cat2([]byte{0x3f, 0xe1, 0x1f}, h2MemoBlkOf(92, []byte{}))
+    changes := [][]byte{addV, addW, upd, addV}
+    for ch <- changes {
+        x, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, ch)
+        assert(!x)
+        for c <- iter.Range(0, 3) {
+            for i <- iter.Range(0, 8) {
+                hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{0xbe}))
+                assert(hit == (c == 2))
+            }
+        }
+    }
+    assert(h2Ld(mut cm.hm, h2MemoN) == h2MemoCap)
+}
+
+// 不正なヘッダとcontent-lengthのブロックを、正しいブロックと混ぜて巡回させる（エントリが複数ある形）: 本文の長さ0と5で、子の検査の結果が
+// メモの無い接続と同じこと。フラグ（h2Checked）が立つのは、当たった正しいブロック（content-lengthの欄が無い）だけ
+func TestMemoMultiChecked() {
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    // :pathの空白（400）・content-length: 0（足さない字句）・host: a b（:authorityの無いブロックのHostの形の誤り — 400）・hostの欄の重複（400）
+    sp := []byte{0x82, 0x86, 0x01, 0x03, 'a', '.', 'b', 0x04, 0x04, '/', 'a', ' ', 'b'}
+    cl := h2MemoBlkOf(3, []byte{0x00, 0x0e, 'c', 'o', 'n', 't', 'e', 'n', 't', '-', 'l', 'e', 'n', 'g', 't', 'h', 0x01, '0'})
+    bh := []byte{0x82, 0x86, 0x04, 0x02, '/', 'a', 0x00, 0x04, 'h', 'o', 's', 't', 0x03, 'a', ' ', 'b'}
+    dh := []byte{0x82, 0x86, 0x04, 0x02, '/', 'a', 0x00, 0x04, 'h', 'o', 's', 't', 0x01, 'x', 0x00, 0x04, 'h', 'o', 's', 't', 0x01, 'y'}
+    set := [][]byte{h2MemoBlkOf(1, []byte{}), sp, cl, bh, dh, h2MemoBlkOf(2, []byte{})}
+    good := []bool{true, false, false, false, false, true}
+    want := []int{0, 400, 0, 400, 400, 0}
+    mut flagged := 0
+    for c <- iter.Range(0, 4) {
+        mut j := 0
+        while j < len(set) {
+            hit, mm, wm := h2MemoSame(mut cm, mut dm, mut cp, mut dp, set[j])
+            assert(hit == (c >= 2) && (mm & h2Checked != 0) == (hit && good[j]))
+            flagged += if mm & h2Checked != 0 { 1 } else { 0 }
+            mut bm := mut []byte{}
+            h2Cat(mut bm, mut cm.ab, 0, wm)
+            mut bp := mut []byte{}
+            h2Cat(mut bp, mut cp.ab, 0, wm)
+            hm := freeze(bm)
+            hp := freeze(bp)
+            mp := mm & (h2Checked - 1)
+            lens := []int{0, 5}
+            for bl <- lens {
+                body := if bl == 0 { []byte{} } else { bytes("hello") }
+                rm, km := h2FromBlob(h2Cat2(hm, body), wm, mm, 0)
+                rp, kp := h2FromBlob(h2Cat2(hp, body), wm, mp, 0)
+                assert(km == kp && rm.method == rp.method && rm.path == rp.path && len(rm.headers) == len(rp.headers))
+                if bl == 0 {
+                    assert(km == want[j])
+                }
+            }
+            j += 1
+        }
+    }
+    assert(flagged == 4 && h2Ld(mut cm.hm, h2MemoN) == len(set))
+}
+
+// エントリへの参照の区間（h2FuseIn → h2Keep → h2PutReq → h2FromBlob）を持ったまま、エントリを足し・外し・hxを取り直す列: 参照の区間は
+// メモを書き換える前にバッファへ写され、どの要求もメモの無い接続の要求と同じRequestになる
+func TestMemoMultiRef() {
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cp, 0, 0, 0)
+    cp.hm = mut []byte{}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    cm.hbEs = true
+    cp.hbEs = true
+    // AとBを4回ずつ交互に（3回目と4回目は参照）・36個のブロックを2回ずつ（最初の外れで参照を写し、満ちてからは外して詰める）・Aを3回
+    mut seq := mut [][]byte{}
+    for _ <- iter.Range(0, 4) {
+        seq = append(seq, h2MemoBlkOf(1, []byte{}))
+        seq = append(seq, h2MemoBlkOf(2, []byte{}))
+    }
+    for i <- iter.Range(10, 46) {
+        seq = append(seq, h2MemoBlkOf(i, []byte{}))
+        seq = append(seq, h2MemoBlkOf(i, []byte{}))
+    }
+    for _ <- iter.Range(0, 3) {
+        seq = append(seq, h2MemoBlkOf(1, []byte{}))
+    }
+    mut held := 0
+    mut viaRef := 0
+    mut maxRef := 0
+    mut n := 0
+    while n < len(seq) {
+        b := seq[n]
+        a0, a1, mm := h2FuseIn(mut cm, mut dm, b, true)
+        q0, q1, mp := h2FuseIn(mut cp, mut dp, b, true)
+        assert(a1 >= 0 && q1 >= 0 && !cp.fref)
+        h2Keep(mut cm, held, a0, a1)
+        cm.sfa[held] = mm
+        h2Keep(mut cp, held, q0, q1)
+        cp.sfa[held] = mp
+        held += 1
+        maxRef = if cm.mref > maxRef { cm.mref } else { maxRef }
+        if n == 9 || n == len(seq) - 1 || (n > 9 && n % 8 == 0) {
+            mut s := 0
+            while s < held {
+                h, _, hl, w, tl := h2PutReq(mut cm, s)
+                hq, _, hlq, wq, tlq := h2PutReq(mut cp, s)
+                assert(tlq == 0 && h != 0 && hq != 0)
+                viaRef += if tl > 0 { 1 } else { 0 }
+                rm, km := h2FromBlob(internal.mux.ViewBlob(h), hl, w, tl)
+                rp, kp := h2FromBlob(internal.mux.ViewBlob(hq), hlq, wq, 0)
+                assert(km == 0 && km == kp && rm.method == rp.method && rm.path == rp.path && len(rm.body) == 0)
+                assert(len(rm.headers) == len(rp.headers) && h2SameBytes(utf8.Bytes(rm.head), utf8.Bytes(rp.head)))
+                mut j := 0
+                while j < len(rm.headers) {
+                    assert(rm.headers[j] == rp.headers[j])
+                    j += 1
+                }
+                s += 1
+            }
+            held = 0
+        }
+        n += 1
+    }
+    // 参照になるのはAとBの3回目と4回目（4本 — 次の外れで写される）と、最後のAの3回目（1本 — 参照のまま塊へ）
+    assert(maxRef == 4 && cm.mref == 0 && viaRef == 1 && h2Ld(mut cm.hm, h2MemoArea) == 1 && len(cm.hx) <= h2MemoLim)
+}
+
+// h2loadの形のヘッダ（:method GET・:scheme https・:authority 127.0.0.1:9543・:path /static/fileNN.txt・accept-encoding・user-agent。
+// どれも足さない字句 — 表を引く形より長い）
+func h2LoadBlk(i int) []byte {
+    mut o := mut []byte{0x82, 0x87, 0x01, 14}
+    for c <- bytes("127.0.0.1:9543") {
+        o = append(o, c)
+    }
+    p := bytes("/static/file" + (if i < 10 { "0" } else { "" }) + "${i}" + ".txt")
+    o = append(o, byte(4))
+    o = append(o, byte(len(p)))
+    for c <- p {
+        o = append(o, c)
+    }
+    ae := bytes("br;q=1, gzip;q=0.8")
+    o = append(o, byte(15))
+    o = append(o, byte(1))
+    o = append(o, byte(len(ae)))
+    for c <- ae {
+        o = append(o, c)
+    }
+    ua := bytes("h2load/1.67")
+    o = append(o, byte(15))
+    o = append(o, byte(58 - 15))
+    o = append(o, byte(len(ua)))
+    for c <- ua {
+        o = append(o, c)
+    }
+    return freeze(o)
+}
+
+// メモの大きさ: h2loadの形の20個のURLを巡回する接続で、エントリは304バイト（8語64 + テキスト117 + 位置の表48 + ブロック73、8の倍数に切り上げ）。
+// hxを取るのは1つ目（304バイト）と2つ目（h2MemoCap × 304 = 9728バイト）の2回だけで、hmの長さは変わらない
+func TestMemoMultiSize() {
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    // hxの長さが変わった回数
+    mut grows := 0
+    for c <- iter.Range(0, 3) {
+        for i <- iter.Range(0, 20) {
+            l0 := len(cm.hx)
+            u0 := h2Ld(mut cm.hm, h2MemoUsed)
+            hit, _, w := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2LoadBlk(i))
+            assert(hit == (c == 2))
+            if h2Ld(mut cm.hm, h2MemoUsed) != u0 {
+                assert(w == 117 && h2Ld(mut cm.hm, h2MemoUsed) - u0 == 304 && h2Ld(mut cm.hx, u0 + h2MemoETl) == 48)
+            }
+            grows += if len(cm.hx) != l0 { 1 } else { 0 }
+        }
+    }
+    assert(grows == 2 && len(cm.hx) == h2MemoCap * 304 && h2Ld(mut cm.hm, h2MemoUsed) == 20 * 304 && len(cm.hm) == h2MemoEnd)
 }

@@ -1,0 +1,39 @@
+package main
+
+// 共有の列の常駐（parbudgetの⑲）: h2c（事前知識）を127.0.0.1の空きのポートで受け、"ready <port>" を出す。/w は1ミリ秒寝てから返す（待つ子）。
+// scripts/ssmres.tsが接続を多数張って要求を流し、一斉に閉じる。小さいスロットはワーカーの手元の列を溢れて、残した常駐を持ったまま共有の列へ移る。
+// SSMRES_MSの期限でServeを止めて終わり、`#par admit` の ssm_n（共有の列の本数）・ssm_res（共有の列の項目の常駐の和）・ssm_cnt（数えた和）・
+// ssm_cap（上限）を出す
+import "std/convert"
+import "std/http/server"
+import "std/io"
+import "std/net"
+import "std/os"
+import "std/task"
+
+func route(r http.server.Request) http.server.Response {
+    if r.path == "/w" {
+        os.Sleep(1)
+    }
+    return http.server.Text("w")
+}
+
+func ms() int {
+    v := os.Getenv("SSMRES_MS") catch nil
+    if v == nil {
+        return 8000
+    }
+    return convert.ParseInt(v) catch 8000
+}
+
+func main() {
+    t := ms()
+    _, _ = task.Run((s task.Scope) => {
+        _ = net.Listen("127.0.0.1:0", (l) => {
+            _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
+            _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route, proto: http.server.H2), conns: 100000)
+        })
+        0
+    }, deadline: t * task.MS)
+    println("done")
+}

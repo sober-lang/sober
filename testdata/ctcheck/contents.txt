@@ -1,0 +1,20 @@
+# 中身を読む比べの本数の表（scripts/ctcls.ts — 条件分岐の比べのオペランドの葉に、1バイトの読み〔byte〕か、番地 + 変数の添字の先の語の読み〔elem — rt の大域の表を除く〕がある比べのうち、
+# 値の範囲で結果が決まらない比べの数）。ctcheck は、照合する関数ごとの本数がこの表の数を越えたら赤（表に無い関数は 0）。行 = <関数> <本数> <種類と理由>
+# 種類: (a) 公開の値の読み・(b) どの入力でも同じ向き（範囲を道具が追えない分）・(c) 秘密のバイトで向きが変わりうるが許す比べ（許す理由を行に書く）
+@main.negEqEarly 1 負例（a[i] != b[i] — 1以上であること）
+@std/crypto/password.argon2idKey 1 (c) 許す理由: Argon2id の後半の仕様どおりのデータ依存の参照。参照のワードを bless.Int で公開にしてから使う（lanes = 1 なら向きは常に同じ）
+@std/crypto/password.b2compress 16 (a) m[sigma[…]] の添字の範囲の検査（sigma は BLAKE2b の置換の定数の表）
+@std/crypto/x25519.pack 1 (b) byte(out[i]) の変換の範囲の検査（out[i] は 0〜7 ビット目だけ — 範囲を追えない語の読み）
+@std/internal/cbcrec.Open 1 (a) 定数時間でまとめたマスクの最後の判定（結論は警告として相手に見える）
+@std/internal/cbcrec.OpenEtm 3 (c) 許す理由: encrypt-then-MAC。MAC を先に定数時間で照合した後の埋め草（相手が作った値）を bless.Int で公開にしてから比べる
+@std/internal/cbcrec.pads 1 (b) byte(key[i] ^ c) の変換の範囲の検査（c は 0x36 / 0x5c の実引数 — 範囲を追えない）
+@std/internal/hs.feedPlain12 3 (a) 平文のハンドシェイクの型と長さ（1.2）
+@std/internal/hs.feedPlain 3 (a) 平文のハンドシェイクの型と長さ
+@std/internal/hs.feedSealed 1 (c) 許す理由: 復号した平文は record.Open の @bless で公開。ハンドシェイクの構文を長さで進める（長さはレコードの長さからも見える）
+@std/internal/hs.onSealedMsg 2 (c) 許す理由: 同じ（メッセージの型でプロトコルの状態を進める）
+@std/internal/p256.cat 5 (a) 部品の列（[][]byte）のヘッダ（長さと先頭の番地）
+@std/internal/pbkdf2.macPad 1 (b) byte(b ^ pad) の変換の範囲の検査（pad は実引数 — 範囲を追えない）
+@std/internal/record.open12Into 1 (a) レコードの頭の内容の型
+@std/internal/record.OpenInto 1 (a) 外側のレコードの頭の内容の型
+@std/session.Open 1 (a) HMAC で照合した後のクッキーの版のバイト（クッキーは暗号化していない）
+@std/tls.recvNet 15 (a) レコードの頭の長さの欄（平文）と、それから計算した位置

@@ -9,7 +9,7 @@ func stamp(r http.server.Request, w http.server.Response) http.server.Response {
 }
 
 func main() {
-    rs := []http.server.Route{http.server.Route{method: "GET", path: "/", handler: (r) => http.server.Response{status: 200, contentType: "text/plain", body: bytes("hi"), cache: http.server.Revalidate{}}, middleware: []http.server.Middleware{http.server.Middleware{after: stamp}}}}
+    rs := http.server.NewTable([]http.server.Route{http.server.Route{method: "GET", path: "/", handler: (r) => http.server.Response{status: 200, contentType: "text/plain", body: bytes("hi"), cache: http.server.Revalidate{}}, middleware: []http.server.Middleware{http.server.Middleware{after: stamp}}}})
     e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r)), (c) => {
         _ = net.Send(c, bytes("GET / HTTP/1.1\r\n\r\n"))
     })

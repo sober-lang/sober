@@ -79,7 +79,7 @@ func grow8(st mut St, h int, d int, tip bool) (int, int) {
     }
     // 先端でなければ幾何成長（rtgrow.sober — 余剰容量つきの全コピーか、割り当ての水位でその場）
     setCur(mut st, copy_b)
-    p := call(mut st, st.rtGrow8, list4(mut st, bs, ln, d, iconst(mut st, 1)))
+    p := call(mut st, st.rtGrow8, list5(mut st, bs, ln, d, iconst(mut st, 1), iconst(mut st, 1)))
     br(mut st, join, list2(mut st, p, gepByte(mut st, p, ln)))
     setCur(mut st, join)
     return np, dst
@@ -450,7 +450,7 @@ func grow(st mut St, h int, cellw int, d int, tip bool) (int, int) {
     // 先端でなければ幾何成長（rtgrow.sober — 余剰容量つきの全コピーか、割り当ての水位でその場）
     setCur(mut st, copy_b)
     n := bin(mut st, BMul, ln, iconst(mut st, cellw))
-    p := call(mut st, st.rtGrow, list5(mut st, bs, ln, iconst(mut st, cellw), d, iconst(mut st, 1)))
+    p := call(mut st, st.rtGrow, list6(mut st, bs, ln, iconst(mut st, cellw), d, iconst(mut st, 1), iconst(mut st, 1)))
     br(mut st, join, list2(mut st, p, gepWord(mut st, p, n)))
     setCur(mut st, join)
     return np, dst
@@ -930,9 +930,9 @@ func ioBuiltin(st mut St, sk int, args desugar.ListRef, at desugar.NodeRef) (int
         if k == 28 && op0 >= 14 && op0 <= 19 {
             return one1(mut st, tInt(mut st), rdlOp(mut st, op0, desugar.HeapGet(mut st.d, vs + 2), desugar.HeapGet(mut st.d, vs + 3), a0z)), nil
         }
-        if k == 28 && ((op0 >= 50 && op0 <= 70) || (op0 >= 74 && op0 <= 78)) {
+        if k == 28 && ((op0 >= 50 && op0 <= 70) || (op0 >= 74 && op0 <= 81)) {
             // 接続の受けに混ぜる子の合図（mux.sober — std/internal/mux）
-            if op0 == 69 && st.taskUse {
+            if (op0 == 69 || op0 == 79) && st.taskUse {
                 needMuxDie(mut st)
             }
             return one1(mut st, tInt(mut st), call(mut st, muxOpFn(mut st, op0), vs)), nil

@@ -1,0 +1,24 @@
+# リリース前の比較の正の一覧（scripts/benchmatrix.ts --regen が書く・手で書かない）。源 = bench/httparena/meta.json の tests × bench/release/profiles.tsv
+# id	test	conns	pipeline	req_per_conn	endpoint	tool	kind	line	note
+baseline@4096	baseline	4096	1	0	baseline	gcannon	rps	rps>=-1.0%	
+pipelined@4096	pipelined	4096	16	0	pipeline	gcannon	rps	rps>=-1.0%	
+limited-conn@4096	limited-conn	4096	1	10	limited-conn	gcannon	rps	rps>=-1.0%	
+latency-1m@1024	latency-1m	1024	1	0	latency-1m	zrk	fixed	rate>=0.99,cpu<=+1.0%	meanは記録だけ（同じ版どうしの幅が数百倍）
+latency-10k@1024	latency-10k	1024	1	0	latency-10k	zrk	fixed	rate>=0.99,cpu<=+1.0%,mean<=+10.0%	
+async@32000	async	32000	1	0	async	gcannon	rps	rps>=-1.0%	
+json-comp@4096	json-comp	4096	1	0	json-compressed	gcannon	rps	rps>=-1.0%	
+json-comp@16384	json-comp	16384	1	0	json-compressed	gcannon	rps	rps>=-1.0%	
+json-tls@4096	json-tls	4096	1	0	json-tls	wrk	rps	rps>=-1.0%	
+8gbit@512	8gbit	512	1	0	8gbit	zrk	fixed	rate>=0.99,cpu<=+1.0%,mean<=+10.0%	
+async-db@1024	async-db	1024	1	0	async-db	gcannon	rps	rps>=-1.0%	
+baseline-h2c@256	baseline-h2c	256	1	0	h2c	h2load	rps	rps>=-1.0%	
+baseline-h2c@1024	baseline-h2c	1024	1	0	h2c	h2load	rps	rps>=-1.0%	
+baseline-h2c@4096	baseline-h2c	4096	1	0	h2c	h2load	rps	rps>=-1.0%	
+json-h2c@1024	json-h2c	1024	1	0	json-h2c	h2load	rps	rps>=-1.0%	
+json-h2c@4096	json-h2c	4096	1	0	json-h2c	h2load	rps	rps>=-1.0%	
+baseline-h2@256	baseline-h2	256	1	0	h2	h2load	rps	rps>=-1.0%	
+baseline-h2@1024	baseline-h2	1024	1	0	h2	h2load	rps	rps>=-1.0%	
+static-h2@256	static-h2	256	1	0	static-h2	h2load	rps	rps>=-1.0%	
+static-h2@1024	static-h2	1024	1	0	static-h2	h2load	rps	rps>=-1.0%	
+connections-1m@1000000	connections-1m	1000000	1	0	connections-1m	zrk	conn	held=all,bpc<=+1.0%	
+connections-1m-tls@1000000	connections-1m-tls	1000000	1	0	connections-1m-tls	gcannon	conn	held=all,bpc<=+1.0%	

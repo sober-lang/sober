@@ -1,0 +1,22 @@
+package main
+
+// コピーのループの一括化（lower/copyloop.sober の (B)）の範囲の検査で、書く先の始まり a が整数の最大に近いとき:
+// a + j0 は溢れないが a + E は溢れる。範囲の検査を足し算で書くと溢れて検査を通り、範囲の外へ書きうる。
+// 元のループは d[a + i] の添字が範囲外で panic（exit 101）
+
+func cp(d mut []int, s []int, a int, n int) {
+    mut i := 0
+    while i < n {
+        d[a + i] = s[i]
+        i += 1
+    }
+}
+
+func main() {
+    mut d := mut []int{0, 0, 0, 0, 0, 0, 0, 0}
+    s := []int{1, 2, 3, 4, 5}
+    cp(mut d, s, 3, 5)
+    println("${d[3]} ${d[7]}")
+    cp(mut d, s, 9223372036854775805, 5)
+    println("${d[3]} ${d[7]}")
+}

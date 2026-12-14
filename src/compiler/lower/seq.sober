@@ -1,0 +1,308 @@
+package lower
+
+// 逐次task（配置のフラグの行き先-3・HTTP/2のストリームの子）: 遅延task化（lazy.sober）と同じく、子を親のTCB（P）の上で子のチャンク（C）のスタックで走らせ、
+// 待つ点（waitSelf）で初めてtaskへ昇格させる。遅延の子との違い:
+// - 欄: 子が書き換えるPの欄だけをCの退避の列（TC_SAVEの深度1から — 昇格の前のCは使わない）へ控えてPに子の値を書き、返った点・昇格で戻す。
+//   Cの欄のうちrt.task_newが書かない欄（連なりの頭・期限・死の印のチェーンほか）には触れない（手元の空きのチェーンへ返したCの「書かない欄は0」を保つ）
+// - スロット: 子はPの死んだ深度のスロットをPの大きさのまま使う。深度の基底TC_BASEは入れ替えず、計上の基底TC_ABASEだけを子の間d0にする
+//   （計上済みの上限の和〔wmCharged〕は(max(TC_BASE, TC_ABASE), own]を数える）。子がPのownより深く入ったスロットは、返った点でPの死んだ深度として残る。
+//   昇格では表の(d0, own]をCへ移し、Pは(base, d0]だけを持って止まる
+// - Pの予約ページの深度（基底 + 1 〜 基底 + WIN_N）がd0より深いとき、またはPがmainのときは、遅延の子（rt.task_lazy）へ回す
+//   （予約ページの番地はPのチャンクから数えるので、昇格でCへ移せない。mainの深度は固定のスロットで数える）
+import "desugar"
+
+// 計上の基底（0 = TC_BASEのまま。子の間はd0）。深度0の退避の対の2語目（slotRangeは基底 + 1から）
+const TC_ABASE = TC_SAVE + 1
+// Cの退避の列の中の控えの置き場（深度1の対から）
+const SQ_SV = TC_SAVE + 2
+
+// 子の値をCの欄から写す欄（rt.task_new・spawnの点が書く）
+func seqFromC(st mut St) []int {
+    mut fs := []int{TC_FRAME, TC_KID, TC_KOFF, TC_CUTOK, TC_IDX, TC_ADM, TC_NODE, TC_DECL, TC_CNODE, TC_BOR, TC_HW, TC_WMX, TC_WBIG}
+    if awFn(st.rtD3) != 0 {
+        fs = append(fs, TC_WAIT)
+    }
+    if dlFn(st.rtD3) != 0 {
+        fs = append(fs, TC_DL)
+    }
+    if st.dieOn {
+        fs = append(fs, TC_DIE)
+        fs = append(fs, TC_BLOB)
+    }
+    return fs
+}
+
+// 子の値が0で始まる欄（rt.task_newが書かない欄 — 子の間に子が積む連なりの頭・入れ子の記録・IOの道の欄）
+func seqZero(st mut St) []int {
+    return []int{TC_SCOPE, TC_FDS, TC_CHS, TC_LEASE, TC_DOM, TC_CELL, TC_DNEXT, TC_BNEXT, TC_RDL, TC_RACK, TC_FUSE, TC_NSLOT}
+}
+
+func needSeqRt(st mut St) {
+    st.rtTaskSeq = addFunc(mut st, int(strLit(mut st, "rt.task_seq")), desugar.ListRef(list1(mut st, TyPtr)), -1)
+    st.rtTaskSeqRun = addFunc(mut st, int(strLit(mut st, "rt.task_seq_run")), desugar.ListRef(list1(mut st, TyPtr)), -1)
+}
+
+func buildSeqRt(st mut St) {
+    if st.rtTaskSeq == -1 {
+        return
+    }
+    buildTaskSeq(mut st)
+    buildTaskSeqRun(mut st)
+}
+
+// 控えの列の添字iの番地（Cの語）
+func seqSv(st mut St, c int, i int) int {
+    return gepWord(mut st, c, iconst(mut st, SQ_SV + i))
+}
+
+// rt.task_seq(c)（spawnの点 — 配置のフラグの行き先-3）: 今のtask Pの上で子cを始める。子が返るか昇格してPが再開されると戻る
+func buildTaskSeq(st mut St) {
+    begin(mut st, st.rtTaskSeq)
+    c := 0
+    zero := iconst(mut st, 0)
+    tk := globaladdr(mut st, st.taskG)
+    p := itop(mut st, load(mut st, tk, TK_CUR))
+    wk := globaladdr(mut st, st.wkG)
+    d0 := load(mut st, c, TC_DEPTH)
+    // 遅延の子へ回す: Pの予約ページの深度がd0より深い・Pがmain
+    isM := cmp(mut st, CEq, ptoi(mut st, p), ptoi(mut st, globaladdr(mut st, st.mainTcb)))
+    lowWin := cmp(mut st, CLt, d0, bin(mut st, BAdd, load(mut st, p, TC_BASE), iconst(mut st, WIN_N)))
+    bSq := newBlock(mut st)
+    bLz := newBlock(mut st)
+    condbr(mut st, bin(mut st, BOr, isM, lowWin), bLz, -1, bSq, -1)
+    setCur(mut st, bLz)
+    call(mut st, st.rtTaskLazy, list1(mut st, c))
+    ret(mut st, -1)
+    setCur(mut st, bSq)
+    pstatCall(mut st, st.rtPstatSpawn, list0(mut st))
+    frRec(mut st, FK_SPAWN, ptoi(mut st, c), ptoi(mut st, p))
+    mn := globaladdr(mut st, st.mnG)
+    bTid := newBlock(mut st)
+    bTid2 := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, load(mut st, mn, MN_TRACE), zero), bTid, -1, bTid2, -1)
+    setCur(mut st, bTid)
+    store(mut st, c, TC_ID, bin(mut st, BAdd, atomicXadd(mut st, mn, MN_TID, iconst(mut st, 1)), iconst(mut st, 1)))
+    call(mut st, st.rtMnTrace, list2(mut st, iconst(mut st, 1), load(mut st, c, TC_ID)))
+    br(mut st, bTid2, -1)
+    setCur(mut st, bTid2)
+    frRec(mut st, FK_RUN, ptoi(mut st, c), iconst(mut st, 1))
+    now := tscOp(mut st)
+    store(mut st, wk, WK_NOW, now)
+    store(mut st, c, TC_WAKE, now)
+    // Pの文脈の控え（Cの使わない欄 — 遅延の子と同じ）。TC_WAKER = 0 は昇格の道の印（逐次の子）
+    meta := globaladdr(mut st, st.meta)
+    store(mut st, c, TC_DEST, load(mut st, meta, W_DEST))
+    store(mut st, c, TC_ANCHOR, load(mut st, meta, W_ANCHOR))
+    store(mut st, c, TC_TRAP, load(mut st, globaladdr(mut st, st.trapG), TW_TOP))
+    store(mut st, c, TC_WAKER, zero)
+    seqSnap(mut st, p, c)
+    // 欄: Pの値を控えて子の値を書く
+    mut i := 0
+    for f <- seqFromC(mut st) {
+        store(mut st, seqSv(mut st, c, i), 0, load(mut st, p, f))
+        // ミュータント251 = 子の死の印をPへ置かない（昇格して死んだ子が枠の死んだビットを立てない — TestSeqDie）
+        if !(f == TC_DIE && mutIs(st.rtMut, "251")) {
+            store(mut st, p, f, load(mut st, c, f))
+        }
+        i += 1
+    }
+    for f <- seqZero(mut st) {
+        store(mut st, seqSv(mut st, c, i), 0, load(mut st, p, f))
+        store(mut st, p, f, zero)
+        i += 1
+    }
+    // 接続のtaskのフラグとAREA_NEARを消す（rt.task_inlineと同じ — 子の本体の入口はエリアへ付け替えない）。消したビットはTC_INEXTへ
+    if st.areaOn {
+        ow := load(mut st, p, TC_ONW)
+        store(mut st, c, TC_INEXT, bin(mut st, BAnd, ow, iconst(mut st, 1 + AREA_NEAR)))
+        store(mut st, p, TC_ONW, bin(mut st, BAnd, ow, iconst(mut st, -1 - 1 - AREA_NEAR)))
+    }
+    store(mut st, p, TC_ABASE, d0)
+    store(mut st, p, TC_LAZYC, ptoi(mut st, c))
+    tstart(mut st, p, itop(mut st, load(mut st, c, TC_TOP)), funcaddr(mut st, st.rtTaskSeqRun), ptoi(mut st, c))
+    // Pへ戻った: 返った子のチャンクを返す（子のスタックの上では返さない）
+    z := load(mut st, wk, WK_ZOMBIE)
+    bZ := branchIf(mut st, cmp(mut st, CNe, z, zero))
+    store(mut st, wk, WK_ZOMBIE, zero)
+    call(mut st, st.rtTcbFree, list1(mut st, itop(mut st, z)))
+    br(mut st, bZ, -1)
+    setCur(mut st, bZ)
+    ret(mut st, -1)
+}
+
+// 控えた欄をPへ戻す（返った点・昇格の共通）。keep = 子の今の値をCへ写す（昇格）
+func seqUndo(st mut St, p int, c int, keep bool) {
+    store(mut st, p, TC_LAZYC, iconst(mut st, 0))
+    // ミュータント249 = 計上の基底を戻さない（返った後のPの計上が、子の深度d0から上だけになる — 245の照合が止める）
+    if !mutIs(st.rtMut, "249") {
+        store(mut st, p, TC_ABASE, iconst(mut st, 0))
+    }
+    mut i := 0
+    for f <- seqFromC(mut st) {
+        if keep {
+            store(mut st, c, f, load(mut st, p, f))
+        }
+        // ミュータント246 = TC_ADMを戻さない・247 = TC_CNODEを戻さない（返った点の欄の照合 — 245が止める）
+        if !(f == TC_ADM && mutIs(st.rtMut, "246")) && !(f == TC_CNODE && mutIs(st.rtMut, "247")) {
+            store(mut st, p, f, load(mut st, seqSv(mut st, c, i), 0))
+        }
+        i += 1
+    }
+    for f <- seqZero(mut st) {
+        // ミュータント250 = 昇格で子のfdの連なりを子へ移さない（子が開いたfdが閉じずに残る — TestSeqFdWait）
+        if keep && !(f == TC_FDS && mutIs(st.rtMut, "250")) {
+            store(mut st, c, f, load(mut st, p, f))
+        }
+        store(mut st, p, f, load(mut st, seqSv(mut st, c, i), 0))
+        i += 1
+    }
+    if st.rdlOn {
+        rdlFix(mut st, p, load(mut st, p, TC_RDL))
+    }
+    // ミュータント248 = 消した接続のtaskのフラグをTC_ONWへ戻さない
+    if st.areaOn && !mutIs(st.rtMut, "248") {
+        store(mut st, p, TC_ONW, bin(mut st, BOr, load(mut st, p, TC_ONW), load(mut st, c, TC_INEXT)))
+        store(mut st, c, TC_INEXT, iconst(mut st, 0))
+    }
+}
+
+// rt.task_seq_run(c)（子のスタックの底）: 罠を張って子を呼ぶ。昇格した子（TK_CUR = c）はtaskの終わりへ。昇格していない子は、死んだ・打ち切りが立った・
+// fd / ストリーム / leaseが残っているなら昇格してからtaskの終わりへ。それ以外はPの上で子の終わりの後始末をして欄を戻し、親へ戻る
+func buildTaskSeqRun(st mut St) {
+    begin(mut st, st.rtTaskSeqRun)
+    c := 0
+    zero := iconst(mut st, 0)
+    tk := globaladdr(mut st, st.taskG)
+    p := itop(mut st, load(mut st, tk, TK_CUR))
+    tg := globaladdr(mut st, st.trapG)
+    store(mut st, tg, TW_TOP, zero)
+    frame := itop(mut st, load(mut st, p, TC_FRAME))
+    r := trapCall(mut st, load(mut st, p, TC_KID), fieldPtr(mut st, frame, FR_RES))
+    bProm := newBlock(mut st)
+    bChk := newBlock(mut st)
+    bForce := newBlock(mut st)
+    bRet := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, tk, TK_CUR), ptoi(mut st, c)), bProm, -1, bChk, -1)
+    setCur(mut st, bChk)
+    gen := load(mut st, globaladdr(mut st, st.cutGenG), 0)
+    held := bin(mut st, BOr, load(mut st, p, TC_FDS), bin(mut st, BOr, load(mut st, p, TC_CHS), load(mut st, p, TC_LEASE)))
+    slow := bin(mut st, BOr, bin(mut st, BOr, r, gen), held)
+    condbr(mut st, cmp(mut st, CNe, slow, zero), bForce, -1, bRet, -1)
+    setCur(mut st, bForce)
+    call(mut st, st.rtTaskPromote, list0(mut st))
+    br(mut st, bProm, -1)
+    setCur(mut st, bRet)
+    // 子の終わりの後始末（子の欄はまだPの上）
+    if st.domUse {
+        domDiedIn(mut st, p)
+    }
+    cellDiedIn(mut st, p)
+    muxDiedIn(mut st, p, zero)
+    frRec(mut st, FK_END, ptoi(mut st, c), zero)
+    store(mut st, frame, FR_CAUSE, bin(mut st, BOr, bin(mut st, BShl, load(mut st, tg, TW_SITE), iconst(mut st, 8)), load(mut st, tg, TW_CODE)))
+    store(mut st, frame, FR_STATE, iconst(mut st, 1))
+    frameDrop(mut st, frame, itop(mut st, load(mut st, frame, FR_SREC)), zero)
+    // 計上の返し: 入場したtaskの終わりと同じadmitReturn（ワーカーごとの溜めを通す — 子ごとに根と節へロックつきの加算をしない）
+    ow := load(mut st, p, TC_ONW)
+    admitReturn(mut st, p)
+    store(mut st, p, TC_ONW, ow)
+    pstatCall(mut st, st.rtPstatEnd, list1(mut st, c))
+    seqUndo(mut st, p, c, false)
+    seqSnapCheck(mut st, p, c)
+    meta := globaladdr(mut st, st.meta)
+    regionSetDepth(mut st, load(mut st, c, TC_DEPTH))
+    store(mut st, meta, W_DEST, load(mut st, c, TC_DEST))
+    store(mut st, meta, W_ANCHOR, load(mut st, c, TC_ANCHOR))
+    store(mut st, tg, TW_TOP, load(mut st, c, TC_TRAP))
+    store(mut st, globaladdr(mut st, st.wkG), WK_ZOMBIE, ptoi(mut st, c))
+    tswitch(mut st, c, p)
+    ret(mut st, -1)
+    setCur(mut st, bProm)
+    taskEndMn(mut st, 0, frame, r)
+}
+
+// 昇格（rt.task_promoteの頭 — Cが逐次の子のとき）: 欄を戻して子の値をCへ写し、表の(d0, own]をCのものにする。
+// Cのスロットの大きさはPのもの（子はPの死んだ深度のスロットを使った）
+func seqPromoteSlots(st mut St, p int, c int) {
+    seqUndo(mut st, p, c, true)
+    d0 := load(mut st, c, TC_DEPTH)
+    store(mut st, c, TC_SLOTSZ, load(mut st, p, TC_SLOTSZ))
+    store(mut st, c, TC_SNEG, load(mut st, p, TC_SNEG))
+    slotRange(mut st, p, load(mut st, p, TC_BASE), d0, true)
+    store(mut st, p, TC_OWN, d0)
+}
+
+// 照合のbuild（ミュータント243・244 — 逐次の印）: 243 = 照合だけ・244 = 逐次の子の点で配置のフラグを消さない（印が残り、次のop 79か待つ点か終わりの照合が止める）
+func seqChk(st mut St) bool {
+    return mutIs(st.rtMut, "243") || mutIs(st.rtMut, "244")
+}
+
+// 今のtask meが置いた逐次の印が、まだspawnに取られていないか（1 / 0）
+func seqPlaced(st mut St, me int) int {
+    pw := globaladdr(mut st, st.wkG)
+    // 行き先は-3（逐次task）か-2（遅延の子。SOBER_SEQ=0）
+    return bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, pw, WK_PLOWN), ptoi(mut st, me)), cmp(mut st, CUlt, bin(mut st, BAdd, load(mut st, pw, WK_PLTO), iconst(mut st, 3)), iconst(mut st, 2)))
+}
+
+// 照合のbuildだけ: 今のtask meの逐次の印がまだ取られていなければ、印字して終了コード103
+func seqChkPlaced(st mut St, me int, msg string) {
+    if !seqChk(mut st) {
+        return
+    }
+    blobChkFail(mut st, seqPlaced(mut st, me), msg)
+}
+
+// 照合のbuild（ミュータント245〜249 — 返った点で、控えた欄を全部戻す）: 245 = 照合だけ・246〜249 = 欄を1つ戻さない（245の照合が止める）
+func seqSnapChk(st mut St) bool {
+    return mutIs(st.rtMut, "245") || mutIs(st.rtMut, "246") || mutIs(st.rtMut, "247") || mutIs(st.rtMut, "248") || mutIs(st.rtMut, "249")
+}
+
+// Cの退避の列の中の、Pの記録の写しの置き場（控えの置き場SQ_SVの後ろ。昇格の前のCの退避の列は使わない）
+const SQ_SNAP = SQ_SV + 64
+
+// 子の間に変わってよいPの語（返った点の照合の外）: TC_CTX = Pから子へ切り替えるときに退避したrsp（欄ではなく切り替えの語。Pへ戻る切り替えが読む）。
+// 一覧は、照合のbuild 245でmuxとhttp/server（逐次の子を有効にした版）のテストを回し、食い違った語から決めた
+func seqSnapSkip(w int) bool {
+    return w == TC_CTX
+}
+
+// 照合のbuildだけ: spawnの点のPの記録の語（TC_SAVEより前の全部と計上の基底TC_ABASE）をCへ写す。戻す欄の一覧に頼らずに全部の語を写すので、欄を足して戻し忘れても照合が止める
+func seqSnap(st mut St, p int, c int) {
+    if !seqSnapChk(mut st) {
+        return
+    }
+    mut w := 0
+    while w < TC_SAVE {
+        store(mut st, gepWord(mut st, c, iconst(mut st, SQ_SNAP + w)), 0, load(mut st, p, w))
+        w += 1
+    }
+    store(mut st, gepWord(mut st, c, iconst(mut st, SQ_SNAP + TC_SAVE)), 0, load(mut st, p, TC_ABASE))
+}
+
+// 照合のbuildだけ: 返った点（欄を戻した後）のPの記録の語を、spawnの点の写しと比べる。違う語を全部印字してから終了コード103
+func seqSnapCheck(st mut St, p int, c int) {
+    if !seqSnapChk(mut st) {
+        return
+    }
+    mut bad := iconst(mut st, 0)
+    mut w := 0
+    while w < TC_SAVE {
+        if !seqSnapSkip(w) {
+            d := cmp(mut st, CNe, load(mut st, p, w), load(mut st, gepWord(mut st, c, iconst(mut st, SQ_SNAP + w)), 0))
+            bD := branchIf(mut st, d)
+            segvWrite(mut st, "seqcheck: parent word ${w} differs after a returned child\n")
+            br(mut st, bD, -1)
+            setCur(mut st, bD)
+            bad = bin(mut st, BOr, bad, d)
+        }
+        w += 1
+    }
+    // 計上の基底（TC_SAVEの後ろの語 — 子の間だけd0）
+    dA := cmp(mut st, CNe, load(mut st, p, TC_ABASE), load(mut st, gepWord(mut st, c, iconst(mut st, SQ_SNAP + TC_SAVE)), 0))
+    bA := branchIf(mut st, dA)
+    segvWrite(mut st, "seqcheck: parent accounting base (TC_ABASE) differs after a returned child\n")
+    br(mut st, bA, -1)
+    setCur(mut st, bA)
+    bad = bin(mut st, BOr, bad, dA)
+    blobChkFail(mut st, bad, "seqcheck: a returned child left the parent's record changed\n")
+}

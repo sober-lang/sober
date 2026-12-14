@@ -1,0 +1,39 @@
+package main
+
+// 接続のtaskの本体が、受けの待ち（シャロースリープ）をまたいで多くの値を生かす。待ちに入る前のレジスタの退避が値のスロットを上書きすると、
+// 印字する数が変わるか、子がregionの深さの上限で落ちる
+
+import "std/iter"
+import "std/net"
+
+func main() {
+    e := net.Pair((c) => {
+        mut s := mut []int{}
+        for k <- iter.Range(0, 3) {
+            s = append(s, k * 7 + 1)
+        }
+        b := len(s) + 2
+        a0 := b * 3 + 1
+        a1 := b * 5 + 2
+        a2 := b * 7 + 3
+        a3 := b * 11 + 4
+        a4 := b * 13 + 5
+        a5 := b * 17 + 6
+        a6 := b * 19 + 7
+        a7 := b * 23 + 8
+        a8 := b * 29 + 9
+        a9 := b * 31 + 10
+        mut got := mut []byte{}
+        _ = net.Recv(c, (x) => {
+            for y <- x {
+                got = append(got, y)
+            }
+        })
+        n := len(got)
+        println("${a0} ${a1} ${a2} ${a3} ${a4} ${a5} ${a6} ${a7} ${a8} ${a9} ${n}")
+        nil
+    }, (c) => {
+        _ = net.Send(c, bytes("abcdefgh"))
+    })
+    println(if e == nil { "ok" } else { "pair failed" })
+}

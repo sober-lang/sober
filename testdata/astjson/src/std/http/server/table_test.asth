@@ -1,0 +1,14 @@
+@@full	14a3352c438aa9f0	6076	205389
+@head	bd3cb27a592fca27	0	230
+func TestTableDuplicateFirst	e35261159b48fd68	34	1208
+func TestTableFallback	c8a77a87c44d7ca2	80	2689
+func TestTableMany	27ac84f5deb2991b	63	2176
+func TestTableMatchesReference	6a602ca10d5a7a15	207	6916
+func TestTablePathLengths	9ccbd5b64223792f	154	4835
+func TestTableSameAsScan	b3b675af19cdaf7c	50	1736
+func TestTableSameHash	c17199ba8c9b5821	94	3084
+func lk	869db91fa8298dac	13	606
+func refScan	e92930f9f2598c2b	173	5657
+func row	af51ee52460c8a28	14	774
+func tableCases	d61a5cb0bfe8b89c	143	4381
+func tableReqs	5d98232edf7789f6	16	621

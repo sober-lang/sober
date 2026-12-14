@@ -3,7 +3,7 @@ package main
 // 待っている接続の予約の縮め（R2）の題材: 平文の HTTP を 127.0.0.1 の空きのポートで受け、"ready <port>" を出した後、200 ms ごとに Ledger の根の
 // 計上中のバイトと task の数と、Serve の節の task の数を "ledger <used> <tasks> <Serve の節の tasks>" で出して、止められるまで走る（scripts/parkres.sh が接続を張って閉じ、
 // used の増えと戻りを見る）。要求ごとに子を1本走らせる（接続の task が生む子の入場と返しも、閉じた後に台帳が元へ戻る勘定に入れる）。
-// PARKRES_FLUSH を置くと、報告の前に根の子を1本走らせる（その子が返ったワーカーの、待つ接続の縮めの溜めが台帳へ反映される — scripts/parkres.ts）
+// PARKRES_SECSを置くと、Serveを期限つきのscopeで包んで返る（下のsecs）。PARKRES_FLUSH を置くと、報告の前に根の子を1本走らせる（その子が返ったワーカーの、待つ接続の縮めの溜めが台帳へ反映される — scripts/parkres.ts）
 
 import "std/convert"
 import "std/http/server"
@@ -45,7 +45,31 @@ func conns() int {
     return convert.ParseInt(v) catch 100000
 }
 
+// PARKRES_SECSを置くと、報告を出さず、Serveをその秒数の期限つきのscopeで包む。期限でServeが返り、mainが返る。SOBER_PAR_STATS=1の計測の行が出る
+// （scripts/parkres.shの子の返しの溜めの段が読む）
+func secs() int {
+    v := os.Getenv("PARKRES_SECS") catch nil
+    if v == nil {
+        return 0
+    }
+    return convert.ParseInt(v) catch 0
+}
+
 func main() {
+    n := secs()
+    if n > 0 {
+        _, _ = task.Run((s task.Scope) => {
+            e := net.Listen("127.0.0.1:0", (l) => {
+                _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
+                _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route), conns: conns())
+            })
+            if e != nil {
+                println("listen failed")
+            }
+            0
+        }, deadline: n * 1000 * task.MS)
+        return
+    }
     _, _ = task.Run((s task.Scope) => {
         _ = task.Spawn(s, () => report())
         e := net.Listen("127.0.0.1:0", (l) => {

@@ -1,0 +1,31 @@
+package main
+
+// 整数の綴り: print.Logの記録（標準エラー）とjson.Encode（標準出力）が同じ綴りになること（spec 11章 I-21）。
+// 負の1桁・負の8桁・−10^8の前後・最小と最大の整数を、1つの記録に並べる
+
+import "std/json"
+import "std/print"
+
+type R struct {
+    a int
+    b int
+    c int
+    d int
+    e int
+    f int
+    g int
+    h int
+    i int
+    j int
+}
+
+func main() {
+    rs := []R{
+        R{a: -1, b: -9, c: -12345678, d: -99999999, e: -100000000, f: -100000001, g: -9223372036854775807 - 1, h: 0, i: 7, j: 9223372036854775807},
+        R{a: -10, b: -100, c: -1000000, d: -10000000, e: -123456789012, f: -1234567890123456789, g: 99999999, h: 100000000, i: 100000001, j: -7},
+    }
+    for r <- rs {
+        print.Log(r)
+        println(json.Encode(r))
+    }
+}

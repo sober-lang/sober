@@ -1,5 +1,5 @@
-@@full	661624057d5c839f	4651	86459
-@globals	f1875d88673dd9e0	58	230
+@@full	9c3021dd38671eb5	4667	86803
+@globals	7ce2dafa26767df0	58	232
 main.$logTop_0_0	ac5959b5d2e8be7e	22	476
 main.$logW_0_0	fa1687179f9e8989	35	705
 main.main	a5602c987d06ee67	45	760
@@ -10,7 +10,7 @@ rt.cstr	adea5d2788671437	39	594
 rt.depth_report	0d3d4ae774d95993	103	1971
 rt.extend8	07eab8594a80add3	30	524
 rt.flush	beec28d2792e8799	43	659
-rt.grow_try	9e10061b87b86cd0	48	869
+rt.grow_try	c7ef812fff069f0e	48	871
 rt.log_begin	3b7f9bb7dc3629f4	650	13263
 rt.log_bytes	0fb21fc95919927c	70	1196
 rt.log_drain	129a279a44e2f459	6	86
@@ -18,7 +18,7 @@ rt.log_end	212ebb7c76c73b4f	47	765
 rt.log_flush	2878e63d2f0fcf48	315	6115
 rt.log_room	6b94206ac522c0f7	78	1341
 rt.log_word	c092e980f5d72ec3	38	645
-rt.map_grow	f7ce73b3814ab14a	122	2126
+rt.map_grow	f042634238c59104	124	2168
 rt.map_hash	d223d44571a67549	52	981
 rt.panic_mem	2000ae4bcc0a6038	203	3844
 rt.print_char	bb60b2116b220a00	24	377
@@ -34,8 +34,8 @@ rt.region_relocate	32841e5a58a89f8b	19	333
 rt.region_relocate8	5b90b0d4df68fa3b	18	308
 rt.sigint	5dc8b38a287a95b9	38	645
 rt.sigterm	802a411111e3c547	38	652
-rt.slice_grow	db0986ef59d3c079	105	1931
-rt.slice_grow8	531efcc1fccaaa86	103	1881
+rt.slice_grow	109d444692844df8	103	1913
+rt.slice_grow8	9216ced3479a246c	101	1862
 rt.str_eq	ea768efa2e69786d	91	1599
 rt.tip8	579ef01c83b8eb16	53	855
 rt.tipn8	98fd3832234a3134	53	873
@@ -46,7 +46,7 @@ rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	ac1757d92356f150	967	18927
 std/internal/logw.Begin	5b0a53ed63e8b0d8	9	140
 std/internal/logw.End	d9a5582363dfdf13	9	136
-std/internal/logw.Int	bb55032d5d6424ab	113	2080
+std/internal/logw.Int	0a4b31effca1f3c5	131	2415
 std/internal/logw.Word	b04466caa8b2fae8	9	158
 std/internal/logw.dec8	039dc4b738fc65e7	119	2164
 std/internal/logw.pad8	c0b1dfd8381f365c	45	790

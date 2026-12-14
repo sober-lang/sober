@@ -13,11 +13,15 @@ import "std/iter"
 @effects(!io, !block, !nondet)
 func Sum256(key []byte, msg []byte) []byte {
     k := if len(key) > crypto.sha256.BlockSize { crypto.sha256.Sum256(key) } else { key }
+    // 2つの列は1つずつ積み終える（交互に積むと、片方が region の先端を外れて、1バイトごとに伸長の呼び出しになる）
     mut ip := mut []byte{}
-    mut op := mut []byte{}
     for i <- iter.Range(0, crypto.sha256.BlockSize) {
         b := if i < len(k) { int(k[i]) } else { 0 }
         ip = append(ip, byte(b ^ 0x36))
+    }
+    mut op := mut []byte{}
+    for i <- iter.Range(0, crypto.sha256.BlockSize) {
+        b := if i < len(k) { int(k[i]) } else { 0 }
         op = append(op, byte(b ^ 0x5c))
     }
     mut s := crypto.sha256.New()

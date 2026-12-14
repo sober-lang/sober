@@ -1,7 +1,7 @@
 global @rt.meta [2574]
 global @rt.trap [3]
 global @rt.btip [1025]
-global @rt.gcache [320]
+global @rt.gcache [20480]
 global @rt.rgen [1025]
 global @rt.iobuf [512]
 global @rt.sigact [4]
@@ -1003,95 +1003,195 @@ b3:
   exit 102
 }
 
-func @rt.slice_grow(%0 i64, %1 i64, %2 i64, %3 i64, %4 i64) ptr {
+func @rt.slice_grow(%0 i64, %1 i64, %2 i64, %3 i64, %4 i64, %5 i64) ptr {
 b0:
-  %5 = const 8
-  %6 = mul %2, %5
-  %7 = mul %1, %6
-  %8 = add %0, %7
-  %9 = globaladdr @rt.rgen
-  %10 = gep.word %9, %3
-  %11 = load.i64 %10[0]
-  %12 = const 4
-  %13 = sar %0, %12
-  %14 = const 11
+  %6 = const 8
+  %7 = mul %2, %6
+  %8 = mul %5, %7
+  %9 = mul %1, %7
+  %10 = add %0, %9
+  %11 = globaladdr @rt.rgen
+  %12 = gep.word %11, %3
+  %13 = load.i64 %12[0]
+  %14 = const 4
   %15 = sar %0, %14
-  %16 = xor %13, %15
-  %17 = const 63
-  %18 = and_ %16, %17
-  %19 = globaladdr @rt.gcache
-  %20 = const 5
-  %21 = mul %18, %20
-  %22 = gep.word %19, %21
-  %23 = load.i64 %22[0]
-  %24 = ne %23, %0
-  condbr %24, b1, b2
+  %16 = const 11
+  %17 = sar %0, %16
+  %18 = xor %15, %17
+  %19 = const 4095
+  %20 = and_ %18, %19
+  %21 = globaladdr @rt.gcache
+  %22 = const 5
+  %23 = mul %20, %22
+  %24 = gep.word %21, %23
+  %25 = load.i64 %24[0]
+  %26 = ne %25, %0
+  condbr %26, b1, b2
 b1:
-  %35 = const 1
-  %36 = add %1, %35
-  %38 = load.i64 %22[0]
+  %37 = add %1, %5
+  %39 = load.i64 %24[0]
+  %40 = ne %39, %0
+  condbr %40, b11, b8
+b2:
+  %27 = load.i64 %24[1]
+  %28 = ne %27, %3
+  condbr %28, b1, b3
+b3:
+  %29 = load.i64 %24[2]
+  %30 = ne %29, %13
+  condbr %30, b1, b4
+b4:
+  %31 = load.i64 %24[3]
+  %32 = ne %31, %10
+  condbr %32, b1, b5
+b5:
+  %33 = add %10, %8
+  %34 = load.i64 %24[4]
+  %35 = gt %33, %34
+  condbr %35, b1, b6
+b6:
+  store %24[3], %33
+  %36 = itop %0
+  ret %36
+b7(%38 i64):
+  %53 = mul %38, %2
+  %54 = call @rt.region_alloc(%3, %53)
+  %55 = itop %0
+  %56 = mul %1, %2
+  call @rt.copy(%54, %55, %56)
+  %57 = ptoi %54
+  %58 = const 4
+  %59 = sar %57, %58
+  %60 = const 11
+  %61 = sar %57, %60
+  %62 = xor %59, %61
+  %63 = const 4095
+  %64 = and_ %62, %63
+  %65 = globaladdr @rt.gcache
+  %66 = const 5
+  %67 = mul %64, %66
+  %68 = gep.word %65, %67
+  store %68[0], %57
+  store %68[1], %3
+  store %68[2], %13
+  %69 = mul %37, %7
+  %70 = add %57, %69
+  store %68[3], %70
+  %71 = mul %38, %7
+  %72 = add %57, %71
+  store %68[4], %72
+  ret %54
+b8:
+  %41 = load.i64 %24[1]
+  %42 = ne %41, %3
+  condbr %42, b11, b9
+b9:
+  %43 = load.i64 %24[2]
+  %44 = ne %43, %13
+  %45 = const 0
+  %46 = eq %4, %45
+  %47 = or_ %44, %46
+  condbr %47, b11, b10
+b10:
+  %48 = const 2
+  %49 = mul %37, %48
+  %50 = const 4
+  %51 = lt %49, %50
+  condbr %51, b12, b13
+b11:
+  br b7(%37)
+b12:
+  %52 = const 4
+  br b7(%52)
+b13:
+  br b7(%49)
+}
+
+func @rt.slice_grow8(%0 i64, %1 i64, %2 i64, %3 i64, %4 i64) ptr {
+b0:
+  %5 = const 1
+  %6 = const 1
+  %7 = mul %4, %6
+  %8 = mul %1, %6
+  %9 = add %0, %8
+  %10 = globaladdr @rt.rgen
+  %11 = gep.word %10, %2
+  %12 = load.i64 %11[0]
+  %13 = const 4
+  %14 = sar %0, %13
+  %15 = const 11
+  %16 = sar %0, %15
+  %17 = xor %14, %16
+  %18 = const 4095
+  %19 = and_ %17, %18
+  %20 = globaladdr @rt.gcache
+  %21 = const 5
+  %22 = mul %19, %21
+  %23 = gep.word %20, %22
+  %24 = load.i64 %23[0]
+  %25 = ne %24, %0
+  condbr %25, b1, b2
+b1:
+  %36 = add %1, %4
+  %38 = load.i64 %23[0]
   %39 = ne %38, %0
   condbr %39, b11, b8
 b2:
-  %25 = load.i64 %22[1]
-  %26 = ne %25, %3
-  condbr %26, b1, b3
+  %26 = load.i64 %23[1]
+  %27 = ne %26, %2
+  condbr %27, b1, b3
 b3:
-  %27 = load.i64 %22[2]
-  %28 = ne %27, %11
-  condbr %28, b1, b4
+  %28 = load.i64 %23[2]
+  %29 = ne %28, %12
+  condbr %29, b1, b4
 b4:
-  %29 = load.i64 %22[3]
-  %30 = ne %29, %8
-  condbr %30, b1, b5
+  %30 = load.i64 %23[3]
+  %31 = ne %30, %9
+  condbr %31, b1, b5
 b5:
-  %31 = add %8, %6
-  %32 = load.i64 %22[4]
-  %33 = gt %31, %32
-  condbr %33, b1, b6
+  %32 = add %9, %7
+  %33 = load.i64 %23[4]
+  %34 = gt %32, %33
+  condbr %34, b1, b6
 b6:
-  store %22[3], %31
-  %34 = itop %0
-  ret %34
+  store %23[3], %32
+  %35 = itop %0
+  ret %35
 b7(%37 i64):
-  %52 = mul %37, %2
-  %53 = call @rt.region_alloc(%3, %52)
-  %54 = itop %0
-  %55 = mul %1, %2
-  call @rt.copy(%53, %54, %55)
-  %56 = ptoi %53
-  %57 = const 4
-  %58 = sar %56, %57
-  %59 = const 11
-  %60 = sar %56, %59
-  %61 = xor %58, %60
-  %62 = const 63
-  %63 = and_ %61, %62
-  %64 = globaladdr @rt.gcache
-  %65 = const 5
-  %66 = mul %63, %65
-  %67 = gep.word %64, %66
-  store %67[0], %56
-  store %67[1], %3
-  store %67[2], %11
-  %68 = const 1
-  %69 = add %1, %68
-  %70 = mul %69, %6
-  %71 = add %56, %70
-  store %67[3], %71
-  %72 = mul %37, %6
-  %73 = add %56, %72
-  store %67[4], %73
-  ret %53
+  %52 = call @rt.region_alloc8(%2, %37)
+  %53 = itop %0
+  call @rt.copy8(%52, %53, %1)
+  %54 = ptoi %52
+  %55 = const 4
+  %56 = sar %54, %55
+  %57 = const 11
+  %58 = sar %54, %57
+  %59 = xor %56, %58
+  %60 = const 4095
+  %61 = and_ %59, %60
+  %62 = globaladdr @rt.gcache
+  %63 = const 5
+  %64 = mul %61, %63
+  %65 = gep.word %62, %64
+  store %65[0], %54
+  store %65[1], %2
+  store %65[2], %12
+  %66 = mul %36, %6
+  %67 = add %54, %66
+  store %65[3], %67
+  %68 = mul %37, %6
+  %69 = add %54, %68
+  store %65[4], %69
+  ret %52
 b8:
-  %40 = load.i64 %22[1]
-  %41 = ne %40, %3
+  %40 = load.i64 %23[1]
+  %41 = ne %40, %2
   condbr %41, b11, b9
 b9:
-  %42 = load.i64 %22[2]
-  %43 = ne %42, %11
+  %42 = load.i64 %23[2]
+  %43 = ne %42, %12
   %44 = const 0
-  %45 = eq %4, %44
+  %45 = eq %3, %44
   %46 = or_ %43, %45
   condbr %46, b11, b10
 b10:
@@ -1109,110 +1209,6 @@ b13:
   br b7(%48)
 }
 
-func @rt.slice_grow8(%0 i64, %1 i64, %2 i64, %3 i64) ptr {
-b0:
-  %4 = const 1
-  %5 = const 1
-  %6 = mul %1, %5
-  %7 = add %0, %6
-  %8 = globaladdr @rt.rgen
-  %9 = gep.word %8, %2
-  %10 = load.i64 %9[0]
-  %11 = const 4
-  %12 = sar %0, %11
-  %13 = const 11
-  %14 = sar %0, %13
-  %15 = xor %12, %14
-  %16 = const 63
-  %17 = and_ %15, %16
-  %18 = globaladdr @rt.gcache
-  %19 = const 5
-  %20 = mul %17, %19
-  %21 = gep.word %18, %20
-  %22 = load.i64 %21[0]
-  %23 = ne %22, %0
-  condbr %23, b1, b2
-b1:
-  %34 = const 1
-  %35 = add %1, %34
-  %37 = load.i64 %21[0]
-  %38 = ne %37, %0
-  condbr %38, b11, b8
-b2:
-  %24 = load.i64 %21[1]
-  %25 = ne %24, %2
-  condbr %25, b1, b3
-b3:
-  %26 = load.i64 %21[2]
-  %27 = ne %26, %10
-  condbr %27, b1, b4
-b4:
-  %28 = load.i64 %21[3]
-  %29 = ne %28, %7
-  condbr %29, b1, b5
-b5:
-  %30 = add %7, %5
-  %31 = load.i64 %21[4]
-  %32 = gt %30, %31
-  condbr %32, b1, b6
-b6:
-  store %21[3], %30
-  %33 = itop %0
-  ret %33
-b7(%36 i64):
-  %51 = call @rt.region_alloc8(%2, %36)
-  %52 = itop %0
-  call @rt.copy8(%51, %52, %1)
-  %53 = ptoi %51
-  %54 = const 4
-  %55 = sar %53, %54
-  %56 = const 11
-  %57 = sar %53, %56
-  %58 = xor %55, %57
-  %59 = const 63
-  %60 = and_ %58, %59
-  %61 = globaladdr @rt.gcache
-  %62 = const 5
-  %63 = mul %60, %62
-  %64 = gep.word %61, %63
-  store %64[0], %53
-  store %64[1], %2
-  store %64[2], %10
-  %65 = const 1
-  %66 = add %1, %65
-  %67 = mul %66, %5
-  %68 = add %53, %67
-  store %64[3], %68
-  %69 = mul %36, %5
-  %70 = add %53, %69
-  store %64[4], %70
-  ret %51
-b8:
-  %39 = load.i64 %21[1]
-  %40 = ne %39, %2
-  condbr %40, b11, b9
-b9:
-  %41 = load.i64 %21[2]
-  %42 = ne %41, %10
-  %43 = const 0
-  %44 = eq %3, %43
-  %45 = or_ %42, %44
-  condbr %45, b11, b10
-b10:
-  %46 = const 2
-  %47 = mul %35, %46
-  %48 = const 4
-  %49 = lt %47, %48
-  condbr %49, b12, b13
-b11:
-  br b7(%35)
-b12:
-  %50 = const 4
-  br b7(%50)
-b13:
-  br b7(%47)
-}
-
 func @rt.map_grow(%0 ptr, %1 i64) ptr {
 b0:
   %2 = load.i64 %0[0]
@@ -1226,114 +1222,116 @@ b0:
 b1(%5 ptr, %6 ptr):
   ret %5
 b2:
-  %69 = mul %3, %1
-  %70 = call @rt.slice_grow(%2, %3, %1, %4, %38)
-  condbr %38, b21, b22
+  %70 = mul %3, %1
+  %71 = const 1
+  %72 = call @rt.slice_grow(%2, %3, %1, %4, %39, %71)
+  condbr %39, b21, b22
 b3:
-  %42 = const 16
-  br b11(%42)
+  %43 = const 16
+  br b11(%43)
 b4:
   %11 = const 1
-  %12 = call @rt.slice_grow(%2, %3, %1, %4, %11)
-  %13 = mul %3, %1
-  %14 = gep.word %12, %13
-  br b1(%12, %14)
+  %12 = const 1
+  %13 = call @rt.slice_grow(%2, %3, %1, %4, %11, %12)
+  %14 = mul %3, %1
+  %15 = gep.word %13, %14
+  br b1(%13, %15)
 b5:
-  %15 = call @rt.grow_try(%2, %3, %1, %4)
-  %16 = const 0
-  %17 = ne %15, %16
-  condbr %17, b6, b7
+  %16 = call @rt.grow_try(%2, %3, %1, %4)
+  %17 = const 0
+  %18 = ne %16, %17
+  condbr %18, b6, b7
 b6:
-  %18 = itop %2
   %19 = itop %2
-  %20 = mul %3, %1
-  %21 = gep.word %19, %20
-  br b1(%18, %21)
+  %20 = itop %2
+  %21 = mul %3, %1
+  %22 = gep.word %20, %21
+  br b1(%19, %22)
 b7:
-  %22 = load.i64 %0[3]
-  %24 = const 0
-  %25 = ne %22, %24
-  %26 = const 0
-  condbr %25, b9, b8(%26)
-b8(%23 i64):
-  %37 = const 1
-  %38 = xor %23, %37
-  condbr %38, b2, b10
+  %23 = load.i64 %0[3]
+  %25 = const 0
+  %26 = ne %23, %25
+  %27 = const 0
+  condbr %26, b9, b8(%27)
+b8(%24 i64):
+  %38 = const 1
+  %39 = xor %24, %38
+  condbr %39, b2, b10
 b9:
-  %27 = itop %22
-  %28 = load.i64 %27[2]
-  %29 = const 3
-  %30 = add %28, %29
-  %31 = const 8
-  %32 = mul %30, %31
-  %33 = add %22, %32
-  %34 = region.bump %4
-  %35 = ptoi %34
-  %36 = eq %35, %33
-  br b8(%36)
+  %28 = itop %23
+  %29 = load.i64 %28[2]
+  %30 = const 3
+  %31 = add %29, %30
+  %32 = const 8
+  %33 = mul %31, %32
+  %34 = add %23, %33
+  %35 = region.bump %4
+  %36 = ptoi %35
+  %37 = eq %36, %34
+  br b8(%37)
 b10:
-  %39 = const 8
-  %40 = lt %8, %39
-  condbr %40, b2, b3
-b11(%41 i64):
-  %43 = const 4
-  %44 = mul %8, %43
-  %45 = lt %41, %44
-  condbr %45, b12, b13
+  %40 = const 8
+  %41 = lt %8, %40
+  condbr %41, b2, b3
+b11(%42 i64):
+  %44 = const 4
+  %45 = mul %8, %44
+  %46 = lt %42, %45
+  condbr %46, b12, b13
 b12:
-  %46 = const 2
-  %47 = mul %41, %46
-  br b11(%47)
+  %47 = const 2
+  %48 = mul %42, %47
+  br b11(%48)
 b13:
-  %48 = const 3
-  %49 = add %41, %48
-  %50 = globaladdr @rt.meta
-  %51 = gep.word %50, %4
-  store %51[1], %22
-  %52 = const 16
-  %53 = mul %41, %52
-  %54 = const 2097152
-  %55 = add %41, %54
-  %57 = lt %53, %55
-  condbr %57, b15, b16
-b14(%56 i64):
-  %58 = const 3
-  %59 = add %56, %58
-  %60 = region.alloc %4, %59
-  %62 = const 0
-  br b17(%62)
+  %49 = const 3
+  %50 = add %42, %49
+  %51 = globaladdr @rt.meta
+  %52 = gep.word %51, %4
+  store %52[1], %23
+  %53 = const 16
+  %54 = mul %42, %53
+  %55 = const 2097152
+  %56 = add %42, %55
+  %58 = lt %54, %56
+  condbr %58, b15, b16
+b14(%57 i64):
+  %59 = const 3
+  %60 = add %57, %59
+  %61 = region.alloc %4, %60
+  %63 = const 0
+  br b17(%63)
 b15:
-  br b14(%53)
+  br b14(%54)
 b16:
-  br b14(%55)
-b17(%61 i64):
-  %63 = lt %61, %49
-  condbr %63, b18, b19
+  br b14(%56)
+b17(%62 i64):
+  %64 = lt %62, %50
+  condbr %64, b18, b19
 b18:
-  %64 = gep.word %60, %61
-  %65 = const 0
-  store %64[0], %65
-  %66 = const 1
-  %67 = add %61, %66
-  br b17(%67)
+  %65 = gep.word %61, %62
+  %66 = const 0
+  store %65[0], %66
+  %67 = const 1
+  %68 = add %62, %67
+  br b17(%68)
 b19:
-  store %60[2], %41
-  %68 = ptoi %60
-  store %0[3], %68
+  store %61[2], %42
+  %69 = ptoi %61
+  store %0[3], %69
   br b2
 b20:
-  %73 = load.i64 %0[3]
-  %74 = itop %73
-  %75 = ptoi %70
-  store %74[0], %75
+  %75 = load.i64 %0[3]
+  %76 = itop %75
+  %77 = ptoi %72
+  store %76[0], %77
   br b21
 b21:
-  %76 = gep.word %70, %69
-  br b1(%70, %76)
+  %78 = gep.word %72, %70
+  br b1(%72, %78)
 b22:
-  %71 = const 8
-  %72 = lt %8, %71
-  condbr %72, b21, b20
+  %73 = const 8
+  %74 = lt %8, %73
+  condbr %74, b21, b20
 }
 
 func @rt.grow_try(%0 i64, %1 i64, %2 i64, %3 i64) i64 {
@@ -1350,7 +1348,7 @@ b0:
   %13 = const 11
   %14 = sar %0, %13
   %15 = xor %12, %14
-  %16 = const 63
+  %16 = const 4095
   %17 = and_ %15, %16
   %18 = globaladdr @rt.gcache
   %19 = const 5

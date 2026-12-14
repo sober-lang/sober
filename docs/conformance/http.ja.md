@@ -190,7 +190,7 @@ RFC 9113（HTTP/2）とRFC 7541（HPACK）がサーバーに課すMUSTとMUST NO
 | RFC 9113 5.2.1・6.9.1: 相手が広告した流れの窓（ストリームと接続）を越えて送らない | 対応 | `testdata/h2spec/pass.txt`: http2/6.9.1/1 ok<br>`std/http/server.TestH2WindowStall` |
 | RFC 9113 5.2.2: ハンドラが走っている間も、接続のフレームを受け続ける（遅いハンドラが同じ接続の他のストリームを止めない） | 対応 | `std/http/server.TestH2SlowFast` |
 | RFC 9113 5.4.1: 接続の誤りではGOAWAYを送ってからTCPの接続を閉じる | 対応 | `testdata/h2spec/pass.txt`: http2/5.4.1/1 ok<br>`std/http/server.TestH2RstBudget` |
-| RFC 9113 5.4.2: ストリームの誤りではそのストリームにRST_STREAMを送り、接続は続ける（routeのpanicや予算の超過でストリームの子が死んだら、INTERNAL_ERROR） | 対応 | `std/http/server.TestH2ChildDeath`<br>`std/http/server.TestH2TlsChildDeath` |
+| RFC 9113 5.4.2: ストリームの誤りではそのストリームにRST_STREAMを送り、接続は続ける（routeのpanicや、プールの上限かプロセス全体のメモリ上限を越える確保でストリームの子が死んだら、INTERNAL_ERROR） | 対応 | `std/http/server.TestH2ChildDeath`<br>`std/http/server.TestH2TlsChildDeath` |
 | RFC 9113 5.5: 知らない拡張のフレームと知らない設定は無視する・ヘッダのブロックの途中の拡張のフレームはPROTOCOL_ERRORの接続の誤り | 対応 | `testdata/h2spec/pass.txt`: http2/5.5/1 ok<br>`testdata/h2spec/pass.txt`: http2/5.5/2 ok<br>`testdata/h2spec/pass.txt`: http2/6.5.2/5 ok |
 | RFC 9113 6.1: ストリームID 0のDATAと、埋め草の長さが中身の長さ以上のDATAはPROTOCOL_ERRORの接続の誤り | 対応 | `testdata/h2spec/pass.txt`: http2/6.1/1 ok<br>`testdata/h2spec/pass.txt`: http2/6.1/3 ok<br>`testdata/h2spec/pass.txt`: generic/3.1/3 ok |
 | RFC 9113 6.2: ストリームID 0のHEADERSと、埋め草の長さが中身の長さ以上のHEADERSはPROTOCOL_ERRORの接続の誤り | 対応 | `testdata/h2spec/pass.txt`: http2/6.2/3 ok<br>`testdata/h2spec/pass.txt`: http2/6.2/4 ok<br>`testdata/h2spec/pass.txt`: generic/3.2/2 ok |

@@ -88,8 +88,9 @@ func served(l net.Listener, w string) string {
 func serveOne(l net.Listener, w string) (int, error?) {
     // /m = 1 MiB（1ファイル128 KiBまで）・/z = 持たない
     rs := http.server.Merge(http.server.Static("/m", w + "/www", memory: 1048576), http.server.Static("/z", w + "/off", memory: 0))
+    t := http.server.NewTable(rs)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))?
+        http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))?
         break
     }
     return 0, nil

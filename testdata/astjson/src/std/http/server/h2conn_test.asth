@@ -1,8 +1,10 @@
-@@full	733599f4a667d41e	36002	1261584
+@@full	4bdd00f4c04e7c56	40763	1433219
 @head	332b7278e26887b7	0	515
 func TestH2BodyBig	9815f2acb9778216	117	3664
 func TestH2BodyGrow	2ddd7d81a9bf17ba	97	3030
+func TestH2CancelReopen	43712dab9c122e60	68	2158
 func TestH2ChildDeath	5e758a31c99d5578	58	1893
+func TestH2ChildDeathWait	738e57eaf07779b7	58	1899
 func TestH2Conns	3a8396f02a3e3dc6	8	330
 func TestH2ConnsBudget	e126818837cbf44e	8	335
 func TestH2CtlFlood	7a98e858db8912d7	75	2377
@@ -13,9 +15,11 @@ func TestH2HostileConn	5950c3e46610b39b	432	13944
 func TestH2HostileStreams	29f7bcf6f81a287c	165	4988
 func TestH2Malformed	7d939f7604b090dc	228	7489
 func TestH2One	9f3cf2b2b8111eba	41	1343
+func TestH2OverLimit	b881eb3934242f38	45	1559
 func TestH2Queue	c360752fce83ac9e	86	2899
 func TestH2RapidResetChunk	b332c9fb0de9cd06	60	1990
 func TestH2RstBudget	effb0365594be732	14	562
+func TestH2SlotShortNoClose	d001463dcac2ffba	121	3870
 func TestH2SlowFast	3d9bf45d85d2185b	55	1705
 func TestH2StallDrain	bb465ac6c6983d75	18	647
 func TestH2Stream	aa521ac4ccc8b232	100	3143
@@ -44,6 +48,11 @@ func h2nPeers	8a0d5a0b4171f5ad	131	4232
 func h2nProbe	8a00cf6dad586db2	23	818
 func h2nRun	0344eda9f0ce0da4	111	3706
 func h2nServe	f2c0eae59e170800	42	1439
+func h2pClient	6de1124840ece702	290	9766
+func h2pPart	39ecbf759cc8bc32	72	2623
+func h2pRun	88e46e842ad7b5d1	23	891
+func h2pRun2	756f56d17e081ac5	89	3015
+func h2pSids	2e4d1a00a56d0874	30	1118
 func h2qRoute	f62c242cfce9f83c	13	529
 func h2qRun2	b39766157ea0827c	96	3284
 func h2qServe	47833344d62d99ec	24	806
@@ -59,7 +68,7 @@ func h2tClient	555fb3e125a63720	445	14749
 func h2tLong	572fd863c2ddf677	31	1090
 func h2tPut	30c6650cbb980abf	42	1595
 func h2tRequests	c6977519a9e6dfd5	148	5047
-func h2tRoute	fdd5aec32bd1cf7e	200	6881
+func h2tRoute	b07f7c4e66871280	242	8194
 func h2tRun	97285f40e88ebcdf	15	612
 func h2tRun2	697cf31528febc49	84	2849
 func h2tSeen	ca8d18756e20358a	28	1008

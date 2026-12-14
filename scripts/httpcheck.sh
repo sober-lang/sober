@@ -34,7 +34,8 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SRV_WORK=1" "SOB
         tlsenv="SRV_TLS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
         tlsarg=--tls ;;
     esac
-    mkdir -p "$W/gate"
+    # 合図の置き場は構成ごとに空にする（check.tsの合図の番号はpidの下3桁を使うので、前の構成の合図が残ると、srvが受け手を待たずに2つ目を送る）
+    rm -rf "$W/gate" && mkdir -p "$W/gate"
     env $cfg $tlsenv SOBER_FLIGHT="$W/flight" DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/static/www" SRV_GATE_DIR="$W/gate" "$W/srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
     port=
@@ -149,6 +150,22 @@ if [ -f "$W/srv.m95" ]; then
     kill $SP 2>/dev/null; wait $SP 2>/dev/null; SP=
     sum="$sum [TLS sink capacity 2 (mutant 95) W2: $(echo "$out" | sed -n 's/^check: \([0-9]* passed, [0-9]* failed\).*/\1/p')]"
 fi
+# 符号化の版を引く鍵（staticGet の続けて引く口）: static-ver-basekey = .br の版を元の名前の鍵で引く（元の本文を br として送る）。
+# 版の本文の確かめ（static precompressed br）が落ちること
+"$S2" build testdata/httpcheck/srv.sober --emit=elf --passes --rt-mutant=static-ver-basekey -o "$W/srv.mvk" > "$W/build.mvk.log" 2>&1 || { echo "httpcheck: FAIL build srv mutant static-ver-basekey"; fail=1; }
+rm -rf "$W/staticvk" "$W/gatevk" && mkdir -p "$W/staticvk/www" "$W/gatevk"
+env SOBER_WORKERS=1 DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/staticvk/www" SRV_GATE_DIR="$W/gatevk" "$W/srv.mvk" 0 > "$W/srvvk.out" 2> /dev/null &
+VP=$!
+vport=
+for i in $(seq 100); do vport=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srvvk.out"); [ -n "$vport" ] && break; sleep 0.05; done
+if [ -z "$vport" ]; then
+    echo "httpcheck: FAIL mutant static-ver-basekey — server did not start"; fail=1
+else
+    out=$(timeout 120 node --experimental-strip-types --experimental-eventsource --no-warnings testdata/httpcheck/check.ts "$vport" --static "$W/staticvk" --gate-dir "$W/gatevk" 2>&1)
+    echo "$out" | grep -q "FAIL static precompressed br" || { echo "httpcheck: FAIL — mutant static-ver-basekey was not caught by static precompressed br"; fail=1; }
+fi
+kill $VP 2>/dev/null
+wait $VP 2>/dev/null
 # 公開のtls.Send / tls.Put / tls.Flushの送りの失敗（testdata/tlserr）: 相手がRSTで切った後の送りの失敗を、その呼び出しが返す（W2・W8）。
 # ミュータント96（op 13がいつも完了を待たない）のsrvでは、handlerの最後のtls.Sendの失敗がhandlerに返らないこと
 tlserr() { # tlserr <srv> <mode> <W> → handlerが書いた行

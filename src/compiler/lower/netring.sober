@@ -1314,12 +1314,17 @@ func tpWait(st mut St, rg int, nr int) {
 
 // fd（記録 np）へ SEND を積む（msg_flags = mfl・持ち主の ring で枠があれば IOSQE_FIXED_FILE + 枠）
 func sendSqe(st mut St, rg int, np int, fd int, addr int, n int, mfl int, ud int) {
+    sendSqeOp(mut st, rg, np, fd, addr, n, mfl, ud, 26)
+}
+
+// sendSqe の opcode を選ぶ形（26 = SEND・9 = SENDMSG〔addr = msghdr の番地〕）
+func sendSqeOp(st mut St, rg int, np int, fd int, addr int, n int, mfl int, ud int, opc int) {
     zero := iconst(mut st, 0)
     lk := load(mut st, np, NR_LNK)
     s1 := bin(mut st, BAnd, bin(mut st, BSar, lk, iconst(mut st, 32)), iconst(mut st, 65535))
     fx := bin(mut st, BAnd, cmp(mut st, CNe, s1, zero), cmp(mut st, CEq, bin(mut st, BSar, lk, iconst(mut st, 48)), load(mut st, globaladdr(mut st, st.wkG), WK_ID)))
     sfd := bin(mut st, BAdd, fd, bin(mut st, BMul, fx, bin(mut st, BSub, urAdd(mut st, s1, -1), fd)))
-    urSqe(mut st, rg, bin(mut st, BOr, bin(mut st, BOr, iconst(mut st, 26), bin(mut st, BShl, fx, iconst(mut st, 8))), bin(mut st, BShl, sfd, iconst(mut st, 32))), addr, bin(mut st, BOr, n, bin(mut st, BShl, mfl, iconst(mut st, 32))), ud, zero)
+    urSqe(mut st, rg, bin(mut st, BOr, bin(mut st, BOr, iconst(mut st, opc), bin(mut st, BShl, fx, iconst(mut st, 8))), bin(mut st, BShl, sfd, iconst(mut st, 32))), addr, bin(mut st, BOr, n, bin(mut st, BShl, mfl, iconst(mut st, 32))), ud, zero)
 }
 
 // 送り 1 回（SEND〔MSG_NOSIGNAL〕を積んで完了まで park — N8'）: 送れたバイト数 / 負の errno（期限は ASYNC_CANCEL → -110）
@@ -1360,7 +1365,18 @@ func wbReap(st mut St, rec int, ud int, res int, hn BlkRef) {
     nr := nrAt(mut st, load(mut st, globaladdr(mut st, st.mnG), MN_NTAB), bin(mut st, BAnd, ud, fdMaskC(mut st)))
     np := itop(mut st, nr)
     s := sstGet(mut st, np)
-    ln := sstLen(mut st, s)
+    ln0 := sstLen(mut st, s)
+    // 集める送り（op 36）は長さの欄が0で、合計はチャンクの頭の語1（16ビットの欄に入らない）
+    bLj := newBlock(mut st)
+    ln := param(mut st, bLj, TyI64)
+    bLg := newBlock(mut st)
+    bLs := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, ln0, zero), bLg, -1, bLs, -1)
+    setCur(mut st, bLg)
+    br(mut st, bLj, list1(mut st, load(mut st, itop(mut st, blkAddr(mut st, rec, bin(mut st, BSar, s, iconst(mut st, 19)))), GT_TOT)))
+    setCur(mut st, bLs)
+    br(mut st, bLj, list1(mut st, ln0))
+    setCur(mut st, bLj)
     frRecP(mut st, FK_SEND, bin(mut st, BAnd, ud, fdMaskC(mut st)), ln, res)
     bFull := newBlock(mut st)
     bNot := newBlock(mut st)
@@ -1840,6 +1856,234 @@ func commitPost(st mut St, rg int, np int, fd int, wa int, k int, ln int) {
     frRecP(mut st, FK_POST, fd, ln, iconst(mut st, 1))
 }
 
+// 集める送り（std/http/serverのHTTP/2の平文 — 1つの波の応答を1回のSENDMSGに）: 予約した送り場のチャンクを次の形に使う。
+// 語0 = iovecの項の数・語1 = 合計のバイト数・[GT_HEAD, GT_IOV) = 積んだバイト（フレームの頭とHEADERSのブロック）・
+// [GT_IOV, GT_MH) = iovecの列（GT_NIOV項）・[GT_MH, WB_MAX) = msghdr。予約の印は送りの状態の種類0・長さ = バイトの先端（> 0）で、TLSのPut（op 12）と同じ。
+// 本文は写さずに、呼び手の範囲（溜めのチャンク）をiovecの項で参照する。呼び手は送り（op 36）が返るまで範囲を返さない
+const GT_TOT = 1
+const GT_HEAD = 16
+const GT_NIOV = 256
+const GT_MH = 16320
+const GT_IOV = 12224
+
+// 1回の集める送りの項の数の上限。ミュータントgather-small・gather-fallback-unordered・gather-fallback-drop（テスト群）: 5項に見る（奇数 — バイトの積みと本文の参照の両方で満ちる）
+// （波の途中で予約が満ちて今の送りへ倒れる道を通す — 後の2つはstdの倒れる道も壊す）
+func gtNiov(m string) int {
+    return if mutIs(m, "gather-small") || mutIs(m, "gather-fallback-unordered") || mutIs(m, "gather-fallback-drop") { 5 } else { GT_NIOV }
+}
+
+// 予約が無ければ空きのチャンクを取って予約する。予約のチャンクの番号を返す（-1 = 予約が無く取れない）。sは今の送りの状態
+func gatherResv(st mut St, rg int, np int, s int) int {
+    zero := iconst(mut st, 0)
+    rp := itop(mut st, rg)
+    bJ := newBlock(mut st)
+    k := param(mut st, bJ, TyI64)
+    bHas := newBlock(mut st)
+    bNew := newBlock(mut st)
+    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CEq, bin(mut st, BAnd, s, iconst(mut st, 3)), zero), cmp(mut st, CGt, sstLen(mut st, s), zero)), bHas, -1, bNew, -1)
+    setCur(mut st, bHas)
+    br(mut st, bJ, list1(mut st, bin(mut st, BSar, s, iconst(mut st, 19))))
+    setCur(mut st, bNew)
+    // ミュータント95（テスト群）: 送り場をチャンク2つに見る（尽きて今の送りへ倒れる道を通す — 送信バッファのPutと同じ口）
+    room := bin(mut st, BOr, cmp(mut st, CNe, load(mut st, rp, UR_WBF), zero), cmp(mut st, CLt, load(mut st, rp, UR_WBN), iconst(mut st, if mutIs(st.rtMut, "95") { 2 } else { WB_NBLK })))
+    bOk := newBlock(mut st)
+    bNo := newBlock(mut st)
+    condbr(mut st, bin(mut st, BAnd, room, cmp(mut st, CEq, s, zero)), bOk, -1, bNo, -1)
+    setCur(mut st, bNo)
+    frRecP(mut st, FK_POST, iconst(mut st, 0), iconst(mut st, 0), iconst(mut st, 5))
+    br(mut st, bJ, list1(mut st, iconst(mut st, -1)))
+    setCur(mut st, bOk)
+    k2 := wbTake(mut st, rg)
+    wa := itop(mut st, bin(mut st, BAdd, load(mut st, rp, UR_WB), bin(mut st, BMul, k2, iconst(mut st, WB_MAX))))
+    store(mut st, wa, 0, zero)
+    store(mut st, wa, GT_TOT, zero)
+    sstSet(mut st, np, sstMake(mut st, zero, iconst(mut st, GT_HEAD), k2))
+    br(mut st, bJ, list1(mut st, k2))
+    setCur(mut st, bJ)
+    return k
+}
+
+// 予約の前置き（op 34・35・36）: ringのパスで送信バッファリングが切られていなければ (rg, np) を返す。でなければ -1 を返して終わる
+func gatherPre(st mut St, fd int) (int, int) {
+    zero := iconst(mut st, 0)
+    rg, nr := nrRing(mut st, fd)
+    bRg := branchIf(mut st, cmp(mut st, CEq, nr, zero))
+    ret(mut st, iconst(mut st, -1))
+    setCur(mut st, bRg)
+    rp := itop(mut st, rg)
+    bPm := branchIf(mut st, bin(mut st, BOr, cmp(mut st, CEq, load(mut st, rp, UR_FUSE), zero), cmp(mut st, CEq, load(mut st, rp, UR_WB), zero)))
+    ret(mut st, iconst(mut st, -1))
+    setCur(mut st, bPm)
+    return rg, nr
+}
+
+// op 34（fd・a = 番地・b = 長さ）: バイト列を予約のチャンクのバイトの先端へ写し、iovecの最後の項が先端で終わっていれば伸ばし、でなければ項を足して1を返す。
+// 予約が無ければ取る。入らない（バイトの領域か項の数が尽きた・チャンクが取れない・前の送りが片付いていない）は0（何もしない）。
+// ringのパスでない・送信バッファリングが切られている・送り場が無いは −1。taskはスリープしない
+func gatherPut(st mut St, fd int) {
+    zero := iconst(mut st, 0)
+    n := 3
+    rg, nr := gatherPre(mut st, fd)
+    np := itop(mut st, nr)
+    rp := itop(mut st, rg)
+    k := gatherResv(mut st, rg, np, sstGet(mut st, np))
+    bK := branchIf(mut st, cmp(mut st, CLt, k, zero))
+    ret(mut st, zero)
+    setCur(mut st, bK)
+    s := sstGet(mut st, np)
+    fr := sstLen(mut st, s)
+    wa := bin(mut st, BAdd, load(mut st, rp, UR_WB), bin(mut st, BMul, k, iconst(mut st, WB_MAX)))
+    wp := itop(mut st, wa)
+    ni := load(mut st, wp, 0)
+    dst := bin(mut st, BAdd, wa, fr)
+    nf := bin(mut st, BAdd, fr, n)
+    // 最後の項がバイトの先端で終わっているか（項が無ければ0）
+    li := bin(mut st, BAdd, wa, bin(mut st, BAdd, iconst(mut st, GT_IOV - 16), bin(mut st, BMul, ni, iconst(mut st, 16))))
+    hasL := cmp(mut st, CGt, ni, zero)
+    bLx := newBlock(mut st)
+    ext := param(mut st, bLx, TyI64)
+    bLl := newBlock(mut st)
+    bLn := newBlock(mut st)
+    condbr(mut st, hasL, bLl, -1, bLn, -1)
+    setCur(mut st, bLl)
+    lp := itop(mut st, li)
+    br(mut st, bLx, list1(mut st, cmp(mut st, CEq, bin(mut st, BAdd, load(mut st, lp, 0), load(mut st, lp, 1)), dst)))
+    setCur(mut st, bLn)
+    br(mut st, bLx, list1(mut st, zero))
+    setCur(mut st, bLx)
+    full := bin(mut st, BOr, cmp(mut st, CGt, nf, iconst(mut st, GT_IOV)), bin(mut st, BAnd, cmp(mut st, CEq, ext, zero), cmp(mut st, CGe, ni, iconst(mut st, gtNiov(st.rtMut)))))
+    bFit := branchIf(mut st, full)
+    frRecP(mut st, FK_POST, fd, n, iconst(mut st, 6))
+    ret(mut st, zero)
+    setCur(mut st, bFit)
+    call(mut st, st.rtCopy8, list3(mut st, itop(mut st, dst), itop(mut st, 2), n))
+    bE := newBlock(mut st)
+    bA := newBlock(mut st)
+    bJ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, ext, zero), bE, -1, bA, -1)
+    setCur(mut st, bE)
+    lp2 := itop(mut st, li)
+    store(mut st, lp2, 1, bin(mut st, BAdd, load(mut st, lp2, 1), n))
+    br(mut st, bJ, -1)
+    setCur(mut st, bA)
+    ip := itop(mut st, bin(mut st, BAdd, li, iconst(mut st, 16)))
+    store(mut st, ip, 0, dst)
+    store(mut st, ip, 1, n)
+    store(mut st, wp, 0, urAdd(mut st, ni, 1))
+    br(mut st, bJ, -1)
+    setCur(mut st, bJ)
+    store(mut st, wp, GT_TOT, bin(mut st, BAdd, load(mut st, wp, GT_TOT), n))
+    sstSet(mut st, np, sstMake(mut st, zero, nf, k))
+    ret(mut st, iconst(mut st, 1))
+}
+
+// op 35（fd・a = 番地・b = 長さ）: 範囲 [a, a + b) をiovecの項として足して1を返す（写さない — 呼び手はop 36が返るまで範囲を書き換えない・返さない）。
+// 予約が無ければ取る。項が尽きた・チャンクが取れない・前の送りが片付いていないは0。ringのパスでない等は −1
+func gatherRef(st mut St, fd int) {
+    zero := iconst(mut st, 0)
+    n := 3
+    rg, nr := gatherPre(mut st, fd)
+    np := itop(mut st, nr)
+    rp := itop(mut st, rg)
+    k := gatherResv(mut st, rg, np, sstGet(mut st, np))
+    bK := branchIf(mut st, cmp(mut st, CLt, k, zero))
+    ret(mut st, zero)
+    setCur(mut st, bK)
+    wp := itop(mut st, bin(mut st, BAdd, load(mut st, rp, UR_WB), bin(mut st, BMul, k, iconst(mut st, WB_MAX))))
+    ni := load(mut st, wp, 0)
+    bFit := branchIf(mut st, cmp(mut st, CGe, ni, iconst(mut st, gtNiov(st.rtMut))))
+    frRecP(mut st, FK_POST, fd, n, iconst(mut st, 7))
+    ret(mut st, zero)
+    setCur(mut st, bFit)
+    ip := itop(mut st, bin(mut st, BAdd, ptoi(mut st, wp), bin(mut st, BAdd, iconst(mut st, GT_IOV), bin(mut st, BMul, ni, iconst(mut st, 16)))))
+    store(mut st, ip, 0, 2)
+    store(mut st, ip, 1, n)
+    store(mut st, wp, 0, urAdd(mut st, ni, 1))
+    store(mut st, wp, GT_TOT, bin(mut st, BAdd, load(mut st, wp, GT_TOT), n))
+    ret(mut st, iconst(mut st, 1))
+}
+
+// op 36（fd）: 予約のチャンクのiovecの列でSENDMSG（MSG_NOSIGNAL | MSG_WAITALL）を積み、完了を待って1（誤りなら負のerrno・期限と孤児はop 13と同じ）を返す。
+// チャンクは完了の取り込み（wbReap）が返す。完了の前には返さない。合計が0なら送らずにチャンクを返して1。予約が無ければ0
+func gatherSend(st mut St, fd int) {
+    zero := iconst(mut st, 0)
+    rg, nr := nrRing(mut st, fd)
+    bRg := branchIf(mut st, cmp(mut st, CEq, nr, zero))
+    ret(mut st, zero)
+    setCur(mut st, bRg)
+    rp := itop(mut st, rg)
+    np := itop(mut st, nr)
+    s := sstGet(mut st, np)
+    bR := branchIf(mut st, bin(mut st, BOr, cmp(mut st, CNe, bin(mut st, BAnd, s, iconst(mut st, 3)), zero), cmp(mut st, CEq, sstLen(mut st, s), zero)))
+    ret(mut st, zero)
+    setCur(mut st, bR)
+    k := bin(mut st, BSar, s, iconst(mut st, 19))
+    wa := bin(mut st, BAdd, load(mut st, rp, UR_WB), bin(mut st, BMul, k, iconst(mut st, WB_MAX)))
+    wp := itop(mut st, wa)
+    tot := load(mut st, wp, GT_TOT)
+    bT := branchIf(mut st, cmp(mut st, CEq, tot, zero))
+    sstSet(mut st, np, zero)
+    wbFree(mut st, rg, k)
+    ret(mut st, iconst(mut st, 1))
+    setCur(mut st, bT)
+    me := waitSelf(mut st)
+    if st.orphOn {
+        ov := orphEnter(mut st, me, OK_SEND)
+        bOv := branchIf(mut st, cmp(mut st, CNe, ov, zero))
+        sstSet(mut st, np, zero)
+        wbFree(mut st, rg, k)
+        ret(mut st, ov)
+        setCur(mut st, bOv)
+    }
+    sndCharge(mut st, np, fd, tot)
+    mh := itop(mut st, bin(mut st, BAdd, wa, iconst(mut st, GT_MH)))
+    store(mut st, mh, 0, zero)
+    store(mut st, mh, 1, zero)
+    store(mut st, mh, 2, bin(mut st, BAdd, wa, iconst(mut st, GT_IOV)))
+    store(mut st, mh, 3, load(mut st, wp, 0))
+    store(mut st, mh, 4, zero)
+    store(mut st, mh, 5, zero)
+    store(mut st, mh, 6, zero)
+    wk := globaladdr(mut st, st.wkG)
+    sstSet(mut st, np, sstMake(mut st, iconst(mut st, SS_FLY), zero, k))
+    sendSqeOp(mut st, rg, np, fd, ptoi(mut st, mh), iconst(mut st, 1), iconst(mut st, 16384 + 256), bin(mut st, BOr, fd, iconst(mut st, TAG_WSEND)), 9)
+    store(mut st, wk, WK_FUSEQ, urAdd(mut st, load(mut st, wk, WK_FUSEQ), 1))
+    store(mut st, wk, WK_IOFLY, urAdd(mut st, load(mut st, wk, WK_IOFLY), 1))
+    frRecP(mut st, FK_POST, fd, tot, iconst(mut st, 8))
+    call(mut st, st.rtUpoll, list1(mut st, iconst(mut st, 2)))
+    if mutIs(st.rtMut, "gather-send-early") {
+        if st.orphOn {
+            orphLeave(mut st, me)
+        }
+        ret(mut st, iconst(mut st, 1))
+        return
+    }
+    bDone := newBlock(mut st)
+    r := param(mut st, bDone, TyI64)
+    sl := newBlock(mut st)
+    br(mut st, sl, -1)
+    setCur(mut st, sl)
+    ss := sstGet(mut st, np)
+    sk := bin(mut st, BAnd, ss, iconst(mut st, 3))
+    bSf := branchIf(mut st, cmp(mut st, CEq, sk, iconst(mut st, SS_FLY)))
+    wr := wbWaitFly(mut st, rg, nr, fd, ss)
+    bWo := branchIf(mut st, cmp(mut st, CNe, wr, zero))
+    br(mut st, bDone, list1(mut st, wr))
+    setCur(mut st, bWo)
+    br(mut st, sl, -1)
+    setCur(mut st, bSf)
+    bSe := branchIf(mut st, cmp(mut st, CEq, sk, iconst(mut st, SS_ERR)))
+    sstSet(mut st, np, zero)
+    br(mut st, bDone, list1(mut st, bin(mut st, BSub, zero, sstLen(mut st, ss))))
+    setCur(mut st, bSe)
+    br(mut st, bDone, list1(mut st, iconst(mut st, 1)))
+    setCur(mut st, bDone)
+    if st.orphOn {
+        orphLeave(mut st, me)
+    }
+    ret(mut st, r)
+}
+
 // rt.netop(op, fd, a, b): op 1 = 送り（a = 番地・b = 長さ → 送れたバイト数 / 負のerrno —io_uringのパスはSENDの完了待ち・でなければsendto〔EAGAINは呼び手が待つ〕）・
 // op 2 = 閉じ（a = 1はtaskの出口 → 0 / 負のerrno —io_uringのパスはRECV / ACCEPTを止めてスロット〔listenerなら列のfd〕を始末し記録を消してからclose・
 // task の出口なら close も ring へ）・
@@ -1861,7 +2105,8 @@ func commitPost(st mut St, rg int, np int, fd int, wa int, k int, ln int) {
 // op 30 = プールの節 fd の taskの数の天井を a にする（→ 0 — std/task の ServePool: Serve の節の入場を本数で判定する）・
 // op 31 = 署名の列で順番を待つ（→ 0 / -110。sign.sober。定数のopとして呼び出し点で組む）・
 // op 32 = net.Serve の受け付けのループの accept の失敗の扱い（fd = Serve のプールの節・a = 正の errno・b = 続いた一時的な失敗の数 → acceptRetryOp）・
-// op 33 = fd の送りを閉じる（shutdown SHUT_WR — 未完の送りを待ってから → 0 / 負の errno — shutWriteOp）
+// op 33 = fd の送りを閉じる（shutdown SHUT_WR — 未完の送りを待ってから → 0 / 負の errno — shutWriteOp）・
+// op 34・35・36 = 集める送りのバイトを積む・範囲の項を積む・SENDMSGで送って完了を待つ（gatherPut・gatherRef・gatherSend）
 func buildNetOp(st mut St) {
     begin(mut st, chF(mut st, NETF_OP))
     op := 0
@@ -1915,6 +2160,28 @@ func buildNetOp(st mut St) {
         ret(mut st, zero)
     }
     setCur(mut st, bN13)
+    // op 34・35・36: 集める送り（std/http/serverのHTTP/2の平文 — gatherPut・gatherRef・gatherSend）
+    b34 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 34)))
+    if st.taskUse {
+        gatherPut(mut st, fd)
+    } else {
+        ret(mut st, iconst(mut st, -1))
+    }
+    setCur(mut st, b34)
+    b35 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 35)))
+    if st.taskUse {
+        gatherRef(mut st, fd)
+    } else {
+        ret(mut st, iconst(mut st, -1))
+    }
+    setCur(mut st, b35)
+    b36 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 36)))
+    if st.taskUse {
+        gatherSend(mut st, fd)
+    } else {
+        ret(mut st, zero)
+    }
+    setCur(mut st, b36)
     // op 20: 次の SpawnIn 1回の入場のフラグ（fd の位置 = 1: プールの節があふれたら shed せずに待つ・2: 入れなくても shed に数えない — std/net の Serve の reject: なしの
     // 受け付けのループ。今の task の TC_NSLOT の下位2ビット。
     // rt.task_new_in が消費 — admit.sober の poolWait。op 6 の後に置く。14〜18 は Serve の期限〔rdl.sober — その場で組む〕）

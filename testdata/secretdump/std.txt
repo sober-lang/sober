@@ -196,10 +196,10 @@ std/internal/hs/hs.sober:259:6: secret std/internal/hs.Feed
 std/internal/hs/hs.sober:284:6: secret std/internal/hs.feedIn
 std/internal/hs/hs.sober:314:6: secret std/internal/hs.feedPlain
 std/internal/hs/hs.sober:366:6: secret std/internal/hs.feedSealed
-std/internal/hs/hs.sober:405:6: secret std/internal/hs.onSealedMsg
-std/internal/hs/hs.sober:695:6: secret std/internal/hs.onClientHello
-std/internal/hs/hs.sober:906:6: secret std/internal/hs.certificateVerify
-std/internal/hs/hs.sober:931:6: secret std/internal/hs.deriveSecret
+std/internal/hs/hs.sober:406:6: secret std/internal/hs.onSealedMsg
+std/internal/hs/hs.sober:698:6: secret std/internal/hs.onClientHello
+std/internal/hs/hs.sober:909:6: secret std/internal/hs.certificateVerify
+std/internal/hs/hs.sober:934:6: secret std/internal/hs.deriveSecret
 std/internal/hs/server12.sober:244:6: secret std/internal/hs.feedPlain12
 std/internal/hs/server12.sober:285:6: secret std/internal/hs.onKeyExchange
 std/internal/hs/server12.sober:341:6: secret std/internal/hs.onFinished12
@@ -307,4 +307,4 @@ std/internal/p256/p256.sober:35:6: field fe.l1 from the @secret parameter 'key' 
 std/internal/p256/p256.sober:35:6: field fe.l2 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
 std/internal/p256/p256.sober:35:6: field fe.l3 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
 std/internal/cbcrec/cbcrec.sober:33:6: field Keys.mac from the @secret parameter 'mac' of 'std/internal/cbcrec.New'
-summary atoms=87 secret-fns=271 secret-fields=38 violations=0 walks=4675
+summary atoms=87 secret-fns=271 secret-fields=38 violations=0 walks=4748

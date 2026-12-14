@@ -159,9 +159,10 @@ func visit(base string) []string {
 // n 本の接続を順に受ける
 func serve(l net.Listener, n int) error? {
     rs := routes()
+    t := http.server.NewTable(rs)
     mut k := 0
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, (r) => http.server.Dispatch(rs, r))?
+        http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))?
         k = k + 1
         if k == n {
             break
@@ -1344,7 +1345,7 @@ HTTP/2では、ストリーム1本 = `ServeConn` の子task 1本でrouteを呼�
 
 routeは並行に呼ばれうるので、`mut` の束縛も `mut` の中身も捕まえられません。これは `proto:` によらない規則で、checkとbuildが呼び出し点で拒否します。リクエストをまたぐ状態の置き場所は [3節](#3-状態の置き場所--domainか外の保存先か) です。
 
-ストリームの子が死ぬと（routeのpanic・予算の超過）、サーバはそのストリームにRST_STREAM（INTERNAL_ERROR）を送り、接続のほかのストリームは続きます。
+ストリームの子が死ぬと（routeのpanic、またはプールの上限かプロセス全体のメモリ上限を越える確保）、サーバはそのストリームにRST_STREAM（INTERNAL_ERROR）を送り、接続のほかのストリームは続きます。
 
 ### クライアントの側
 

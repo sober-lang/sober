@@ -1739,6 +1739,8 @@ func rlBuild(st mut St, fnr FnRef, gen bool) {
 //      — regionを使わない関数はregionを使う関数を呼ばないのでfへ戻る路が無い（再帰に関与しない・深度の加算は静的に0レベルで有界）。
 //      戻らない利用者の関数（ラベルpanicの冷たい関数 — 727）も可: 戻らないのでfへ戻る路が無く、regionを使っても死ぬパスの1回分だけ。
 //      戻るパスでregionに触れない関数（reQuiet — regionを使うのは戻らない呼び出しの先だけ。binary.Load64の境界のpanicの形）も同じ理由で可
+//      この2つの特例はtaskの入口（kid#N）には掛けない: 入口の深度はspawnした点の深度で、そのregionは親のもの（task.sober の TC_BASE）。
+//      省くと、呼び先が入口の深度に確保した値が親のregionに載る
 // 書き換え = enter を消し、relocate（宛先 = 呼び手の深度 = 省略後の今の深度。値は全部それ以下に住むので空振り）と出口の setdepth（同じ深度へ戻すだけ）も消す。
 // 観測: 深度の上限（27 節 — 実装の限界であって意味ではない）に届く段数が葉の分だけ遅れる方向にしか動かない（再帰の資源の有界性は再帰のループの中のenterが守る）
 func regionElideModule(st mut St, nth int) {
@@ -1935,6 +1937,10 @@ func reQuietOpen(st mut St, qm mut map[int]int, g FnRef, nth int) bool {
 
 func reEligible(st mut St, qm mut map[int]int, why bool, f FnRef, nth int) bool {
     entry := irFnBHead(mut st, f)
+    // taskの入口: 入口の深度は親のregionなので、戻らない呼び先・戻るパスで触れない呼び先の特例を掛けない
+    // （呼び先は入口の深度〔省けば親の深度〕に確保しうる）。exG = 特例でだけ通した呼び先（理由の一覧に出す）
+    entryT := irFnTaskEntry(mut st, f) && !mutIs(st.rtMut, "relide-task-entry")
+    mut exG := -1
     mut enters := 0
     mut ds := mut map[int]int{}
     mut b := entry
@@ -1971,10 +1977,16 @@ func reEligible(st mut St, qm mut map[int]int, why bool, f FnRef, nth int) bool 
                 g := irInsFn(mut st, i)
                 r := irFnRFree(mut st, g)
                 free := r >= 0 && desugar.HeapGet(mut st.d, r) == 1
-                // 戻らない利用者の関数も可（rlEligibleと同じ特例 — 727。戻らないのでfへ戻る路が無く、深度の加算は死ぬパスの1回分だけ）
-                if !free && !reRtOk(mut st, g) && !leaseQuiet(mut st, f, i) && reReturns(mut st, g, nth) && !reQuiet(mut st, mut qm, g, nth) {
-                    reWhy(mut st, why, f, "callee using regions:", g)
-                    return false
+                // 戻らない利用者の関数も可（rlEligibleと同じ特例。戻らないのでfへ戻る路が無く、深度の加算は死ぬパスの1回分だけ）。
+                // 特例は、呼び手の深度のregionが生きていて呼び手のものであることに頼る — taskの入口では成り立たない
+                if !free && !reRtOk(mut st, g) && !leaseQuiet(mut st, f, i) {
+                    if reReturns(mut st, g, nth) && !reQuiet(mut st, mut qm, g, nth) {
+                        reWhy(mut st, why, f, "callee using regions:", g)
+                        return false
+                    }
+                    if entryT && exG == -1 {
+                        exG = int(g)
+                    }
                 }
             }
             i = irInsNext(mut st, i)
@@ -1987,6 +1999,10 @@ func reEligible(st mut St, qm mut map[int]int, why bool, f FnRef, nth int) bool 
     }
     if reDepthArith(mut st, f) {
         reWhy(mut st, why, f, "depth arithmetic", -1)
+        return false
+    }
+    if exG != -1 {
+        reWhy(mut st, why, f, "task entry calling a function that may use regions:", FnRef(exG))
         return false
     }
     reWhy(mut st, why, f, "elided", -1)

@@ -36,6 +36,7 @@ const PS_VA = 16      // 予約したスロットの本数（VA = 本数 × ス�
 // 写像の数の上限（vm.max_map_count）に届いたのと同じ失敗として扱う（scripts/mapcap.sh）
 const PS_MAPCAP = 17
 const PS_ADROP = 18   // ディープスリープの後の交換で受け取ったエリアのページを返した回数（taskの一生に1回 — area.sober areaPark・検査: dropcheck）
+const PS_LEDX = 19   // 印ADM_PLAINの子の返しのうち、溜めずに台帳と節へ直に加算した数（admit.sober admitReturn — 待ち手がいる・溜めが満杯のときだけ。検査: parkres）
 const PS_SITE = 24    // spawn の点 k（1 始まり — 0 = 走らせ直し）の [task の数, 使用量の最大] = PS_SITE + 2k・+1
 // @rt.pbuf（入口の読みの作業域 — [終わりの添字, 読んだバイト…]・経路は PB_PATH から）
 const PB_END = 0
@@ -244,6 +245,7 @@ func buildPstatDump(st mut St) {
     // 入場の台帳: 入場・縮退・超過の数・計上の高水位・task の数の天井・終わりの計上（全部返れば 0）
     printLit(mut st, "#par admit")
     pfield(mut st, "inline", load(mut st, mn, MN_LINL))
+    pfield(mut st, "led_direct", load(mut st, ps, PS_LEDX))
     pfield(mut st, "over", load(mut st, mn, MN_LOVER))
     pfield(mut st, "decl_over", load(mut st, mn, MN_LDOVER))
     // 計上済みの上限の和の高水位で宣言を越えたtaskの数・上限を上げた回数・高水位の最大（工程1の計装 — task.sober wmRaiseTo）
@@ -261,14 +263,17 @@ func buildPstatDump(st mut St) {
     // waitのscopeで入場を待った回数（段階3の ③）
     pfield(mut st, "waits", load(mut st, mn, MN_LWAIT))
     pfield(mut st, "tcap", load(mut st, mn, MN_TCAP))
-    // 終わりの計上（全部返っていれば0 — ミュータント7の検査）。最初のプールで根へ足した定数（返したスロットに残す常駐の上限 — admit.sober buildPoolNew）は
+    // 終わりの計上（全部返っていれば0 — ミュータント7の検査）。最初のプールで根へ足した定数（返したスロットに残す常駐の上限 — ワーカーごとの分と共有の列の分・admit.sober buildPoolNew）は
     // taskの計上ではないので引く
     ledE := load(mut st, mn, MN_LED)
     heldB := bin(mut st, BAdd, load(mut st, mn, MN_CAP), bin(mut st, BSub, bin(mut st, BAnd, ledE, iconst(mut st, 2 * LED_BMAX + 1)), iconst(mut st, LED_BMAX)))
-    resFix := if st.poolOn { bin(mut st, BMul, cmp(mut st, CGt, load(mut st, globaladdr(mut st, st.poolG), 0), iconst(mut st, 0)), bin(mut st, BMul, load(mut st, mn, MN_N), bin(mut st, BShl, load(mut st, globaladdr(mut st, st.ssmG), SSM_RHI), iconst(mut st, 13)))) } else { iconst(mut st, 0) }
+    resFix := if st.poolOn { bin(mut st, BMul, cmp(mut st, CGt, load(mut st, globaladdr(mut st, st.poolG), 0), iconst(mut st, 0)), bin(mut st, BMul, load(mut st, mn, MN_N), bin(mut st, BShl, load(mut st, globaladdr(mut st, st.ssmG), SSM_RHI), iconst(mut st, 14)))) } else { iconst(mut st, 0) }
     pfield(mut st, "held_bytes", bin(mut st, BSub, heldB, resFix))
     // 終わりの借りの和（借りるのは入場したtaskだけで、終わりで返す — 全部返っていれば0）
     pfield(mut st, "bor_held", load(mut st, mn, MN_LBSUM))
+    if st.poolOn {
+        pstatSsm(mut st)
+    }
     pfield(mut st, "held_tasks", bin(mut st, BAdd, load(mut st, mn, MN_TCAP), bin(mut st, BSub, bin(mut st, BAnd, bin(mut st, BSar, ledE, iconst(mut st, LED_TSHIFT)), iconst(mut st, 2 * LED_TMAX + 1)), iconst(mut st, LED_TMAX))))
     call(mut st, st.rtPchar, list1(mut st, iconst(mut st, '\n')))
     if st.poolOn {
@@ -528,4 +533,41 @@ func pstatPools(st mut St) {
     call(mut st, st.rtPchar, list1(mut st, iconst(mut st, '\n')))
     br(mut st, loop, list1(mut st, bin(mut st, BAdd, i, iconst(mut st, 1))))
     setCur(mut st, done)
+}
+
+// 共有の列の残した常駐（終わり — task.sober rt.sm_give）: ssm_n = 共有の列の本数・ssm_res = 項目の常駐のビットを全列で足した値・ssm_cnt = 和の語（SSM_RSH）・ssm_cap = 上限（SSM_SHI）。
+// ssm_n のほかはバイト。数えが合っていればssm_res = ssm_cnt、刈り込みが効いていればssm_res ≤ ssm_cap
+func pstatSsm(st mut St) {
+    sm := globaladdr(mut st, st.ssmG)
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    bR := newBlock(mut st)
+    ri := param(mut st, bR, TyI64)
+    racc := param(mut st, bR, TyI64)
+    bRb := newBlock(mut st)
+    bI := newBlock(mut st)
+    ii := param(mut st, bI, TyI64)
+    iacc := param(mut st, bI, TyI64)
+    bIb := newBlock(mut st)
+    bDone := newBlock(mut st)
+    br(mut st, bR, list2(mut st, zero, zero))
+    setCur(mut st, bR)
+    condbr(mut st, cmp(mut st, CLt, ri, iconst(mut st, DP_MASK + 1)), bRb, -1, bDone, -1)
+    setCur(mut st, bRb)
+    cn := load(mut st, gepWord(mut st, sm, bin(mut st, BAdd, ri, one)), 0)
+    br(mut st, bI, list2(mut st, zero, racc))
+    setCur(mut st, bI)
+    bNext := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CLt, ii, cn), bIb, -1, bNext, -1)
+    setCur(mut st, bIb)
+    qx := load(mut st, gepWord(mut st, sm, bin(mut st, BAdd, bin(mut st, BAdd, bin(mut st, BMul, ri, iconst(mut st, SSM_CAP)), ii), iconst(mut st, SSM_S))), 0)
+    qr := bin(mut st, BAnd, bin(mut st, BSar, qx, iconst(mut st, SM_RESSH)), iconst(mut st, SM_RESM))
+    br(mut st, bI, list2(mut st, bin(mut st, BAdd, ii, one), bin(mut st, BAdd, iacc, qr)))
+    setCur(mut st, bNext)
+    br(mut st, bR, list2(mut st, bin(mut st, BAdd, ri, one), iacc))
+    setCur(mut st, bDone)
+    pfield(mut st, "ssm_n", load(mut st, sm, 0))
+    pfield(mut st, "ssm_res", bin(mut st, BShl, racc, iconst(mut st, 13)))
+    pfield(mut st, "ssm_cnt", bin(mut st, BShl, load(mut st, sm, SSM_RSH), iconst(mut st, 13)))
+    pfield(mut st, "ssm_cap", bin(mut st, BShl, load(mut st, sm, SSM_SHI), iconst(mut st, 13)))
 }

@@ -1,0 +1,30 @@
+package main
+
+import "std/convert"
+import "std/iter"
+import "std/os"
+
+// 先端を失った列への一括の追記（scripts/iterregion.sh の grow_geo）: ns へ積む名前の確保が sb の先端を奪い、sb への一括の追記
+// （`for x <- ys { sb = append(sb, x) }` — 一括のコピーに融合される）は先端でない列を伸ばす。余剰つきの台へ写せば回数に比例する。
+// 長さちょうどの台へ写すと、毎回 sb の全体を写して回数の2乗になる
+func chunk(i int) []byte {
+    mut b := mut []byte{}
+    for k <- iter.Range(0, 16) {
+        b = append(b, byte((i + k) & 255))
+    }
+    return freeze(b)
+}
+
+func main() {
+    as, _ := os.Args()
+    n := if len(as) > 1 { convert.ParseInt(as[1]) catch 1000 } else { 1000 }
+    mut sb := mut []byte{}
+    mut ns := mut []string{}
+    for i <- iter.Range(0, n) {
+        ns = append(ns, "n${i}")
+        for x <- chunk(i) {
+            sb = append(sb, x)
+        }
+    }
+    println(len(sb) + len(ns))
+}

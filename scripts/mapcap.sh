@@ -105,7 +105,8 @@ fi
 #   攻撃の間の新しい正常な接続が 200 か断り（閉じる）で決着する（probe ok か shed — 決着までの時間は見ず、30秒はハングの保険）。
 #   断るのは、全体の上限で SpawnIn が Shed を返すため。自己点検: ミュータント220（根であふれたら超過で入場）では殺される（oom_kill > 0）。
 #   頭を途中まで送って待つ接続（head・25,000本）でも同じ。待つ接続の数えが、触ったページと2つの深度のページテーブルを含むため。
-#   自己点検: ミュータント223（本物のスロットも使った量だけを数える）では殺される。
+#   自己点検: ミュータント223（本物のスロットも使った量だけを数える）では、断り始めるまでの実際のメモリがメモリ制限の85%を越える（殺されることもある）。
+#   head は殺されるかでなく、断りが出た後のピーク（memory.peak ÷ memory.max）で判定する。待つ接続の数えは実際のメモリを下回らないので、正しい形のピークは制限より十分下にある。
 #   GET /sleep の後に送り続ける接続（send・8,000本）でも同じ。リングが尽きて読みの張りが外れた接続を受信の上界で数え、入らない接続は shutdown(2) で断るため。
 #   自己点検: ミュータント222（張りが外れても数えない）では殺される。send では眠っているハンドラが接続を持ち続けるので、張った接続を閉じた後の新しい GET は
 #   200 か、3秒の内の断り（curl の時間切れでない）でよい。自己点検: ミュータント230（全体の上限で待つ受け入れ）では、攻撃の間の新しい接続が30秒で決着しない（probe timeout）か、先にメモリが尽きてOOMで殺される。
@@ -132,7 +133,7 @@ else
         && "$S2" build testdata/mapcap/mem.sober --emit=elf --passes --rt-mutant=231 -o "$W/mem231" > "$W/b.log" 2>&1 \
         && "$S2" build testdata/mapcap/mem.sober --emit=elf --passes --rt-mutant=229 -o "$W/mem229" > "$W/b.log" 2>&1 || { echo "mapcap: FAIL build mem ($(head -c 200 "$W/b.log"))"; exit 1; }
     mkdir -p "$W/www" && head -c 67108864 /dev/zero > "$W/www/f64" && head -c 2097152 /dev/zero > "$W/www/f2"
-    # memRun <実行ファイル> <hold|head|send|nap|big64|big2> <本数> → "live L lost N probe P back B ledger S oom_kill K alive 0|1 code C rc R shed D"
+    # memRun <実行ファイル> <hold|head|send|nap|big64|big2> <本数> [poll|until] → "live L lost N probe P back B ledger S oom_kill K alive 0|1 code C rc R shed D"
     #   （code と rc = 張った接続を閉じた後の新しい GET の応答の番号と curl の終了コード。28 は3秒の時間切れ）
     memRun() {
         local cg=$cgP/mapcap-mem-$$ p port="" got code=000 rc=-
@@ -143,7 +144,8 @@ else
         sh -c "echo \$\$ > $cg/cgroup.procs; MAPCAP_DIR=$W/www exec $1" > "$W/mem.out" 2>&1 &
         p=$!
         for _ in $(seq 600); do port=$(sed -n 's/^ready //p' "$W/mem.out"); [ -n "$port" ] && break; sleep 0.1; done
-        got=$([ -n "$port" ] && timeout 120 node --experimental-strip-types --no-warnings scripts/mapcap.ts "$port" flood "$2" "$3")
+        # until（ミュータントの段）: 攻撃の接続を、サーバーが殺されるか張り終えてから60秒まで持ち続ける（mapcap.ts の MAPCAP_UNTIL_MS）。60秒で殺されなければ捕まらなかったとする
+        got=$([ -n "$port" ] && MAPCAP_UNTIL_MS=$([ "${4:-}" = until ] && echo 60000) timeout 120 node --experimental-strip-types --no-warnings scripts/mapcap.ts "$port" flood "$2" "$3")
         local hm; hm=$(sed -n 's/^held //p' <<< "$got"); got=$(head -1 <<< "$got")
         # 張った接続を閉じた後の新しい GET: 閉じた接続の task が終わって枠が空くまでの時間は負荷で延びるので、200 になるまで読み直す（30秒まで — ハングの保険）。
         # send は眠っているハンドラが接続を持ち続けるので、断り（curl の時間切れでない終わり）でも決着とし、最初の答えで止める
@@ -195,14 +197,23 @@ else
     for st in "head 25000 223" "send 8000 222"; do
         read -r md nn mu <<< "$st"
         mg=$(memRun "env SOBER_WORKERS=4 $W/mem" "$md" "$nn")
-        read -r _ l _ n _ pr _ _ _ _ _ k _ a _ c _ rc _ <<< "$mg"
+        read -r _ l _ n _ pr _ _ _ _ _ k _ a _ c _ rc _ sd _ <<< "$mg"
+        # head のピークのしきい値 85%: 正しい形は 65.2〜73.3%（単独5回・並走2回）、223 で殺されなかった回は 93.2% 以上。
+        # 正しい形が80%を越えるようになったら、数えの余白が減ったという意味なので、しきい値を上げずに原因を見る
+        pk=$(sed -n 's/^peak \([0-9]*\).*/\1/p' "$W/memx" 2> /dev/null)
+        if [ "$md" = head ]; then
+            [ "${sd:-0}" -gt 0 ] 2> /dev/null && [ "${pk:-x}" -le $((512 * 1048576 * 85 / 100)) ] 2> /dev/null \
+                || { echo "mapcap: FAIL ⑤ head peak: $mg [$(cat "$W/memx" 2> /dev/null)] (want ledger shed > 0 and peak <= 85% of 512 MiB)"; fail=1; }
+        fi
         # send: 眠っているハンドラの接続は読まれない受信バッファを実際に持ち、数えたまま全体の上限を埋めるので、閉じた後の新しい GET は断られてよい（待たないこと）
         [ "${k:-1}" = 0 ] && [ "${a:-0}" = 1 ] && probeOk "${pr:-}" && { [ "${c:-}" = 200 ] || { [ "$md" = send ] && [ "${rc:-28}" != 28 ]; }; } && [ "${n:-0}" -gt 0 ] \
             || { echo "mapcap: FAIL ⑤ $md: $mg [$(cat "$W/memx" 2> /dev/null)] (want oom_kill 0, alive 1, probe ok or shed, code 200 or for send a refusal within 3 s, lost > 0)"; fail=1; }
         echo "  ⑤ $md 512 MiB: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
         mg=$(memRun "env SOBER_WORKERS=4 $W/mem$mu" "$md" "$nn")
         read -r _ l _ n _ _ _ _ _ _ _ k _ <<< "$mg"
-        [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant $mu not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
+        pk=$(sed -n 's/^peak \([0-9]*\).*/\1/p' "$W/memx" 2> /dev/null)
+        over=0; [ "$md" = head ] && [ "${pk:-0}" -gt $((512 * 1048576 * 85 / 100)) ] 2> /dev/null && over=1
+        [ $over = 1 ] || [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant $mu not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
         echo "  ⑤ mutant $mu: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
     done
     mg=$(memRun "env SOBER_WORKERS=4 $W/mem230" send 8000)
@@ -238,7 +249,7 @@ else
         echo "  ⑤ $md${io:+ $io} 512 MiB: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
         # 数えを外したミュータント231は、送りの溜まりが上限を越えて殺されることを見る。big64 は1本あたりの溜まりがカーネルのバッファの
         # 自動調整で揺れ、400本では上限に届かない回があった（殺されずに残る）ので、800本で確実に越える側へ（殺されるまでの時間は変わらない — 約10秒）
-        mg=$(memRun "env $ev $W/mem231" $md $([ $md = big64 ] && echo 800 || echo 400))
+        mg=$(memRun "env $ev $W/mem231" $md $([ $md = big64 ] && echo 800 || echo 400) until)
         read -r _ l _ n _ _ _ _ _ _ _ k _ <<< "$mg"
         [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant 231 ($md${io:+ $io}) not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
         echo "  ⑤ mutant 231 $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
@@ -262,7 +273,7 @@ else
         [ "${hm:--}" != - ] && [ "${hm#*/}" -gt 0 ] 2> /dev/null && sndSeen=1
         [ "${he:-}" = 0/0 ] || { echo "mapcap: FAIL ⑤ held $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)] (want sndHeld 0/0 after the attack)"; fail=1; }
         echo "  ⑤ $md${io:+ $io} 512 MiB: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
-        mg=$(memRun "env $ev $W/mem229" $md 400)
+        mg=$(memRun "env $ev $W/mem229" $md 400 until)
         read -r _ l _ n _ _ _ _ _ _ _ k _ <<< "$mg"
         [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant 229 ($md${io:+ $io}) not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
         echo "  ⑤ mutant 229 $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"

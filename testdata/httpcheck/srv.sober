@@ -295,7 +295,7 @@ func ledgerText() string {
     return t
 }
 
-func route(ds []Item, st []http.server.Route, sh []http.server.Route, dp string, dl int, r http.server.Request) http.server.Response {
+func route(ds []Item, st http.server.Table, sh http.server.Table, none http.server.Table, dp string, dl int, r http.server.Request) http.server.Response {
     return switch {
     case strings.HasPrefix(r.path, "/static/"): http.server.Dispatch(st, r)
     case strings.HasPrefix(r.path, "/shared/") || r.path == "/pub" || r.path == "/me" || r.path == "/login": http.server.Dispatch(sh, r)
@@ -321,8 +321,8 @@ func route(ds []Item, st []http.server.Route, sh []http.server.Route, dp string,
         http.server.Text(convert.FormatInt(ms))
     }
     case strings.HasPrefix(r.path, "/json/"): items(ds, r)
-    // 一致しないリクエストは空の表のDispatchへ（404・CONNECTは501・asterisk-formの誤りは400）
-    default: http.server.Dispatch([]http.server.Route{}, r)
+    // 一致しないリクエストは空の表（none）のDispatchへ（404・CONNECTは501・asterisk-formの誤りは400）
+    default: http.server.Dispatch(none, r)
     }
 }
 
@@ -360,11 +360,12 @@ func run(port string) error? {
     mb0 := num(os.Getenv("SRV_MAXBODY") catch nil)
     mb := if mb0 > 0 { mb0 } else { 16384 }
     sr := os.Getenv("STATIC_ROOT") catch nil
-    st := http.server.Static("/static", if sr != nil { sr } else { "/nonexistent" }, precompressed: true)
-    sh := sharedRoutes(if sr != nil { sr } else { "/nonexistent" })
+    st := http.server.NewTable(http.server.Static("/static", if sr != nil { sr } else { "/nonexistent" }, precompressed: true))
+    sh := http.server.NewTable(sharedRoutes(if sr != nil { sr } else { "/nonexistent" }))
+    none := http.server.NewTable([]http.server.Route{})
     tp := os.Getenv("SRV_TLS_PORT") catch nil
     if tp == nil || tp == "" {
-        return plain(port, ds, st, sh, dp, dl, mb, wk)
+        return plain(port, ds, st, sh, none, dp, dl, mb, wk)
     }
     // TLSの構成: 同じrouteをtls.Serveの上のServeConn（TLSの接続はレスポンスの列をnet.Putで積む）で127.0.0.1:<SRV_TLS_PORT> に立てる（平文の待ち受けは立てない）
     cfg := tls.Load("testdata/crypto/httparena-server.crt", "testdata/crypto/httparena-server.key")?
@@ -372,7 +373,7 @@ func run(port string) error? {
     return serveTls(tp, cfg, ds, if sr != nil { sr } else { "/nonexistent" }, dp, dl, mb)
 }
 
-func plain(port string, ds []Item, st []http.server.Route, sh []http.server.Route, dp string, dl int, mb int, wk task.Local?) error? {
+func plain(port string, ds []Item, st http.server.Table, sh http.server.Table, none http.server.Table, dp string, dl int, mb int, wk task.Local?) error? {
     // SRV_LISTEN=dual: ホストを省いた ":port"（dual-stack。IPv4 と IPv6 の両方を受ける）で立つ。既定は 0.0.0.0（IPv4 だけ）
     lz := os.Getenv("SRV_LISTEN") catch nil
     la := if lz != nil && lz == "dual" { ":${port}" } else { "0.0.0.0:${port}" }
@@ -380,7 +381,7 @@ func plain(port string, ds []Item, st []http.server.Route, sh []http.server.Rout
         println("ready ${net.Port(l)}")
         fz := os.Getenv("SRV_FRESH") catch nil
         fresh := fz != nil && fz != ""
-        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => route(ds, st, sh, dp, dl, r), maxBody: mb, compression: http.server.Gzip{fresh: fresh}, work: wk), conns: 40000)?
+        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => route(ds, st, sh, none, dp, dl, r), maxBody: mb, compression: http.server.Gzip{fresh: fresh}, work: wk), conns: 40000)?
     }
     return nil
 }
@@ -391,9 +392,10 @@ func serveTls(tp string, cfg tls.Config, ds []Item, root string, dp string, dl i
 }
 
 func serveTlsConn(c net.Conn, ds []Item, root string, dp string, dl int, mb int) error? {
-    st := http.server.Static("/static", root, precompressed: true)
-    sh := sharedRoutes(root)
-    return http.server.ServeConn(c, (r http.server.Request) => route(ds, st, sh, dp, dl, r), maxBody: mb, compression: http.server.Gzip{})
+    st := http.server.NewTable(http.server.Static("/static", root, precompressed: true))
+    sh := http.server.NewTable(sharedRoutes(root))
+    none := http.server.NewTable([]http.server.Route{})
+    return http.server.ServeConn(c, (r http.server.Request) => route(ds, st, sh, none, dp, dl, r), maxBody: mb, compression: http.server.Gzip{})
 }
 
 func main() int {

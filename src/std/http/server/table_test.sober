@@ -1,0 +1,211 @@
+package server
+
+// 経路の表の索引（NewTable・lookup）: 索引が当たった要求は、表を先頭から走査したときと同じ行を選ぶ。
+// 表の順を入れ替えた形（静的な行の前に :x や *rest・同じ静的な行が2行・methodだけ違う行・HEADの代替・:nameの字面の要求）で突き合わせる
+
+import "std/http"
+
+// method mの path pの行（ハンドラは行の名前nを本文で返す）
+func row(m string, p string, n string) Route {
+    return Route{method: m, path: p, handler: (r) => Text(n), middleware: []Middleware{}}
+}
+
+func tableCases() [][]Route {
+    return [][]Route{
+        []Route{row("GET", "/:x", "x"), row("GET", "/a", "a1"), row("GET", "/a", "a2"), row("GET", "/*rest", "rest"), row("POST", "/a", "pa"), row("GET", "/h", "h")},
+        []Route{row("GET", "/*rest", "rest"), row("GET", "/a", "a1"), row("GET", "/a", "a2"), row("GET", "/:x", "x")},
+        []Route{row("GET", "/a", "a1"), row("GET", "/a", "a2"), row("GET", "/:x", "x"), row("GET", "/*rest", "rest")},
+        []Route{row("POST", "/a", "pa"), row("GET", "/a", "a"), row("PUT", "/a", "ua")},
+        []Route{row("GET", "/h", "gh")},
+        []Route{row("HEAD", "/h", "hh"), row("GET", "/h", "gh")},
+        []Route{row("GET", "/:id", "id"), row("GET", "/a", "a"), row("GET", "/:x/b", "xb"), row("GET", "/a/b", "ab")},
+        []Route{},
+    }
+}
+
+func tableReqs() []string {
+    return []string{"GET /a", "POST /a", "PUT /a", "HEAD /a", "GET /h", "HEAD /h", "GET /b", "GET /:id", "GET /a/b", "GET /", "DELETE /a"}
+}
+
+func TestTableSameAsScan() {
+    mut hits := 0
+    for rs <- tableCases() {
+        t := NewTable(rs)
+        for q <- tableReqs() {
+            r := rq(q + " HTTP/1.1\r\nHost: x\r\n\r\n")
+            k := lookup(t, r)
+            if k >= 0 {
+                hits += 1
+                assert(k == scan(rs, r))
+            }
+        }
+    }
+    // 索引が実際に当たっている（全部外れなら上の突き合わせは何も見ていない）
+    assert(hits >= 5)
+}
+
+// 同じ鍵の行が2行あれば前の行
+func TestTableDuplicateFirst() {
+    t := NewTable([]Route{row("GET", "/a", "a1"), row("GET", "/a", "a2")})
+    w := Dispatch(t, rq("GET /a HTTP/1.1\r\nHost: x\r\n\r\n"))
+    assert(string(w.body) catch "" == "a1")
+}
+
+// 索引に無い要求は走査へ（HEADからGETの代替・パラメータの行・405・404）
+func TestTableFallback() {
+    t := NewTable([]Route{row("GET", "/h", "gh"), row("GET", "/u/:id", "u"), row("POST", "/p", "p")})
+    assert(string(Dispatch(t, rq("HEAD /h HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch "" == "gh")
+    assert(string(Dispatch(t, rq("GET /u/7 HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch "" == "u")
+    assert(Dispatch(t, rq("GET /p HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.MethodNotAllowed)
+    assert(Dispatch(t, rq("GET /z HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
+}
+
+// 行の多い表: 散らしのぶつかりと索引の大きさの伸び（200行の全部が自分の行に当たる）
+func TestTableMany() {
+    mut rs := mut []Route{}
+    mut i := 0
+    while i < 200 {
+        rs = append(rs, row("GET", "/r${i}", "r${i}"))
+        i += 1
+    }
+    t := NewTable(freeze(rs))
+    mut j := 0
+    while j < 200 {
+        r := rq("GET /r${j} HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert(lookup(t, r) == j)
+        j += 1
+    }
+    assert(lk(t, "GET", "/r200") < 0)
+}
+
+// 参照の実装: 索引を持たない線形の走査（索引を入れる前のDispatchの行の選び方の写し）
+func refScan(routes []Route, r Request) int {
+    pb := bytes(r.path)
+    mut best := -1
+    mut bestGet := -1
+    mut i := 0
+    while i < len(routes) {
+        pp := bytes(routes[i].path)
+        // "/" の次のバイトが静的に違う行は照合しない（一致しない行の大半はここで落ちる）
+        near := len(pp) < 2 || len(pb) < 2 || pp[1] == pb[1] || pp[1] == ':' || pp[1] == '*'
+        if !near {
+            // 照合しない
+        } else if routes[i].method == r.method {
+            // 字面どおり等しい path は静的な一致（:name の字面の path も同じ行が選ばれる — 値は字面のまま）
+            mk := if routes[i].path == r.path { 1 } else { matchKind(pp, pb) }
+            if mk > 0 && (best < 0 || moreSpecific(pp, bytes(routes[best].path))) {
+                best = i
+                // 静的だけで一致した行は最も具体的（同じ具体さは表の先の行）— 残りを見ない
+                if mk == 1 {
+                    i = len(routes)
+                }
+            }
+        } else if routes[i].method == "GET" && r.method == "HEAD" {
+            if matchKind(pp, pb) > 0 && (bestGet < 0 || moreSpecific(pp, bytes(routes[bestGet].path))) {
+                bestGet = i
+            }
+        }
+        i += 1
+    }
+    return if best >= 0 { best } else { bestGet }
+}
+
+// 小さい語彙（セグメント a・b・:x・*r・空、method GET・HEAD・POST）から擬似乱数で作った表と、全部の要求の組で、
+// Dispatchの結果（選んだ行の番号・405・404）が参照の走査と一致する
+func TestTableMatchesReference() {
+    pats := []string{"/", "/a", "/b", "/:x", "/*r", "/a/", "/a/b", "/a/:x", "/:x/b", "/a/*r", "/:x/*r", "/b/a"}
+    ms := []string{"GET", "HEAD", "POST"}
+    paths := []string{"/", "/a", "/b", "/c", "/a/", "/a/b", "/a/c", "/b/b", "/b/a", "/:x", "/*r", "/a/b/c"}
+    mut seed := 12345
+    mut hits := 0
+    mut n := 0
+    while n < 400 {
+        seed = (seed * 1103515245 + 12345) & 2147483647
+        size := seed % 7
+        mut rs := mut []Route{}
+        mut i := 0
+        while i < size {
+            seed = (seed * 1103515245 + 12345) & 2147483647
+            p := pats[(seed >> 4) % len(pats)]
+            m := ms[(seed >> 12) % len(ms)]
+            rs = append(rs, row(m, p, "${i}"))
+            i += 1
+        }
+        frs := freeze(rs)
+        t := NewTable(frs)
+        for m <- ms {
+            for p <- paths {
+                r := rq("${m} ${p} HTTP/1.1\r\nHost: x\r\n\r\n")
+                if lookup(t, r) >= 0 {
+                    hits += 1
+                }
+                k := refScan(frs, r)
+                w := Dispatch(t, r)
+                if k >= 0 {
+                    assert(string(w.body) catch "" == "${k}")
+                } else if allowOf(frs, bytes(p)) == "" {
+                    assert(w.status == http.NotFound)
+                } else {
+                    assert(w.status == http.MethodNotAllowed)
+                }
+            }
+        }
+        n += 1
+    }
+    assert(hits >= 100)
+}
+
+// 長さが1〜40バイトのpath（8バイトの語の境目と、尾を重ねて読む長さを全部通る）に、methodだけ違う行を2つずつ置く。
+// 各行が自分の行に当たり、1バイトだけ長い・短い・尾の1バイトが違う要求は索引に当たらない
+func TestTablePathLengths() {
+    mut rs := mut []Route{}
+    mut p := "/"
+    mut k := 0
+    while k < 40 {
+        rs = append(rs, row("GET", p, "g${k}"))
+        rs = append(rs, row("POST", p, "p${k}"))
+        p = p + "${k % 10}"
+        k += 1
+    }
+    t := NewTable(freeze(rs))
+    mut q := "/"
+    mut j := 0
+    while j < 40 {
+        assert(lk(t, "GET", q) == 2 * j)
+        assert(lk(t, "POST", q) == 2 * j + 1)
+        assert(lk(t, "PUT", q) < 0)
+        assert(lk(t, "GET", q + "x") < 0)
+        if len(bytes(q)) > 1 {
+            assert(lk(t, "GET", string(bytes(q)[0:len(bytes(q)) - 1]) catch "" + "x") < 0)
+        }
+        q = q + "${j % 10}"
+        j += 1
+    }
+}
+
+// 同じ散らしの値になる行を並べた表: 同じpathにmethodだけ違う行を50行（散らしはpathだけなので50行とも同じ値で、同じ位置から並ぶ）。
+// 各行が自分の行に当たり、参照の走査と同じ行を選ぶ。表に無いmethodは、並んだ行を見終えて空きに当たったところで止まる（-1）
+func TestTableSameHash() {
+    mut rs := mut []Route{}
+    mut i := 0
+    while i < 50 {
+        rs = append(rs, row("M${i}", "/same", "m${i}"))
+        i += 1
+    }
+    rs = append(rs, row("GET", "/other", "o"))
+    t := NewTable(freeze(rs))
+    mut j := 0
+    while j < 50 {
+        r := rq("M${j} /same HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert(lookup(t, r) == j)
+        assert(scan(freeze(rs), r) == j)
+        j += 1
+    }
+    assert(lk(t, "GET", "/other") == 50)
+    assert(lk(t, "PUT", "/same") < 0)
+}
+
+// method mとpath pの要求で索引を引く
+func lk(t Table, m string, p string) int {
+    return lookup(t, rq("${m} ${p} HTTP/1.1\r\nHost: x\r\n\r\n"))
+}

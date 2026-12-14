@@ -1,4 +1,4 @@
-@@full	8f7264fa80b317ab	11950	372633
+@@full	ef92919092b8c3c5	12126	378394
 @head	e4f59f3dad8aa813	0	638
 func chunked	f3e4b83ae137ce2b	134	4713
 func dpath	f73e2675fd904859	16	590
@@ -14,12 +14,12 @@ func login	31709984a07b59ef	14	839
 func main	feeadad1a2ad1ff5	33	1038
 func me	ca5af851bf54f50c	24	908
 func num	ee114ef3835d5aff	25	828
-func plain	8459e868d05a691b	102	3716
-func route	99a801d388361bdb	335	11575
-func run	f81fc0841363457d	152	5008
+func plain	62ae43915582156c	102	3751
+func route	c24cd177ffe2efcd	333	11523
+func run	f7f9dbdabdaea1f7	168	5609
 func sendFile	37b571074ad560c5	41	1456
 func serveTls	a18eec03c03f3c7a	27	1180
-func serveTlsConn	105ca6bcdfa19e6c	42	1750
+func serveTlsConn	e08fbc5ca92a0ccd	58	2351
 func sharedRoutes	79c71e5bcde73826	57	2621
 func slow	c8ba218832b8f7f0	21	990
 func slowBody	bf2d18bb7d5cd996	33	1151

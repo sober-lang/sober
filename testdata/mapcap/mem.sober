@@ -16,7 +16,7 @@ import "std/strings"
 import "std/task"
 import "std/tls"
 
-func route(r http.server.Request) http.server.Response {
+func route(big http.server.Table, r http.server.Request) http.server.Response {
     if r.path == "/sleep" {
         os.Sleep(600000)
     }
@@ -39,7 +39,7 @@ func route(r http.server.Request) http.server.Response {
         return http.server.Text("shed=${p.shed}")
     }
     if strings.HasPrefix(r.path, "/big/") {
-        return http.server.Dispatch(http.server.Static("/big", dir()), r)
+        return http.server.Dispatch(big, r)
     }
     if r.path == "/stream" {
         return http.server.Response{status: 200, contentType: "text/plain", stream: (out, emit) => stream(mut out, emit)}
@@ -61,9 +61,9 @@ func stream(out mut http.server.Out, emit func(out mut http.server.Out, b []byte
     return nil
 }
 
-func serveTls(port string) error? {
+func serveTls(port string, big http.server.Table) error? {
     cfg := tls.Load("testdata/crypto/httparena-server.crt", "testdata/crypto/httparena-server.key")?
-    return tls.Serve("127.0.0.1:${port}", cfg, (c net.Conn) => http.server.ServeConn(c, route), conns: 1000000)
+    return tls.Serve("127.0.0.1:${port}", cfg, (c net.Conn) => http.server.ServeConn(c, (r) => route(big, r)), conns: 1000000)
 }
 
 func dir() string {
@@ -75,14 +75,15 @@ func main() {
     tp := os.Getenv("MAPCAP_TLS") catch nil
     pv := os.Getenv("MAPCAP_PROTO") catch nil
     p := if pv != nil && pv == "both" { http.server.Both } else { http.server.H1 }
+    big := http.server.NewTable(http.server.Static("/big", dir()))
     e := net.Listen("127.0.0.1:0", (l) => {
         _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
         if tp == nil || tp == "" {
-            _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route, proto: p), conns: 1000000)
+            _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r) => route(big, r), proto: p), conns: 1000000)
         } else {
             _, _ = task.Run((s task.Scope) => {
-                _ = task.Spawn(s, () => serveTls(tp))
-                net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route, proto: p), conns: 1000000)
+                _ = task.Spawn(s, () => serveTls(tp, big))
+                net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r) => route(big, r), proto: p), conns: 1000000)
             })
         }
     })

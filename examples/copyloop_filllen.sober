@@ -1,0 +1,66 @@
+package main
+
+// 積む先の長さを条件にする詰め（lower/copyloop.sober の (E)）: `while len(d) < n { d = append(d, x) }` を、
+// n − len(d) 個の一括の詰めに。n が len(d) 以下なら1つも積まない。n が積む先を読むときは元のループのまま回る
+
+// aの長さをn以上にする（足りない分は0で伸ばす — std/http/server の h2Room の形）
+func room(a mut []byte, n int) {
+    while len(a) < n {
+        a = append(a, byte(0))
+    }
+}
+
+type Want struct {
+    base int
+    more int
+}
+
+func sum(xs []int) int {
+    mut t := 0
+    for x <- xs {
+        t += x
+    }
+    return t
+}
+
+func main() {
+    mut a := mut []byte{7, 7}
+    room(mut a, 6)
+    room(mut a, 3)
+    println("room ${len(a)} ${int(a[0])} ${int(a[2])} ${int(a[5])}")
+    // 積む値が名前・上限がフィールドの和
+    w := Want{base: 3, more: 4}
+    v := 9
+    mut xs := mut []int{1}
+    while len(xs) < w.base + w.more {
+        xs = append(xs, v)
+    }
+    println("name ${len(xs)} ${sum(xs)}")
+    // 定数の変換・bool
+    mut ys := mut []int{}
+    while len(ys) < 3 {
+        ys = append(ys, int(-2))
+    }
+    mut fs := mut []bool{true}
+    while len(fs) < 4 {
+        fs = append(fs, false)
+    }
+    println("conv ${len(ys)} ${sum(ys)} bool ${len(fs)} ${fs[0]} ${fs[3]}")
+    // 上限が積む先の長さを読む: 積むたびに上限が下がる
+    mut zs := mut []int{}
+    while len(zs) < 10 - len(zs) {
+        zs = append(zs, 1)
+    }
+    println("dst ${len(zs)}")
+    farBelow()
+}
+
+// 上限が最小の整数に近い負の値: 元のループは1度も回らない（N − len を先に引くと溢れる）
+func farBelow() {
+    mut ws := mut []int{1, 2, 3}
+    lim := -9223372036854775807
+    while len(ws) < lim {
+        ws = append(ws, 0)
+    }
+    println("far ${len(ws)}")
+}

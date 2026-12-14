@@ -45,7 +45,10 @@ const F_SRET_BIT = 62
 // 約束: 呼ばれた関数は番地の指す先を書かず、呼び出しの間だけ読む。呼び手は呼び出しの間その先を書かない（mut の束縛は一時のスロットへコピーして渡す）。
 // slotcolor はこの実引数のスロットを呼び出しの点の読みとして数える。k < 62 だけ
 const F_REFP = 17
-const FSZ = 18
+// taskの入口か（1 = taskの子の本体 kid#N — rtが新しいtaskの頭で呼ぶ。入口の深度〔spawnした点の深度〕のregionは親のもので、
+// 子の自前の深度はそれより深い〔task.soberのTC_BASE〕。0 = ほかの関数）
+const F_TASKE = 18
+const FSZ = 19
 
 // ブロック
 const B_NEXT = 0
@@ -127,6 +130,8 @@ func irFnRefP(st mut St, f FnRef) int {
     return if v < 0 { 0 } else { v }
 }
 func irSetFnRefP(st mut St, f FnRef, v int) { desugar.HeapSet(mut st.d, int(f) + F_REFP, v) }
+func irFnTaskEntry(st mut St, f FnRef) bool { return desugar.HeapGet(mut st.d, int(f) + F_TASKE) == 1 }
+func irSetFnTaskEntry(st mut St, f FnRef) { desugar.HeapSet(mut st.d, int(f) + F_TASKE, 1) }
 func irFnLLVt(st mut St, f FnRef) int { return desugar.HeapGet(mut st.d, int(f) + F_LLVT) }
 func irSetFnLLVt(st mut St, f FnRef, v int) { desugar.HeapSet(mut st.d, int(f) + F_LLVT, v) }
 func irFnLLInc(st mut St, f FnRef) int { return desugar.HeapGet(mut st.d, int(f) + F_LLINC) }
@@ -432,6 +437,7 @@ func addFunc(st mut St, name int, ptys desugar.ListRef, rty int) FnRef {
     irSetFnRFree(mut st, f, -1)
     irSetFnMutP(mut st, f, 0)
     irSetFnRefP(mut st, f, 0)
+    desugar.HeapSet(mut st.d, int(f) + F_TASKE, 0)
     tail := st.ftail
     if tail == -1 {
         st.fhead = f

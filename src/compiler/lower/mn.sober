@@ -140,7 +140,11 @@ const MN_RCVH = MN_SPAR + 14
 const MN_SNDH = MN_SPAR + 15
 // 縮退した子の記帳のバイトの和（根 — 借りの判定ledBorrowAddが台帳から引く。記帳は入場の判定にだけ使う）
 const MN_LINLB = MN_SPAR + 16
-const MN_WORDS = MN_SPAR + 17
+// SOBER_SEQ（試験用）: 既定 = SeqNext（rt.mux op 79）で置いた子を逐次taskで走らせる（seq.sober）。0 = 遅延の子（lazy.sober）
+const MN_SEQ = MN_SPAR + 17
+// SOBER_MUX_POISON（開発用）: 0でなければ、返す溜めのチャンクを塗る（mux.soberのmuxPoison）
+const MN_POISON = MN_SPAR + 18
+const MN_WORDS = MN_SPAR + 19
 // rt.mn_llc の作業域（経路 LLC_PATH・読んだ中身 LLC_DATA から LLC_CAP バイト）
 const LLC_PATH = 0
 const LLC_DATA = 128
@@ -496,6 +500,7 @@ func needMnRt(st mut St) {
     // 遅延task化（lazy.sober）: std/internal/muxを含むプログラムだけ
     if st.lazyOn {
         needLazyRt(mut st)
+        needSeqRt(mut st)
     }
     needUringRt(mut st)
 }
@@ -505,6 +510,7 @@ func buildMnRt(st mut St) {
     buildTaskGoMn(mut st)
     buildTaskStartMn(mut st)
     buildLazyRt(mut st)
+    buildSeqRt(mut st)
     buildMnNext(mut st)
     buildMnWake(mut st)
     buildMnKick(mut st)
@@ -564,6 +570,8 @@ func mnInit(st mut St, sp int) {
     store(mut st, mn, MN_IOMODE, envMb(mut st, sp, "SOBER_IO=", 0, true))
     store(mut st, mn, MN_IOTR, envMb(mut st, sp, "SOBER_IO_TRACE=", 0, true))
     store(mut st, mn, MN_CDUMP, envMb(mut st, sp, "SOBER_CONN_DUMP=", 0, true))
+    store(mut st, mn, MN_SEQ, cmp(mut st, CNe, envMb(mut st, sp, "SOBER_SEQ=", 1, true), iconst(mut st, 0)))
+    store(mut st, mn, MN_POISON, envMb(mut st, sp, "SOBER_MUX_POISON=", 0, true))
     bAff := newBlock(mut st)
     bSet := newBlock(mut st)
     nv := param(mut st, bSet, TyI64)
@@ -1187,7 +1195,7 @@ func buildTaskGoMn(st mut St) {
     if st.muxUse {
         bInl := newBlock(mut st)
         bPlace2 := newBlock(mut st)
-        condbr(mut st, cmp(mut st, CEq, pto, iconst(mut st, -2)), bInl, -1, bPlace2, -1)
+        condbr(mut st, bin(mut st, BOr, cmp(mut st, CEq, pto, iconst(mut st, -2)), cmp(mut st, CEq, pto, iconst(mut st, -3))), bInl, -1, bPlace2, -1)
         setCur(mut st, bInl)
         wki := globaladdr(mut st, st.wkG)
         store(mut st, 1, TC_WORKER, load(mut st, wki, WK_ID))
@@ -2485,6 +2493,7 @@ func buildTaskStartMn(st mut St) {
 // taskの終わり（rt.task_start_mn・昇格した子のrt.task_lazy_run — 今のtask = 仮引数0のチャンク・罠から戻った後）: 枠を公開し（結果 → 死因 → 状態）、
 // scopeの記録を原子的に数え、区間を閉じ（鍵の中）、待ち手をウェイクアップし、自前のスロットを返して次のtaskへ切り替える（戻らない）
 func taskEndMn(st mut St, me int, frame int, r int) {
+    seqChkPlaced(mut st, me, "seqcheck: a task ended holding a sequential spawn mark that no spawn took\n")
     // ミュータント62 = 出口形を外す（taskの終わりのスタックがページ0から自分のチャンクのスタックの領域へ伸びる — areacheckが捕まえる）
     if st.areaOn && !mutIs(st.rtMut, "62") {
         areaExit(mut st, me)

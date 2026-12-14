@@ -306,9 +306,20 @@ func buildTaskPromote(st mut St) {
     wk := globaladdr(mut st, st.wkG)
     p := itop(mut st, load(mut st, tk, TK_CUR))
     c := itop(mut st, load(mut st, p, TC_LAZYC))
+    d0 := load(mut st, c, TC_DEPTH)
+    // 逐次の子（seq.sober — TC_WAKER = 0）は欄の控えを戻し、表の(d0, own]をそのままcへ
+    bJ0 := newBlock(mut st)
+    if st.rtTaskSeq != -1 {
+        bSq := newBlock(mut st)
+        bLz := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, load(mut st, c, TC_WAKER), iconst(mut st, 0)), bSq, -1, bLz, -1)
+        setCur(mut st, bSq)
+        seqPromoteSlots(mut st, p, c)
+        br(mut st, bJ0, -1)
+        setCur(mut st, bLz)
+    }
     lazyUndo(mut st, p, c)
     // スロット: 隠したPの(d0, ownP]をPの退避へ・Pの(base, d0]を表から退避へ。表の(d0, 今のown]はcのもの（c.TC_BASE = d0）
-    d0 := load(mut st, c, TC_DEPTH)
     ownP := load(mut st, c, TC_OWN)
     loop := newBlock(mut st)
     k := param(mut st, loop, TyI64)
@@ -328,6 +339,8 @@ func buildTaskPromote(st mut St) {
     setCur(mut st, done)
     slotRange(mut st, p, load(mut st, p, TC_BASE), d0, true)
     store(mut st, p, TC_OWN, ownP)
+    br(mut st, bJ0, -1)
+    setCur(mut st, bJ0)
     // Pの文脈（spawnの点で止まっている — taskHandoverの退避と同じ欄）
     store(mut st, p, TC_DEPTH, d0)
     store(mut st, p, TC_DEST, load(mut st, c, TC_DEST))
