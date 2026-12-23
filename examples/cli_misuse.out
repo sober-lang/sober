@@ -11,15 +11,15 @@ run 'tool --help' for usage
 -- MissingValue at 3
 tool build: flag -o needs a value (argument 3)
 run 'tool build --help' for usage
--- BadValue at 3
+-- InvalidValue at 3
 tool build: invalid value 0 for -j (argument 3)
   want an integer in 1..64
 run 'tool build --help' for usage
--- BadValue at 3
+-- InvalidValue at 3
 tool build: invalid value fast for --mode (argument 3)
   want one of debug, release
 run 'tool build --help' for usage
--- BadValue at 3
+-- InvalidValue at 3
 tool build: invalid value two for -j (argument 3)
   want an integer in 1..64
 run 'tool build --help' for usage
@@ -32,7 +32,7 @@ run 'tool build --help' for usage
 -- Duplicate at 5 (first 3)
 tool build: flag -o given twice (arguments 3 and 5)
 run 'tool build --help' for usage
--- BadValue at 5
+-- InvalidValue at 5
 tool build: invalid value yes for --verbose (argument 5)
   want no value
 run 'tool build --help' for usage

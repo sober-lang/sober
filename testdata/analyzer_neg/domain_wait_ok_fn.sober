@@ -1,0 +1,44 @@
+package main
+
+// domainの本体が呼ぶ関数値の型と、待つ関数値の型が別（受理 — 合併は型ごと）
+
+import "std/os"
+import "std/task"
+
+type C struct {
+    n int
+}
+
+type Step func(n int) int
+
+type Nap func(n int) int
+
+type Box struct {
+    f Step
+    g Nap
+}
+
+func mk() Box {
+    return Box{f: (n) => n + 1, g: (n) => {
+        os.Sleep(1)
+        n
+    }}
+}
+
+func call(b Box, n int) int {
+    return b.f(n)
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        _ = mk().g(1)
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n += call(mk(), 1)
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

@@ -5,9 +5,11 @@
 # （1タスクずつの増分はGHAのA/Bの分解能〔±2.5〜3%〕の下に隠れるので、しきい値は揺れの幅だけの余白で引く — × 1.005の余白では1タスク +20命令/リクエストが素通りする）。
 #   scripts/reqinst.sh          照合。越えたら赤 — 正当な増えならireqは実測 + 2、hot64は実測で再設定し、報告とコミットに明記して事後承認。
 #                               ireqが0.5%以上・hot64が1行でも下がったら仕上げ直しのnote
-#   scripts/reqinst.sh --mut    自己検査: ミュータント2本を焼いたコンパイラをそれぞれ自己buildでビルドし（1本約15秒）、それでビルドしたサーバが赤になることを確認する
-#                               （両方赤 = 終了0）。dispatch = std/http/serverのDispatch（全リクエストのパス）にリクエストごとのコピーと分岐〔約 +5命令/リクエスト〕・
-#                               pgrow = std/pgのrowOf（DataRowの受け — 行ごと）に同じ形のコピーと分岐（asyncdbのしきい値だけで照合）
+#   scripts/reqinst.sh --mut    自己検査: ミュータント4本を焼いたコンパイラをそれぞれ自己buildでビルドし（1本約15秒）、それでビルドしたサーバが赤になることを確認する
+#                               （全部赤 = 終了0）。dispatch = std/http/serverのdispatch（全リクエストのパス）にリクエストごとのコピーと分岐〔約 +5命令/リクエスト〕・
+#                               pgrow = std/pgのrowOf（DataRowの受け — 行ごと）に同じ形のコピーと分岐（asyncdbのしきい値だけで照合）・
+#                               respcopy = 方針のある行の応答を policed へ値で渡す形（本文のコピーが1回増える。jsonのしきい値だけで照合）・
+#                               h2child = HTTP/2 のストリームの子の本体を展開しない形（要求ごとの task の開始とスロットの確保が増える。h2cjsonのしきい値だけで照合）
 # 題材 asyncdb は別のサーバ（bench/asyncdb — async-db の 20 行を std/pg のプールから読む）を、PostgreSQL の代役（bench/pgstub — 決まった表を返す）を相手に測る。
 # callgrindに掛けるのはサーバだけで、代役は別のCPUで素のまま走らせる（代役はバッチごとのレスポンスを1回の送りで返す — サーバのrecvの切れ目を揺らさない）。
 # 代役はミューテーションのタスクでも今の木のstage2でビルドする（ミューテーションはサーバの側にだけ当てる）
@@ -57,35 +59,47 @@ ready() { # ready <出力のファイル> <pid> [<行の頭 — 既定 ready・T
 }
 
 measure() { # measure <srv> <題材> <格納場所の頭> [<環境>…] → 「ireq <x> hot64 <n>」
-    local srv=$1 subj=$2 o=$3 K vp port rk=ready crt=/nonexistent key=/nonexistent tp=0 lo
+    local srv=$1 subj=$2 o=$3 K wakes= vp port rk=ready crt=/nonexistent key=/nonexistent tp=0 hp=0 lo k1=$K1 k2=$K2
     shift 3
     # tls* の題材は TLS の port（本家と同じ対の証明書 — 握手の分は束の差で消える）。tls.Serve は自分で listen するので port を渡す
     # （一時ポートの範囲の外から選ぶ — 並べて走るゲートの客の送信元ポートと重ならないように。fdcap と同じ形）
-    case $subj in tls*)
+    # h2t* は同じ対の証明書で、HTTP/2 の TLS の port へ（tls* の port も要るので、続きの番号を渡す）
+    case $subj in tls*|h2t*)
         rk=tls-ready; crt=$R/testdata/crypto/httparena-server.crt; key=$R/testdata/crypto/httparena-server.key
-        lo=$(cut -f1 /proc/sys/net/ipv4/ip_local_port_range); tp=$((2000 + RANDOM % (lo > 2100 ? lo - 2100 : 1))) ;;
+        lo=$(cut -f1 /proc/sys/net/ipv4/ip_local_port_range); tp=$((2000 + RANDOM % (lo > 2100 ? lo - 2100 : 1)))
+        case $subj in h2t*) rk=h2-tls-ready; hp=$((tp + 1)) ;; esac ;;
     esac
-    for K in $K1 $K2; do
+    case $subj in h2c*) rk=h2c-ready ;; esac
+    # tlscut は1要求ごとにサーバーが眠るのを2回待つので、束を1/5にする
+    case $subj in tlscut) k1=4; k2=44 ;; esac
+    # TLS の題材は、要求ごとにサーバーが眠るのを待つので計測が長く、混んだ機械ではさらに延びる。要求1本で起きる回数を渡して、タイマーで余分に起きた分を差し引く
+    case $subj in tlsrecv) wakes=1 ;; tlscut) wakes=2 ;; h2*) wakes=0.0625 ;; esac   # h2* は束（16本）ごとに1回
+    for K in $k1 $k2; do
+        : > "$o.srv.$K"
         env "$@" SOBER_WORKERS=1 SOBER_IO=2 SOBER_MDWE=0 TLS_CERT=$crt TLS_KEY=$key \
-            taskset -c $CS "$VG" --tool=callgrind --dump-instr=yes --callgrind-out-file="$o.$K" "$srv" 0 $tp > "$o.srv.$K" 2>&1 &
+            taskset -c $CS "$VG" --tool=callgrind --dump-instr=yes --callgrind-out-file="$o.$K" "$srv" 0 $tp 0 $hp > "$o.srv.$K" 2>&1 &
         vp=$!
         port=$(ready "$o.srv.$K" $vp $rk)
-        # tls-ready は listen の前に出るので、受け口が開くまで待つ
-        if [ $rk = tls-ready ] && [ -n "$port" ]; then
+        # tls-ready と h2-tls-ready は listen の前に出るので、受け口が開くまで待つ
+        if [[ $rk = *tls-ready ]] && [ -n "$port" ]; then
             for _ in $(seq 600); do (exec 3<>/dev/tcp/127.0.0.1/$port) 2> /dev/null && break; sleep 0.1; done
         fi
         [ -n "$port" ] || { echo "reqinst: サーバが ready を出さない（$subj）: $(tail -c 300 "$o.srv.$K")" >&2; kill $vp 2> /dev/null; return 1; }
-        NODE_NO_WARNINGS=1 taskset -c $CC node --experimental-strip-types scripts/reqinst.ts cli "$port" $K "$subj" 2> "$o.cli.$K" \
+        NODE_NO_WARNINGS=1 taskset -c $CC node --experimental-strip-types scripts/reqinst.ts cli "$port" $K "$subj" 16 $vp 2> "$o.cli.$K" \
             || { echo "reqinst: 客が失敗（$subj 束 $K）: $(cat "$o.cli.$K")" >&2; kill $vp 2> /dev/null; return 1; }
         kill -TERM $vp
         wait $vp 2> /dev/null
         [ -s "$o.$K" ] || { echo "reqinst: callgrind の出力が無い（$subj 束 $K）" >&2; return 1; }
     done
-    NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/reqinst.ts acct "$o.$K1" "$o.$K2" $((K2 - K1))
+    # 調べもの用（REQINST_KEEP=<dir>）: callgrind の出力を残す
+    [ -n "${REQINST_KEEP:-}" ] && cp "$o.$k1" "$o.$k2" "$REQINST_KEEP/"
+    NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/reqinst.ts acct "$o.$k1" "$o.$k2" $((k2 - k1)) "$srv.syms" $wakes 2> "$o.acct"; local arc=$?
+    [ -s "$o.acct" ] && cat "$o.acct" >&2
+    return $arc
 }
 
 # ミュータントのコンパイラを $W/mut-<名>/sober2にビルドする（stdの1関数にコピーと分岐 — sedの式は「当てたマーク」の行を足す）
-mkmut() { # mkmut <名> <std の相対パス> <sed の式>
+mkmut() { # mkmut <名> <std の相対パス。compiler/ のファイルは ../<相対パス>> <sed の式>
     local d=$W/mut-$1 f
     mkdir -p "$d/tree"
     cp -r src/compiler/. "$d/tree/"
@@ -113,12 +127,24 @@ fi
 fail=0
 lfail=0   # 線との比較の赤（ratchet_cmp — 線の値の変更は記録の実測で再判定される）。fail = 線のほかの検査
 n=0
+# keepcg <題材>: 線を越えた回の callgrind の出力と関数の番地の表を失敗のログの場所に残す（揺れた回の関数ごとの差を後で取る — F-reqinstload1）
+keepcg() {
+    local d=scripts/.gatecache/failed/reqinst-cg-$1.$(date +%Y%m%d-%H%M%S)
+    [ -d "$d" ] && return
+    mkdir -p "$d" && cp "$W/cg-$1".* "$d/" 2> /dev/null
+    if [ "$1" = asyncdb ]; then cp "$W/srv-asyncdb.syms" "$d/syms"; else cp "$W/srv.syms" "$d/syms"; fi
+    echo "  callgrind の出力を残した: $d"
+}
+
 # run_all <コンパイラ> <題材の絞り（allか題材の名）> — ビルドして測ってしきい値と照合し、fail / nを足す
 run_all() {
     local cc=$1 only=$2 subj s got ireq hot col v lim srv rc
     "$cc" build bench/httparena/main.sober --emit=elf --passes -o "$W/srv" > "$W/build.log" 2>&1 || { echo "reqinst: FAIL build bench/httparena/main.sober: $(tail -c 400 "$W/build.log")"; fail=$((fail + 1)); return; }
+    # 番地の表（時間の経過で走る関数の命令を外す — scripts/reqinst.ts の CLOCKED）
+    "$cc" build bench/httparena/main.sober --emit=syms --passes -o "$W/srv.syms" > "$W/syms.log" 2>&1 || { echo "reqinst: FAIL syms bench/httparena/main.sober: $(tail -c 400 "$W/syms.log")"; fail=$((fail + 1)); return; }
     if [ $has_db = 1 ]; then
         "$cc" build bench/asyncdb --emit=elf --passes -o "$W/srv-asyncdb" > "$W/build-db.log" 2>&1 || { echo "reqinst: FAIL build bench/asyncdb: $(tail -c 400 "$W/build-db.log")"; fail=$((fail + 1)); return; }
+        "$cc" build bench/asyncdb --emit=syms --passes -o "$W/srv-asyncdb.syms" > "$W/syms-db.log" 2>&1 || { echo "reqinst: FAIL syms bench/asyncdb: $(tail -c 400 "$W/syms-db.log")"; fail=$((fail + 1)); return; }
     fi
     for subj in "${subjs[@]}"; do
         [ "$only" = all ] || [ "$only" = "$subj" ] || continue
@@ -132,7 +158,7 @@ run_all() {
             got=$(measure "$W/srv-asyncdb" asyncdb "$W/cg-asyncdb" DATABASE_URL=postgres://bench:bench@127.0.0.1:$PGP/benchmark DATABASE_MAX_CONN=16) \
                 || { echo "FAIL asyncdb: 計測できない"; fail=$((fail + 1)); continue; }
         else
-            got=$(measure "$W/srv" "$subj" "$W/cg-$subj") || { echo "FAIL $subj: 計測できない"; fail=$((fail + 1)); continue; }
+            got=$(measure "$W/srv" "$subj" "$W/cg-$subj" DATASET_PATH=testdata/httpcheck/dataset.json) || { echo "FAIL $subj: 計測できない"; fail=$((fail + 1)); continue; }
         fi
         read -r _ ireq _ hot <<< "$got"
         for col in ireq hot64; do
@@ -140,10 +166,14 @@ run_all() {
             n=$((n + 1))
             ratchet_cmp bench/ratchet.txt "srv/$subj" $col "$v"; rc=$?
             lim=$RATCHET_LIM
-            if [ $rc = 2 ]; then
+            if [ $rc = 3 ]; then lfail=$((lfail + 1))
+            elif [ $rc = 2 ]; then
                 echo "FAIL srv/$subj $col = $v — bench/ratchet.txt に行が無い"; lfail=$((lfail + 1))
             elif [ $rc = 1 ]; then
-                echo "FAIL srv/$subj $col = $v > $lim（bench/ratchet.txt — 全要求の道の固定費の増え。正当なら引き直して事後追認 — 冒頭の注）"; lfail=$((lfail + 1))
+                # 同じ木で負荷の下にだけ越えたことのある行（tlsrecv の ireq・asyncdb の hot64）は、台帳の名前を添える（赤のまま）
+                case "$subj $col" in "asyncdb hot64") ld="・この行は負荷の下で動いたことがある — F-reqinstload1" ;; *) ld="" ;; esac
+                echo "FAIL srv/$subj $col = $v > $lim（bench/ratchet.txt — 全要求の道の固定費の増え。正当なら引き直して事後追認 — 冒頭の注$ld）"; lfail=$((lfail + 1))
+                [ "$cc" = "$S2" ] && keepcg "$subj"
             elif awk -v v="$v" -v l="$lim" -v c=$col 'BEGIN { exit !(c == "ireq" ? v * 1.005 < l : v < l) }'; then
                 echo "note srv/$subj $col = $v — 上限 $lim より下がった（bench/ratchet.txt を締め直す）"
             else
@@ -156,11 +186,22 @@ run_all() {
 
 if [ $mut = 1 ]; then
     bad=0
-    # dispatch: Dispatchでリクエストのpathの長さをmutの局所にコピーして読み戻し、分岐する（全リクエストのパスに数命令）
-    mkmut dispatch http/server/server.sober '/^func Dispatch(t Table, r Request) Response {$/,/^}$/ s|^    pb := bytes(r.path)$|&\n    // reqinst mutant\n    mut mutw := len(pb)\n    mutw = mutw * 3 + len(routes)\n    if mutw == 9999991 {\n        return unrouted(routes, r.method, pb)\n    }|' || exit 1
+    # 鳴ったと数えるのは、線を越えた行があり、ほかの失敗（ビルドや計測の失敗）が無い時だけ
+    # dispatch: dispatchでリクエストのpathの長さをmutの局所にコピーして読み戻し、分岐する（全リクエストのパスに数命令）
+    mkmut dispatch http/server/server.sober '/^func dispatch(t Table, r Request) Response {$/,/^}$/ s|^    pb := bytes(r.path)$|&\n    // reqinst mutant\n    mut mutw := len(pb)\n    mutw = mutw * 3 + len(routes)\n    if mutw == 9999991 {\n        return unrouted(t, r, pb)\n    }|' || exit 1
     fail=0; lfail=0; n=0
     GATE_MEAS= run_all "$W/mut-dispatch/sober2" all
-    if [ $((fail + lfail)) -gt 0 ]; then echo "reqinst --mut: caught dispatch — $fail / $n lines red"; else echo "reqinst --mut: FAIL — 変異 dispatch（Dispatch に要求ごとの写し）が鳴らない"; bad=1; fi
+    if [ $lfail -gt 0 ] && [ $fail = 0 ]; then echo "reqinst --mut: caught dispatch — $lfail / $n lines red"; else echo "reqinst --mut: FAIL — 変異 dispatch（dispatch に要求ごとの写し）が鳴らない"; bad=1; fi
+    # respcopy: 方針のある行のResponseを、仮引数で受けて欄を書く関数（policed）へ渡す形に戻す（本文のコピーが要求ごとに1回増える — srv/jsonのしきい値だけで照合）
+    mkmut respcopy http/server/server.sober 's|^    return handled(t, k, rr)$|    // reqinst mutant\n    return policed(routes[k].handler(rr), routes[k].cache)|' || exit 1
+    fail=0; lfail=0; n=0
+    GATE_MEAS= run_all "$W/mut-respcopy/sober2" json
+    if [ $lfail -gt 0 ] && [ $fail = 0 ]; then echo "reqinst --mut: caught respcopy — $lfail / $n lines red"; else echo "reqinst --mut: FAIL — 変異 respcopy（応答の本文のコピー）が鳴らない"; bad=1; fi
+    # h2child: HTTP/2 のストリームの子の本体を、子の task の本体へ展開しない
+    mkmut h2child ../loader/funcs.sober 's/ || StrIs(t, fd\.a, "h2Child")) {$/) { \/\/ reqinst mutant/' || exit 1
+    fail=0; lfail=0; n=0
+    GATE_MEAS= run_all "$W/mut-h2child/sober2" h2cjson
+    if [ $lfail -gt 0 ] && [ $fail = 0 ]; then echo "reqinst --mut: caught h2child — $lfail / $n lines red"; else echo "reqinst --mut: FAIL — 変異 h2child（ストリームの子の本体を展開しない）が鳴らない"; bad=1; fi
     # pgrow: rowOf（DataRowの受け）で列の数をmutの局所にコピーして読み戻し、分岐する（行ごとに数命令 — asyncdbの20行で約 +100命令/リクエスト）
     if [ -z "$PGP" ]; then
         if [ $has_db = 0 ]; then echo "reqinst --mut: FAIL: 変異pgrowを当てるsrv/asyncdbの行がbench/ratchet.txtに無い"; bad=1
@@ -169,11 +210,12 @@ if [ $mut = 1 ]; then
         mkmut pgrow pg/pg.sober '/^func rowOf(body \[\]byte, cols \[\]int, fmts \[\]int) (Row, error?) {$/,/^}$/ s|^    nc := internal.pgwire.RowLen(body)$|&\n    // reqinst mutant\n    mut mutw := nc\n    mutw = mutw * 3 + len(cols)\n    if mutw == 9999991 {\n        return emptyRow(), internal.pgwire.Protocol{}\n    }|' || exit 1
         fail=0; lfail=0; n=0
         GATE_MEAS= run_all "$W/mut-pgrow/sober2" asyncdb
-        if [ $((fail + lfail)) -gt 0 ]; then echo "reqinst --mut: caught pgrow — $fail / $n lines red"; else echo "reqinst --mut: FAIL — 変異 pgrow（rowOf に行ごとの写し）が鳴らない"; bad=1; fi
+        if [ $lfail -gt 0 ] && [ $fail = 0 ]; then echo "reqinst --mut: caught pgrow — $lfail / $n lines red"; else echo "reqinst --mut: FAIL — 変異 pgrow（rowOf に行ごとの写し）が鳴らない"; bad=1; fi
     fi
     exit $bad
 fi
-run_all "$S2" all
+# 調べもの用: REQINST_ONLY=<題材> で1つの題材だけを測る（ゲートは all）
+run_all "$S2" "${REQINST_ONLY:-all}"
 # 段 seal（ネットワークを通さない決まった形）: aesgcm.SealInto で 10,240 B を TLS 1.3 の記録の形に封じる1回の命令数（testdata/reqinst/seal.sober を
 # 回数 10 と 110 で callgrind に掛けた差 ÷ 100）。srv/tlsrecv は応答を小さくして送りの道を網から外したので、封じる計算の部分はここで見る
 # （送りの記録の切り方・書き込みは負荷に依るので見ない — report-bld-208）
@@ -190,7 +232,8 @@ seal_stage() {
     v=$(awk -v a="$t10" -v b="$t110" 'BEGIN { printf "%.1f", (b - a) / 100 }')
     n=$((n + 1))
     ratchet_cmp bench/ratchet.txt seal/aesgcm10k ireq "$v"; rc=$?
-    if [ $rc = 2 ]; then echo "FAIL seal/aesgcm10k ireq = $v — bench/ratchet.txt に行が無い"; lfail=$((lfail + 1))
+    if [ $rc = 3 ]; then lfail=$((lfail + 1))
+    elif [ $rc = 2 ]; then echo "FAIL seal/aesgcm10k ireq = $v — bench/ratchet.txt に行が無い"; lfail=$((lfail + 1))
     elif [ $rc = 1 ]; then echo "FAIL seal/aesgcm10k ireq = $v > $RATCHET_LIM（bench/ratchet.txt — 封じる計算の増え）"; lfail=$((lfail + 1))
     else echo "ok: seal/aesgcm10k ireq = $v ≤ $RATCHET_LIM"; fi
 }

@@ -31,7 +31,7 @@ func certFile(p string) string {
 func srvParams() internal.hs.Params {
     cb, _ := crypto.pem.Parse(certFile("testdata/crypto/httparena-server.crt"))
     kb, _ := crypto.pem.Parse(certFile("testdata/crypto/httparena-server.key"))
-    k, _ := crypto.rsa.ParsePKCS8(kb[0].der)
+    k := crypto.rsa.ParsePKCS8(kb[0].der) catch panic(InvariantBroken{})
     return internal.hs.NewParams([][]byte{cb[0].der}, k, []string{"http/1.1"}, []int{internal.record.AesGcm, internal.record.ChaCha}, bytes("srv-seed"))
 }
 
@@ -52,8 +52,7 @@ func ecParams() internal.hs.Params {
     kb, _ := crypto.pem.Parse(ecFile("testdata/crypto/ecdsa-server.key"))
     d, ok := internal.p256.ParsePKCS8(kb[0].der)
     assert(ok, "ecdsa key")
-    k, _ := crypto.rsa.ParsePKCS8([]byte{})
-    p := internal.hs.NewParams([][]byte{cb[0].der}, k, []string{"http/1.1"}, []int{internal.record.AesGcm, internal.record.ChaCha}, bytes("srv-seed"))
+    p := internal.hs.NewParams([][]byte{cb[0].der}, nil, []string{"http/1.1"}, []int{internal.record.AesGcm, internal.record.ChaCha}, bytes("srv-seed"))
     return internal.hs.WithEcdsa(p, d)
 }
 

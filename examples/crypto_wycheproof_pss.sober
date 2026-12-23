@@ -47,8 +47,7 @@ func file(fs map[string]string, p string) string {
 }
 
 func run(name string, src string) {
-    d, err := json.Parse(bytes(src))
-    if err != nil {
+    d := json.Parse(bytes(src)) catch {
         println(name, "parse error")
         return
     }
@@ -60,10 +59,10 @@ func run(name string, src string) {
     mut n := 0
     mut bad := mut []int{}
     for g <- f.testGroups {
-        pub, ke := crypto.rsa.NewPublic(unhex(g.publicKey.modulus), unhex(g.publicKey.publicExponent))
+        pub, _ := crypto.rsa.NewPublic(unhex(g.publicKey.modulus), unhex(g.publicKey.publicExponent))
         for t <- g.tests {
             n = n + 1
-            ok := ke == nil && crypto.rsa.VerifyPSS(pub, unhex(t.msg), unhex(t.sig), g.sLen)
+            ok := pub != nil && crypto.rsa.VerifyPSS(pub, unhex(t.msg), unhex(t.sig), g.sLen)
             if ok != (t.result == "valid") {
                 bad = append(bad, t.tcId)
             }

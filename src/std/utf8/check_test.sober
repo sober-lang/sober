@@ -33,7 +33,7 @@ func agrees(b []byte) bool {
         want < 0
     } else {
         switch e {
-        case strings.BadUtf8{pos}: pos == want
+        case strings.MalformedUtf8{pos}: pos == want
         }
     }
 }

@@ -1,8 +1,8 @@
-@@full	2da82224318ffd50	3856	108959
+@@full	a12b2bb64a980c0a	3856	108995
 @head	7b75b01f29d63f52	0	348
-func Open	a60486188d413eea	115	4014
-func Send	d7ea434c06265e5c	314	10835
-func classifyTrip	78896a6418b883ab	45	1670
+func Open	6616d5976a009911	115	4020
+func Send	e3df60ea47936759	314	10852
+func classifyTrip	2f6814c7dbdeadba	45	1682
 func openOn	d2a1317e3462f706	79	3085
 func sameOrigin	196cdd405acc0fd5	81	2843
 type Session	afdae5a4993d2788	9	483

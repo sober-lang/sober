@@ -407,6 +407,8 @@ type FinX struct {
     capT []string
     // nopatch = dest の下流の旗を足さない（仕上げ直した package の値を、全体の仕上げから作る値とバイトで同じにする — fastload.sober）
     nopatch bool
+    // reachOff = 返る列への追記の経路の判定を「どの return にも追記は届かない」に壊す（ミュータント dest-reach-none — LoadFsC の呼び手だけが立てる）
+    reachOff bool
     // all = 全 package の分を取る（全体の仕上げから値を作る — pkgCapture）: dest の前の木と package・optfn の呼び出し点ごとの要求（呼び出し点の package・Z・有無）・作った組（Z の package・名前・有無）
     all bool
     aPre []ast.Tree
@@ -451,7 +453,7 @@ func destReqStrs(ts []ast.Tree, fpkg []string, tgt string) []string {
             for k <- iter.Range(0, ast.ListLen(t, fns)) {
                 fd := t.nodes[ast.ListAt(t, fns, k)]
                 if fd.e >= 0 {
-                    for c0 <- destAppend(t, fd.e, sc) {
+                    for c0 <- destAppend(t, fd.e, sc, false) {
                         c := t.nodes[t.nodes[c0].a]
                         if c.kind == ast.EIdent {
                             dreqPut(mut out, mut seen, "A " + pn + "." + Name(t, c.a))

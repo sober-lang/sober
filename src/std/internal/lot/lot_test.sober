@@ -201,3 +201,102 @@ func envSet(name string) bool {
     v, err := os.Getenv(name)
     return err == nil && v != nil && v != ""
 }
+
+type cnt struct {
+    n int
+}
+
+// 預かり所とdomainの組を捕捉する関数値（pg.Poolを捕捉するハンドラと同じ形）
+@scoped
+type H func(k int) int
+
+type pair struct {
+    d task.Domain[cnt]
+    l Lot
+}
+
+type row struct {
+    name string
+    h H
+}
+
+type tab struct {
+    rows []row
+    n int
+}
+
+// 空きの枠を1つ待機へ（取れた枠の番号）
+func capPut(p pair) int {
+    i := TakeFree(p.l)
+    if i >= 0 {
+        Fresh(p.l, i, -1 - i)
+        Hold(p.l, i)
+        Park(p.l, i)
+        _ = task.Update(p.d, (st mut cnt) => {
+            st.n += 1
+            0
+        })
+    }
+    return i
+}
+
+func capOne(p pair) H {
+    return (k) => capPut(p) * 10 + k
+}
+
+func capRows(p pair, tag string) []row {
+    none := tag + "-plain"
+    return []row{row{name: none, h: (k) => k}, row{name: tag, h: (k) => capPut(p) * 10 + k}}
+}
+
+func capGrown(p pair) []row {
+    mut rs := mut []row{}
+    for i <- iter.Range(0, 3) {
+        rs = append(rs, row{name: "g${i}", h: (k) => capPut(p) * 10 + k + i})
+    }
+    for r <- capRows(p, "x") {
+        rs = append(rs, r)
+    }
+    return freeze(rs)
+}
+
+func capTable(p pair) tab {
+    rs := capGrown(p)
+    return tab{rows: rs, n: len(rs)}
+}
+
+func capIdle(l Lot) int {
+    mut n := 0
+    for i <- iter.Range(0, size(l)) {
+        if state(l, i) == sIdle {
+            n += 1
+        }
+    }
+    return n
+}
+
+// 捕捉した預かり所は、捕捉する前と同じ枠の表を指す（関数の戻り・ループの反復・表・子のtaskを通った後も）
+func TestCaptured() {
+    l := New(16, 8)
+    r, e := task.Run((s task.Scope) => {
+        p := pair{d: task.NewDomain(s, cnt{n: 0}), l: l}
+        direct := H((k) => capPut(p) + k)
+        assert(direct(0) == 0 && capIdle(l) == 1, "direct")
+        assert(capOne(p)(3) == 13 && capIdle(l) == 2, "returned")
+        assert(capRows(p, "a")[1].h(0) == 20 && capIdle(l) == 3, "rows")
+        t := capTable(p)
+        assert(t.rows[1].h(0) == 31 && capIdle(l) == 4, "grown")
+        assert(t.rows[4].h(0) == 40 && capIdle(l) == 5, "appended")
+        mut seen := 0
+        for i <- iter.Range(0, 3) {
+            q := capRows(p, "loop${i}")
+            seen += q[1].h(0)
+        }
+        assert(seen == 180 && capIdle(l) == 8, "loop ${seen}")
+        h := task.Spawn(s, () => t.rows[0].h(0))
+        v := task.Join(h)
+        assert(v == 80 && capIdle(l) == 9, "spawned")
+        task.Read(p.d, (st cnt) => st.n)
+    })
+    assert(e == nil && r == 9, "count")
+}

@@ -114,6 +114,23 @@ func multiValue(st mut St, values desugar.ListRef, want_n int, at desugar.NodeRe
     return r, nil
 }
 
+// 受けた多値r（[n, (型, 値)…]）のうち、`T?` で受ける成分（表層型の記録wのフラグ — desugar/sealbind.sober）を、最後の `error?` がnilなら値あり・でなければnilの
+// `T?` に置き換える。中身の語は失敗の側でも写す（タグが0なら読まれない）
+func sealVals(st mut St, r int, w int) {
+    n := desugar.HeapGet(mut st.d, r)
+    for i <- iter.Range(0, n - 1) {
+        if desugar.SealComp(mut st.d, w, i) {
+            ct := desugar.HeapGet(mut st.d, r + 1 + i * 2)
+            ot := optOf(mut st, ct)
+            p := newAgg(mut st, ot)
+            store(mut st, p, 0, bin(mut st, BSub, iconst(mut st, 1), load(mut st, desugar.HeapGet(mut st.d, r + n * 2), 0)))
+            storeVal(mut st, p, 1, ct, desugar.HeapGet(mut st.d, r + 2 + i * 2))
+            desugar.HeapSet(mut st.d, r + 1 + i * 2, ot)
+            desugar.HeapSet(mut st.d, r + 2 + i * 2, p)
+        }
+    }
+}
+
 // `lhs |> f(args)`: 左辺（多値可）を 1 回評価し、穴 `_` へ順に、穴が無ければ第 1 引数へ渡す
 func pipe(st mut St, e desugar.NodeRef) (int, error?) {
     at := e
@@ -151,6 +168,7 @@ func pipe(st mut St, e desugar.NodeRef) (int, error?) {
     if desugar.HeapGet(mut st.d, r) == 0 {
         return 0, diag.Mismatch{at: posOf(mut st, at)}
     }
+    sealVals(mut st, r, desugar.YTypeOf(mut st.d, lhs))
     na := lenL(mut st, args)
     mut holes := 0
     for i <- iter.Range(0, na) {
@@ -326,21 +344,13 @@ func interpAppend(st mut St, acc int, piece desugar.NodeRef, at desugar.NodeRef)
 // ── 呼び出し ──
 
 func callArgs(st mut St, callee0 desugar.NodeRef, args desugar.ListRef, at desugar.NodeRef) (int, error?) {
-    // 明示の型引数 `f[T](...)`（index + call と同形。型名の index をここで型適用として読む）
+    // 明示の型引数 `f[T](...)`（型の並びの添字。型引数そのものは表層型検査器の表から取る）
     mut explicit := -1
     mut callee := callee0
     if kindN(mut st, callee0) == ast.EIndex {
-        ix := nB(nodeOf(mut st, callee0))
-        // 添字が局所の値（`xs[i](…)`・`n.mws[n.i](…)` — 関数値の slice の読み）なら型適用ではない
-        ixv := (kindN(mut st, ix) == ast.EIdent && lookup(mut st, sA(nodeOf(mut st, ix))) >= 0) || (kindN(mut st, ix) == ast.ESelector && kindN(mut st, nA(nodeOf(mut st, ix))) == ast.EIdent && lookup(mut st, sA(nodeOf(mut st, nA(nodeOf(mut st, ix))))) >= 0)
-        if ixv {
-            explicit = -1
-        } else if kindN(mut st, ix) == ast.EIdent {
-            explicit = node(mut st, ast.TName, ix, nodeOf(mut st, ix).a, 0, 0, 0)
-            callee = nA(nodeOf(mut st, callee0))
-        } else if kindN(mut st, ix) == ast.ESelector && kindN(mut st, nA(nodeOf(mut st, ix))) == ast.EIdent {
-            bn := strCat(mut st, strCat(mut st, sA(nodeOf(mut st, nA(nodeOf(mut st, ix)))), strLit(mut st, ".")), sB(nodeOf(mut st, ix)))
-            explicit = node(mut st, ast.TName, ix, int(bn), 0, 0, 0)
+        // 添字が値（`xs[i](…)`・`n.mws[n.i](…)` — 関数値の slice の読み）なら型適用ではない
+        if kindN(mut st, nB(nodeOf(mut st, callee0))) == ast.ETypeList {
+            explicit = int(nB(nodeOf(mut st, callee0)))
             callee = nA(nodeOf(mut st, callee0))
         }
     }
@@ -1348,6 +1358,7 @@ func compositeIn(st mut St, e desugar.NodeRef, inner int) (Val, error?) {
     mut enl := 0
     mut ed := 0
     mut efresh := Val{t: -1, v: -1}
+    mut einl := false
     if errLit {
         mut vw := 0
         for k <- iter.Range(0, lenL(mut st, fields)) {
@@ -1365,7 +1376,12 @@ func compositeIn(st mut St, e desugar.NodeRef, inner int) (Val, error?) {
         if ecell == -1 {
             return errMake(mut st, iconst(mut st, tag), enp, enl, ed)
         }
-        if ecell == -2 {
+        if ecell == -2 && errInline(mut st, fields) {
+            // フィールドを値のワード1に直に置く（セルを確保しない）: errorの値のワード0 = タグ・ワード1 = フィールドはセルと同じ並びなので、
+            // 値そのものに組む（列の長さと深度のワードは0）
+            einl = true
+            ecell = newAgg(mut st, errType(mut st)?)
+        } else if ecell == -2 {
             fv, fc := errFresh(mut st, iconst(mut st, tag), toRet)?
             efresh = fv
             ecell = fc
@@ -1412,6 +1428,14 @@ func compositeIn(st mut St, e desugar.NodeRef, inner int) (Val, error?) {
         i += 1
     }
     if errLit {
+        if einl {
+            if mutIs(st.rtMut, "errinline-noword") {
+                store(mut st, p, 1, iconst(mut st, 0))
+            }
+            store(mut st, p, 2, iconst(mut st, 0))
+            store(mut st, p, 3, iconst(mut st, 0))
+            return Val{t: errType(mut st)?, v: p}, nil
+        }
         if efresh.t >= 0 {
             if toRet {
                 // セルは宛先（戻りのコピー先の深度）にある — 戻りのコピーはセルの深度を見て飛ばすので、フィールドの中身もここで宛先へコピーする
@@ -1433,7 +1457,7 @@ func compositeIn(st mut St, e desugar.NodeRef, inner int) (Val, error?) {
 // ゼロ値を持つ型か（float のゼロ値 = 0.0 — ビット列 0）
 func requireZero(st mut St, t int, at desugar.NodeRef) error? {
     k := desugar.HeapGet(mut st.d, t)
-    if k == TInt || k == TBool || k == TOpt || k == TSlice || k == TMap || k == TNamed || k == TByte || k == TFloat {
+    if k == TInt || k == TBool || k == TOpt || k == TSlice || k == TMap || k == TNamed || k == TByte || k == TFloat || k == TNone {
         return nil
     }
     if k == TStruct {
@@ -1443,7 +1467,7 @@ func requireZero(st mut St, t int, at desugar.NodeRef) error? {
         }
         return nil
     }
-    return diag.Mismatch{at: posOf(mut st, at)}
+    return diag.TypeMismatch{at: posOf(mut st, at), kind: 7}
 }
 
 // ── 演算子 ──
@@ -1904,8 +1928,9 @@ func nilTest(st mut St, c desugar.NodeRef) (desugar.StrRef, bool) {
     return sA(nodeOf(mut st, side)), op == lexer.BangEqual
 }
 
-// 絞り込みつきの分岐: name（T?）のペイロードのコピーを同名で再束縛して本体を実行する
-func narrowedArm(st mut St, name desugar.StrRef, l desugar.ListRef) (Val, error?) {
+// 絞り込みつきの分岐: name（T?）のペイロードのコピーを同名で再束縛して本体を実行する。
+// wが関数値の値の位置の型なら、末尾の式をその値の位置として作る（絞り込みの無い分岐と同じ）
+func narrowedArm(st mut St, name desugar.StrRef, l desugar.ListRef, w int) (Val, error?) {
     en := lookup(mut st, name)
     o := desugar.HeapGet(mut st.d, en + 3)
     pt := desugar.HeapGet(mut st.d, o + 1)
@@ -1913,6 +1938,9 @@ func narrowedArm(st mut St, name desugar.StrRef, l desugar.ListRef) (Val, error?
     pushScope(mut st)
     declare(mut st, name, LVal, pt, payload)
     pushed := desugar.ListWrites(mut st.d, l, name) && nrwPush(mut st, name, lookup(mut st, name), en)
+    if fnValW(mut st, w) {
+        st.tailW = w + 1
+    }
     x := armTail(mut st, l)?
     if pushed {
         nrwPop(mut st)
@@ -1967,7 +1995,7 @@ func ifExpr(st mut St, e desugar.NodeRef, w int) (Val, error?) {
         if arm == 0 {
             ss := lA(nodeOf(mut st, nB(nodeOf(mut st, e))))
             if narrow {
-                x1 := narrowedArm(mut st, nname, ss)?
+                x1 := narrowedArm(mut st, nname, ss, w)?
                 vt = x1.t
                 vv = x1.v
             } else {
@@ -1994,7 +2022,7 @@ func ifExpr(st mut St, e desugar.NodeRef, w int) (Val, error?) {
                     vv = x4.v
                 }
             } else if narrow {
-                x5 := narrowedArm(mut st, nname, lA(nodeOf(mut st, el)))?
+                x5 := narrowedArm(mut st, nname, lA(nodeOf(mut st, el)), w)?
                 vt = x5.t
                 vv = x5.v
             } else {

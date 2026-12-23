@@ -1,4 +1,4 @@
-@@full	846bee6deafe21a3	3107	56302
+@@full	0feadca2e2b16004	3095	56034
 @globals	13759a2bf5836142	51	185
 main.Shown	620a8edcbbd79cec	11	201
 main.main	aa0e5534e31a6d38	74	1418
@@ -39,9 +39,9 @@ rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	017a210055670993	968	18950
 std/os.Sleep	137136a05846d18b	8	134
 std/os.SleepExpired	347f6a6184f3fbcb	19	282
-testdata/fix/lib.Check	57af362a137538a0	78	1372
+testdata/fix/lib.Check	46a172b8acde4b71	72	1238
 testdata/fix/lib.Nap	46fe37e07c8d660d	8	130
 testdata/fix/lib.Pure	a1e29d7c8b727769	9	146
 testdata/fix/lib.Quiet	503554dc4375fbed	9	147
-testdata/fix/lib.Strict	62e3af80883a8b4c	78	1373
+testdata/fix/lib.Strict	f015f7537707237a	72	1239
 testdata/fix/lib.Wide	b4dc6161ac7534b7	10	173

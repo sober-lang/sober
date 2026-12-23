@@ -208,7 +208,7 @@ A domain is used through four functions of `std/task`. There is no new syntax.
 | `task.NewDomain(s, init, wait: …)` | makes a domain in the scope `s` whose state starts as `init` |
 | `task.Update(d, (st mut S) => body)` | writes the state in the body and returns the body's value |
 | `task.Read(d, (st S) => body)` | reads the state without changing it and returns the body's value |
-| `task.Await(d, (st mut S) => body, when: (st S) => condition)` | waits until the condition is true, then applies the body. A wait past the limit returns `io.Expired` |
+| `task.Await(d, (st mut S) => body, when: (st S) => condition)` | waits until the condition is true, then applies the body. A wait past the limit returns `io.Timeout` (`io.Expired` once the deadline of the enclosing `task.Run` has passed) |
 
 For readers who know Go: the work you would write in Go with `sync.Mutex` and a condition variable (`sync.Cond`) is written in Sober with the three calls of a domain. A domain has no lock value, so a lock cannot be forgotten or left held. Waiting while holding the domain is rejected by the checker (section 5.5).
 
@@ -271,7 +271,7 @@ Output:
 342
 ```
 
-- `task.NewDomain(s, init)` makes a domain in the scope `s` whose state starts as `init`. The state type `S` is the type of `init`, and the domain's type is `task.Domain[S]`. The domain disappears, state and all, when the scope exits
+- `task.NewDomain(s, init)` makes a domain in the scope `s` whose state starts as `init`. The state type `S` is the type of `init`, and the domain's type is `task.Domain[S]`. The domain disappears, state and all, when the scope exits. A function may return a domain it received as a parameter (`examples/domain_return.sober`)
 - `task.Update(d, (st mut S) => body)` applies the body to the state and returns the body's value. What the body writes into `st` is seen by the next call
 - `task.Read(d, (st S) => body)` reads without changing the state
 
@@ -281,12 +281,14 @@ Which task's call runs first is decided by the schedule. The language treats tha
 
 A domain can be captured (by child tasks too) and passed as a function argument. It can also be passed in a struct field, so handlers stay named functions.
 
+A lambda that captures a domain can be kept as a value only if its named function type is declared with `@scoped` (`@scoped type H func(k int) int`). `http.server.Handler`, `Before` and `After` are declared that way, so a route handler can capture a domain or a `pg.Pool`. Such a value cannot leave the scope that made the domain ([examples/scoped_capture.sober](../../examples/scoped_capture.sober)).
+
 ```sober
 // examples/domain_arg.sober
 package main
 
 // A domain can be passed to a function (also inside a struct): the handlers are named functions that take the shared state.
-// It cannot be returned from a function, put in a task result or sent on a channel — it stays inside the scope that made it
+// It stays inside the scope that made it: it cannot be the value of that scope or a task result, and only a channel made in that scope or an inner one can carry it
 
 import "std/task"
 
@@ -347,14 +349,14 @@ demo: 5 hits, 150 bytes
 
 ### 5.3 Await — waiting until a condition holds
 
-`task.Await(d, body, when: condition)` waits until the condition on the state is true, then applies the body. Its value is `(R, error?)`; when the wait goes past the limit, the error is `io.Expired`.
+`task.Await(d, body, when: condition)` waits until the condition on the state is true, then applies the body. Its value is `(R, error?)`; when the wait goes past the limit, the error is `io.Timeout`, and after the deadline of the enclosing `task.Run` it is `io.Expired`.
 
 ```sober
 // examples/domain_await.sober
 package main
 
 // task.Await takes one slot from a counter: it waits until when: is true, and waiting calls enter in arrival order. A wait longer
-// than wait: returns io.Expired (here a slot is free, so it does not wait)
+// than wait: returns io.Timeout (here a slot is free, so it does not wait)
 
 import "std/task"
 
@@ -467,17 +469,18 @@ taken 200 / left 0
 What the language promises about waiting:
 
 - **Order**: waiting calls enter the state in the order they came. A call that is woken but finds its condition still false goes back to its place in the queue (`examples/domain_requeue.sober`)
-- **Limit**: every wait has a limit. Write it as `wait:` on `NewDomain` (2 seconds if omitted), and override it per call with `wait:`. A call past the limit returns `io.Expired` without running its body, and the state is unchanged
+- **Limit**: every wait has a limit. Write it as `wait:` on `NewDomain` (2 seconds if omitted), and override it per call with `wait:`. A call past the limit returns `io.Timeout` without running its body, and the state is unchanged
 - **Observation**: `task.Ledger().domains` returns one row for all domains (the number waiting now `waiting`, the longest wait from arrival to entry `maxWait` (reset to 0 when read), the total of expiries `expired`, and the total of poisoned domains `poisoned`)
 
-An `Await` whose condition never becomes true returns `io.Expired` at the limit. No task stays stuck waiting on a domain.
+An `Await` whose condition never becomes true returns `io.Timeout` at the limit. After the deadline of the enclosing `task.Run`, an `Await` does not wait and returns `io.Expired`, so a loop that waits again on `io.Timeout` ends at the deadline. No task stays stuck waiting on a domain.
 
 ```sober
 // examples/domain_expire.sober
 package main
 
-// An Await whose when: never becomes true returns io.Expired once it has waited wait: (the bound on the wait is declared,
-// so a domain wait never hangs). The body does not run and the state is unchanged. task.Ledger().domains counts the expiry
+// An Await whose when: never becomes true returns io.Timeout once it has waited wait: (the bound on the wait is declared,
+// so a domain wait never hangs). The body does not run and the state is unchanged. An Await after the deadline of the enclosing
+// task.Run returns io.Expired instead. task.Ledger().domains counts the wait that ended without entering
 // (one row for all domains — waiting / maxWait / expired / poisoned)
 
 import "std/io"
@@ -497,7 +500,8 @@ func main() {
         }, when: (st Gate) => st.open)
         label := switch err {
         case nil: "entered ${v}"
-        case io.Expired{}: "expired"
+        case io.Timeout{}: "timed out"
+        case io.Expired{}: "deadline passed"
         }
         "${label} / passed ${task.Read(d, (st Gate) => st.passed)}"
     })
@@ -510,7 +514,7 @@ func main() {
 Output:
 
 ```
-expired / passed 0
+timed out / passed 0
 ledger: waiting 0 / expired 1 / poisoned 0
 ```
 
@@ -572,7 +576,7 @@ poisoned domains: 1
 
 A body runs while holding the domain. So the checker rejects shapes that would wait while holding it, or that would grow the state without bound. Each rejection message shows a rewrite.
 
-A body does not wait, does no io, and calls no other domain (it has no effects — no explicit `panic` either).
+A body does not wait, does no io, and calls no other domain (it has no effects — no explicit `panic` either). A body that waits (for io, a channel, a child task or another domain) is rejected by `sober build` as well as by `sober check`.
 
 ```sober
 // examples/domain_neg_nested.sober
@@ -648,7 +652,7 @@ Other rejected shapes:
 - a body captures and writes a mut binding of the caller (`examples/domain_neg_capture.sober`) — a body may run on another task than the caller, so it captures only imm values
 - a slice of the state is bound to a mut binding and appended to (`mut v := st.items` — `examples/domain_neg_alias.sober`)
 - the state is passed as a mut argument to a function that may grow it (`examples/domain_neg_mutarg.sober`). It can be passed when the callee's body shows that it writes by the same rule as the body (`examples/domain_mutarg.sober`)
-- a domain leaves the scope that made it — as the scope's value, a task's result, a value sent on a channel, or a function's return value, or by being stored in a place made outside the scope (`examples/domain_neg_escape.sober`, `examples/domain_neg_return.sober`, `examples/domain_neg_outlive_*.sober`). The domain disappears, state and all, when the scope exits
+- a domain leaves the scope that made it — as the scope's value, a task's result or a value sent on a channel, or by being stored in a place made outside the scope (`examples/domain_neg_escape.sober`, `examples/domain_neg_outlive_*.sober`). The domain disappears, state and all, when the scope exits. A function may return a domain it received as a parameter (`examples/domain_return.sober`)
 
 The initial value is copied into the domain and a body's value is copied out to the caller. So the state's slices and maps are never written from outside the domain.
 

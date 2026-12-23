@@ -1,5 +1,5 @@
-@@full	3b5815fac850826b	7449	216061
-@globals	8c63ac2a4bd52da6	62	970
+@@full	0db4aa9f18984002	7442	215804
+@globals	7981b233cf1c7ac9	62	970
 main.isSpace	b491861fead021e5	53	1233
 main.main	1b8736dd25c816b0	505	17139
 rt.cat8	8e67ba05682822cf	32	783
@@ -42,4 +42,4 @@ std/convert.FormatInt	85e74a469462b98a	119	3724
 std/convert.decWord	e30a055678204a0d	184	5523
 std/convert.formatUint	e1e7a8d5ffec6123	642	20856
 std/io.ReadStdin	ecacbb772caf210e	358	11817
-std/io.errOf	2d11e1af5df4e064	242	7243
+std/io.errOf	192b22fec7e81a40	235	6986

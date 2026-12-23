@@ -1,0 +1,2 @@
+sober: load error at examples/generic_type_args_neg_index.sober:7:16: a type is not an index: types in brackets are the type arguments of a generic function, f[T](…)
+exit=1

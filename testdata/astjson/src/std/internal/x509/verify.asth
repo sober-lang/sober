@@ -1,4 +1,4 @@
-@@full	d65bb922c3887be4	12042	367245
+@@full	b55d514fedf847a5	12097	368677
 @head	97e420273e1eaf39	0	462
 const eConstr	aa5239b796545de6	1	47
 const eExpired	23da2911993d86d5	1	48
@@ -7,6 +7,7 @@ const eName	4768aa43f10d9c60	1	45
 const eNotYet	a9cef49969992646	1	47
 const eOk	9d1dd2997e137e31	1	43
 const eSig	d692f577375470c5	1	44
+const eSigMalformed	51faae8bf0c1e69b	1	53
 const eUnknown	939c2af97e157758	1	48
 const eUnsup	f4d785e0e89fb53b	1	46
 const maxDepth	e9c36d3eb7d3528e	1	48
@@ -29,24 +30,25 @@ func ipUnder	da59272f58e0a357	63	2037
 func issuedBelow	4157e4aaa0ac085c	33	1161
 func issues	43d5dc9b99e18816	41	1430
 func keyOk	cd5e59b947aa4d61	44	1546
-func label	6a074faa97fc2e7b	35	1638
+func label	474a2b9d83a3e5c7	39	1834
 func linkOk	4543b9fdd7b4f02e	204	6733
 func nameMatch	6ec08ea911aebf0d	67	2311
 func namesOk	748e56c1f35b411d	110	3677
 func push	5c46bafdbe54fbb1	28	1054
 func rsaV15	175c258e406cfad1	197	6533
-func sigOk	de58e8b20f0348f8	145	4789
+func sigOk	478770e38c68d9ce	145	4798
 func timeOk	ed251db1cc898d03	21	806
 func unknownCritical	6eed45dc5b83fe43	50	1775
 func walk	5ab4f5d152aedd01	187	6195
 func wildMeets	20d908f2debe7bd1	38	1432
 func wildWider	ecdc9829b6c7902d	8	390
 func worse	4927210899692b53	13	517
-type BadSignature	9ab2fe2c9e460958	1	73
 type ConstraintViolated	4f69a031ca927f71	1	79
 type Expired	95a26085e164fb18	1	68
 type Malformed	0e7ab4ae17d842d2	1	70
+type MalformedSignature	48d3c6d6845b79e5	1	79
 type NameMismatch	a1e7033afdd64f69	1	73
 type NotYetValid	08614d29ef1d1472	1	72
+type SignatureMismatch	a9aa03e35fb4f207	1	78
 type UnknownAuthority	8587bb06d4676676	1	77
 type Unsupported	ddc529107b900f2d	1	72

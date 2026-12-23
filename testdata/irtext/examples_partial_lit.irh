@@ -1,6 +1,6 @@
-@@full	94e973931e1af9a1	3263	60915
-@globals	ebc4f34576bf5cc4	42	176
-main.main	bd1722b7da9e36dd	426	9031
+@@full	eb8821c6dc774ec4	3257	60782
+@globals	16976d7a4b78b983	41	175
+main.main	f92b906f83b7843e	440	9265
 main.tick	cfce2b6bc2e4f5a0	57	1176
 rt.cat8	d7763d59e08dbc55	20	361
 rt.copy	17b32315347f22b4	18	269
@@ -35,4 +35,3 @@ rt.write_all	055ce3041b682336	37	563
 rt.write_fd	079b825360e0fd15	8	156
 rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	017a210055670993	968	18950
-std/utf8.Bytes	aa9b53de1ac3370d	19	366

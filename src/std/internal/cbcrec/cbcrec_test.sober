@@ -146,7 +146,11 @@ func sealPad(k Keys, seq int, typ int, ver int, iv []byte, pt []byte, padv int) 
     for i <- iter.Range(0, padv + 1) {
         body = append(body, byte(padv))
     }
-    ct, _ := crypto.aescbc.Encrypt(k.aes, iv, freeze(body))
+    aes := k.aes
+    if aes == nil {
+        return []byte{}
+    }
+    ct, _ := crypto.aescbc.Encrypt(aes, iv, freeze(body))
     return cat(iv, ct)
 }
 
@@ -157,7 +161,11 @@ func openRef(k Keys, seq int, typ int, ver int, f []byte) ([]byte, bool) {
     if l < 16 || l % 16 != 0 || l < ml + 1 {
         return []byte{}, false
     }
-    p0, _ := crypto.aescbc.DecryptAt(k.aes, head(f, 16), f, 16, l)
+    aes := k.aes
+    if aes == nil {
+        return []byte{}, false
+    }
+    p0, _ := crypto.aescbc.DecryptAt(aes, head(f, 16), f, 16, l)
     p := internal.bless.Bytes(p0)
     pad := int(p[l - 1])
     if pad + 1 + ml > l {

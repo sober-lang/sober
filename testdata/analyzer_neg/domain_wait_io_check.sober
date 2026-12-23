@@ -1,0 +1,29 @@
+package main
+
+// domainの本体から、待たないio（io.ReadFile）を呼ぶ: checkだけが拒否し、buildは受理する（持ったまま待たない）
+
+import "std/io"
+import "std/task"
+
+type C struct {
+    n int
+}
+
+func size() int {
+    b, e := io.ReadFile("/dev/null")
+    return if e == nil { len(b) } else { -1 }
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n += size()
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

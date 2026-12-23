@@ -1,0 +1,85 @@
+package lower
+
+// 死んだ仮引数の除去の実引数の残し方（cfgclean.sober ccKeepArgs）の単体テスト（`cd compiler && ../bin/sober test lower`）: 残す実引数を 1 つずらす形は
+// 数も定義もそろうので検証器を通り、題材でも等価になりうる（展開後の mem2reg は仮引数を列の末尾に足す）。IR を手で組んで直に見る
+
+import "desugar"
+import "std/iter"
+
+// 仮引数3本のブロックへの辺の実引数 [10, 20, 30] を、生きた仮引数のフラグmask（ビットk = k本目）でccKeepArgsに掛けた列
+func ckT(mask int) []int {
+    mut st := St{}
+    initScalars(mut st)
+    desugar.HeapPush(mut st.d, 0)
+    f := addFunc(mut st, 0, desugar.ListRef(listN(mut st, 0)), TyI64)
+    begin(mut st, f)
+    to := newBlock(mut st)
+    ps := []int{param(mut st, to, TyI64), param(mut st, to, TyI64), param(mut st, to, TyI64)}
+    mut live := mut []int{}
+    for _ <- iter.Range(0, irFnNVal(mut st, f)) {
+        live = append(live, 0)
+    }
+    for k <- iter.Range(0, 3) {
+        if (mask >> k) & 1 == 1 {
+            live[ps[k]] = 1
+        }
+    }
+    out := ccKeepArgs(mut st, to, list3(mut st, 10, 20, 30), mut live)
+    mut r := []int{}
+    for k <- iter.Range(0, desugar.HeapGet(mut st.d, out)) {
+        r = append(r, desugar.HeapGet(mut st.d, out + 1 + k))
+    }
+    return r
+}
+
+func TestCcKeepArgs() {
+    a := ckT(2)
+    assert(len(a) == 1 && a[0] == 20)
+    b := ckT(5)
+    assert(len(b) == 2 && b[0] == 10 && b[1] == 30)
+    c := ckT(6)
+    assert(len(c) == 2 && c[0] == 20 && c[1] == 30)
+    assert(len(ckT(0)) == 0)
+    e := ckT(7)
+    assert(len(e) == 3 && e[0] == 10 && e[1] == 20 && e[2] == 30)
+}
+
+// 分岐を畳んで前任が1つになったブロックの仮引数の付け替え（cfgCleanFunc の ccSingleConst）: `b0: condbr 1, A, B`・`A: br M(5, %0)`・
+// `B: br M(6, %0)`・`M(p, q): ret p + q` に cfgCleanFunc を掛け、M に残った仮引数の数と A → M の辺の実引数を返す（数 * 100 + 実引数の先頭 — 無ければ数 * 100 + 99）。
+// 定数の実引数の p だけが付け替わり、関数の引数 %0 を受ける q は残る（付け替えをしない形は 2 本・定数でない仮引数まで付け替える形は 0 本で落ちる）
+func ccConstParamT() int {
+    mut st := St{}
+    initScalars(mut st)
+    desugar.HeapPush(mut st.d, 0)
+    pt := listN(mut st, 1)
+    desugar.HeapSet(mut st.d, pt + 1, TyI64)
+    f := addFunc(mut st, 0, desugar.ListRef(pt), TyI64)
+    st.fn = f
+    b0 := newBlock(mut st)
+    a := newBlock(mut st)
+    b := newBlock(mut st)
+    m := newBlock(mut st)
+    p := param(mut st, m, TyI64)
+    q := param(mut st, m, TyI64)
+    st.cur = b0
+    condbr(mut st, iconst(mut st, 1), a, -1, b, -1)
+    setCur(mut st, a)
+    br(mut st, m, list2(mut st, iconst(mut st, 5), 0))
+    setCur(mut st, b)
+    br(mut st, m, list2(mut st, iconst(mut st, 6), 0))
+    setCur(mut st, m)
+    ret(mut st, bin(mut st, BAdd, p, q))
+    cfgCleanFunc(mut st, f)
+    mut n := 0
+    mut k := irBlkPHead(mut st, m)
+    while k >= 0 {
+        n += 1
+        k = desugar.HeapGet(mut st.d, k)
+    }
+    args := irBlkX2(mut st, a)
+    return n * 100 + if irBlkTerm(mut st, a) == TmBr && args >= 0 && desugar.HeapGet(mut st.d, args) > 0 { desugar.HeapGet(mut st.d, args + 1) } else { 99 }
+}
+
+func TestCcSingleConst() {
+    assert(ccConstParamT() == 100)
+}

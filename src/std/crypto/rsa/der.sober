@@ -3,39 +3,42 @@ package rsa
 import "std/iter"
 
 // der.sober — PKCS#8 の PrivateKeyInfo（RFC 5208）に包まれた RSAPrivateKey（RFC 8017 A.1.2）の最小の DER の読み。
-// 読むのは自分の鍵ファイル（ネットから来るバイト列ではない）だが、形が違えば BadKey で止める（長さは全部範囲を検査する）
+// 読むのは自分の鍵ファイル（ネットから来るバイト列ではない）だが、形が違えば MalformedKey で止める（長さは全部範囲を検査する）
 
 // PKCS#8 の DER（PEM の中身を base64 で戻したもの）の RSA の秘密鍵
-@errors(BadKey)
+@errors(MalformedKey, NotRsaKey, KeyTooSmall, InvalidKey)
 @effects(!io, !block, !nondet)
 func ParsePKCS8(der []byte) (PrivateKey, error?) { // 対の FormatPKCS8 は実需まで足さない（34 節 2 の注記）
     bad := PrivateKey{pub: noPublic(), mp: noMont(), mq: noMont(), dp: []int{}, dq: []int{}, qinv: []int{}, pbits: 0, qbits: 0}
     // PrivateKeyInfo ::= SEQUENCE { version INTEGER, algorithm AlgorithmIdentifier, privateKey OCTET STRING }
     top, tl, te := tlv(der, 0, len(der), 0x30)
     if te || top + tl != len(der) {
-        return bad, BadKey{}
+        return bad, MalformedKey{}
     }
     v0, vl, ve := tlv(der, top, len(der), 0x02)
     if ve {
-        return bad, BadKey{}
+        return bad, MalformedKey{}
     }
     a0, al, ae := tlv(der, v0 + vl, len(der), 0x30)
     if ae {
-        return bad, BadKey{}
+        return bad, MalformedKey{}
     }
     // rsaEncryption = 1.2.840.113549.1.1.1
     o0, ol, oe := tlv(der, a0, a0 + al, 0x06)
-    if oe || !sameBytes(der, o0, ol, []byte{byte(0x2a), byte(0x86), byte(0x48), byte(0x86), byte(0xf7), byte(0x0d), byte(0x01), byte(0x01), byte(0x01)}) {
-        return bad, BadKey{}
+    if oe {
+        return bad, MalformedKey{}
+    }
+    if !sameBytes(der, o0, ol, []byte{byte(0x2a), byte(0x86), byte(0x48), byte(0x86), byte(0xf7), byte(0x0d), byte(0x01), byte(0x01), byte(0x01)}) {
+        return bad, NotRsaKey{}
     }
     k0, kl, ke := tlv(der, a0 + al, len(der), 0x04)
     if ke {
-        return bad, BadKey{}
+        return bad, MalformedKey{}
     }
     // RSAPrivateKey ::= SEQUENCE { version, n, e, d, p, q, dp, dq, qinv }
     s0, sl, se := tlv(der, k0, k0 + kl, 0x30)
     if se {
-        return bad, BadKey{}
+        return bad, MalformedKey{}
     }
     end := s0 + sl
     mut at := s0
@@ -43,7 +46,7 @@ func ParsePKCS8(der []byte) (PrivateKey, error?) { // 対の FormatPKCS8 は実�
     for i <- iter.Range(0, 9) {
         i0, il, ie := tlv(der, at, end, 0x02)
         if ie {
-            return bad, BadKey{}
+            return bad, MalformedKey{}
         }
         mut b := mut []byte{}
         for j <- iter.Range(i0, i0 + il) {
@@ -60,7 +63,7 @@ func ParsePKCS8(der []byte) (PrivateKey, error?) { // 対の FormatPKCS8 は実�
     }
     k := len(nb) - lead
     if k < 64 {
-        return bad, BadKey{}
+        return bad, KeyTooSmall{}
     }
     n := bnFromBytes(nb, (8 * k + 63) / 64)
     // p, q は実ビット長の limb 数に切り詰める（Montgomery の n — 余分な 0 の limb は積の段を n^2 で太らせる）。dp・qinv < p・dq < q で同じ limb 数に収まる
@@ -73,14 +76,14 @@ func ParsePKCS8(der []byte) (PrivateKey, error?) { // 対の FormatPKCS8 は実�
     q := bnTrim(q0, nq)
     // p, q は奇数（Montgomery の前提）
     if p[0] & 1 == 0 || q[0] & 1 == 0 {
-        return bad, BadKey{}
+        return bad, InvalidKey{}
     }
     pub := newPublic(n, bnFromBytes(ints[2], 1), k)
     return PrivateKey{pub: pub, mp: newMont(p), mq: newMont(q), dp: bnTrim(bnFromBytes(ints[6], hl), np), dq: bnTrim(bnFromBytes(ints[7], hl), nq), qinv: bnTrim(bnFromBytes(ints[8], hl), np), pbits: bnBits(p), qbits: bnBits(q)}, nil
 }
 
 // 大きい端のバイト列のnとeの公開鍵（検証に使うAPI）
-@errors(BadKey)
+@errors(KeyTooSmall, InvalidKey)
 @effects(!io, !block, !nondet)
 func NewPublic(nb []byte, eb []byte) (PublicKey, error?) {
     mut lead := 0
@@ -88,8 +91,11 @@ func NewPublic(nb []byte, eb []byte) (PublicKey, error?) {
         lead = lead + 1
     }
     k := len(nb) - lead
-    if k < 64 || len(eb) > 7 {
-        return noPublic(), BadKey{}
+    if k < 64 {
+        return noPublic(), KeyTooSmall{}
+    }
+    if len(eb) > 7 {
+        return noPublic(), InvalidKey{}
     }
     return newPublic(bnFromBytes(nb, (8 * k + 63) / 64), bnFromBytes(eb, 1), k), nil
 }

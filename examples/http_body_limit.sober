@@ -1,0 +1,55 @@
+package main
+
+// 本文の上限: ServeConn の maxBody: は接続の全部の要求の上限で、行の maxBody はその行の要求だけの上限（行の方が勝つ）。
+// 越えた要求には 413 を返し、ハンドラは走らない。net.Pair で、要求を1件ずつ別の接続で送る
+
+import "std/http/server"
+import "std/iter"
+import "std/net"
+import "std/strings"
+import "std/task"
+
+func size(r http.server.Request) http.server.Response {
+    return http.server.Text("${len(r.body)} bytes")
+}
+
+func body(n int) []byte {
+    mut b := mut []byte{}
+    for _ <- iter.Range(0, n) {
+        b = append(b, 'x')
+    }
+    return freeze(b)
+}
+
+// path へ n バイトの本文を送り、レスポンスの1行目を返す
+func post(t http.server.Table, path string, n int) string {
+    mut got := mut []byte{}
+    e := net.Pair((c) => http.server.ServeConn(c, t, maxBody: 1 * task.KB), (c) => {
+        _ = net.Send(c, bytes("POST ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: ${n}\r\n\r\n"))
+        _ = net.Send(c, body(n))
+        _ = net.Recv(c, (x) => {
+            for y <- x {
+                got = append(got, y)
+            }
+        })
+    })
+    if e != nil {
+        return "pair failed"
+    }
+    line, _, _ := strings.Cut(string(freeze(got)) catch "", "\r\n")
+    return "POST ${path} ${n} -> ${line}"
+}
+
+func main() {
+    t := http.server.NewTable([]http.server.Route{
+        {method: "POST", path: "/upload", handler: size, maxBody: 64 * task.KB},
+        {method: "POST", path: "/name", handler: size, maxBody: 32},
+        {method: "POST", path: "/note", handler: size},
+    })
+    println(post(t, "/upload", 65536))
+    println(post(t, "/upload", 65537))
+    println(post(t, "/name", 32))
+    println(post(t, "/name", 33))
+    println(post(t, "/note", 1024))
+    println(post(t, "/note", 1025))
+}

@@ -1,5 +1,5 @@
-@@full	154d7ce719cdf0a0	5265	98700
-@globals	d804d0d0eb0ba5a2	57	438
+@@full	a92f592d046a065e	5260	98589
+@globals	efa7406c3fce9495	57	438
 main.counts	a2bf2c36633a640c	158	2876
 main.label	5f352e9e6a95b2a2	90	1937
 main.main	db1b06046b90a8da	278	5791
@@ -48,4 +48,4 @@ std/convert.FormatInt	151aa2fbcfb409ff	68	1306
 std/convert.decWord	976a0481e914d2ba	119	2161
 std/convert.formatUint	03b275590cce180d	375	7383
 std/io.WriteStdout	a5a1e5c1ac501de7	144	2665
-std/io.errOf	e0abc0f7d3aac949	134	2354
+std/io.errOf	e1e8e7ebdaf65765	129	2243

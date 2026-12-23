@@ -1587,6 +1587,7 @@
           "callees": [
             "bytes",
             "fastFloat",
+            "floatMalformedAt",
             "internal.floatfmt.ParseBits",
             "sysFFromBits"
           ]
@@ -1655,6 +1656,15 @@
           "mut_def": false,
           "has_try": false,
           "callees": []
+        },
+        {
+          "name": "floatMalformedAt",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len"
+          ]
         }
       ],
       "consts": []
@@ -1694,6 +1704,15 @@
       "name": "sys",
       "imports": [],
       "funcs": [
+        {
+          "name": "EventFd",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
         {
           "name": "Close",
           "expands": false,
@@ -2241,6 +2260,21 @@
         {
           "name": "SYS_CHMOD",
           "value": 90,
+          "dict": false
+        },
+        {
+          "name": "SYS_RT_SIGTIMEDWAIT",
+          "value": 128,
+          "dict": false
+        },
+        {
+          "name": "SYS_TIMER_CREATE",
+          "value": 222,
+          "dict": false
+        },
+        {
+          "name": "SYS_TIMER_SETTIME",
+          "value": 223,
           "dict": false
         },
         {
@@ -3328,7 +3362,7 @@
       "pkg": "std/io"
     },
     {
-      "name": "BadUtf8",
+      "name": "MalformedUtf8",
       "pkg": "std/strings"
     },
     {
@@ -3352,7 +3386,7 @@
       "pkg": "testdata/minic/diag"
     },
     {
-      "name": "BadFloat",
+      "name": "MalformedFloat",
       "pkg": "std/convert"
     },
     {
@@ -3360,7 +3394,7 @@
       "pkg": "std/convert"
     },
     {
-      "name": "BadInt",
+      "name": "MalformedInt",
       "pkg": "std/convert"
     },
     {
@@ -3368,7 +3402,7 @@
       "pkg": "std/convert"
     },
     {
-      "name": "BadBool",
+      "name": "MalformedBool",
       "pkg": "std/convert"
     },
     {

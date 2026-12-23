@@ -40,13 +40,37 @@ type NoHardware error
 
 この機械で AES の専用命令の実装を使えない（AES-NI が無い・SOBER\_NOAES=1・x86 の最適化のバックエンド以外の出力）
 
-## BadSize
+## WrongKeyLength
 
 ```sober
-type BadSize error
+type WrongKeyLength error
 ```
 
-鍵・IV の長さが違う・本文の長さが 16 の倍数でない・切片の外を指す
+鍵の長さが KeySize でない
+
+## WrongIvLength
+
+```sober
+type WrongIvLength error
+```
+
+IV の長さが BlockSize でない
+
+## NotBlockAligned
+
+```sober
+type NotBlockAligned error
+```
+
+本文の長さが BlockSize（16）の倍数でない
+
+## SliceOutOfRange
+
+```sober
+type SliceOutOfRange error
+```
+
+[off, off + n) が切片の外
 
 ## Available
 
@@ -62,6 +86,7 @@ func Available() bool
 ```sober
 type Key struct {
     tbl []byte @secret
+    seal keySeal
 }
 ```
 
@@ -70,7 +95,7 @@ type Key struct {
 ## Prepare
 
 ```sober
-@errors(NoHardware, BadSize)
+@errors(NoHardware, WrongKeyLength)
 @secret(key)
 @effects(!io, !block, !nondet)
 func Prepare(key []byte) (Key, error?)
@@ -78,40 +103,41 @@ func Prepare(key []byte) (Key, error?)
 
 key を展開した Key（専用命令の有無と鍵の長さはここで見る）
 
-失敗のラベル: [`NoHardware`](#nohardware)・[`BadSize`](#badsize)
+失敗のラベル: [`NoHardware`](#nohardware)・[`WrongKeyLength`](#wrongkeylength)
 
 ## Encrypt
 
 ```sober
-@errors(BadSize)
+@errors(WrongIvLength, NotBlockAligned)
 @effects(!io, !block, !nondet)
 func Encrypt(k Key, iv []byte, pt []byte) ([]byte, error?)
 ```
 
 pt（16 の倍数）を iv から連鎖して暗号化したもの（pt と同じ長さ）
 
-失敗のラベル: [`BadSize`](#badsize)
+失敗のラベル: [`WrongIvLength`](#wrongivlength)・[`NotBlockAligned`](#notblockaligned)
 
 ## Decrypt
 
 ```sober
-@errors(BadSize)
+@errors(WrongIvLength, NotBlockAligned, SliceOutOfRange)
 @effects(!io, !block, !nondet)
 func Decrypt(k Key, iv []byte, ct []byte) ([]byte, error?)
 ```
 
 Encrypt の逆（ct と同じ長さの平文 — 埋め草はそのまま返す）
 
-失敗のラベル: [`BadSize`](#badsize)
+失敗のラベル: [`WrongIvLength`](#wrongivlength)・[`NotBlockAligned`](#notblockaligned)・[`SliceOutOfRange`](#sliceoutofrange)
 
 ## DecryptAt
 
 ```sober
-@errors(BadSize)
+@errors(WrongIvLength, NotBlockAligned, SliceOutOfRange)
+@secret(k)
 @effects(!io, !block, !nondet)
 func DecryptAt(k Key, iv []byte, b []byte, off int, n int) ([]byte, error?)
 ```
 
 b[off, off + n) を iv から連鎖して復号したもの（record の受けの列から写さずに読む形）
 
-失敗のラベル: [`BadSize`](#badsize)
+失敗のラベル: [`WrongIvLength`](#wrongivlength)・[`NotBlockAligned`](#notblockaligned)・[`SliceOutOfRange`](#sliceoutofrange)

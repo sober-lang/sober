@@ -1018,7 +1018,7 @@ func dvCallCells(st mut St, w mut Dv, ins InsRef, op int, dcur int, pd int, pa i
         return n > kx && dvCellJoin(mut w, latI(mut st, l, 0), 0, 3, dvAt(mut w, latI(mut st, l, kx)))
     }
     if rfIsRt(mut st, g) {
-        if (g == st.rtCopy || g == st.rtCopy8) && n >= 1 {
+        if (g == st.rtCopy || g == st.rtCopy8 || g == st.rtJCopy) && n >= 1 {
             return dvCellJoin(mut w, latI(mut st, l, 0), 0, 4096, DV_TOP)
         }
         return false

@@ -16,10 +16,11 @@ warn=0
 [ "${1:-}" = "--warn" ] && warn=1
 fail=0
 n=0
-# sizes <種類>: 題材の全文ごとに「バイト数 名前」（表のあるゴールデンは @@full の行から・ほかはファイルの大きさ）
+# sizes <種類>: 題材の全文ごとに「バイト数 名前」（表のあるゴールデンは @@full の行から・ほかはファイルの大きさ）。
+# 表は入れ子のディレクトリにもある（astjson は examples/・src/・testdata/ の下）ので、深さを問わずに探す。表があるのに @@full の行が1つも無ければ赤
 sizes() {
-    if compgen -G "testdata/$1/*.*h" > /dev/null; then
-        awk -F"\t" 'FNR == 1 && $1 == "@@full" { print $4, FILENAME }' "testdata/$1"/*.*h
+    if [ -n "$(find "testdata/$1" -name '*.*h' -print -quit)" ]; then
+        find "testdata/$1" -name '*.*h' -exec awk -F"\t" 'FNR == 1 && $1 == "@@full" { print $4, FILENAME }' {} +
     else
         find "testdata/$1" -type f -printf '%s %p\n'
     fi
@@ -35,8 +36,9 @@ while read -r item field lim ref; do
         maxfile)
             read -r sz f < <(sizes "$k" | sort -n | tail -1)
             mb=$(awk -v s="$sz" 'BEGIN { printf "%.3f", s / 1e6 }')
+            [ -n "${sz:-}" ] || { bad "$item: 全文の大きさが読めない（testdata/$k の表に @@full の行が無い）"; continue; }
             n=$((n + 1))
-            if ratchet_cmp "$R" "$item" maxfile "$mb"; then echo "ok: $item maxfile ${mb} MB ≤ ${RATCHET_LIM} MB ($f)"; else lbad "$item maxfile ${mb} MB > ${RATCHET_LIM} MB ($f — bench/ratchet.txt)"; fi ;;
+            ratchet_cmp "$R" "$item" maxfile "$mb"; rc=$?; if [ $rc = 0 ]; then echo "ok: $item maxfile ${mb} MB ≤ ${RATCHET_LIM} MB ($f)"; elif [ $rc = 3 ]; then lfail=1; else lbad "$item maxfile ${mb} MB > ${RATCHET_LIM} MB ($f — bench/ratchet.txt)"; fi ;;
         total)
             mb=$(sizes "$k" | awk '{ t += $1 } END { printf "%.1f", t / 1e6 }')
             echo "ref: $item total ${mb} MB (記録 ${lim} MB)" ;;
@@ -45,7 +47,7 @@ done < <(grep -v '^#' "$R")
 if grep -q '^ir/maxfn lines ' "$R"; then
     read -r m fn f < <(awk -F"\t" 'FNR > 1 && $1 != "@globals" && $3 > m { m = $3; mn = $1; mf = FILENAME } END { print m + 0, mn, mf }' testdata/irtext/*.irh)
     n=$((n + 1))
-    if ratchet_cmp "$R" ir/maxfn lines "$m"; then echo "ok: ir/maxfn $m lines ≤ $RATCHET_LIM ($fn in $f)"; else lbad "ir/maxfn $m lines > $RATCHET_LIM ($fn in $f — bench/ratchet.txt)"; fi
+    ratchet_cmp "$R" ir/maxfn lines "$m"; rc=$?; if [ $rc = 0 ]; then echo "ok: ir/maxfn $m lines ≤ $RATCHET_LIM ($fn in $f)"; elif [ $rc = 3 ]; then lfail=1; else lbad "ir/maxfn $m lines > $RATCHET_LIM ($fn in $f — bench/ratchet.txt)"; fi
 fi
 # プラットフォームの差の物差し（scripts/platmeasure.ts --summary）: 後ろの段の外への漏れの行（plat/leak lines）・syscallの番号の直書きの数（plat/sysnum sites）・
 # aarch64に無い古いsyscallを使う所の数（plat/oldsys sites）。増えたら赤（機械に依るコードを後ろの段の外へ足さない・番号を直書きで足さない・古いsyscallを足さない）。

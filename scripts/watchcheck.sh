@@ -12,7 +12,9 @@ scripts/stage2.sh --quiet || exit 1
 C=${WATCH_COMPILER:-$ROOT/out/stage2/sober2}
 G=$ROOT/testdata/watchcheck/expect.txt
 W=$(mktemp -d)
-trap 'kill $P 2>/dev/null; rm -rf "$W"' EXIT
+# 編集の書き場所（見張らないディレクトリ — 書いてから置き換える。数える回を保存の書き方と負荷に依らせない）
+E=$(mktemp -d)
+trap 'kill $P 2>/dev/null; rm -rf "$W" "$E"' EXIT
 P=""
 unset SOBER_CHECK_CACHE SOBER_CACHE_VERIFY SOBER_SELF_KEY SOBER_VERIFY SOBER_CHECK_REPLAY
 export SOBER_BUILD_CACHE=0
@@ -48,7 +50,7 @@ n=1
 waitn $n
 for e in 's|return x + 1|return len("s")|' 's|return len("s")|return x + "a"|' 's|return x + "a"|return x + 1|' 's|return x + 1|return len("s")|' 's|return len("s")|return x + 1|'; do
     # 更新時刻の粒度を跨ぐ（同じ秒の書き換えを取りこぼさない — ModTime は ns）
-    sed -i "$e" "$W/main.sober"
+    sed "$e" "$W/main.sober" > "$E/main.sober" && mv "$E/main.sober" "$W/main.sober"
     n=$((n + 1))
     waitn $n
 done

@@ -46,8 +46,7 @@ func one(fs map[string]string, name string) {
         return
     }
     println(name, blocks[0].label, len(blocks[0].der))
-    k, ke := crypto.rsa.ParsePKCS8(blocks[0].der)
-    if ke != nil {
+    k := crypto.rsa.ParsePKCS8(blocks[0].der) catch {
         println(name, "key error")
         return
     }

@@ -528,7 +528,7 @@
       "pkg": "testdata/iface/lib"
     },
     {
-      "name": "BadUtf8",
+      "name": "MalformedUtf8",
       "pkg": "std/strings"
     }
   ]

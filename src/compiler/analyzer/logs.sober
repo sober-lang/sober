@@ -86,6 +86,6 @@ func logsMain(az mut Az) int {
 
 // MLogsOutの本文（x = 届く最初の辺の添字。-1 = mainの本体が直に呼ぶ）
 func logsMessage(az mut Az, x int) string {
-    via := if x < 0 { "the call of 'println'" } else { efEdgeStr(mut az, table.Get(mut az.ef.e, x * 3 + 1), desugar.NodeRef(table.Get(mut az.ef.e, x * 3 + 2))) }
+    via := if x < 0 { "the call of 'println'" } else { efEdgeStr(mut az.ef, mut az.d, table.Get(mut az.ef.e, x * 3 + 1), desugar.NodeRef(table.Get(mut az.ef.e, x * 3 + 2))) }
     return "this program sends its log to standard output (@logs(stdout)), but main reaches println via ${via}: the log would mix into the program's output (remove @logs(stdout), or stop printing results with println)"
 }

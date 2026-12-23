@@ -69,8 +69,7 @@ func report(name string, n int, bad []int) {
 }
 
 func macs(src string) {
-    d, err := json.Parse(bytes(src))
-    if err != nil {
+    d := json.Parse(bytes(src)) catch {
         println("hmac: parse error")
         return
     }
@@ -95,8 +94,7 @@ func macs(src string) {
 }
 
 func kdfs(src string) {
-    d, err := json.Parse(bytes(src))
-    if err != nil {
+    d := json.Parse(bytes(src)) catch {
         println("hkdf: parse error")
         return
     }

@@ -39,27 +39,61 @@ listenしているsocket（同一性の型 — コピーできない・外へ出
 type Conn = internal.conn.Conn
 ```
 
-接続（同一性の型 — Listener と同じ規則。Accept / Dial / Serve・tls.Serve の k の仮引数としてだけ生まれる）。secはTLSの接続の状態（tls.Serveが渡す接続だけが要素を1つ持つ — 平文の接続は空）。Recv / Send / Put / Flushはsecを見てTLSの読み書きへ分ける。実体はstdの内側（組めるのはstdだけ — 接続の値を偽造できない）
+接続（同一性の型 — Listener と同じ規則。Accept / Dial / Serve / Pair・tls.Serve の k の仮引数としてだけ生まれる）。secはTLSの接続の状態（tls.Serveが渡す接続だけが要素を1つ持つ — 平文の接続は空）。Recv / Send / Put / Flushはsecを見てTLSの読み書きへ分ける。実体はstdの内側（組めるのはstdだけ — 接続の値を偽造できない）
 
-## Bad
+## MalformedAddr
 
 ```sober
-type Bad error
+type MalformedAddr error {
+    addr string
+}
 ```
 
-addr の形の誤り。受ける形は "host:port"・"a.b.c.d:port"・"[IPv6]:port"・"[IPv6%zone]:port"（zone はインターフェースの名前か番号）と、Listen だけが受ける ":port" で、port は 0〜65535。角括弧の無い IPv6 の番地（"::1:80"）は誤り（どこまでがホストか決まらない）
+addr の形の誤り。受ける形は "host:port"・"a.b.c.d:port"・"[IPv6]:port"・"[IPv6%zone]:port"（zone はインターフェースの名前か番号）と、Listen だけが受ける ":port" で、port は 0〜65535。角括弧の無い IPv6 の番地（"::1:80"）は誤り（どこまでがホストか決まらない）。Listen はホスト名を受けない（数字の番地か ":port"）
+
+## AddrInUse
+
+```sober
+type AddrInUse error {
+    addr string
+}
+```
+
+Listen の addr のポートを、ほかのプロセスが使っている（bind か listen の EADDRINUSE）。同じユーザーの別の Sober のサーバーが使っているときは、この誤りにならず両方が受ける（Listen の SO\_REUSEPORT）
+
+## MalformedHostName
+
+```sober
+type MalformedHostName error {
+    name string
+}
+```
+
+Dial の addr のホスト名が DNS の名前の綴りでない（長さが 0 か 253 字を越える・ラベルの長さや文字の規則）。name = 渡したホスト名
 
 ## Listen
 
 ```sober
-@errors(Bad, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@errors(MalformedAddr, AddrInUse, io.Expired, io.Denied, io.Other)
 @effects(block, io, nondet)
 func Listen(addr string, k func(Listener)) error?
 ```
 
-addr で listen した Listener を 1 回だけ k に渡し（addr の "0.0.0.0:port" は IPv4 だけ・"[::]:port" は IPv6 だけ・ホストを省いた ":port" は両方。SO\_REUSEADDR・SO\_REUSEPORT・TCP\_NODELAY・backlog 65535 — somaxconn へ詰める・Go と同じ）、k が返ったら閉じる。SO\_REUSEPORT は Serve のワーカーごとの listener（同じ番地に足す）のため: 同じ uid の別のプロセスも同じ port に bind でき、接続をカーネルの振り分けで分け合う（同じ番地の 2 つ目の起動は EADDRINUSE で落ちずに黙って一部を受ける・別の uid は bind できない — 安全性ガイド〔docs/guide/security.ja.md〕の「Sober が守らないもの」）
+addr で listen した Listener を 1 回だけ k に渡し（addr の "0.0.0.0:port" は IPv4 だけ・"[::]:port" は IPv6 だけ・ホストを省いた ":port" は両方。SO\_REUSEADDR・SO\_REUSEPORT・TCP\_NODELAY・backlog 65535 — somaxconn へ詰める・Go と同じ）、k が返ったら閉じる。SO\_REUSEPORT は Serve のワーカーごとの listener（同じ番地に足す）のため: 同じ uid の別のプロセスも同じ port に bind でき、接続をカーネルの振り分けで分け合う（同じ番地の 2 つ目の起動は AddrInUse にならずに黙って一部を受ける・別の uid は bind できない — 安全性ガイド〔docs/guide/security.ja.md〕の「Sober が守らないもの」）
 
-失敗のラベル: [`Bad`](#bad)・`io.Closed`・`io.Timeout`・`io.Expired`・`io.Denied`・`io.Other`
+失敗のラベル: [`MalformedAddr`](#malformedaddr)・[`AddrInUse`](#addrinuse)・`io.Expired`・`io.Denied`・`io.Other`
+
+## ListenOn
+
+```sober
+@errors(MalformedAddr, AddrInUse, io.Expired, io.Denied, io.Other)
+@effects(io, nondet)
+func ListenOn(addr string) (int, error?)
+```
+
+Listen の開く所だけ（fd は呼び手が internal.conn.CloseFd で閉じる）。複数の待ち受けを全部開いてから受け始める http.server.Serve のため。std の外からは呼べない（loader が拒否する — 利用者は fd を持たない）
+
+失敗のラベル: [`MalformedAddr`](#malformedaddr)・[`AddrInUse`](#addrinuse)・`io.Expired`・`io.Denied`・`io.Other`
 
 ## Port
 
@@ -69,6 +103,15 @@ func Port(l Listener) int
 ```
 
 l が bind している port（"…:0" で listen したときの割り当ての読み — getsockname）
+
+## PortOn
+
+```sober
+@effects(io)
+func PortOn(fd int) int
+```
+
+ListenOn の fd のポート。std の外からは呼べない（ListenOn と同じ）
 
 ## Accept
 
@@ -85,14 +128,14 @@ l の接続を受けるたびに k に渡し、k が返ったら閉じる（列�
 ## Dial
 
 ```sober
-@errors(Bad, NoHost, NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@errors(MalformedAddr, MalformedHostName, NoHost, NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, nondet)
 func Dial(addr string, k func(Conn)) error?
 ```
 
 addr（"a.b.c.d:port"・"[IPv6]:port"・"ホスト名:port"）へ接続した Conn を 1 回だけ k に渡し、k が返ったら閉じる。ホスト名は /etc/hosts と/etc/resolv.conf の nameserver で引いた番地へ順に繋ぐ（最初に繋がった 1 つ。名前の解決は dns.sober）
 
-失敗のラベル: [`Bad`](#bad)・[`NoHost`](#nohost)・[`NonASCIIHost`](#nonasciihost)・`io.Closed`・`io.Timeout`・`io.Expired`・`io.Denied`・`io.Other`
+失敗のラベル: [`MalformedAddr`](#malformedaddr)・[`MalformedHostName`](#malformedhostname)・[`NoHost`](#nohost)・[`NonASCIIHost`](#nonasciihost)・`io.Closed`・`io.Timeout`・`io.Expired`・`io.Denied`・`io.Other`
 
 ## Recv
 
@@ -147,10 +190,10 @@ cの送信バッファに積んだ分を送る（無ければ何もしない。�
 ```sober
 @errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, panic, nondet)
-func Serve(l Listener, h func(Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?) error?
+func Serve(l Listener, h func(Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?, stop (func())?, drain int?) error?
 ```
 
-lの接続を受けるたびに接続1本 = task 1本でhを走らせる（acceptのループはstdが持つ — ワーカーごとに1本・lと同じ番地にSO\_REUSEPORTで足したlistenerで受ける）。hは `func(c net.Conn) error?`（名前つき関数をそのまま — `net.Serve(l, echo, …)`。η 展開 — [language.md 25 節](../language.md)）。h の失敗は Serve が吸収する（接続を閉じて続ける — 数えるのは Serve のプールの Ledger の fail・死は died）。admission は名前つきプールのノード 1 つ（天井 = バイト + ワーカー数 × ワーカーごとの作業の分 — 作業の分 = ワーカーで走っているtaskが予約を越えて借りる分）+ 接続ごとの SpawnIn（budget = 接続 1 本の上界・省略時は 64 \* task.KB）。天井のバイトは、conns があれば conns × 2 × (budget + task.Fixed())（task.Fixed() = taskの固定費。本数の天井も conns。2倍のうち1つ分は接続ごとの進行の保証 — 天井は、全部の接続が自分の子〔HTTP/2のストリームなど〕を1本ずつ、接続の予約と同じ大きさで同時に走らせる量を持つ。接続で埋まった天井でも子が入場できる。余白は接続ごとに取り分けず、天井の中で分け合う）、無ければ根の天井の残りからlistener の待ち行列とランタイムの列の分を引いた量（本数の天井なし — 入場はバイトの天井で決まる）。入れなければ reject の定数のバイト列を 1 回送って閉じる（利用者のコードは走らせない）。reject を省けば、受けた接続を listener ごとのランタイムの列で待たせ、空きができたら列のいちばん新しい接続から入れる。列が上限に達したら1本を閉じる（shed に数える。まだ1バイトも受けていない接続の古い順、無ければ頭の近くで未読のバイト数がいちばん多い接続）。入場を待つ接続があるときは、受けの無い・遅い入場済みの接続から切って枠を取り戻す（Ledger の evicted）。プロセス全体のメモリ上限に入らない接続は、reject の有無に依らず待たせずに断る（reject があれば送って閉じる・shed に数える）。io\_uring の経路でない構成（epoll の経路）も同じ形。listener の backlog は根の天井の残りから導いた値に置き直す。task.Ledger() の pools には、このプロセスの Serve の全部（tls.Serve も）の親の節が1行ある（parent が -1・conns = 0）。h の死は Serve の scope が吸収してServe が閉じる（接続の task の登録簿 — 死んでも出口で閉じる）。Serve が返るのは listener の失敗か、Serve を包む scope の期限（accept の待ちが切れる）— 走っている接続の決着を待ってから。accept の一時的な失敗（fd の上限 EMFILE・ENFILE・カーネルのメモリ ENOBUFS・ENOMEM — 5 ms から2倍ずつ・上限 1 秒待ってから・相手が去った ECONNABORTED — 待たずに）では返らずに受け直す（Ledger の Serve の行の acceptRetry に数える。資源が尽きた形は、続いた失敗の始まりに stderr へ1行 — 10 秒に1行まで）。listenerの失敗は1つでも全部のループを止める（残りのlistenerをshutdown — 受けていないlistenerに接続が振られて残らないように）: 以後lはlistenしていない。Serve が足した listener は Serve が閉じる・l は Listen が閉じる。始まりで、このプロセスの全部の Serve（tls.Serve も）の受け付けのループの計上の和（listener 1本につきワーカーごとに1本 × (16 KiB + task.Fixed())）がプロセス全体のメモリ上限の1/8を越えたら、原因と必要な最小のメモリ制限（listener が1つ増えるごとの増分も）を stderr に1行出して、終了コード102で終える。region = 接続の task の region 1 つの上限（既定 128 \* task.MB・2 の冪に切り上げ・1 MiB〜512 MiB〔子の task の既定〕の外は panic(arg.OutOfRange)）: 超えるとその接続の task の死（RegionExceeded{cause: slot\_capacity} — Serve が吸収し Ledger の died が数える）。小さいスロットは既定のスロットを割って深度ごとに 1 本（接続数 × 深度ぶんの VA を減らす — [language.md 11 節](../language.md)「接続の task の小さいスロット」）。backlog = 接続の task とその子が列に積んでおける未着手の子の本数（1〜255・外は panic(arg.OutOfRange)・既定 255 — task.Run の backlog: と同じ。観測は task.Ledger() の backlog / backlogYield）
+lの接続を受けるたびに接続1本 = task 1本でhを走らせる（acceptのループはstdが持つ — ワーカーごとに1本・lと同じ番地にSO\_REUSEPORTで足したlistenerで受ける）。hは `func(c net.Conn) error?`（名前つき関数をそのまま — `net.Serve(l, echo, …)`。η 展開 — [language.md 25 節](../language.md)）。h の失敗は Serve が吸収する（接続を閉じて続ける — 数えるのは Serve のプールの Ledger の fail・死は died）。admission は名前つきプールのノード 1 つ（天井 = バイト + ワーカー数 × ワーカーごとの作業の分 — 作業の分 = ワーカーで走っているtaskが予約を越えて借りる分。足した分は入場に使わない）+ 接続ごとの SpawnIn（budget = 接続 1 本の上界・省略時は 64 \* task.KB）。天井のバイトは、conns があれば conns × 2 × (budget + task.Fixed())（task.Fixed() = taskの固定費。本数の天井も conns。2倍のうち1つ分は接続ごとの進行の保証 — 天井は、全部の接続が自分の子〔HTTP/2のストリームなど〕を1本ずつ、接続の予約と同じ大きさで同時に走らせる量を持つ。接続で埋まった天井でも子が入場できる。余白は接続ごとに取り分けず、天井の中で分け合う）、無ければ根の天井の残りからlistener の待ち行列とランタイムの列の分を引いた量（本数の天井なし — 入場はバイトの天井で決まる）。入れなければ reject の定数のバイト列を 1 回送って閉じる（利用者のコードは走らせない）。reject を省けば、受けた接続を listener ごとのランタイムの列で待たせ、空きができたら列のいちばん新しい接続から入れる。列が上限に達したら1本を閉じる（shed に数える。まだ1バイトも受けていない接続の古い順、無ければ頭の近くで未読のバイト数がいちばん多い接続）。入場を待つ接続があるときは、受けの無い・遅い入場済みの接続から切って枠を取り戻す（Ledger の evicted）。プロセス全体のメモリ上限に入らない接続は、reject の有無に依らず待たせずに断る（reject があれば送って閉じる・shed に数える）。io\_uring の経路でない構成（epoll の経路）も同じ形。listener の backlog は根の天井の残りから導いた値に置き直す。task.Ledger() の pools には、このプロセスの Serve の全部（tls.Serve も）の親の節が1行ある（parent が -1・conns = 0）。h の死は Serve の scope が吸収してServe が閉じる（接続の task の登録簿 — 死んでも出口で閉じる）。Serve が返るのは listener の失敗か、Serve を包む scope の期限（accept の待ちが切れる）か、stop が返ったとき — 走っている接続の決着を待ってから。accept の一時的な失敗（fd の上限 EMFILE・ENFILE・カーネルのメモリ ENOBUFS・ENOMEM — 5 ms から2倍ずつ・上限 1 秒待ってから・相手が去った ECONNABORTED — 待たずに）では返らずに受け直す（Ledger の Serve の行の acceptRetry に数える。資源が尽きた形は、続いた失敗の始まりに stderr へ1行 — 10 秒に1行まで）。listenerの失敗は1つでも全部のループを止める（残りのlistenerをshutdown — 受けていないlistenerに接続が振られて残らないように）: 以後lはlistenしていない。Serve が足した listener は Serve が閉じる・l は Listen が閉じる。始まりで、このプロセスの全部の Serve（tls.Serve も）の受け付けのループの計上の和（listener 1本につきワーカーごとに1本 × (16 KiB + task.Fixed())）がプロセス全体のメモリ上限の1/8を越えたら、原因と必要な最小のメモリ制限（listener が1つ増えるごとの増分も）を stderr に1行出して、終了コード102で終える。region = 接続の task の region 1 つの上限（既定 128 \* task.MB・2 の冪に切り上げ・1 MiB〜512 MiB〔子の task の既定〕の外は panic(arg.OutOfRange)）: 超えるとその接続の task の死（RegionExceeded{cause: slot\_capacity} — Serve が吸収し Ledger の died が数える）。小さいスロットは既定のスロットを割って深度ごとに 1 本（接続数 × 深度ぶんの VA を減らす — [language.md 11 節](../language.md)「接続の task の小さいスロット」）。stop = 返ったら止め始める関数（Serve が立てた task の中で1回呼ぶ。`stop: os.Terminated` はシグナルで・domain を待つラムダは自分の条件で止める）。止め方: listener を閉じて新しい接続を断り、http.server.ServeConn の接続は、要求を待っているだけなら閉じ、処理中なら最後まで答えてから閉じる（ほかのハンドラの接続は待つ）。drain（task.MS の倍数・既定 8 秒・0 は待たない・負は panic(arg.OutOfRange)）が過ぎたら、残りの接続の io の待ちを切る（走っている計算は止めない）。それから nil を返す。SIGTERM・SIGINT が届いたときは、stop の有無に依らず、os.Terminated で待つ task がいなければ、プロセスの全部の Serve（tls.Serve も）が同じ段階を踏み、済むか drain が過ぎたらプロセスが終わる（Serve は返らない。終わり方はシグナルの既定の動作と同じ）。2回目のシグナルではすぐ終わる。backlog = 接続の task とその子が列に積んでおける未着手の子の本数（1〜255・外は panic(arg.OutOfRange)・既定 255 — task.Run の backlog: と同じ。観測は task.Ledger() の backlog / backlogYield）
 
 失敗のラベル: `io.Closed`・`io.Timeout`・`io.Expired`・`io.Denied`・`io.Other`
 

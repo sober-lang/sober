@@ -13,6 +13,9 @@
 #     scripts/noopt-excluded.listのentry（展開のオプションで肥大してビルドできない — std/cliの例題）はexpxから外す — 照合の検査の限界（展開 ≡ 透過は照合されない）
 #   宛先の規約の一様さ（種類expc — --mut では回さない）: obsのentryをSOBER_DEST_CONV=1 SOBER_DEST_CHECK=1でビルドして期待値と照合する。宛先を読みうる呼び先への
 #     書き漏れがあると、呼び先の入口が番兵を読んでpanicする。自己検査（種類dcneg）: 書きを飛ばすミュータントdest-conv-skipで、題材がpanicすることを見る
+#   展開だけを外した形（種類expi — --mut では回さない）: obsのentryを既定 + SOBER_IRINL_OFF=1（IRインライナーだけを飛ばし、ほかのパスは同じ）でビルドして期待値と照合する。
+#     既定の側（展開あり）はobsが同じ期待値と照合するので、推移で「展開あり ≡ 展開なし」の観測の照合になる（--no-optの照合はほかのパスも全部外すので、展開の誤りを切り分けられない）
+#     自己検査（種類ilneg）: testdata/ilnegを、展開で実引数を入れ替えるミュータントirinl-arg-swapでビルドし、展開ありで期待値と食い違い・展開なしで一致することを見る
 #   regionの毒（種類expp — --mut では回さない）: obsのentryを既定 + SOBER_REGION_POISON=1でビルドして期待値と照合する。深度を下ろす点で出る深度の
 #     [先頭, bump) を0x5a… で塗るので、regionを出た後の読み（古い読みでも中身が残っていて観測に出ない形）がSEGV・panic・出力の食い違いになる。
 #     自己検査（種類rpneg）: testdata/rpoisonを出口のrelocateを飛ばすミュータントskip-result-relocateでビルドし、毒ありで期待値と食い違い・毒なしで一致することを見る
@@ -69,6 +72,9 @@ else
     excl=$(sed 's/#.*//; s/^ *//; s/ *$//' scripts/noopt-excluded.list | grep -v '^$') || true
     for f in examples/*.out; do n=$(basename "$f" .out); grep -qxF -e "examples/$n.sober" <<< "$excl" || list+=("expx xex_$n examples/$n.sober"); done
     for f in testdata/*/app.out; do d=${f%/app.out}; grep -qxF -e "$d/app" <<< "$excl" || list+=("expx xtd_$(basename "$d") $d/app"); done
+    # 展開だけを外した形（expi）: 同じobsのentryを既定 + SOBER_IRINL_OFF=1で
+    for f in examples/*.out; do n=$(basename "$f" .out); list+=("expi iex_$n examples/$n.sober"); done
+    for f in testdata/*/app.out; do d=${f%/app.out}; list+=("expi itd_$(basename "$d") $d/app"); done
     # regionの毒（expp）: 同じobsのentryを既定 + SOBER_REGION_POISON=1で（深度を下ろす点で出る深度の中身を塗る — regionを出た後の読みが観測に出る）
     for f in examples/*.out; do n=$(basename "$f" .out); list+=("expp pex_$n examples/$n.sober"); done
     for f in testdata/*/app.out; do d=${f%/app.out}; list+=("expp ptd_$(basename "$d") $d/app"); done
@@ -78,11 +84,14 @@ else
     list+=("dcneg dcneg examples/borrow_mut_store.sober")
     # 毒の自己検査（rpneg）: 出口のrelocateを飛ばすミュータントskip-result-relocateの題材が、毒ありで期待値と食い違い・毒なしで一致する
     list+=("rpneg rpneg testdata/rpoison/main.sober")
+    # 展開だけを外した照合の自己検査（ilneg）: ミュータントirinl-arg-swapの題材が、展開ありで期待値と食い違い・展開なしで一致する
+    list+=("ilneg ilneg testdata/ilneg/main.sober")
     # 上限の判定の自己検査（clneg）: 積む先・添字を読む上限も変わらないとみなすミュータントcopyloop-bound-namesで、題材の出力が期待値と食い違う
     list+=("clneg clneg examples/copyloop_bound.sober")
     # 積む先の長さを条件にする詰めの自己検査（flneg）: 詰める数を1つ多く数えるミュータントfill-len-offで、題材の出力が期待値と食い違う
     list+=("clneg flneg examples/copyloop_filllen.sober")
     # 同じ題材で、上限 − 長さを引いてから比べるミュータントfill-len-sub-first（上限が最小の整数に近いと詰めに入って止まらない — timeoutで食い違う）
+    # fsnegの題材は、壊した詰めが範囲の外へ書いてSEGVで落ちるのが正しい動き。ログの「Segmentation fault」の1行はこれで、ゲートの失敗ではない
     list+=("clneg fsneg examples/copyloop_filllen.sober")
     # 範囲の検査を足し算に戻すミュータントcopyloop-range-add（始まりが整数の最大に近いと範囲の外を読み書きする）で、添字の範囲のpanicの期待値と食い違う
     list+=("clneg rgneg_src examples/copyloop_ovf_src.sober" "clneg rgneg_dst examples/copyloop_ovf_dst.sober")
@@ -146,6 +155,26 @@ run() { # run <実行ファイル> <出力の前置き> <引数…> → 前置�
 one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たない）
     local kind=$1 n=$2 src=$3
     shift 3
+    if [ "$kind" = ilneg ]; then
+        local exp=${src%.sober} p pe
+        {
+            for p in 1 0; do
+                # p = 1: 展開あり（ミュータントが効く側）・p = 0: SOBER_IRINL_OFF=1（ミュータントは効かない）
+                pe=SOBER_IRINL_OFF=$((1 - p))
+                if ! env $pe timeout "$BTO" "$S2" build "$src" --emit=elf --passes --rt-mutant=irinl-arg-swap -o "$W/$n.$p" > /dev/null 2> "$W/$n.be$p"; then
+                    echo "BUILD FAIL $n (inline=$p): $(tail -n 2 "$W/$n.be$p" | tr '\n' ' ' | cut -c1-200)"; continue
+                fi
+                run "$W/$n.$p" "$W/$n.r$p"
+                if cmp -s "$W/$n.r$p.o" "$exp.out"; then
+                    [ "$p" = 1 ] && echo "INLINE MUTANT NOT CAUGHT $n: mutant irinl-arg-swap with the inliner matches .out"
+                else
+                    [ "$p" = 0 ] && echo "ILNEG BASE DIFF $n: mutant irinl-arg-swap with SOBER_IRINL_OFF=1 differs from .out (the mutant reaches past the inliner)"
+                fi
+            done
+        } > "$W/r/$n"
+        rm -f "$W/$n".*
+        return
+    fi
     if [ "$kind" = rpneg ]; then
         local exp=${src%.sober} p pe
         {
@@ -199,7 +228,7 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
         rm -f "$W/$n".*
         return
     fi
-    if [ "$kind" = exp ] || [ "$kind" = expx ] || [ "$kind" = expp ] || [ "$kind" = expc ]; then
+    if [ "$kind" = exp ] || [ "$kind" = expx ] || [ "$kind" = expp ] || [ "$kind" = expc ] || [ "$kind" = expi ]; then
         local exp=${src%.sober}
         # 通常は最適化なしの側（既定の側はobs / panicmsgが見る）。--mutは壊した最適化を見るので既定の側。expx = 展開のオプションの最適化なし
         local fl=--no-opt ex=0
@@ -209,11 +238,13 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
         [ "$kind" = expp ] && { fl=; po=1; }
         local dc=
         [ "$kind" = expc ] && { fl=; dc=1; }
+        local io=
+        [ "$kind" = expi ] && { fl=; io=1; }
         # buildの失敗は理由を残す: 時間切れ（timeoutの124）か・終了コード・かかった秒・stderrの末尾
         local t0=$SECONDS brc=0 bto=$BTO
         # 展開のオプションは旧の形の照合で速さを問わない。最も大きい例は負荷の下でBTOを越えるので、上限を3倍にする
         [ "$n" = xex_http_delayed_cut ] && bto=$((BTO * 3))
-        env ${po:+SOBER_REGION_POISON=1} ${dc:+SOBER_DEST_CONV=1 SOBER_DEST_CHECK=1} SOBER_RAW_EXPAND=$ex timeout "$bto" "$SOBER" build "$src" $fl -o "$W/$n.raw" > /dev/null 2> "$W/$n.be" || brc=$?
+        env ${po:+SOBER_REGION_POISON=1} ${dc:+SOBER_DEST_CONV=1 SOBER_DEST_CHECK=1} ${io:+SOBER_IRINL_OFF=1} SOBER_RAW_EXPAND=$ex timeout "$bto" "$SOBER" build "$src" $fl -o "$W/$n.raw" > /dev/null 2> "$W/$n.be" || brc=$?
         if [ $brc != 0 ]; then
             { echo "BUILD FAIL $n: $(if [ $brc = 124 ]; then echo "timed out (${bto} s)"; else echo "rc=$brc"; fi) after $((SECONDS - t0)) s"; tail -n 5 "$W/$n.be" | cut -c1-300 | sed 's/^/  /'; } > "$W/r/$n"
             rm -f "$W/$n".*
@@ -249,8 +280,10 @@ one() { # 結果は $W/r/<名前>（空 = 一致・.skip = 両方とも建たな
     fi
     local b1=0 b2=0
     # 参照の側 = 最適化なし + コピーのバックエンド（--backend=copy — 凍結したコピー。IRパスとバックエンドの最適化〔M4〜〕を一度に照合する）
-    timeout "$BTO" "$SOBER" build "$src" --no-opt --backend=copy -o "$W/$n.raw" > /dev/null 2>&1 || b1=1
-    timeout "$BTO" "$SOBER" build "$src" -o "$W/$n.opt" > /dev/null 2>&1 || b2=1
+    timeout "$BTO" "$SOBER" build "$src" --no-opt --backend=copy -o "$W/$n.raw" > /dev/null 2>&1 || b1=$?
+    timeout "$BTO" "$SOBER" build "$src" -o "$W/$n.opt" > /dev/null 2>&1 || b2=$?
+    # 両方が拒否（終了コード1）なら飛ばす。どちらかが落ちた（panic・シグナル・時間切れ）なら差として出す
+    if [ "$b1$b2" != 00 ] && { [ "$b1" -gt 1 ] || [ "$b2" -gt 1 ]; }; then echo "BUILD DIED $n (exit --no-opt $b1 / default $b2)" > "$W/r/$n"; return; fi
     if [ "$b1$b2" = 11 ]; then : > "$W/r/$n.skip"; return; fi
     if [ "$b1" != "$b2" ]; then echo "BUILD DIFF $n" > "$W/r/$n"; return; fi
     run "$W/$n.raw" "$W/$n.1" "$@"
@@ -310,5 +343,5 @@ if [ -n "$(ls "$W"/bt)" ]; then
 fi
 ran=$(ls "$W"/r | grep -vc '\.skip$')
 skipped=$(ls "$W"/r | grep -c '\.skip$')
-echo "optdiff: $ran programs no-opt ≟ opt (obs entries vs expectations — transparent and expanded ($(ls "$W"/r | grep -c '^x')) and poisoned ($(ls "$W"/r | grep -c '^p[et][xd]_') + the mutant skip-result-relocate check), the rest pairwise; skipped $skipped that neither build), fail=$fail"
+echo "optdiff: $ran programs no-opt ≟ opt (obs entries vs expectations — transparent and expanded ($(ls "$W"/r | grep -c '^x')) and poisoned ($(ls "$W"/r | grep -c '^p[et][xd]_') + the mutant skip-result-relocate check) and inline-off ($(ls "$W"/r | grep -c '^i[et][xd]_') + the mutant irinl-arg-swap check), the rest pairwise; skipped $skipped that neither build), fail=$fail"
 [ "$fail" = 0 ]

@@ -335,7 +335,7 @@ func kCopyTo(st mut S, a0 int, a1 int, a2 int, a3 int, a4 int) int {
     if a0 >= 0 {
         v_x_3 := a3
         v_x_4 := a4
-        return if ((((v_x_3 < a2) && jumpRel(mut st, a1, v_x_3, a0, v_x_4)) && regionsBelow(mut st, (v_x_3 + 1), v_x_4)) && chanFree(mut st, v_x_4)) { v_x_4 } else { -1 }
+        return if ((((v_x_3 < a2) && jumpRel(mut st, a1, v_x_3, a0, v_x_4)) && regionsBelow(mut st, (v_x_3 + 1), v_x_4)) && argFree(mut st, v_x_4)) { v_x_4 } else { -1 }
     }
     // FS.kCopyTo.eq_2（最後の腕 — 先行の腕が外れれば当たる: a0 < 0）
     return -1
@@ -361,7 +361,7 @@ func kAllocAt(st mut S, a0 int, a1 int, a2 int, a3 bool, a4 int) int {
         v_t := a0
         v_x_3 := a3
         v_x_4 := a4
-        return if ((((regionsBelow(mut st, (v_x_4 + 1), v_t) && (a1 <= v_x_4)) && (v_x_4 < a2)) && (v_x_3 || mutFree(mut st, v_t))) && chanFree(mut st, v_t)) { mk(mut st, TRef, b2i(v_x_3), v_x_4, v_t) } else { -1 }
+        return if ((((regionsBelow(mut st, (v_x_4 + 1), v_t) && (a1 <= v_x_4)) && (v_x_4 < a2)) && (v_x_3 || mutFree(mut st, v_t))) && argFree(mut st, v_t)) { mk(mut st, TRef, b2i(v_x_3), v_x_4, v_t) } else { -1 }
     }
     // FS.kAllocAt.eq_2（最後の腕 — 先行の腕が外れれば当たる: a0 < 0）
     return -1
@@ -444,7 +444,7 @@ func kMksliceAt(st mut S, a0 int, a1 int, a2 bool, a3 int, a4 int) int {
     v_m := a2
     v_t := a3
     v_r := a4
-    return if ((((regionsBelow(mut st, (v_r + 1), v_t) && (a0 <= v_r)) && (v_r < a1)) && (v_m || mutFree(mut st, v_t))) && chanFree(mut st, v_t)) { mk(mut st, TSl, b2i(v_m), v_r, v_t) } else { -1 }
+    return if ((((regionsBelow(mut st, (v_r + 1), v_t) && (a0 <= v_r)) && (v_r < a1)) && (v_m || mutFree(mut st, v_t))) && argFree(mut st, v_t)) { mk(mut st, TSl, b2i(v_m), v_r, v_t) } else { -1 }
 }
 
 // FS.kMkmapAt（方程式 2 本）
@@ -455,7 +455,7 @@ func kMkmapAt(st mut S, a0 int, a1 int, a2 bool, a3 int, a4 int) int {
         if tg(mut st, tB(mut st, a3)) == TOpt {
             v_x_2 := a2
             v_x_5 := a4
-            return if (((((keyOk(mut st, (tA(mut st, a3))) && regionsBelow(mut st, (v_x_5 + 1), a3)) && (a0 <= v_x_5)) && (v_x_5 < a1)) && (v_x_2 || mutFree(mut st, a3))) && chanFree(mut st, a3)) { mk(mut st, TMp, b2i(v_x_2), v_x_5, a3) } else { -1 }
+            return if (((((keyOk(mut st, (tA(mut st, a3))) && regionsBelow(mut st, (v_x_5 + 1), a3)) && (a0 <= v_x_5)) && (v_x_5 < a1)) && (v_x_2 || mutFree(mut st, a3))) && argFree(mut st, a3)) { mk(mut st, TMp, b2i(v_x_2), v_x_5, a3) } else { -1 }
         }
     }
     // FS.kMkmapAt.eq_2
@@ -728,7 +728,7 @@ func kRecv(st mut S, a0 int, a1 int) int {
     // FS.kRecv.eq_2
     if a1 >= 0 && tg(mut st, a1) == TOwn && tA(mut st, a1) == 3 {
         v_t := tC(mut st, a1)
-        return if (mutFree(mut st, v_t) && chanFree(mut st, v_t)) { mk(mut st, TOpt, relocR(mut st, natSub(a0, 1), v_t), 0, 0) } else { -1 }
+        return if (mutFree(mut st, v_t) && payFree(mut st, v_t)) { mk(mut st, TOpt, relocD(mut st, natSub(a0, 1), v_t), 0, 0) } else { -1 }
     }
     // FS.kRecv.eq_3
     return -1
@@ -796,7 +796,7 @@ func kNewch(st mut S, a0 int, a1 int, a2 int, a3 int, a4 int) int {
     v_d := a1
     v_r := a2
     v_t := a4
-    return if ((((((a0 <= v_r) && (v_r < v_d)) && (1 <= a3)) && mutFree(mut st, v_t)) && chanFree(mut st, v_t)) && regionsBelow(mut st, v_d, v_t)) { mk(mut st, TPr, mk(mut st, TOwn, 2, v_r, v_t), mk(mut st, TOwn, 3, v_r, v_t), 0) } else { -1 }
+    return if (((((((a0 <= v_r) && (v_r < v_d)) && (1 <= a3)) && mutFree(mut st, v_t)) && payFree(mut st, v_t)) && regionsBelow(mut st, v_d, v_t)) && homesBelow(mut st, (v_r + 1), v_t)) { mk(mut st, TPr, mk(mut st, TOwn, 2, v_r, v_t), mk(mut st, TOwn, 3, v_r, v_t), 0) } else { -1 }
 }
 
 // FS.kJoin（方程式 2 本）
@@ -827,7 +827,7 @@ func kDnew(st mut S, a0 int, a1 int, a2 int, a3 int, a4 int) int {
     if a4 >= 0 {
         v_r := a2
         v_t := a3
-        return if (((a0 <= v_r) && (v_r < a1)) && payOk(mut st, a4, v_t)) { mk(mut st, TDom, v_r, v_t, 0) } else { -1 }
+        return if ((((a0 <= v_r) && (v_r < a1)) && payOk(mut st, a4, v_t)) && homesBelow(mut st, (v_r + 1), v_t)) { mk(mut st, TDom, v_r, v_t, 0) } else { -1 }
     }
     // FS.kDnew.eq_2（最後の腕 — 先行の腕が外れれば当たる: a4 < 0）
     return -1
@@ -839,7 +839,7 @@ func kDenter(st mut S, a0 int, a1 int, a2 int, a3 int) int {
     if a3 >= 0 && tg(mut st, a3) == TDom {
         v_d := a1
         v_t := a2
-        return if ((((tyEq(mut st, (tB(mut st, a3)), v_t)) && (a0 < v_d)) && mutFree(mut st, v_t)) && chanFree(mut st, v_t)) { relocR(mut st, natSub(v_d, 1), v_t) } else { -1 }
+        return if ((((tyEq(mut st, (tB(mut st, a3)), v_t)) && (a0 < v_d)) && mutFree(mut st, v_t)) && payFree(mut st, v_t)) { relocD(mut st, natSub(v_d, 1), v_t) } else { -1 }
     }
     // FS.kDenter.eq_2
     return -1

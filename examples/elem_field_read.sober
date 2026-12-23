@@ -1,0 +1,54 @@
+package main
+
+// 列の要素のフィールドを、その場で読む。列は、append・関数の結果・構造体のフィールド・総称関数の結果・for の変数のどれから来てもよい
+
+type Item struct {
+    n int
+    s string
+}
+
+type Box[T] struct {
+    v T
+}
+
+type Hold struct {
+    g [][]Item
+    m map[string][]Item
+}
+
+func items() []Item {
+    return []Item{Item{n: 1, s: "a"}, Item{n: 2, s: "b"}}
+}
+
+func groups() [][]Item {
+    return [][]Item{items(), items()}
+}
+
+func tryGroups() ([][]Item, error?) {
+    return groups(), nil
+}
+
+func wrap[T](x T) []T {
+    return []T{x}
+}
+
+func main() {
+    a := items()
+    xs := append(a, Item{n: 3, s: "c"})
+    println(xs[2].n, append(a, Item{n: 4, s: "d"})[2].s)
+    for x <- xs {
+        println(x.n, x.s)
+    }
+    g := append(groups(), xs)
+    println(groups()[1][0].n, g[2][2].s, wrap(a)[0][1].n)
+    for r <- g {
+        println(r[0].n, len(r))
+    }
+    h := Hold{g: g, m: map[string][]Item{"k": xs}}
+    v := h.m["k"]
+    println(h.g[2][1].s, if v != nil { v[2].n } else { 0 })
+    t, e := tryGroups()
+    println(if e == nil { t[1][1].n } else { 0 })
+    bs := append([]Box[int]{Box[int]{v: 5}}, Box[int]{v: 6})
+    println(bs[1].v)
+}

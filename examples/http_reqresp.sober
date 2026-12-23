@@ -74,7 +74,7 @@ func main() {
         "GET /static/../secret HTTP/1.1\r\nHost: x\r\n\r\n" +
         "GET /static/none.tmp HTTP/1.1\r\nHost: x\r\n\r\n" +
         "DELETE /users HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })

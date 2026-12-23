@@ -1,17 +1,18 @@
-@@full	826581e7744d976d	5612	169788
+@@full	c69f772dde19408b	6869	209715
 @head	fcf070dfcb68ece5	7	643
 func FormatBool	d92cf2051f95d36f	10	406
 func FormatFixed	0ca4f410fe2ab30e	13	582
 func FormatFloat	d64a963edbdfd18f	11	484
 func FormatInt	193d38cff6bc6bb5	28	974
-func ParseBool	7524ec35291b95c7	63	2077
-func ParseFloat	e5736120cfb0a6b7	54	2053
-func ParseInt	0d2d7e67186729ff	177	5689
+func ParseBool	1bc7a4b2344f85ff	63	2083
+func ParseFloat	b25fc992a1adc255	59	2236
+func ParseInt	4a7a84b335754e17	182	5903
 func decWord	217a1cbf3c5f04e9	105	3438
 func fastFloat	6c4734fb998041be	367	11534
+func floatMalformedAt	2924e8fe359ef913	212	6690
 func formatUint	a2308a25725bc5c4	121	3749
-type BadBool	054a4e4237727ca5	1	68
-type BadFloat	c146c515566dee3f	1	69
-type BadInt	0e5ac504465d1513	1	67
 type FloatOutOfRange	505db7a760f9ada3	1	76
 type IntOutOfRange	c977f88775ba467b	1	74
+type MalformedBool	c7cc77650a97a1d9	1	74
+type MalformedFloat	aa8acc9dfd3f2767	2	122
+type MalformedInt	8dade0a2aa786c06	2	120

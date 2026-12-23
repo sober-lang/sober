@@ -11,7 +11,7 @@ ROOT=$PWD
 STAGE2=${STAGE2:-$ROOT/out/stage2/sober2}
 CHECK=${SOBER_CHECK:-$ROOT/lean/.lake/build/bin/sober-check}
 export SOBER_CACHE="${SOBER_CACHE-}"
-[ -x "$CHECK" ] || { echo "error: $CHECK not found (cd lean && lake build sober-check)"; exit 1; }
+[ -x "$CHECK" ] || { echo "error: $CHECK not found (run scripts/leanbin.sh)"; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -19,21 +19,27 @@ mkdir -p "$tmp/kd" "$tmp/kn"
 # 1 周目: 例ごとに、その例の package の Def の行（std の Def は出さない）と、届く総称関数の名前（--emit=kinds）
 ls examples/*.sober | xargs -P "${JOBS:-8}" -I{} sh -c '
     f={}; k=$(basename "$f" .sober)
-    if "$1" check --emit=kinddrops "$f" > "$2/kd/$k.txt" 2> /dev/null; then
+    "$1" check --emit=kinddrops "$f" > "$2/kd/$k.txt" 2> "$2/kd/$k.err"; ec=$?
+    [ $ec = 0 ] || [ $ec = 1 ] || echo "FAIL: $f: check --emit=kinddrops did not finish (exit $ec): $(grep -m1 . "$2/kd/$k.err" | cut -c1-200)" >> "$2/died.$$"
+    if [ $ec = 0 ]; then
         "$1" check --emit=kinds "$f" 2> /dev/null | sed -n "s/^\(std\/[^:]*\):.*/\1/p" > "$2/kn/$k.txt"
     else
         rm -f "$2/kd/$k.txt"; echo "$f" >> "$2/skip.$$"
     fi
 ' _ "$STAGE2" "$tmp"
+cat "$tmp"/died.* 2> /dev/null && exit 1
 # 2 周目: std の総称関数の名前ごとに、届く例を 1 つ選んで（名前の順に貪欲に）、--emit=kinddropsall のその名前の行だけを使う
 for f in "$tmp"/kn/*.txt; do k=$(basename "$f" .txt); sed "s/^/$k /" "$f"; done | sort -k2 -s | awk '!seen[$2]++' > "$tmp/stdpick"
 mkdir -p "$tmp/kda"
 cut -d' ' -f1 "$tmp/stdpick" | sort -u | xargs -P "${JOBS:-8}" -I{} sh -c '
     k={}
-    "$1" check --emit=kinddropsall "examples/$k.sober" 2> /dev/null | awk -v want="$(awk -v k="$k" "\$1 == k { print \$2 }" "$2/stdpick" | tr "\n" " ")" "
+    "$1" check --emit=kinddropsall "examples/$k.sober" > "$2/kda/$k.raw" 2> "$2/kda/$k.err"; ec=$?
+    [ $ec = 0 ] || echo "FAIL: examples/$k.sober: check --emit=kinddropsall failed (exit $ec): $(grep -m1 . "$2/kda/$k.err" | cut -c1-200)" >> "$2/died.$$"
+    awk -v want="$(awk -v k="$k" "\$1 == k { print \$2 }" "$2/stdpick" | tr "\n" " ")" "
         BEGIN { n = split(want, w, \" \"); for (i = 1; i <= n; i++) ok[w[i]] = 1 }
-        NF > 0 && (\$4 in ok)" > "$2/kda/$k.txt"
+        NF > 0 && (\$4 in ok)" "$2/kda/$k.raw" > "$2/kda/$k.txt"
 ' _ "$STAGE2" "$tmp"
+cat "$tmp"/died.* 2> /dev/null && exit 1
 
 # 行 = 「<例> <Def> <型パラメータ> <旗> <package.名前>」と JSON を別のファイルへ（同じ順）
 : > "$tmp/keys"

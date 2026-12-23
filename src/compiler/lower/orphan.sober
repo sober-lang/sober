@@ -56,7 +56,16 @@ func orphEnter(st mut St, me int, kind int) int {
     bS := newBlock(mut st)
     condbr(mut st, cmp(mut st, CNe, load(mut st, globaladdr(mut st, st.orphGenG), 0), zero), bS, -1, bJ, list1(mut st, zero))
     setCur(mut st, bS)
-    br(mut st, bJ, list1(mut st, call(mut st, st.rtOrphGate, list1(mut st, me))))
+    if st.stopOn {
+        // 孤児でなければ、停止を知らせる接続かを見る（stopsig.sober）
+        o := call(mut st, st.rtOrphGate, list1(mut st, me))
+        bG := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, o, zero), bG, -1, bJ, list1(mut st, o))
+        setCur(mut st, bG)
+        br(mut st, bJ, list1(mut st, call(mut st, st.rtStopGate, list2(mut st, me, iconst(mut st, kind)))))
+    } else {
+        br(mut st, bJ, list1(mut st, call(mut st, st.rtOrphGate, list1(mut st, me))))
+    }
     setCur(mut st, bJ)
     bGo := branchIf(mut st, cmp(mut st, CEq, v, zero))
     bR := branchIf(mut st, cmp(mut st, CEq, load(mut st, tp, TC_ORG), zero))
@@ -262,6 +271,7 @@ func buildOrphRt(st mut St) {
 func buildOrphScan(st mut St) {
     begin(mut st, st.rtOrphScan)
     zero := iconst(mut st, 0)
+    stopWork(mut st)
     wk := globaladdr(mut st, st.wkG)
     store(mut st, wk, WK_OSEEN, 0)
     arr := itop(mut st, load(mut st, wk, WK_OREG))
@@ -291,7 +301,14 @@ func buildOrphScan(st mut St) {
     condbr(mut st, bin(mut st, BAnd, cmp(mut st, CNe, k, zero), cmp(mut st, CEq, res, pw2)), bPd, -1, nx, -1)
     setCur(mut st, bPd)
     bOr := newBlock(mut st)
-    condbr(mut st, cmp(mut st, CNe, call(mut st, st.rtOrphWalk, list1(mut st, t)), zero), bOr, -1, nx, -1)
+    if st.stopOn {
+        bSt := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CNe, call(mut st, st.rtOrphWalk, list1(mut st, t)), zero), bOr, -1, bSt, -1)
+        setCur(mut st, bSt)
+        stopWake(mut st, load(mut st, wk, WK_RING), t, tp, k, nx)
+    } else {
+        condbr(mut st, cmp(mut st, CNe, call(mut st, st.rtOrphWalk, list1(mut st, t)), zero), bOr, -1, nx, -1)
+    }
     setCur(mut st, bOr)
     rg := load(mut st, wk, WK_RING)
     if dlFn(st.rtD3) != 0 {

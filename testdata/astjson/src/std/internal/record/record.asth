@@ -1,5 +1,5 @@
-@@full	ab565448f8b66cb5	14836	470863
-@head	b06c2a91375f141c	0	391
+@@full	1e3e601a1acf7d07	13731	431276
+@head	6178dd4550206e13	0	339
 const AesGcm	c7ef8495cc9c37be	1	60
 const AlertBadMac	9e77c3d8b5b4f73c	1	52
 const AlertDecode	9635f37a22183ec6	1	52
@@ -27,21 +27,21 @@ func ExpandLabel	3e633b3182bc6a0e	103	3577
 func Frames	72da3330c40452cb	329	10910
 func Is12	8e4c2f8afb7e9319	9	414
 func NeedUpdate	a81260f791df9bb5	12	510
-func NewDir	a933ce02f971d3b1	103	4119
-func NewDir12	2998380769da5580	155	6146
+func NewDir	1b5376b285f64ef1	93	3552
+func NewDir12	7dedbb9c52fe6b82	139	5184
 func Open	0e72e4a0d9281b79	29	1034
-func OpenInto	deada7ee262858a2	211	7034
-func Pack	19b77676d9adc60b	67	2215
+func OpenInto	32afbe24a4bc98fb	203	6826
+func Pack	f0ee6686f4acdeee	42	1417
 func Plain	a813694e90df7d92	24	861
 func Seal	6aab232c93776c85	101	3378
-func SealInto	da520d00d369871f	89	3061
+func SealInto	544e80fc8d706a8e	89	3061
 func Seq	003cca796776f9e8	5	264
-func Unpack	748df17c3620d2c6	84	3848
-func UnpackView	04943a75eebdfa7c	89	4024
+func Unpack	c90c2c099846a480	38	1536
+func UnpackView	f92801b1ca6281b3	43	1712
 func Update	5a66d60754c9d462	22	809
-func WithSeq	690a44d05b79c3fa	18	895
+func WithSeq	2f382789f8f18d86	14	727
 func carry	e628131bfc409fa9	27	1112
-func emptyDir	5f2832c246e3a422	17	981
+func emptyDir	8936b582d1aad507	11	586
 func head	8747dece73d92624	56	1860
 func isCbc	86130ab61c8cffed	15	612
 func joined	1a5a3dfef4ffe9d5	29	1095
@@ -49,12 +49,12 @@ func macAlg	8608c38a9d84afe9	19	739
 func nonceOf	a3ab63e3913687a9	124	3805
 func packBytes	5e693d1753c5e673	74	2496
 func room	97dd6ba9c652c497	35	1343
-func sealOne	872d7af13834a7c0	123	4280
+func sealOne	750fd705267e17b3	123	4280
 func strip	b8579ce17a077d5a	57	1898
 func stripTail	7b5bc57af07b722a	209	6700
 func unpackBytes	4a60f80b57f24b54	85	2800
 func viewBytes	69bb4e5f348dc613	34	1227
 type Alert	fbc799f561f31c24	2	114
-type Dir	56f89694543893c5	11	552
+type Dir	1786b93dd300069d	9	419
 type Frame	96a080854d7b71f4	5	243
 type Transport	eee16fff17e80ee7	1	70

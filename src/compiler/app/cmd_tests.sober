@@ -209,6 +209,8 @@ type TestTally struct {
     envOk bool     // 読む環境変数を全部リテラルで集められたか（偽なら結果を覚えない）
     cover CovData  // --cover の点と踏んだか（計装なしなら空）
     esums []string // files と同じ並びの @embed の入力の要約（load の木から — CheckRes の esums と同じ）
+    fkeys []string // files と同じ並びの、load が読んだ中身の鍵（loader.SrcKeys — CheckRes の fkeys と同じ。覚える時に読み直さない）
+    dkeys []string // replayDirs(realFiles(files)) と同じ並びの、load が読んだ一覧の鍵（CheckRes の dkeys と同じ）
 }
 
 // package pkg のテストをビルドして走らせる（ビルドできなければFAIL 1件として数える）。テストのビルドはbuildと同じ後段の関数キャッシュのパス
@@ -277,8 +279,8 @@ func testPkg(pkg string, std map[string]string, work string, prefix string, log 
         coverReport(mut log, pkg, cd)
     }
     fs := userFiles(p)
-    ev := testEnvNames(realFiles(fs))
-    return TestTally{pass: pass, fail: failn, files: fs, envs: ev.names, envOk: ev.ok, cover: cd, esums: userEmbeds(p)}
+    ev := testEnvNamesP(p, realFiles(fs))
+    return TestTally{pass: pass, fail: failn, files: fs, envs: ev.names, envOk: ev.ok, cover: cd, esums: userEmbeds(p), fkeys: loader.SrcKeys(p, fs), dkeys: loader.SrcKeys(p, replayDirs(realFiles(fs)))}
 }
 
 // テストのビルドを読む（cv.onなら計装つき — 既定の対象 = package pkg）
@@ -286,7 +288,7 @@ func loadTestPkg(pkg string, std map[string]string, bv lower.BcView, cv CovOpt) 
     if cv.on {
         return loadTestCover(pkg, std, if len(cv.pats) == 0 { []string{pkg} } else { cv.pats })
     }
-    return loadBuild(pkg, true, std, if bv.on { lower.BcParseView(bv) } else { loader.PcOff() }, false, false)
+    return loadBuild(pkg, true, std, if bv.on { lower.BcParseView(bv) } else { loader.PcOff() }, false, false, "")
 }
 
 // テストの実行ファイルを1本走らせる（出力は <work>/o・e。covfが空でなければ前の子のフラグを消してから、子のフラグの書き出し先を引数 `cover:out=<covf>` で渡す —
@@ -312,7 +314,7 @@ func rerunQuick(bin string, name string, corpus string, m []byte, work string) b
 }
 
 func failTally() TestTally {
-    return TestTally{pass: 0, fail: 1, files: []string{}, envs: []string{}, envOk: false, cover: noCover(), esums: []string{}}
+    return TestTally{pass: 0, fail: 1, files: []string{}, envs: []string{}, envOk: false, cover: noCover(), esums: []string{}, fkeys: []string{}, dkeys: []string{}}
 }
 
 // テストのビルドのELF（格納場所bdがあれば後段の関数キャッシュのパス）
@@ -372,7 +374,7 @@ func testReplayed(pkg string, std map[string]string, work string, prefix string,
         replayStatOf("test", "1/1")
         replayLog(hit.log)
         appendBytes(mut all, hit.log)
-        return TestTally{pass: hit.pass, fail: 0, files: hit.files, envs: []string{}, envOk: true, cover: hit.cover, esums: []string{}}
+        return TestTally{pass: hit.pass, fail: 0, files: hit.files, envs: []string{}, envOk: true, cover: hit.cover, esums: []string{}, fkeys: []string{}, dkeys: []string{}}
     }
     r := testRun(pkg, std, work, prefix, mut log, cv)
     appendBytes(mut all, freeze(log))
@@ -460,6 +462,41 @@ func bytesLess(a []byte, b []byte) bool {
 type EnvNames struct {
     names []string
     ok bool
+}
+
+// testEnvNames の Program 版: p に入っているファイルは load の木から読む（ファイルを読み直さない）。p に無いファイル（契約の検査が読んだ本物・sober.mod）は読む
+func testEnvNamesP(p loader.Program, files []string) EnvNames {
+    mut at := mut map[string]int{}
+    for f <- iter.Range(0, len(p.file_path)) {
+        if f < len(p.trees) {
+            at[p.file_path[f]] = f
+        }
+    }
+    ix := freeze(at)
+    mut out := mut []string{}
+    mut rest := mut []string{}
+    for path <- files {
+        f := ix[path]
+        if f == nil {
+            rest = append(rest, path)
+        } else if !envNamesOf(p.trees[f], mut out) {
+            return EnvNames{names: []string{}, ok: false}
+        }
+    }
+    r := testEnvNames(freeze(rest))
+    if !r.ok {
+        return r
+    }
+    for n <- r.names {
+        mut seen := false
+        for m <- freeze(out) {
+            seen = seen || m == n
+        }
+        if !seen {
+            out = append(out, n)
+        }
+    }
+    return EnvNames{names: freeze(out), ok: true}
 }
 
 // 利用者のファイルの木から、os.Getenv("名前") のリテラルと env.StrVar / IntVar / BoolVar・cli.Env の表の name: "名前" を集める。
@@ -585,30 +622,27 @@ func replayLog(log []byte) {
     }
 }
 
-// 結果 r と印字 log を覚える（読んだファイルが読めない・ディレクトリが並べられない・testdata が読めないときは覚えない）
+// 結果 r と印字 log を覚える（読んだファイルの鍵が無い・ディレクトリが並べられない・testdata が読めないときは覚えない）。
+// ファイルの要約は load が読んだ中身の鍵（r.fkeys）と要約（r.esums）から作り、ファイルを読み直さない（load の後に替わったファイルで、
+// 古い中身の結果を新しい中身の鍵で覚えない）
 func testReplayPut(dir string, key string, pkg string, r TestTally, log []byte) {
     mut v := mut []byte{}
     fs := realFiles(r.files)
     ds := replayDirs(fs)
     lenPut(mut v, bytes("${len(fs)}"))
     for i <- iter.Range(0, len(fs)) {
-        b := io.ReadFile(fs[i]) catch {
-            replayStatOf("test", "skip (cannot read ${fs[i]})")
-            return
-        }
-        // @embed の入力は load の読みの要約と照合する（違えば load の後にファイルが変わった — 覚えない）
-        es := embedSum(fs[i], b)
-        if es != sumAt(r.files, r.esums, fs[i]) {
-            replayStatOf("test", "skip (@embed input of ${fs[i]} changed after the load)")
+        k := sumAt(r.files, r.fkeys, fs[i])
+        if k == "" {
+            replayStatOf("test", "skip (no loaded key for ${fs[i]})")
             return
         }
         lenPut(mut v, bytes(fs[i]))
-        lenPut(mut v, bytes(hex.Format(hash.Sha256(b))))
-        lenPut(mut v, bytes(es))
+        lenPut(mut v, bytes(k))
+        lenPut(mut v, bytes(sumAt(r.files, r.esums, fs[i])))
     }
     lenPut(mut v, bytes("${len(ds)}"))
     for i <- iter.Range(0, len(ds)) {
-        sum := dirSum(ds[i])
+        sum := if i < len(r.dkeys) && r.dkeys[i] != "" { r.dkeys[i] } else { dirSum(ds[i]) }
         if sum == "" {
             replayStatOf("test", "skip (cannot list ${ds[i]})")
             return

@@ -1,9 +1,9 @@
-@@full	443c3cfa6188c1b4	4182	107276
+@@full	e683f5bf896ffcda	4227	108064
 @head	31d13132746cb52a	30	1966
 func Acquire	f522d39ed23f712d	80	2778
 func Cap	a394e6e518229670	7	327
 func Get	d897831d06ad8c08	20	725
-func LeaseAttach	37d10e9d65f55b90	111	3702
+func LeaseAttach	71d0170884b2a2ed	108	3730
 func Len	c13c0cb6badd2aa2	6	303
 func Load	f84413eb7271f65c	23	836
 func LoadRaw	cff0171e7ef04e38	8	387
@@ -11,7 +11,7 @@ func LoadRaw16	a7c6d35ae6a4d0ab	17	671
 func LoadRaw32	4deec5eabdca66ac	17	671
 func NewScratch	b72e10360e33a945	23	896
 func Release	15ecadeeebfcf76a	63	2197
-func Renew	0c5a599670e8554e	50	1717
+func Renew	3d5c8f540e5d0b52	50	1728
 func RenewDense	ca716b9537625ffe	17	707
 func Set	672acafda3db6069	22	853
 func Store	c6766bd0e846ae33	23	893
@@ -22,6 +22,8 @@ func badScratch	0a8c69a6b115bc39	9	506
 func live	a85fd4952eb1dad1	26	978
 func zeros	df72f54012463223	17	686
 type Handle	87c5ccc006af8e9a	3	163
+type Home	b354dbc2469f77b7	5	251
 type Pool	1176f329f6a585d8	9	417
-type Scratch	50981e3925ba6345	7	334
+type Scratch	4547bef00d92e945	6	270
 type ScratchSized	334500cd62cc7c5b	1	73
+type homeSeal	bea75c6f2818c4af	1	70

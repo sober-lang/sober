@@ -65,7 +65,7 @@ func main() {
         "GET /token HTTP/1.1\r\nHost: x\r\n\r\n" +
         "GET /logo HTTP/1.1\r\nHost: x\r\n\r\n" +
         "GET /none HTTP/1.1\r\nHost: x\r\n\r\n"
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         // 1つ目の切片の要求を送り、その応答を読み終えてから2つ目を送る（2つ目でサーバーが死ぬ前に、1つ目の応答が届く）
         first := reqs
         _ = net.Send(c, bytes(first))

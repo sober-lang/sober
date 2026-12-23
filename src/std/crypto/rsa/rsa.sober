@@ -35,14 +35,20 @@ type PrivateKey struct {
     qbits int
 }
 
-// 鍵の DER の形が違う（PKCS#8 の RSA でない・長さが合わない）
-type BadKey error
+// 鍵の DER の形が PKCS#8 の規則に合わない（長さ・タグ・入れ子）
+type MalformedKey error
+
+// PKCS#8 の鍵のアルゴリズムが rsaEncryption でない（P-256 の鍵などを渡した）
+type NotRsaKey error
+
+// 鍵が、受ける大きさ（n が 512 bit）や署名の形（PSS の salt とハッシュ・PKCS#1 v1.5 のハッシュの前置き）に足りない
+type KeyTooSmall error
+
+// 鍵の形は読めるが値の組が成り立たない（素因数 p q が偶数・公開指数 e が 7 バイトを越える）
+type InvalidKey error
 
 // 署名の自己検証が合わなかった（計算の故障 — 署名を捨てた）
 type Fault error
-
-// salt の長さや鍵の大きさが PSS に足りない
-type BadSize error
 
 // k の公開鍵
 @bless
@@ -58,14 +64,14 @@ func Size(pub PublicKey) int {
 }
 
 // msg の RSASSA-PSS の署名（k バイト）。salt の長さが PSS の salt 長（通常は crypto.Rand(32) — ハッシュ〔SHA-256〕と同じ長さの乱数。検証の VerifyPSS の sLen に同じ長さを渡す）
-@errors(BadSize, Fault)
+@errors(KeyTooSmall, Fault)
 @bless
 @effects(!io, !block, !nondet)
 func SignPSS(k PrivateKey, msg []byte, salt []byte) ([]byte, error?) {
     pub := k.pub
     em, ee := pssEncode(crypto.sha256.Sum256(msg), salt, pub.bits - 1)
     if ee != nil {
-        return []byte{}, BadSize{}
+        return []byte{}, KeyTooSmall{}
     }
     // CRT: s = sq + q × (qinv × (sp - sq) mod p)。差は Montgomery の形で引き（(sp - sq) × R mod p）、qinv（普通の形）との montMul で R が消える
     x := bnFromBytes(em, (8 * len(em) + 63) / 64)
@@ -157,13 +163,13 @@ func mgf1(seed []byte, n int) []byte {
 }
 
 // EMSA-PSS-ENCODE（RFC 8017 9.1.1 — mHash は SHA-256 の値・emBits = modBits - 1）
-@errors(BadSize)
+@errors(KeyTooSmall)
 func pssEncode(mHash []byte, salt []byte, emBits int) ([]byte, error?) {
     emLen := (emBits + 7) / 8
     hLen := 32
     sLen := len(salt)
     if emLen < hLen + sLen + 2 {
-        return []byte{}, BadSize{}
+        return []byte{}, KeyTooSmall{}
     }
     mut mp := crypto.sha256.New()
     crypto.sha256.Write(mut mp, []byte{byte(0), byte(0), byte(0), byte(0), byte(0), byte(0), byte(0), byte(0)})

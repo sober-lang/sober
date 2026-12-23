@@ -31,8 +31,8 @@ const IMmSqr = 60      // montsqr(d, a, m, m0i, n) → 0（a² × R^-1 mod m —
 const IFeMul = 61      // femul(d, a, b) → 0（体 2^255 − 19 の積 — 51 bit × 5 limb・std/crypto/x25519 の fmul と limb ごとに同じ値を番地 d へ。fmul だけ）
 const IShaCpu = 62     // cpusha() → この機械で SHA-256 の塊（SHA-NI・SSSE3）を使えるか（0 / 1 — x86 の最適化のバックエンドの ELF の CPUID の判定・他の出力は 0）
 const IShaBlk = 63     // sha256blk(h, p, n, k) → 0（状態h〔8ワード〕にpから64バイトのブロックn個を畳む — k = 定数64個を2個ずつ詰めた32ワード。std/crypto/sha256だけ）
-const IAesSeal = 64    // aesseal(st, src, dst, n) → 0（n は 128 の倍数 — CTR で dst = src ^ 鍵の流れと、その暗号文 dst の GHASH を縫い合わせた 1 回の走査。std/crypto/aesgcm だけ）
-const IAesOpen = 65    // aesopen(st, src, dst, n) → 0（n は 128 の倍数 — 暗号文 src の GHASH と CTR の復号 dst = src ^ 鍵の流れを縫い合わせた 1 回の走査。std/crypto/aesgcm だけ）
+const IAesSeal = 64    // aesseal(st, src, dst, n) → 0（n は 128 の倍数 — CTR で dst = src ^ 鍵の流れと、その暗号文 dst の GHASH を縫い合わせた 1 回の走査。std/internal/aead だけ）
+const IAesOpen = 65    // aesopen(st, src, dst, n) → 0（n は 128 の倍数 — 暗号文 src の GHASH と CTR の復号 dst = src ^ 鍵の流れを縫い合わせた 1 回の走査。std/internal/aead だけ）
 // 狭いワードの読み書き（std/poolのLoadRaw16 / StoreRaw16 / LoadRaw32 / StoreRaw32だけ — 検査なし・境界は呼び手がワードの添字で見る）:
 // load16(w, i) → wのワードの列をバイト列と見た2iの位置の16ビット（0拡張）・store16(w, i, v) → vの下位16ビットを書く（結果0）。32は4iの位置
 const ILoad16 = 66
@@ -58,7 +58,7 @@ const ILogEnd = 85     // log_end() → 0（書きかけを1記録として積�
 const IBlobView = 86
 const IFeStep = 87    // festep(w, m) → 0（x25519 の ladder の 1 段 — 作業域 w の区画に std/crypto/x25519 の ladderStep と limb ごとに同じ値。m = 0 か −1 の入れ替えの mask）
 // std_mutant() → 選ばれた検査の自己検査のstdのミュータントのビット（ビルド時の定数 — 通常のbuildは0で、受け手の分岐は畳まれて消える）。
-// 1 = anchor-give-skip・2 = anchor-give-twice・4 = anchor-nomark・8 = anchor-unanchor-first・16 = gather-fallback-unordered・32 = gather-fallback-drop・64 = gather-tiny-always・128 = gather-off・256 = gather-pin-skip・512 = gather-unpin-early・1024 = h2-reset-active・2048 = h2-slot-refuse-count・4096 = json-dup-fnv（意味はlower/mutants.soberの一覧）
+// 1 = anchor-give-skip・2 = anchor-give-twice・4 = anchor-nomark・8 = anchor-unanchor-first・16 = gather-fallback-unordered・32 = gather-fallback-drop・64 = gather-tiny-always・128 = gather-off・256 = gather-pin-skip・512 = gather-unpin-early・1024 = h2-reset-active・2048 = h2-slot-refuse-count・4096 = json-dup-fnv（意味はlower/mutants.soberの一覧）・262144 = tbl-param-first・524288 = tbl-wild-first・1048576 = tbl-head-noget
 const IStdMutant = 89
 const IFeSqrN = 88    // fesqrn(d, a, n) → 0（d = a^(2^n) — 体 2^255 − 19 の n ≥ 1 回の 2 乗。std/crypto/x25519 の fmulS の繰り返しと limb ごとに同じ値）
 const ICellReset = 58  // cell_reset() → 0（std/testing/cellの格納場所を全部空にする — std/quickの試行の頭。格納場所を使わないプログラムは何もしない）
@@ -94,7 +94,7 @@ const IAesCbcDec = 81  // aescbcd(st, src, dst, n) → 0（n は 16 の倍数 �
 const ILeaseAt = 78     // lease_at(blk, off, n) → blk[off]のワードが指す番地からnバイトを指すmut []byte（lease_op 12がblkの深度に確保した席 — std/tlsの受けの持ち越し）
 const ICpuClmul = 35    // cpuclmul() → この機械でcrcfoldのパスを使えるか（0 / 1 — x86の最適化のバックエンドのELFのCPUIDの判定・他の出力は0）
 const IAesCpu = 37      // cpuaes() → この機械で AES-GCM の塊を使えるか（0 / 1 — AES-NI・PCLMULQDQ・SSSE3。x86 の最適化のバックエンドの ELF の CPUID の判定・他の出力は 0）
-const IAesKey = 38      // aeskey(key, ctx) → 0（key = 16 バイトの番地・ctx = 272 バイトの作業域の番地 — 鍵の展開と GHASH の H の冪。std/crypto/aesgcm だけ）
+const IAesKey = 38      // aeskey(key, ctx) → 0（key = 16 バイトの番地・ctx = 272 バイトの作業域の番地 — 鍵の展開と GHASH の H の冪。std/internal/aead だけ）
 const IAesCtr = 39      // aesctr(ctx, src, dst, n) → 0（n は 16 の倍数 — ctx の計数器の CTR で dst = src ^ 鍵の流れ・計数器を進める）
 const IAesGhash = 40    // aesghash(ctx, p, n) → 0（nは16の倍数 — ctxのGHASHのバッファYにp[0:n] を畳む）
 const IAesTag = 46      // aestag(ctx, dst) → 0（dst[0:16] = Y ⊕ E(J0) — J0 = ctx の計数器のブロックの計数を 1 にした形・ctx は変えない）
@@ -114,11 +114,14 @@ const INetPeek = 77     // net_peek(op, fd, a, b) — rt.netop の読むだけ�
 const IClock = 74      // clock(clk) → clkの時計の今（ns — 0 = CLOCK_REALTIME・1 = CLOCK_MONOTONIC。vDSOの __vdso_clock_gettime・無ければ生のclock_gettime — std/timeだけ。エフェクトはio〔Now / Monoの @effectsの外形〕）
 const IMatchLen = 48    // matchlen(b, i, j, n) → b[i:i+n] と b[j:j+n] の一致の長さ（検査なし — 境界は std/binary の MatchLen が 1 か所で見る・rt.matchlen）
 const IJClean = 49      // jclean(b) → b の中で最初に JSON のエスケープが要るバイト（'"'・'\\'・0x20 未満）の位置・無ければ len(b)（切片が長さを運ぶので検査なし — rt.jclean）
+// jcopy(dst, at, src) → srcの全バイトをdst[at:at+len(src)] へ写し、srcの中で最初にJSONのエスケープが要るバイトの位置（無ければlen(src)）。
+// エスケープの要るバイトがあっても全部写す。dstの境界は検査しない（呼び手が見る — 宣言してよいのはkeyPkgの表のpackageだけ）。dstとsrcは重ならないこと（rt.jcopy）
+const IJCopy = 90
 const ILoad64 = 34      // load64(b, i) → b[i:i+8] の 8 バイトを little-endian で読んだ int（検査なし — 境界は std/binary の Load64 が 1 か所で見る）
 
 // 鍵の綴り → 番号（閉じた集合の外は 0）
 func IntrinsicCode(key string) int {
-    return if key == "fsqrt" { IFSqrt } else if key == "fbits" { IFBits } else if key == "ffrombits" { IFFromBits } else if key == "errno" { IErrno } else if key == "args" { IArgs } else if key == "environ" { IEnviron } else if key == "read_file" { IReadFile } else if key == "read_dir" { IReadDir } else if key == "read_fd" { IReadFd } else if key == "run" { IRun } else if key == "run_fd" { IRunFd } else if key == "run_fd_env" { IRunFdEnv } else if key == "mkdir" { IMkdir } else if key == "syscall" { ISyscall } else if key == "addr" { IAddr } else if key == "wait_fd" { IWaitFd } else if key == "fd_own" { IFdOwn } else if key == "net_op" { INetOp } else if key == "stat" { IStat } else if key == "sleep" { ISleep } else if key == "write_file" { IWriteFile } else if key == "write_fd" { IWriteFd } else if key == "write_mode" { IWriteMode } else if key == "rename" { IRename } else if key == "par_pool" { IParPool } else if key == "par_ledger" { IParLedger } else if key == "par_fail" { IParFail } else if key == "open" { IOpen } else if key == "close" { IClose } else if key == "chunk_open" { IChunkOpen } else if key == "chunk_next" { IChunkNext } else if key == "chunk_close" { IChunkClose } else if key == "deadline" { IDeadline } else if key == "lease_op" { ILeaseOp } else if key == "lease_view" { ILeaseView } else if key == "lease_bytes" { ILeaseBytes } else if key == "lease_at" { ILeaseAt } else if key == "load64" { ILoad64 } else if key == "load16" { ILoad16 } else if key == "store16" { IStore16 } else if key == "load32" { ILoad32 } else if key == "store32" { IStore32 } else if key == "appendword" { IAppendWord } else if key == "grow_nozero" { IGrowNoZero } else if key == "append_date" { IAppendDate } else if key == "bload32" { IBLoad32 } else if key == "ctz64" { ICtz64 } else if key == "bstore64" { IBStore64 } else if key == "matchlen" { IMatchLen } else if key == "jclean" { IJClean } else if key == "cpuclmul" { ICpuClmul } else if key == "crcfold" { ICrcFold } else if key == "cpuaes" { IAesCpu } else if key == "aeskey" { IAesKey } else if key == "aesctr" { IAesCtr } else if key == "aesghash" { IAesGhash } else if key == "aestag" { IAesTag } else if key == "aesseal" { IAesSeal } else if key == "aesopen" { IAesOpen } else if key == "aescbckey" { IAesCbcKey } else if key == "aescbce" { IAesCbcEnc } else if key == "aescbcd" { IAesCbcDec } else if key == "mulhi" { IMulHi } else if key == "addrn" { IAddrN } else if key == "cpumulx" { IMmCpu } else if key == "montmul" { IMmMul } else if key == "mmsel" { IMmSel } else if key == "montsqr" { IMmSqr } else if key == "femul" { IFeMul } else if key == "festep" { IFeStep } else if key == "fesqrn" { IFeSqrN } else if key == "cpusha" { IShaCpu } else if key == "sha256blk" { IShaBlk } else if key == "cycles" { ICycles } else if key == "clock" { IClock } else if key == "cover" { ICover } else if key == "cover_fd" { ICoverFd } else if key == "cover_get" { ICoverGet } else if key == "cover_n" { ICoverN } else if key == "cover_mid" { ICoverMid } else if key == "cover_setmid" { ICoverSetMid } else if key == "cell_reset" { ICellReset } else if key == "net_peek" { INetPeek } else if key == "log_begin" { ILogBegin } else if key == "log_word" { ILogWord } else if key == "log_bytes" { ILogBytes } else if key == "log_end" { ILogEnd } else if key == "blob_view" { IBlobView } else if key == "std_mutant" { IStdMutant } else { 0 }
+    return if key == "fsqrt" { IFSqrt } else if key == "fbits" { IFBits } else if key == "ffrombits" { IFFromBits } else if key == "errno" { IErrno } else if key == "args" { IArgs } else if key == "environ" { IEnviron } else if key == "read_file" { IReadFile } else if key == "read_dir" { IReadDir } else if key == "read_fd" { IReadFd } else if key == "run" { IRun } else if key == "run_fd" { IRunFd } else if key == "run_fd_env" { IRunFdEnv } else if key == "mkdir" { IMkdir } else if key == "syscall" { ISyscall } else if key == "addr" { IAddr } else if key == "wait_fd" { IWaitFd } else if key == "fd_own" { IFdOwn } else if key == "net_op" { INetOp } else if key == "stat" { IStat } else if key == "sleep" { ISleep } else if key == "write_file" { IWriteFile } else if key == "write_fd" { IWriteFd } else if key == "write_mode" { IWriteMode } else if key == "rename" { IRename } else if key == "par_pool" { IParPool } else if key == "par_ledger" { IParLedger } else if key == "par_fail" { IParFail } else if key == "open" { IOpen } else if key == "close" { IClose } else if key == "chunk_open" { IChunkOpen } else if key == "chunk_next" { IChunkNext } else if key == "chunk_close" { IChunkClose } else if key == "deadline" { IDeadline } else if key == "lease_op" { ILeaseOp } else if key == "lease_view" { ILeaseView } else if key == "lease_bytes" { ILeaseBytes } else if key == "lease_at" { ILeaseAt } else if key == "load64" { ILoad64 } else if key == "load16" { ILoad16 } else if key == "store16" { IStore16 } else if key == "load32" { ILoad32 } else if key == "store32" { IStore32 } else if key == "appendword" { IAppendWord } else if key == "grow_nozero" { IGrowNoZero } else if key == "append_date" { IAppendDate } else if key == "bload32" { IBLoad32 } else if key == "ctz64" { ICtz64 } else if key == "bstore64" { IBStore64 } else if key == "matchlen" { IMatchLen } else if key == "jclean" { IJClean } else if key == "jcopy" { IJCopy } else if key == "cpuclmul" { ICpuClmul } else if key == "crcfold" { ICrcFold } else if key == "cpuaes" { IAesCpu } else if key == "aeskey" { IAesKey } else if key == "aesctr" { IAesCtr } else if key == "aesghash" { IAesGhash } else if key == "aestag" { IAesTag } else if key == "aesseal" { IAesSeal } else if key == "aesopen" { IAesOpen } else if key == "aescbckey" { IAesCbcKey } else if key == "aescbce" { IAesCbcEnc } else if key == "aescbcd" { IAesCbcDec } else if key == "mulhi" { IMulHi } else if key == "addrn" { IAddrN } else if key == "cpumulx" { IMmCpu } else if key == "montmul" { IMmMul } else if key == "mmsel" { IMmSel } else if key == "montsqr" { IMmSqr } else if key == "femul" { IFeMul } else if key == "festep" { IFeStep } else if key == "fesqrn" { IFeSqrN } else if key == "cpusha" { IShaCpu } else if key == "sha256blk" { IShaBlk } else if key == "cycles" { ICycles } else if key == "clock" { IClock } else if key == "cover" { ICover } else if key == "cover_fd" { ICoverFd } else if key == "cover_get" { ICoverGet } else if key == "cover_n" { ICoverN } else if key == "cover_mid" { ICoverMid } else if key == "cover_setmid" { ICoverSetMid } else if key == "cell_reset" { ICellReset } else if key == "net_peek" { INetPeek } else if key == "log_begin" { ILogBegin } else if key == "log_word" { ILogWord } else if key == "log_bytes" { ILogBytes } else if key == "log_end" { ILogEnd } else if key == "blob_view" { IBlobView } else if key == "std_mutant" { IStdMutant } else { 0 }
 }
 
 // 関数のエフェクトのビット（language.md 12 節の関数のエフェクト — v1の語彙。上位ビットは出所のcredential等、将来の拡張用に予約）
@@ -194,6 +197,7 @@ func IntrinsicSig(code int) string {
     case IBStore64: "bii>i"
     case IMatchLen: "biii>i"
     case IJClean: "b>i"
+    case IJCopy: "bib>i"
     case ICpuClmul: ">i"
     case ICrcFold: "bii>i"
     case IAesCpu: ">i"
@@ -268,13 +272,16 @@ func declSig(t ast.Tree, x ast.Node) string {
     return r
 }
 
-// 組み込みcodeをpackage pkgで宣言してよいか（kp = keyPkg。grow_nozeroは2つ・std_mutantは3つのpackage）
+// 組み込みcodeをpackage pkgで宣言してよいか（kp = keyPkg。grow_nozero・jcopyは2つ・std_mutantは3つのpackage）
 func keyPkgOk(code int, kp string, pkg string) bool {
     if code == IGrowNoZero {
         return pkg == "std/internal/jsonw" || pkg == "std/internal/mux"
     }
     if code == IStdMutant {
         return pkg == "std/internal/fcache" || pkg == "std/http/server" || pkg == "std/json"
+    }
+    if code == IJCopy {
+        return pkg == "std/internal/jsonw" || pkg == "std/json"
     }
     return pkg == kp
 }
@@ -291,6 +298,7 @@ func keyPkg(code int) string {
     case IBlobView: "std/internal/mux"
     case IStdMutant: "std/internal/fcache or std/http/server"
     case ISyscall: "std/internal/sys"
+    case IJCopy: "std/internal/jsonw or std/json"
     default: ""
     }
 }
@@ -307,6 +315,7 @@ func keyWhy(code int) string {
     case IBlobView: "the chunk of a request blob belongs to the task that took it until that task ends, and rt returns it there"
     case IStdMutant: "the stdlib mutants are self-tests of the seat hand-off between std/http/server and std/internal/fcache"
     case ISyscall: "the raw syscall is declared only in std/internal/sys: the system call numbers, argument orders, structure layouts and errno values of the target live in that one package"
+    case IJCopy: "jcopy writes into dst without a bounds check, and only the JSON writers of std/internal/jsonw and std/json check the room in dst before they call it"
     default: ""
     }
 }

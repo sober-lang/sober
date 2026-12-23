@@ -1,6 +1,6 @@
-@@full	40aaae105ed0b565	5091	141536
+@@full	ce064ee90d3a440d	5101	141647
 @globals	2d8eb7b500bfb5cb	56	700
-main.code	7d160c00770ecc36	89	2632
+main.code	1a257a04a4a84532	106	3002
 main.main	5444da79dec7f2eb	59	2129
 rt.cat8	8e67ba05682822cf	32	783
 rt.copy	3de19df856ca0737	27	640
@@ -37,4 +37,4 @@ rt.write_fd	50346736cb5c6f69	9	276
 rt.write_file	2426a5f18cf5ccce	75	2065
 sober_entry	745a659157ae2d4d	1863	51851
 testdata/errpay/a.Fail	de4b428c4dbe1ffc	78	2719
-testdata/errpay/b.G	3a954bb89dcc7f73	59	2029
+testdata/errpay/b.G	53117975bd469f5a	52	1770

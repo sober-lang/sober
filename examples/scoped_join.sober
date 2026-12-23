@@ -1,0 +1,66 @@
+package main
+
+// Values of a @scoped function type that capture a domain mix freely with values that capture none: in a slice, a map, a struct,
+// a union, and the branches of if and switch. A function value may return one too
+
+import "std/task"
+
+type Count struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+@scoped
+type Make func(k int) Handler
+
+type Route struct {
+    h Handler
+}
+
+type Pick union {
+    One{h Handler}
+    Num{n int}
+}
+
+func add(d task.Domain[Count], j int) Handler {
+    return (k) => task.Read(d, (st Count) => st.n) + j * k
+}
+
+func pick(d task.Domain[Count], c bool) Pick {
+    return if c { One{h: add(d, 1)} } else { Num{n: 7} }
+}
+
+func open(p Pick) Handler {
+    return switch p {
+    case One{h}: h
+    case Num{n}: Handler((k) => n)
+    }
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        d := task.NewDomain(s, Count{n: 5})
+        x := Route{h: add(d, 1)}
+        y := Handler((k) => k)
+        a := []Handler{x.h, y}
+        b := if len(a) == 0 { x.h } else { y }
+        c := if len(a) == 0 { y } else { x.h }
+        f := {
+            t := x.h
+            t
+        }
+        mut hs := mut []Handler{}
+        hs = append(hs, b)
+        hs = append(hs, c)
+        m := map[string]Handler{"y": y, "x": x.h}
+        q := m["x"]
+        z := Route{h: if len(a) == 0 { x.h } else { (k) => k * 3 }}
+        mk := Make((k) => add(d, k))
+        println(a[0](1), a[1](1), b(1), c(1), f(1), hs[0](2), hs[1](2), z.h(3), if q != nil { q(0) } else { -1 })
+        println(mk(10)(2), open(pick(d, true))(1), open(pick(d, false))(1))
+        0
+    })
+    println(r, e == nil)
+}

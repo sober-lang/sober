@@ -1,0 +1,23 @@
+package main
+
+// domainの本体から別のdomainを読む: 2つのtaskが逆の順に持つとデッドロックするので、buildでも拒否
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n += task.Read(b, (o C) => o.n)
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

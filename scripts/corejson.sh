@@ -23,6 +23,13 @@ SOBER=${SOBER:-./bin/sober}   # 生成元 = 主のsober（主役交代R39 — �
 gold_emit() { "$SOBER" check "$1" --core-json > "$2"; }
 # call・callvは必ずanchor "r" を書く（Leanの読み手は、凍結したstage1の形を読むために "r" の省略を受けるので、ここで抜けを見る）
 gold_job_check() {
+    # 型の表（desugar/json.sober の tyJson）: 表ありを展開した値が、表なし（SOBER_COREJSON_NOREF=1）とバイト一致すること
+    if head -c 9 "$2" | grep -q "^{\"tys\":\\["; then
+        if ! SOBER_COREJSON_NOREF=1 "$SOBER" check "$1" --core-json > "$2.noref" || ! node --experimental-strip-types scripts/tyrefexpand.ts "$2" "$2.exp" || ! cmp -s "$2.exp" "$2.noref"; then
+            echo "FAIL: $1: the core JSON with the type table, expanded, differs from the one without it (SOBER_COREJSON_NOREF=1)"
+        fi
+        rm -f "$2.noref" "$2.exp"
+    fi
     if grep -oE '"k":"callv?",("[a-z]+":)?' "$2" | grep -qv '"r":$'; then
         echo "FAIL: $1: a call or callv without the anchor \"r\""
     fi

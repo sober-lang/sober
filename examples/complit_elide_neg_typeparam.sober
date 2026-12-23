@@ -1,0 +1,11 @@
+package main
+
+// 型を省いた `{…}` は、要素の型が型引数だと、どの型の値か決まらないので書けない
+
+func zeros[T](t T) []T {
+    return []T{{}}
+}
+
+func main() {
+    println("${len(zeros(1))}")
+}

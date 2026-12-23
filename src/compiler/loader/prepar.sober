@@ -12,6 +12,7 @@ import "std/task"
 type PTree struct {
     t ast.Tree
     put PcPut
+    key string
     ok bool
 }
 
@@ -21,29 +22,30 @@ type PJob struct {
     fi int
 }
 
-// 1 巡の前読み（on = 前読みした・fss = pending の添字ごとのファイルの列〔重複と既読は空〕・ts = ファイルの列の順の木）
+// 1 巡の前読み（on = 前読みした・dls = pending の添字ごとのファイルの列と一覧の鍵〔重複と既読は空〕・ts = ファイルの列の順の木）
 type PRound struct {
     on bool
-    fss [][]string
+    dls []DirList
     ts []PTree
 }
 
 // pending（この巡の package の列・出現順 — 重複を含みうる）のうち seen に無い初出の package のファイルを並べ、子 task で parse する
 func preParse(m Manifest, fsm bool, sm map[string]string, pending []string, seen []string, base int, pc PCache) PRound {
     if task.Ledger().workers <= 1 {
-        return PRound{false, [][]string{}, []PTree{}}
+        return PRound{false, []DirList{}, []PTree{}}
     }
-    mut fss := mut [][]string{}
+    mut fss := mut []DirList{}
     mut jobs := mut []PJob{}
     mut got := mut []string{}
     for j <- iter.Range(0, len(pending)) {
         p := pending[j]
         if has(seen, p) || has(freeze(got), p) {
-            fss = append(fss, []string{})
+            fss = append(fss, DirList{[]string{}, "", ""})
         } else {
             got = append(got, p)
-            fs := dirFiles(m, fsm, sm, p)
-            fss = append(fss, fs)
+            dl := dirFilesL(m, fsm, sm, p)
+            fs := dl.files
+            fss = append(fss, dl)
             for q <- iter.Range(0, len(fs)) {
                 jobs = append(jobs, PJob{fs[q], isStd(p), base + len(jobs)})
             }
@@ -62,14 +64,14 @@ func preParse(m Manifest, fsm bool, sm map[string]string, pending []string, seen
 
 // 子の本体（1ファイルのparse — 失敗はフラグだけ。拒否は逐次の巡回がparseし直して返す）
 func preOne(m Manifest, fsm bool, sm map[string]string, jb PJob, pc PCache) PTree {
-    t, pp, e := parseFile(m, fsm, sm, jb.path, jb.std, jb.fi, pc)
-    return PTree{t, pp, e == nil}
+    t, pp, key, e := parseFile(m, fsm, sm, jb.path, jb.std, jb.fi, pc)
+    return PTree{t, pp, key, e == nil}
 }
 
 // 前読みの k 番目の木（無いか失敗なら逐次に parse）
-func preOr(pr PRound, k int, m Manifest, fsm bool, sm map[string]string, path string, std bool, fi int, pc PCache) (ast.Tree, PcPut, error?) {
+func preOr(pr PRound, k int, m Manifest, fsm bool, sm map[string]string, path string, std bool, fi int, pc PCache) (ast.Tree, PcPut, string, error?) {
     if k < len(pr.ts) && pr.ts[k].ok {
-        return pr.ts[k].t, pr.ts[k].put, nil
+        return pr.ts[k].t, pr.ts[k].put, pr.ts[k].key, nil
     }
     return parseFile(m, fsm, sm, path, std, fi, pc)
 }

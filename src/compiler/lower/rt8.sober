@@ -277,6 +277,55 @@ func buildJClean(st mut St) {
     ret(mut st, k)
 }
 
+// rt.jcopy(dst, src, n) を（初出なら）宣言する（std/internal/jsonw の @intrinsic("jcopy") が呼ぶ）
+func needJCopy(st mut St) {
+    lsNeed(mut st, NEED_JCOPY, 0)
+    if st.rtJCopy == -1 {
+        st.rtJCopy = addFunc(mut st, int(strLit(mut st, "rt.jcopy")), desugar.ListRef(list3(mut st, TyPtr, TyPtr, TyI64)), TyI64)
+    }
+}
+
+// jcopy(dst, src, n): src[0:n] を dst[0:n] へ写し、src[0:n] の中で最初に JSON の文字列のエスケープが要るバイト（'"'・'\\'・0x20 未満）の位置
+// （0〜n — 無ければ n）を返す。見つかった後も最後まで写す。dst と src は重ならない（呼び手の約束）。
+// この本体が意味の正（--no-opt・--via=stage1・.ll が走らせる）で、x86 の最適化のバックエンドは手書きの本体（xJCopyBody — SSE2）に置き換える
+// （docs/ir.md 7 節の手書きの本体の約束 — rt.jclean と同じ型）
+func buildJCopy(st mut St) {
+    if st.rtJCopy == -1 {
+        return
+    }
+    begin(mut st, st.rtJCopy)
+    loop := newBlock(mut st)
+    i := param(mut st, loop, TyI64)
+    k := param(mut st, loop, TyI64)
+    test := newBlock(mut st)
+    t1 := newBlock(mut st)
+    t2 := newBlock(mut st)
+    t3 := newBlock(mut st)
+    hit := newBlock(mut st)
+    next := newBlock(mut st)
+    k2 := param(mut st, next, TyI64)
+    done := newBlock(mut st)
+    br(mut st, loop, list2(mut st, iconst(mut st, 0), 2))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLt, i, 2), test, -1, done, -1)
+    setCur(mut st, test)
+    c := load8(mut st, gepByte(mut st, 1, i), 0)
+    store8(mut st, gepByte(mut st, 0, i), 0, c)
+    condbr(mut st, cmp(mut st, CLt, k, 2), next, list1(mut st, k), t1, -1)
+    setCur(mut st, t1)
+    condbr(mut st, cmp(mut st, CEq, c, iconst(mut st, 34)), hit, -1, t2, -1)
+    setCur(mut st, t2)
+    condbr(mut st, cmp(mut st, CEq, c, iconst(mut st, 92)), hit, -1, t3, -1)
+    setCur(mut st, t3)
+    condbr(mut st, cmp(mut st, CLt, c, iconst(mut st, 32)), hit, -1, next, list1(mut st, k))
+    setCur(mut st, hit)
+    br(mut st, next, list1(mut st, i))
+    setCur(mut st, next)
+    br(mut st, loop, list2(mut st, bin(mut st, BAdd, i, iconst(mut st, 1)), k2))
+    setCur(mut st, done)
+    ret(mut st, k)
+}
+
 // region_relocate8(hdr, floor): byteの列のヘッダのdepthがfloorより深ければ、lenバイトを深度floorへコピーして付け替える
 func buildReloc8(st mut St) {
     begin(mut st, st.rtReloc8)

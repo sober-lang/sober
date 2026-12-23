@@ -1,0 +1,9 @@
+@@full	2febb59dc2fc9947	1455	52113
+@head	d2438893303be724	0	245
+func ask	9c7e07f28bc177bd	16	595
+func askE	c680fd4b590be858	41	1371
+func main	ac2ffc697d9dfd5a	14	524
+func reply	2315d2df543d915b	25	878
+func run	63f7cac74b94cd05	98	3316
+func serveOne	71f22a268e016c2a	31	1101
+type C	e6acc88f79fdd7f2	2	108

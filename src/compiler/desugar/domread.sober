@@ -1,0 +1,545 @@
+package desugar
+
+import "ast"
+import "std/iter"
+import "std/table"
+
+// task.Readの本体とtask.Awaitのwhen: の検査: 状態は読むだけ。状態の器はdomainのregionにあり、本体で作った値を書くと、本体の後に解放された
+// メモリを状態が指す。when: は何回走るかがスケジュールで変わるので、数値の書きも結果を変える。
+// 根の集合（st.pcRB..pcRE — pcDomBodyと同じ）= 状態の名前と、状態のmutの器の別名になりうる名前
+
+// 本体bodyが状態pのmutの中身に書くか、状態の列へ直にappendするか
+func roBody(st mut S, body NodeRef, p StrRef) PcHit {
+    if pcEnv("SOBER_DOMREAD_MUT") {
+        return pcNone()   // 検査用のミュータント: 読むだけの本体を検査しない
+    }
+    rb := st.pcRB
+    re := st.pcRE
+    roRoots(mut st, body, p)
+    w := roWalk(mut st, body, p)
+    g := if w == -1 { roAppend(mut st, body) } else { NodeRef(-1) }
+    st.pcRB = rb
+    st.pcRE = re
+    return if w != -1 { PcHit{at: w, kind: 48} } else if g != -1 { PcHit{at: g, kind: 49} } else { pcNone() }
+}
+
+// 状態を書ける本体（Update・Awaitの本体と、状態を渡された関数の本体）の検査で、pcDomWの根の集合に入らない別名を見る分:
+// 状態の列への直のappendと、別名を通した書き・immの引数での受け渡し
+func roUpdate(st mut S, body NodeRef, p StrRef) PcHit {
+    rb := st.pcRB
+    re := st.pcRE
+    roRoots(mut st, body, p)
+    g := roAppend(mut st, body)
+    h := if g != -1 { PcHit{at: g, kind: 49} } else { roPass(mut st, body) }
+    st.pcRB = rb
+    st.pcRE = re
+    return h
+}
+
+// 状態pのmutの器の別名になりうる名前を集めて、根の集合に置く
+func roRoots(st mut S, body NodeRef, p StrRef) {
+    st.pcRB = table.Len(mut st.pcRoots)
+    table.Push(mut st.pcRoots, int(p))
+    st.pcRE = table.Len(mut st.pcRoots)
+    mut grow := true
+    while grow {
+        grow = roAdd(mut st, body)
+    }
+}
+
+// 木nの中で、状態の別名を通してregionを持つ値を書く代入（36）か、状態の別名を、中身に書く関数へimmの引数で渡す呼び出し（37）。
+// regionを持たない要素の器だけなら、書いても解放されたメモリを指さないので、本体の分からない呼び先は通す
+func roPass(st mut S, n NodeRef) PcHit {
+    if n == -1 {
+        return pcNone()
+    }
+    x := nodeOf(mut st, n)
+    if x.kind == ast.SAssign {
+        for i <- iter.Range(0, lenL(mut st, lA(x))) {
+            t := latN(mut st, lA(x), i)
+            if pcRootIn(mut st, t) && roIndexed(mut st, t) && (pcViaMap(mut st, t) || !pcRegionFree(mut st, YTypeOf(mut st, t), 16)) {
+                return PcHit{at: t, kind: 36}
+            }
+        }
+    }
+    if x.kind == ast.ECall || x.kind == ast.EPipe {
+        h := roPassCall(mut st, x)
+        if h != -1 {
+            return PcHit{at: h, kind: 37}
+        }
+    }
+    c := pcDesc(mut st, x)
+    for j <- iter.Range(0, 6) {
+        d := c / pow8(j) % 8
+        v := pcField(x, j)
+        if d == 1 && v != -1 {
+            h := roPass(mut st, NodeRef(v))
+            if h.kind != 0 {
+                return h
+            }
+        } else if d == 3 && v != -1 {
+            for i <- iter.Range(0, lenL(mut st, ListRef(v))) {
+                h := roPass(mut st, latN(mut st, ListRef(v), i))
+                if h.kind != 0 {
+                    return h
+                }
+            }
+        }
+    }
+    return pcNone()
+}
+
+// 呼び出しxの実引数のうち、状態の別名を、中身に書く関数へ渡す物（無ければ -1）。パイプの左辺は `_` の位置（無ければ第1実引数）に入る
+func roPassCall(st mut S, x ast.Node) NodeRef {
+    pipe := x.kind == ast.EPipe
+    cal := roCallee(mut st, if pipe { nB(x) } else { nA(x) })
+    if roBuiltin(mut st, cal) {
+        return -1
+    }
+    fk := findFn(mut st, cal, -1)
+    args := if pipe { lC(x) } else { lB(x) }
+    na := if args == -1 { 0 } else { lenL(mut st, args) }
+    mut hole := false
+    for i <- iter.Range(0, na) {
+        hole = hole || latN(mut st, args, i) == -1
+    }
+    off := if pipe && !hole { 1 } else { 0 }
+    if off == 1 && roPassArg(mut st, fk, 0, nA(x)) {
+        return nA(x)
+    }
+    for i <- iter.Range(0, na) {
+        a0 := latN(mut st, args, i)
+        a := if a0 == -1 && pipe { nA(x) } else { a0 }
+        if a != -1 && roPassArg(mut st, fk, i + off, a) {
+            return a
+        }
+    }
+    return -1
+}
+
+// 実引数a（関数fkのi番目）が状態の別名で、受け手がその中身に書きうるか
+func roPassArg(st mut S, fk int, i int, a NodeRef) bool {
+    if kindN(mut st, a) == ast.EMutArg || !roAlias(mut st, a) || roFrozen(mut st, a) || !roTakesMut(mut st, fk, i) {
+        return false
+    }
+    known := fk >= 0 && lenL(mut st, fnTParams(mut st, fk)) == 0 && fnBody(mut st, fk) != -1
+    return (known || yMutHeavy(mut st, YTypeOf(mut st, a), 12)) && !pcParamNoGrow(mut st, fk, i)
+}
+
+// 呼び先の式（明示の型引数 `f[T]` は土台の名前）
+func roCallee(st mut S, c NodeRef) NodeRef {
+    return if kindN(mut st, c) == ast.EIndex { nA(nodeOf(mut st, c)) } else { c }
+}
+
+// 木nの中で、状態のmutの列にそのままappendする最初の実引数（無ければ -1）。状態の列はregionの番号を持たない（どの読み手も写す印が付く）ので、
+// その場では伸ばせない
+func roAppend(st mut S, n NodeRef) NodeRef {
+    if n == -1 {
+        return -1
+    }
+    x := nodeOf(mut st, n)
+    if x.kind == ast.ECall || x.kind == ast.EPipe {
+        pipe := x.kind == ast.EPipe
+        cal := if pipe { nB(x) } else { nA(x) }
+        a := if pipe { nA(x) } else if lenL(mut st, lB(x)) > 0 { latN(mut st, lB(x), 0) } else { NodeRef(-1) }
+        if kindN(mut st, cal) == ast.EIdent && strIs(mut st, sA(nodeOf(mut st, cal)), "append") && roAlias(mut st, a) && !IsImplicit(mut st, a) {
+            return a
+        }
+    }
+    c := pcDesc(mut st, x)
+    for j <- iter.Range(0, 6) {
+        d := c / pow8(j) % 8
+        v := pcField(x, j)
+        if d == 1 && v != -1 {
+            h := roAppend(mut st, NodeRef(v))
+            if h != -1 {
+                return h
+            }
+        } else if d == 3 && v != -1 {
+            for i <- iter.Range(0, lenL(mut st, ListRef(v))) {
+                h := roAppend(mut st, latN(mut st, ListRef(v), i))
+                if h != -1 {
+                    return h
+                }
+            }
+        }
+    }
+    return -1
+}
+
+// 表層型yの中に、mutの器があるか。外側が書けない列の要素（`[]mut []string`）も見る。型が分からなければ、あると見る
+func roMut(st mut S, y int) bool {
+    return y < 0 || pcHas(mut st, y, TF_MUT)
+}
+
+// 表層型yの列かmapの要素の中に、mutの器があるか。cloneと暗黙のfreezeは外側だけを新しくする（書けなくする）ので、あるなら内側の器は元と共有する
+func roInnerMut(st mut S, y int) bool {
+    if y < 0 {
+        return true
+    }
+    x := YAt(mut st, y)
+    return if x.k == YSlice { roMut(mut st, x.a) } else if x.k == YMap { roMut(mut st, x.a) || roMut(mut st, x.b) } else { true }
+}
+
+// 実引数aが暗黙のfreezeの点で、受け手が中身のどこにも書けないか
+func roFrozen(st mut S, a NodeRef) bool {
+    return IsImplicit(mut st, a) && !roInnerMut(mut st, YTypeOf(mut st, a))
+}
+
+// 式vの値が、状態のmutの器を共有しうるか。型がmutの中身を持たなければ共有しない（状態の数値から計算した値など）。cloneの結果は新しい器（要素がmutの中身を持つ時は、内側を共有する）。
+// ほかの式は、部分のどれかが共有しうれば共有しうると見る
+func roAlias(st mut S, v NodeRef) bool {
+    if v == -1 {
+        return false
+    }
+    y := YTypeOf(mut st, v)
+    if !roMut(mut st, y) {
+        return false
+    }
+    x := nodeOf(mut st, v)
+    if x.kind == ast.EIdent {
+        return pcInRoots(mut st, sA(x))
+    }
+    if x.kind == ast.EMutArg {
+        return pcInRoots(mut st, latS(mut st, DotParts(mut st, x.a), 0))
+    }
+    if x.kind == ast.ESelector || x.kind == ast.EIndex || x.kind == ast.ESlice3 || x.kind == ast.EParen {
+        return roAlias(mut st, nA(x))
+    }
+    if x.kind == ast.ECall && kindN(mut st, nA(x)) == ast.EIdent && strIs(mut st, sA(nodeOf(mut st, nA(x))), "clone") && !roInnerMut(mut st, y) {
+        return false
+    }
+    c := pcDesc(mut st, x)
+    for j <- iter.Range(0, 6) {
+        d := c / pow8(j) % 8
+        w := pcField(x, j)
+        if d == 1 && w != -1 && roAlias(mut st, NodeRef(w)) {
+            return true
+        }
+        if d == 3 && w != -1 {
+            for i <- iter.Range(0, lenL(mut st, ListRef(w))) {
+                if roAlias(mut st, latN(mut st, ListRef(w), i)) {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
+// 名前nameを根の集合に足す（足したか）
+func roPush(st mut S, name StrRef) bool {
+    if name == -1 || strIs(mut st, name, "_") || pcInRoots(mut st, name) {
+        return false
+    }
+    table.Push(mut st.pcRoots, int(name))
+    st.pcRE = table.Len(mut st.pcRoots)
+    return true
+}
+
+// 木nの中の束縛で、状態のmutの器の別名になる名前を根の集合に足す（足したか）
+func roAdd(st mut S, n NodeRef) bool {
+    if n == -1 {
+        return false
+    }
+    x := nodeOf(mut st, n)
+    mut grew := roBinders(mut st, x)
+    if x.kind == ast.SBind || x.kind == ast.SAssign {
+        ts := lA(x)
+        vs := lC(x)
+        one := lenL(mut st, vs) == lenL(mut st, ts)
+        for i <- iter.Range(0, lenL(mut st, ts)) {
+            if roAlias(mut st, latN(mut st, vs, if one { i } else { 0 })) {
+                name := if x.kind == ast.SBind { latS(mut st, ts, i) } else { roRoot(mut st, latN(mut st, ts, i)) }
+                if roPush(mut st, name) {
+                    grew = true
+                }
+            }
+        }
+    }
+    if x.kind == ast.KGen && roAlias(mut st, nB(x)) {
+        for i <- iter.Range(0, lenL(mut st, lA(x))) {
+            if roPush(mut st, latS(mut st, lA(x), i)) {
+                grew = true
+            }
+        }
+    }
+    c := pcDesc(mut st, x)
+    for j <- iter.Range(0, 6) {
+        d := c / pow8(j) % 8
+        v := pcField(x, j)
+        if d == 1 && v != -1 {
+            if roAdd(mut st, NodeRef(v)) {
+                grew = true
+            }
+        } else if d == 3 && v != -1 {
+            for i <- iter.Range(0, lenL(mut st, ListRef(v))) {
+                if roAdd(mut st, latN(mut st, ListRef(v), i)) {
+                    grew = true
+                }
+            }
+        }
+    }
+    return grew
+}
+
+// 節xが状態の別名を渡して名前を束縛する形なら、その名前を根の集合に足す（足したか）: 状態で分けるswitchのパターンの名前と、
+// 状態を実引数に取る呼び出しへ一緒に渡すラムダの仮引数
+func roBinders(st mut S, x ast.Node) bool {
+    mut grew := false
+    if x.kind == ast.ESwitch {
+        for i <- iter.Range(0, lenL(mut st, lA(x))) {
+            if roAlias(mut st, latN(mut st, lA(x), i)) {
+                for j <- iter.Range(0, lenL(mut st, lB(x))) {
+                    ps := lA(nodeOf(mut st, latN(mut st, lB(x), j)))
+                    for k <- iter.Range(0, lenL(mut st, ps)) {
+                        if roPattern(mut st, latN(mut st, ps, k)) {
+                            grew = true
+                        }
+                    }
+                }
+            }
+        }
+        return grew
+    }
+    if x.kind != ast.ECall && x.kind != ast.EPipe {
+        return false
+    }
+    args := if x.kind == ast.ECall { lB(x) } else { lC(x) }
+    mut any := x.kind == ast.EPipe && roAlias(mut st, nA(x))
+    for i <- iter.Range(0, if args == -1 { 0 } else { lenL(mut st, args) }) {
+        any = any || roAlias(mut st, latN(mut st, args, i))
+    }
+    if !any || args == -1 {
+        return false
+    }
+    for i <- iter.Range(0, lenL(mut st, args)) {
+        a := latN(mut st, args, i)
+        if a != -1 && kindN(mut st, a) == ast.ELambda {
+            ps := lA(nodeOf(mut st, a))
+            for j <- iter.Range(0, lenL(mut st, ps)) {
+                if roPush(mut st, sA(nodeOf(mut st, latN(mut st, ps, j)))) {
+                    grew = true
+                }
+            }
+        }
+    }
+    return grew
+}
+
+// パターンpが束縛する名前を根の集合に足す（足したか）
+func roPattern(st mut S, p NodeRef) bool {
+    if p == -1 {
+        return false
+    }
+    x := nodeOf(mut st, p)
+    mut grew := false
+    if (x.kind == ast.KPType || x.kind == ast.KFieldPat && x.b == -1 || x.kind == ast.EIdent) && x.a != -1 {
+        grew = roPush(mut st, sA(x))
+    }
+    c := pcDesc(mut st, x)
+    for j <- iter.Range(0, 6) {
+        d := c / pow8(j) % 8
+        v := pcField(x, j)
+        if d == 1 && v != -1 {
+            if roPattern(mut st, NodeRef(v)) {
+                grew = true
+            }
+        } else if d == 3 && v != -1 {
+            for i <- iter.Range(0, lenL(mut st, ListRef(v))) {
+                if roPattern(mut st, latN(mut st, ListRef(v), i)) {
+                    grew = true
+                }
+            }
+        }
+    }
+    return grew
+}
+
+// 場所の式tの根の名前（根が名前でなければ -1）
+func roRoot(st mut S, t NodeRef) StrRef {
+    r := pcPlaceRoot(mut st, t)
+    return if r == -1 { -1 } else { sA(nodeOf(mut st, r)) }
+}
+
+// 場所の式tのチェーンが添字を通るか
+func roIndexed(st mut S, t NodeRef) bool {
+    x := nodeOf(mut st, t)
+    if x.kind == ast.EIndex {
+        return true
+    }
+    return (x.kind == ast.ESelector || x.kind == ast.EParen) && roIndexed(mut st, nA(x))
+}
+
+// 木nの中で、状態pのmutの中身に書く最初の節（無ければ -1）。別名を受けたmutの局所の束縛は、フィールドや全体の差し替えなら自分だけを変える
+func roWalk(st mut S, n NodeRef, p StrRef) NodeRef {
+    if n == -1 {
+        return -1
+    }
+    x := nodeOf(mut st, n)
+    if x.kind == ast.SAssign {
+        ts := lA(x)
+        for i <- iter.Range(0, lenL(mut st, ts)) {
+            t := latN(mut st, ts, i)
+            if pcRootIn(mut st, t) && (roIndexed(mut st, t) || strEq(mut st, roRoot(mut st, t), p)) {
+                return t
+            }
+        }
+    }
+    if x.kind == ast.EMutArg && pcInRoots(mut st, latS(mut st, DotParts(mut st, x.a), 0)) {
+        y := YTypeOf(mut st, n)
+        if roMut(mut st, y) {
+            return n
+        }
+    }
+    if x.kind == ast.ECall || x.kind == ast.EPipe {
+        h := roCall(mut st, x)
+        if h != -1 {
+            return h
+        }
+    }
+    c := pcDesc(mut st, x)
+    for j <- iter.Range(0, 6) {
+        d := c / pow8(j) % 8
+        v := pcField(x, j)
+        if d == 1 && v != -1 {
+            h := roWalk(mut st, NodeRef(v), p)
+            if h != -1 {
+                return h
+            }
+        } else if d == 3 && v != -1 {
+            for i <- iter.Range(0, lenL(mut st, ListRef(v))) {
+                h := roWalk(mut st, latN(mut st, ListRef(v), i), p)
+                if h != -1 {
+                    return h
+                }
+            }
+        }
+    }
+    return -1
+}
+
+// 呼び出しxが、状態の別名を、mutの中身のまま受ける所へ渡していればその実引数（無ければ -1）
+func roCall(st mut S, x ast.Node) NodeRef {
+    pipe := x.kind == ast.EPipe
+    c0 := if pipe { nB(x) } else { nA(x) }
+    cal := roCallee(mut st, c0)
+    args := if pipe { lC(x) } else { lB(x) }
+    na := if args == -1 { 0 } else { lenL(mut st, args) }
+    if roBuiltin(mut st, cal) {
+        // 組み込みで器を書くのはdeleteだけ（appendはroAppendが見る）
+        a := if pipe { nA(x) } else if na > 0 { latN(mut st, args, 0) } else { NodeRef(-1) }
+        return if strIs(mut st, sA(nodeOf(mut st, cal)), "delete") && roAlias(mut st, a) { a } else { -1 }
+    }
+    mut hit := NodeRef(-1)
+    mut fnArg := NodeRef(-1)
+    fk := findFn(mut st, cal, -1)
+    // パイプの左辺は、`_` が無ければ第1実引数
+    mut hole := false
+    for i <- iter.Range(0, na) {
+        a := latN(mut st, args, i)
+        hole = hole || a == -1
+    }
+    off := if pipe && !hole { 1 } else { 0 }
+    if pipe && roAlias(mut st, nA(x)) && !roFrozen(mut st, nA(x)) && (hole || roTakesMut(mut st, fk, 0)) {
+        return nA(x)
+    }
+    for i <- iter.Range(0, na) {
+        a := latN(mut st, args, i)
+        if a != -1 && roAlias(mut st, a) && !roFrozen(mut st, a) {
+            hit = a
+            if roTakesMut(mut st, fk, i + off) {
+                return a
+            }
+        } else if a != -1 && roFnTakesMut(mut st, a) {
+            fnArg = a
+        }
+    }
+    if pipe && roAlias(mut st, nA(x)) {
+        hit = nA(x)
+    }
+    // 総称関数へ、状態と、mutの中身を受ける名前付き関数を一緒に渡す形
+    return if hit != -1 && fnArg != -1 { hit } else { -1 }
+}
+
+// 式cが組み込みの関数の名前か（関数・仮引数・局所に解けない名前で、値の変換でない物）
+func roBuiltin(st mut S, c NodeRef) bool {
+    if kindN(mut st, c) != ast.EIdent {
+        return false
+    }
+    s := sA(nodeOf(mut st, c))
+    return strIs(mut st, s, "len") || strIs(mut st, s, "append") || strIs(mut st, s, "clone") || strIs(mut st, s, "freeze") || strIs(mut st, s, "keys") || strIs(mut st, s, "delete") || strIs(mut st, s, "bytes") || strIs(mut st, s, "string") || strIs(mut st, s, "println")
+}
+
+// 関数fk（-1 = 分からない — 関数の値など）のi番目の仮引数が、mutの中身を受けるか。型変数だけの仮引数は、本体が中身を知らないので受けない
+func roTakesMut(st mut S, fk int, i int) bool {
+    if fk < 0 {
+        return true
+    }
+    ps := fnParams(mut st, fk)
+    if i >= lenL(mut st, ps) {
+        return true
+    }
+    y := yTe(mut st, fnPkg(mut st, fk), fnTParams(mut st, fk), nB(nodeOf(mut st, latN(mut st, ps, i))))
+    return roMut(mut st, y)
+}
+
+// 式aが、mutの中身を受ける仮引数を持つ関数の名前か
+func roFnTakesMut(st mut S, a NodeRef) bool {
+    k := kindN(mut st, a)
+    if k != ast.EIdent && k != ast.ESelector {
+        return false
+    }
+    fk := findFn(mut st, a, -1)
+    if fk < 0 {
+        return false
+    }
+    for i <- iter.Range(0, lenL(mut st, fnParams(mut st, fk))) {
+        if roTakesMut(mut st, fk, i) {
+            return true
+        }
+    }
+    return false
+}
+
+// 表層型yが、regionを持つ要素のmutの器を持つか（書いた値が本体の後に解放されうる器）。型が分からないか、fuelで打ち切ったら持つ側
+func yMutHeavy(st mut S, y int, fuel int) bool {
+    if y < 0 || fuel == 0 {
+        return true
+    }
+    if !roMut(mut st, y) {
+        return false
+    }
+    x := YAt(mut st, y)
+    k := yk(mut st, y)
+    if k == YSlice || k == YMap {
+        // 外側が書けない器は、要素の中の器だけを見る
+        return if !yMutTy(mut st, y) { yMutHeavy(mut st, if k == YMap { x.b } else { x.a }, fuel - 1) } else { k == YMap || !pcRegionFree(mut st, x.a, 16) }
+    }
+    if k == YOpt {
+        return yMutHeavy(mut st, x.a, fuel - 1)
+    }
+    if k != YDecl {
+        return true
+    }
+    body := nC(nodeOf(mut st, yNa(x)))
+    if kindN(mut st, body) == ast.BUnion {
+        vs := lA(nodeOf(mut st, body))
+        for v <- iter.Range(0, lenL(mut st, vs)) {
+            if yFieldsHeavy(mut st, x, lB(nodeOf(mut st, latN(mut st, vs, v))), fuel) {
+                return true
+            }
+        }
+        return false
+    }
+    return yFieldsHeavy(mut st, x, lA(nodeOf(mut st, body)), fuel)
+}
+
+func yFieldsHeavy(st mut S, x YT, fs ListRef, fuel int) bool {
+    for i <- iter.Range(0, lenL(mut st, fs)) {
+        if yMutHeavy(mut st, ySubst(mut st, yTe(mut st, x.b, lB(nodeOf(mut st, yNa(x))), nB(nodeOf(mut st, latN(mut st, fs, i)))), yLc(x)), fuel - 1) {
+            return true
+        }
+    }
+    return false
+}

@@ -1,17 +1,20 @@
-@@full	8f3627e7658bb35c	3551	90980
-@head	752319c4cdd13594	0	234
+@@full	b1be4e3427828f2a	1798	42045
+@head	279a85292ed3a4cb	0	84
 const KeySize	100b86d5ef905ac6	1	48
 const NonceSize	c818f8d4966074d1	1	50
 const Overhead	11f7e67e5cb5e1c0	1	49
 func Open	641ab4dcc8acb86b	28	1084
-func OpenAt	c55a40cd278eaa16	88	3103
-func OpenAtInto	7c865a7fb03dfb4b	66	2368
-func Prepare	4179825dc8df3511	21	881
+func OpenAt	6ce2903fc6d0cfe1	39	1492
+func OpenAtInto	57229ae08e1c95a9	42	1623
+func Prepare	a2aff031b33ca6fe	27	1230
 func Seal	f4ad80491e5ebd9d	28	1114
-func SealInto	aadc350b6f0af6e1	84	2939
-func SealTo	42414b7ebadc792c	141	4822
-func ctTail	e6e24d22ee8910dc	84	2993
-func polyKey	3ace9d6db4147edb	37	1365
-type Auth	b6aa9187acc6f12a	1	65
-type BadSize	707547808861de14	1	68
-type Key	112f07b8da5d0e39	3	149
+func SealInto	5734893d2809dbdb	29	1281
+func SealTo	716ab7bbaba415fc	39	1568
+func openErr	730b4fe1963b2601	32	1327
+type Key	ffa1cd190929b52f	4	202
+type SliceOutOfRange	7634bc4cebc08979	1	76
+type TagMismatch	88e5329fea4e3644	1	72
+type Truncated	28284f8427f3ee88	1	70
+type WrongKeyLength	fe9f47b2dfc1839f	1	75
+type WrongNonceLength	06d894744b59b51a	1	77
+type keySeal	271d06f5c85289c1	1	69

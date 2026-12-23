@@ -1,4 +1,4 @@
-@@full	3b3917883d5a6e71	3219	59110
+@@full	9ca0c3a71adcf420	3214	58999
 @globals	fdda0f51e95019d2	44	178
 main.main	65a8713abe8c6512	37	727
 rt.cat8	d7763d59e08dbc55	20	361
@@ -36,5 +36,5 @@ rt.write_fd	079b825360e0fd15	8	156
 rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	017a210055670993	968	18950
 std/io.ReadFile	7947d6a5d2b51e46	192	3736
-std/io.errOf	e0abc0f7d3aac949	134	2354
+std/io.errOf	e1e8e7ebdaf65765	129	2243
 testdata/splitcatch/lib.Add	71b05547a6a82a2e	90	1836

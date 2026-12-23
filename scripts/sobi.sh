@@ -40,7 +40,7 @@ split_bundle() { # $1 = 束 $2 = 書き出し先
 cur_one() {
     local e=$1 w=$PAR_W D f P rel ok
     D=$w/d
-    "$SOBER" iface "$e" -o "$D" > /dev/null 2> "$w/err" || { echo "@@ skip"; return 0; }   # check で落ちる entry（負例）は対象外
+    "$SOBER" iface "$e" -o "$D" > /dev/null 2> "$w/err" || { died $? "G-a $e" iface "$w/err"; echo "@@ skip"; return 0; }   # check で落ちる entry（負例）は対象外
     "$SOBER" iface "$e" -o "$w/d2" > /dev/null 2>&1
     diff -r "$D" "$w/d2" > /dev/null || echo "FAIL G-a $e: .sobi not deterministic"
     while read -r f; do
@@ -63,7 +63,7 @@ cur_one() {
         echo "FAIL G-a $e: iface --view main: $(head -n 1 "$w/verr")"
     fi
     # G-d（全体の check が受理する entry だけ）
-    "$SOBER" check "$e" > "$w/whole" 2>&1 || { echo "@@ dskip"; return 0; }
+    "$SOBER" check "$e" > "$w/whole" 2>&1 || { died $? "G-d $e" check "$w/whole"; echo "@@ dskip"; return 0; }
     grep -q '"ok":true' "$w/whole" || { echo "@@ dskip"; return 0; }
     "$S2" check "$e" --sigs | sort > "$w/sigs.all"
     while read -r P; do
@@ -97,7 +97,7 @@ frozen_one() {
     done < <(cd "$D1" && find . -name '*.sobi' | sed 's|^\./||' | grep -v '^std/' | sort)
     # G-c（stage2 の全体の check が通る entry — 凍結した例には今の脱糖器が拒否するものがある）
     check_retired "$e" && { echo "@@ cskip"; return 0; }
-    "$SOBER" iface "$e" -o "$w/d3" > /dev/null 2>&1 || { echo "@@ cskip"; return 0; }
+    "$SOBER" iface "$e" -o "$w/d3" > /dev/null 2> "$w/err" || { died $? "G-c $e" iface "$w/err"; echo "@@ cskip"; return 0; }
     while read -r P; do
         case "$P" in std/*) continue ;; esac
         echo "@@ verdict"

@@ -935,7 +935,8 @@ const TC_BOR = 65
 const BOR_UNIT = 65536
 // ワーカーごとの作業の分（バイト）: 借りを持てるのは、ワーカーが手元に持つtask（走っているtaskと、ほかに積まれたtaskが無いので切り替えずに待つtask）だけで、
 // ワーカーごとに1本。その借りは単位1つに収まる（切り替えて待つtaskはparkで借りを返す — rt.bor_give）。
-// 予約で埋まったプールでも、走っているtaskが借りられるように、std/netのServeが天井にワーカー数 × この値を足す（Ledgerのワード22）
+// 予約で埋まったプールでも、走っているtaskが借りられるように、std/netのServeが天井にワーカー数 × この値を足す（Ledgerのワード22）。
+// 足した分は入場に使わない（プールの節の入場の余白 PL_AMARG）
 const WK_WORK = BOR_UNIT
 // 返したスロットに残す常駐（ワーカーごと）: 小さいスロットの手元の列に積むスロットは、先頭からW_MADVまでのページを残す。
 // 残した量の和をワーカーごとに数え（rt.smslotsのSM_RESワード・8 KiB単位）、取るときに引く。和の上限はRES_HI = RES_CAP + RES_SLACK（バイト）。
@@ -2756,7 +2757,7 @@ func buildTaskNewFn(st mut St, fnr FnRef, inPool bool) {
     mut srvc := -1
     if st.areaOn && inPool {
         pw := load(mut st, parT, TC_ONW)
-        store(mut st, parT, TC_ONW, bin(mut st, BAnd, pw, iconst(mut st, 3 + AREA_RAW)))
+        store(mut st, parT, TC_ONW, bin(mut st, BAnd, pw, iconst(mut st, 3 + AREA_RAW + ONW_RCV)))
         srvc = bin(mut st, BAnd, bin(mut st, BSar, pw, iconst(mut st, 2)), iconst(mut st, 1))
         mark = bin(mut st, BAnd, srvc, mnOn(mut st))
     }
@@ -2925,7 +2926,12 @@ func buildTaskNewFn(st mut St, fnr FnRef, inPool bool) {
     if st.areaOn {
         // 印AREA_RAWは要素と対のエリアに付く（チャンクと一緒にプールを渡る）ので残す
         raw := bin(mut st, BAnd, load(mut st, got, TC_ONW), iconst(mut st, AREA_RAW))
-        store(mut st, got, TC_ONW, if mark >= 0 { bin(mut st, BOr, mark, raw) } else { raw })
+        // 受信の上界を根にだけ数えた接続の印 ONW_RCV（終わりの返しと待つ間の縮めが、節のチェーンの量を TC_ADM − RCV_UB とする）
+        mut on := if mark >= 0 { bin(mut st, BOr, mark, raw) } else { raw }
+        if adm.rcv >= 0 {
+            on = bin(mut st, BOr, on, bin(mut st, BMul, adm.rcv, iconst(mut st, ONW_RCV)))
+        }
+        store(mut st, got, TC_ONW, on)
     }
     if winArm(mut st) {
         // 予約ページにしないフラグ（WSP_NOWIN — リクエストごとのregionの深度）はチャンクに残す: 予約ページのページを返すmadviseはチャンクごとに初回の1回だけになる
@@ -3899,7 +3905,9 @@ func mapShed(st mut St, adm Adm, b int, size int) {
     bU2 := newBlock(mut st)
     condbr(mut st, cmp(mut st, CNe, n0, iconst(mut st, 0)), bU, -1, bU2, -1)
     setCur(mut st, bU)
-    ledUndo(mut st, n0, iconst(mut st, 0), adm.e, iconst(mut st, 0))
+    // 節のチェーンには受信の上界を足していない（Adm.rcv）
+    en := if adm.rcv >= 0 { bin(mut st, BSub, adm.e, bin(mut st, BMul, adm.rcv, iconst(mut st, RCV_UB))) } else { adm.e }
+    ledUndo(mut st, n0, iconst(mut st, 0), en, iconst(mut st, 0))
     poolCount(mut st, n0, PL_SHED)
     atomicXadd(mut st, itop(mut st, n0), PL_ADMIT, iconst(mut st, -1))
     br(mut st, bU2, -1)

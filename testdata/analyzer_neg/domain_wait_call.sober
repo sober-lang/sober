@@ -1,0 +1,27 @@
+package main
+
+// domainの本体から呼ぶ関数が、別のdomainを読む: 呼び出しの先を辿って、buildでも拒否
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+func look(d task.Domain[C]) int {
+    return task.Read(d, (o C) => o.n)
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n += look(b)
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

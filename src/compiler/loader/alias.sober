@@ -23,6 +23,7 @@ const TD_CYCLE = 2
 const TD_TPARAMS = 3
 const TD_HIDDEN = 4
 const TD_LEFT = 5
+const TD_INDEX = 6
 
 // 別名の表: 別名（宣言の package のパス + " " + 名前）→ 番号・実体（パスと名前）・合成の import のパスの列
 type AliasTab struct {

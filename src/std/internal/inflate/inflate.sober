@@ -4,10 +4,11 @@ package inflate
 
 import "std/iter"
 
-// Atの結果のフラグ（flate.Bad / flate.TooLargeへの振り分けは呼び手）
+// Atの結果のフラグ（flate.Malformed / flate.Truncated / flate.TooLargeへの振り分けは呼び手）
 const Ok = 0
 const Bad = 1
 const Large = 2
+const Short = 3     // 入力が途中で尽きた（flate.Truncated）
 
 // data[at:] から始まるDEFLATEの列を最後のブロックまで復号する: (出力, 列の後の最初のバイトの位置, フラグ)。lim < 0 = 上限なし。
 // gzip の中身の読み（列の後に CRC-32 と長さの 8 バイトが続く）と flate.Decode の共通の核
@@ -87,12 +88,12 @@ func refill(d mut dec) {
     }
 }
 
-// 次の n ビット（n ≤ 16 — LSB から）。入力が尽きたら d.st = Bad で 0
+// 次の n ビット（n ≤ 16 — LSB から）。入力が尽きたら d.st = Short で 0
 func bits(d mut dec, n int) int {
     if d.bn < n {
         refill(mut d)
         if d.bn < n {
-            d.st = Bad
+            d.st = Short
             return 0
         }
     }
@@ -176,7 +177,7 @@ func sym(d mut dec, h huff) int {
     mut l := 1
     while l <= maxBits {
         if d.bn == 0 {
-            d.st = Bad
+            d.st = Short
             return 0 - 1
         }
         code = code | (d.bb & 1)
@@ -229,7 +230,7 @@ func storedBlock(d mut dec) {
         k += 1
     }
     if d.pos + (n - k) > len(d.in) {
-        d.st = Bad
+        d.st = Short
         return
     }
     for i <- iter.Range(d.pos, d.pos + (n - k)) {

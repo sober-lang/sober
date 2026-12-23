@@ -45,6 +45,7 @@
 #  16. spawnの検査の前ふるい（compiler/desugar/reach.soberのSpawnSkip）の取りこぼしの網: checkverdictで拒否になるexamplesの全部のbuildの出力が
 #      前ふるいあり ≡ 前ふるいなし（SOBER_SPAWNCHECK_ALL=1 — stdの外の関数を全部検査する）。自己buildの木は前ふるいなしでも1本の経路と同じELF。
 #      節15の題材も前ふるいなしで同じ出力。ミューテーション25: 入れ子の名前の危うさで印を付けない（負例が前ふるいありでだけ通り、網で割れる）
+#  17. 利用者のプログラムのcheckの線（examples/http_hello.soberのW1の命令数・bench/httparenaのサーバーのW8の命令数と最大RSS — bench/ratchet.txtのcheck/*）
 #   並列（ゲートの高速化タスクR0 — report-1220）: 各回の実行とミューテーションの1本ずつをgatelibのpar_runの仕事にして $JOBS本ずつ並べる（単体の既定4）。
 #   仕事は自分の作業ディレクトリ（$PAR_W）だけに書き、ミューテーションは専用の木のコピーをsedする（共有の $W/treeは読むだけ）。1本の経路のELF（bseq）との
 #   照合は全部の仕事が終わってから。FAIL の行と最後の要約の行の形は逐次の版と同じ
@@ -150,6 +151,10 @@ j_self() { # j_self <名前> <env…>
 rss_run() { # rss_run <回> — 自己 check（W1）の peak RSS（KB）を $W/rss.<回> へ。出力は self1 と照合する。コンパイラは cat で写した新しいファイル（$W/s2rss）で走らせる
     [ -x "$W/s2rss" ] || { cat "$S2" > "$W/s2rss" && chmod +x "$W/s2rss"; }
     (cd "$W/tree" && env -u SOBER_STAGES SOBER_WORKERS=1 /usr/bin/time -f %M -o "$W/rss.$1" "${PIN1[@]}" "$W/s2rss" check app > "$W/rssout.$1" 2>&1)
+}
+j_line() { # j_line <名前> <ワーカー数> <ファイル> — 利用者のプログラムのcheckの命令数（$W/<名前>.inst）と最大RSS（$W/<名前>.rss・KB）。格納場所なし
+    env -u SOBER_STAGES SOBER_CACHE= SOBER_WORKERS="$2" /usr/bin/time -f %M -o "$W/$1.rss" "${INSTP[@]}" ${INSTP[@]:+"$W/$1.inst"} "$S2" check "$3" > "$W/$1.out" 2>&1
+    return 0
 }
 j_iface() { # j_iface <名前> <env…>
     local v=$1
@@ -682,9 +687,15 @@ j_mut19() {
     anchor lower/verify.sober ' } else { st.vfyMsg\[pre\] }$' "mutant 19: the use of the child verdict was not found in lower/verify.sober"
     sed -i 's/ } else { st.vfyMsg\[pre\] }$/ } else { "" }/' "$PAR_W/tree/lower/verify.sober"
     mutbuild 19 "19 " || return 0
-    vfyb "$S2" "$PAR_W/vm1" SOBER_WORKERS=1
-    (cd "$W/tree" && env -u SOBER_VERIFY SOBER_WORKERS=8 "$W/mut19" build app --emit=elf --passes --rt-mutant=107 -o "$PAR_W/bm107" > "$PAR_W/vm8" 2>&1)
-    if cmp -s "$PAR_W/vm1" "$PAR_W/vm8"; then echo "FAIL: mutant 19 (the parent ignores the child verdicts) was not caught"; fi
+    # 壊した最初の関数が、親が検証し直す関数（dirty）に当たると割れない。当たるかは関数の並びで変わるので、壊す位置を変えた107bでも見て、どちらかで割れること
+    local m caught=0
+    for m in 107 107b; do
+        (cd "$W/tree" && env -u SOBER_VERIFY SOBER_WORKERS=1 "$S2" build app --emit=elf --passes --rt-mutant=$m -o "$PAR_W/bm107" > "$PAR_W/vm1" 2>&1) && echo "FAIL: self build with mutant $m was not rejected"
+        grep -q '^panic: ChildDied{cause: lower.InvalidIR{' "$PAR_W/vm1" || echo "FAIL: mutant $m (W1) did not fail the final verification: $(head -c 200 "$PAR_W/vm1")"
+        (cd "$W/tree" && env -u SOBER_VERIFY SOBER_WORKERS=8 "$W/mut19" build app --emit=elf --passes --rt-mutant=$m -o "$PAR_W/bm107" > "$PAR_W/vm8" 2>&1)
+        cmp -s "$PAR_W/vm1" "$PAR_W/vm8" || { caught=1; break; }
+    done
+    [ $caught = 1 ] || echo "FAIL: mutant 19 (the parent ignores the child verdicts) was not caught"
     return 0
 }
 # ミューテーション14（irinlの並びに依らない展開 — report-1185）: 呼び出しグラフの順をやめて処理の入力の並びのまま処理すると、撹拌（SOBER_IRINL_ORDER=1）で
@@ -774,6 +785,8 @@ par_run j_self defs1 SOBER_WORKERS=1 SOBER_CHECK_STOP=defs
 par_run j_self self8 SOBER_WORKERS=8
 par_run j_self self0 SOBER_WORKERS=8 SOBER_BUDGET_MB=0
 par_run j_self selfdie SOBER_WORKERS=8 SOBER_CHECK_DIE=1
+par_run j_line hello 1 examples/http_hello.sober
+par_run j_line arena 8 bench/httparena/main.sober
 par_run j_iface ifseq SOBER_DESUGAR_PAR=0 SOBER_WORKERS=8
 par_run j_iface if8 SOBER_WORKERS=8
 par_run j_syn
@@ -809,6 +822,7 @@ ratchet_cmp bench/ratchet.txt self/check rss "$rss"
 case $? in
     0) ;;
     1) echo "FAIL: ratchet — 自己 check（W1）の peak RSS ${rss} MB > ${RATCHET_LIM} MB（bench/ratchet.txt）"; lfail=$((lfail + 1)) ;;
+    3) lfail=$((lfail + 1)) ;;
     *) echo "FAIL: ratchet — bench/ratchet.txt に self/check rss の行が無い"; lfail=$((lfail + 1)) ;;
 esac
 rlim=$RATCHET_LIM
@@ -820,9 +834,30 @@ if [ "${#INSTP[@]}" != 0 ]; then
     case $? in
         0) echo "ratchet: 自己 check（W1）の検査器の本体の命令 ${body} G ≤ ${RATCHET_LIM} G" ;;
         1) echo "FAIL: ratchet — 自己 check（W1）の検査器の本体の命令 ${body} G > ${RATCHET_LIM} G（bench/ratchet.txt — scripts/checkstats.sh で段ごとに見る）"; lfail=$((lfail + 1)) ;;
+        3) lfail=$((lfail + 1)) ;;
         *) echo "FAIL: ratchet — bench/ratchet.txt に self/check body の行が無い"; lfail=$((lfail + 1)) ;;
     esac
 fi
+# 利用者のプログラムのcheckのラチェット（bench/ratchet.txtのcheck/*）。自己checkの線に出ない費用（脱糖の前の解析器・stdのhttpの展開）を見る。
+# http_helloは焼き込みの入力（scripts/bake.list）に入っていない例を選ぶ（入っている例は展開の結果が焼き込みから取れて、費用が出ない）
+check_line() { # check_line <項目> <欄> <実測> <単位>
+    ratchet_cmp bench/ratchet.txt "$1" "$2" "$3"
+    case $? in
+        0) echo "ratchet: $1 $2 = $3 $4 ≤ ${RATCHET_LIM} $4" ;;
+        1) echo "FAIL: ratchet — $1 $2 = $3 $4 > ${RATCHET_LIM} $4（bench/ratchet.txt）"; lfail=$((lfail + 1)) ;;
+        3) lfail=$((lfail + 1)) ;;
+        *) echo "FAIL: ratchet — bench/ratchet.txt に $1 $2 の行が無い"; lfail=$((lfail + 1)) ;;
+    esac
+}
+grep -qxF examples/http_hello.sober scripts/bake.list && { echo "FAIL: examples/http_hello.sober is in scripts/bake.list (pick an example outside the list for the check/http_hello line)"; fail=$((fail + 1)); }
+for v in hello arena; do
+    grep -q '"ok":true' "$W/$v.out" || { echo "FAIL: check $v not accepted: $(head -c 200 "$W/$v.out")"; fail=$((fail + 1)); }
+done
+if [ "${#INSTP[@]}" != 0 ]; then
+    check_line check/http_hello inst "$(awk -F, '/instructions/ { printf "%.3f", $1 / 1e9 }' "$W/hello.inst")" G
+    check_line check/httparena inst "$(awk -F, '/instructions/ { printf "%.3f", $1 / 1e9 }' "$W/arena.inst")" G
+fi
+check_line check/httparena rss "$(( $(tail -n 1 "$W/arena.rss") / 1024 ))" MB
 for v in selfseq self8 self0 selfdie; do
     cmp -s "$W/self1" "$W/$v" || { echo "FAIL: self check $v differs from W1"; diff "$W/self1" "$W/$v" | head -4; fail=$((fail + 1)); }
 done

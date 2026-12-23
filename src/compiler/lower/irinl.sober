@@ -40,6 +40,11 @@ const IL_PANICHOT = 100
 const IL_LLMAX = 2000
 
 // モジュールの全関数に掛ける
+// SOBER_IRINL_OFF=1 か（開発用: IRインライナーを飛ばす。ほかのパスは同じ。後段の関数キャッシュは切る — キャッシュの要約は展開ありで作られる）
+func IrinlOffEnv() bool {
+    return lsEnvInt("SOBER_IRINL_OFF") == 1
+}
+
 func irInlineModule(st mut St) {
     save := st.fn
     mut frecs := mut []int{}
@@ -891,10 +896,10 @@ func ilShape(st mut St, g FnRef, n int) int {
 // dep = region.depth / setdepth を許す（葉の極小関数の組 3 — 深さの保存と復元の対だけを持つ）
 func ilShapeD(st mut St, g FnRef, n int, dep bool) int {
     b := irFnBHead(mut st, g)
-    // rt.copy / rt.copy8はx86が rep movs に置き換えるのでコピーしない。rt.matchlen / rt.jcleanも手書きの本体に置き換えるのでコピーしない。rt.out_node / out_fork / out_adv（出力の区間の冷たいパス）
+    // rt.copy / rt.copy8はx86が rep movs に置き換えるのでコピーしない。rt.matchlen / rt.jclean / rt.jcopyも手書きの本体に置き換えるのでコピーしない。rt.out_node / out_fork / out_adv（出力の区間の冷たいパス）
     // （コピーするとspawnの切替点〔rt.task_go〕の割り当てが増え、退避が全部のspawnに乗る）。rt.win_ralloc（予約ページの溢れ — 確保の冷たいパス）もコピーしない:
     // コピーするとrt.region_alloc / alloc8の本体にrt.win_spillの呼び出しが入り、葉の極小関数（ilLeafTiny）でなくなって確保の点ごとの呼び出しに戻る
-    if b == -1 || irFnSHead(mut st, g) >= 0 || irBlkPHead(mut st, b) >= 0 || xIsEntry(mut st, g) || g == st.rtCopy || g == st.rtCopy8 || g == st.rtMatchLen || g == st.rtJClean || g == st.rtWinRalloc || g == st.rtWmAlloc || g == st.rtWmRaise || g == st.rtWmAllocS || g == st.rtWmRaiseS || (st.taskUse && (g == st.rtOutNode || g == st.rtOutFork || g == st.rtOutAdv)) {
+    if b == -1 || irFnSHead(mut st, g) >= 0 || irBlkPHead(mut st, b) >= 0 || xIsEntry(mut st, g) || g == st.rtCopy || g == st.rtCopy8 || g == st.rtMatchLen || g == st.rtJClean || g == st.rtJCopy || g == st.rtWinRalloc || g == st.rtWmAlloc || g == st.rtWmRaise || g == st.rtWmAllocS || g == st.rtWmRaiseS || (st.taskUse && (g == st.rtOutNode || g == st.rtOutFork || g == st.rtOutAdv)) {
         return 0
     }
     mut x := b
@@ -1023,8 +1028,12 @@ func ilCall(st mut St, f FnRef, b BlkRef, ins InsRef, g FnRef) BlkRef {
     bmap := listN(mut st, nb)
     vmap := listN(mut st, irFnNVal(mut st, g))
     np := lenL(mut st, hgetL(mut st, int(g) + F_PTYS))
+    // ミュータントirinl-arg-swap: 型が同じ先頭の2つの仮引数へ、実引数を入れ替えて渡す（optdiffの種類expiの自己検査 ilneg が捕まえる）
+    pt := hgetL(mut st, int(g) + F_PTYS)
+    sw := mutIs(st.rtMut, "irinl-arg-swap") && np >= 2 && latI(mut st, pt, 0) == latI(mut st, pt, 1)
     for k <- iter.Range(0, np) {
-        desugar.HeapSet(mut st.d, vmap + 1 + k, desugar.HeapGet(mut st.d, args + 1 + k))
+        ka := if sw && k < 2 { 1 - k } else { k }
+        desugar.HeapSet(mut st.d, vmap + 1 + k, desugar.HeapGet(mut st.d, args + 1 + ka))
     }
     mut gb := irFnBHead(mut st, g)
     while gb != -1 {

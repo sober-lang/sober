@@ -1,0 +1,47 @@
+package main
+
+// 形1の例（家の寿命）。受理か拒否かは名前の neg で分ける
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func pass(h Handler) Handler {
+    return h
+}
+
+func wrap(h Handler) Reg {
+    return Reg{h: pass(h), n: 1}
+}
+
+func size(a task.Domain[Reg], b task.Domain[Reg]) int {
+    return task.Read(a, (st Reg) => st.n) + task.Read(b, (st Reg) => st.n)
+}
+
+func size2(a task.Domain[Reg], b task.Domain[Reg]) int {
+    return size(a, b)
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        d := task.NewDomain(s, C{n: 7})
+        tx, rx := task.NewChannel[Reg](1)
+        v, _ := task.Run((t) => {
+            task.Send(tx, wrap(Handler((k) => k + task.Read(d, (st C) => st.n))))
+            0
+        })
+        g := task.Recv(rx)
+        v + if g == nil { -1 } else { g.h(3) }
+    })
+    println("${r} ${e == nil}")
+}

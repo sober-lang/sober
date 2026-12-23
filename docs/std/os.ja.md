@@ -4,19 +4,19 @@
 
 `import "std/os"`
 
-プロセスとOSのAPI: 引数（Args）・子プロセス（Run・RunTo・RunToEnv）・環境変数（Getenv）・ファイルの属性と名前（WriteMode・Mkdir・Rename・Remove・RemoveDir・ModTime）・スリープ（Sleep）・期限（Alarm）・単調時計（Monotonic）
+プロセスとOSのAPI: 引数（Args）・子プロセス（Run・RunTo・RunToEnv）・環境変数（Getenv）・ファイルの書き足し（AppendFile）・ファイルの属性と名前（WriteMode・Mkdir・Rename・Remove・RemoveDir・ModTime）・スリープ（Sleep・SleepExpired）・停止のシグナルの待ち（Terminated）・期限（Alarm）・単調時計（Monotonic）
 
 ## Args
 
 ```sober
-@errors(strings.BadUtf8)
+@errors(strings.MalformedUtf8)
 @effects(io)
 func Args() ([]string, error?)
 ```
 
-プログラムの引数（0番 = プログラム名 — Goのos.Argsと同じ並び）。呼ぶたびに呼び手のregionへコピーする。string は UTF-8 検査済みなので、不正な UTF-8 の引数が 1 つでもあれば全体が strings.BadUtf8（入力次第で起きる = error — [language.md 27 節](../language.md)）
+プログラムの引数（0番 = プログラム名 — Goのos.Argsと同じ並び）。呼ぶたびに呼び手のregionへコピーする。string は UTF-8 検査済みなので、不正な UTF-8 の引数が 1 つでもあれば全体が strings.MalformedUtf8（入力次第で起きる = error — [language.md 27 節](../language.md)）
 
-失敗のラベル: `strings.BadUtf8`
+失敗のラベル: `strings.MalformedUtf8`
 
 ## Run
 
@@ -124,7 +124,7 @@ pathの空のディレクトリを消す（rmdir(2) — 中身があればio.Oth
 func ModTime(path string) (int, error?)
 ```
 
-path の更新時刻（stat(2) の st\_mtim — Unix エポック〔1970 年 1 月 1 日 UTC〕からの ns。シンボリックリンクは辿る。開いた File の同じ値は io.Stat の modTime）。失敗は io の errno のラベル（sober watch の mtime ポーリング・http.Static の Last-Modified）
+path の更新時刻（stat(2) の st\_mtim — Unix エポック〔1970 年 1 月 1 日 UTC〕からの ns。シンボリックリンクは辿る。開いた File の同じ値は io.Stat の modTime）。失敗は io の errno のラベル（sober watch の mtime ポーリング・http.server.Static の Last-Modified）
 
 失敗のラベル: `io.NotFound`・`io.Denied`・`io.Other`
 
@@ -145,6 +145,15 @@ func SleepExpired(ms int) bool
 ```
 
 Sleep と同じで、期限で早く起きたら true（どの待ちが期限で切れたかを観測する関数）
+
+## Terminated
+
+```sober
+@effects(block, io)
+func Terminated()
+```
+
+停止のリクエスト（SIGTERM か SIGINT）が届くまで待つ。もう届いていればすぐ返る。待っている間に届いたシグナルではプロセスは終わらず、待っている全部の task に返る。2回目のシグナルでは、いつもすぐ終わる。だれも待っていない時に届いたシグナルは、走っている net.Serve があれば処理中を待ってから（net.Serve の drain:）、無ければすぐ、プロセスを終わらせる。囲む scope の期限（task.Run の deadline:）が来たときも返る
 
 ## Alarm
 
@@ -167,14 +176,14 @@ func Monotonic() int
 ## Getenv
 
 ```sober
-@errors(strings.BadUtf8)
+@errors(strings.MalformedUtf8)
 @effects(io)
 func Getenv(name string) (string?, error?)
 ```
 
-環境変数 name の値（無ければ nil — 空の値 `NAME=` は "" で、無いのと区別する）。値が不正な UTF-8 なら strings.BadUtf8（Args と同じ — 入力次第で起きる = error）。同名が複数あれば最初の 1 つ（getenv(3) と同じ）
+環境変数 name の値（無ければ nil — 空の値 `NAME=` は "" で、無いのと区別する）。値が不正な UTF-8 なら strings.MalformedUtf8（Args と同じ — 入力次第で起きる = error）。同名が複数あれば最初の 1 つ（getenv(3) と同じ）
 
-失敗のラベル: `strings.BadUtf8`
+失敗のラベル: `strings.MalformedUtf8`
 
 ## AppendFile
 

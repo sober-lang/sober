@@ -140,7 +140,7 @@ func ParseFloat(d Doc, n int) (float, error?) {
 // 以下はloaderが合成するAPI（stdに実体は無い — 呼び出しは型ごとの変換の関数へ変換される）
 
 // 合成: func Decode[T](d Doc, n int) (T, error?)
-// ノードnを struct T に読む。フィールドの名前 = JSONのキー。Tのフィールドに書ける型はint・float・bool・string・struct・`[]U`・`U?`（U は前のどれか か json.Value —
+// ノードnをTに読む。Tはstruct・`[]U`（配列の根。例: examples/json_slice_root.sober）・json.Value。フィールドの名前 = JSONのキー。Tのフィールドに書ける型はint・float・bool・string・struct・`[]U`・`U?`（U は前のどれか か json.Value —
 // 裸のjson.Valueのフィールドは拒否: unionはゼロ値を持たない）。T = json.ValueはTreeと同じ（値の木）。
 // 欠けたフィールドはMissing（`U?` のフィールドだけ欠けとnullをnilで受ける）・種類の合わないノードはWrongType・intのフィールドの範囲外はIntOutOfRange。余ったフィールドは無視する
 // 例: examples/json_decode.sober

@@ -1,0 +1,105 @@
+package net
+
+// conns: を書かないServeでは、接続のtaskの数が天井で絞られない（同時に2本以上のhandlerが走る）
+
+import "std/os"
+import "std/task"
+
+type snPeak struct {
+    now int
+    max int
+    got int
+}
+
+func snConn(c Conn, d task.Domain[snPeak]) error? {
+    task.Update(d, (st mut snPeak) => {
+        st.now += 1
+        if st.now > st.max {
+            st.max = st.now
+        }
+        0
+    })
+    os.Sleep(150)
+    task.Update(d, (st mut snPeak) => {
+        st.now -= 1
+        0
+    })
+    Send(c, bytes("x"))?
+    return nil
+}
+
+func snServe(port int, d task.Domain[snPeak]) error? {
+    for l <- Listen("127.0.0.1:${port}")? {
+        Serve(l, (c Conn) => snConn(c, d))?
+    }
+    return nil
+}
+
+func snPort() (int, error?) {
+    mut port := 0
+    for l <- Listen("127.0.0.1:0")? {
+        port = Port(l)
+    }
+    return port, nil
+}
+
+func snClient(port int, d task.Domain[snPeak]) (int, error?) {
+    mut tries := 0
+    mut done := false
+    while !done && tries < 200 {
+        _, e := snOnce(port)
+        if e == nil {
+            done = true
+        } else {
+            os.Sleep(20)
+        }
+        tries += 1
+    }
+    ok := if done { 1 } else { 0 }
+    task.Update(d, (st mut snPeak) => {
+        st.got += ok
+        0
+    })
+    return 0, nil
+}
+
+func snOnce(port int) (int, error?) {
+    for c <- Dial("127.0.0.1:${port}")? {
+        for chunk <- Recv(c)? {
+            _ = chunk
+            break
+        }
+    }
+    return 0, nil
+}
+
+// 3本の接続を同時に張り、handlerは150 ms待つ: 同時に走ったhandlerの最大が2以上で、3本とも返る
+func TestServeNoConnsParallel() {
+    port := snPort() catch 0
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, snPeak{now: 0, max: 0, got: 0})
+        _, e2 := task.Run((s2 task.Scope) => {
+            _ = task.Spawn(s2, () => {
+                _ = snServe(port, d)
+                0
+            })
+            _ = task.Spawn(s2, () => {
+                _, _ = task.Run((s3 task.Scope) => {
+                    _ = task.Spawn(s3, () => snClient(port, d) catch 0)
+                    _ = task.Spawn(s3, () => snClient(port, d) catch 0)
+                    _ = task.Spawn(s3, () => snClient(port, d) catch 0)
+                    0
+                })
+                // net.Serveは止める口を持たないので、子の死でscopeを畳む
+                xs := []int{1}
+                xs[9]
+            })
+            0
+        }, deadline: 10000 * task.MS)
+        _ = e2
+        task.Read(d, (st snPeak) => st.max * 10 + st.got)
+    })
+    assert(e == nil)
+    assert(r % 10 == 3, "got ${r % 10}")
+    assert(r / 10 >= 2, "max ${r / 10}")
+}

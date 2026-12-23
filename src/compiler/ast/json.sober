@@ -198,6 +198,10 @@ func compositeBody(out mut []byte, t Tree, d int, first bool, x Node) {
         obuf.Nl(mut out, d)
         out = append(out, ']')
     }
+    // 型を省いた形（"elided": true）は、その節にだけ書く（ほかの節の JSON は変わらない）
+    if x.d == 1 {
+        kBool(mut out, d, "elided", 1)
+    }
     kTok(mut out, d, x)
     kList(mut out, t, d, false, "type_args", x.c)
 }
@@ -235,8 +239,11 @@ func emit(out mut []byte, t Tree, n0 int, d int) {
         strs(mut out, t, e, false, "type_params", x.b)
         kNode(mut out, t, e, false, "body", x.c)
         // `@layout` のフラグは立っているときだけ書く（無い型宣言のJSONは前と同じ）
-        if x.f != 0 {
-            kBool(mut out, e, "layout", x.f)
+        if (x.f & 1) != 0 {
+            kBool(mut out, e, "layout", 1)
+        }
+        if (x.f & 2) != 0 {
+            kBool(mut out, e, "scoped", 1)
         }
         kTok(mut out, e, x)
         spanOf(mut out, e, x.d, x.e)
@@ -517,6 +524,10 @@ func emitExpr(out mut []byte, t Tree, e int, x Node) {
         kNode(mut out, t, e, false, "base", x.a)
         kNode(mut out, t, e, false, "idx", x.b)
         kTok(mut out, e, x)
+    } else if k == ETypeList {
+        tag(mut out, e, "type_list")
+        kList(mut out, t, e, false, "types", x.a)
+        kTok(mut out, e, x)
     } else if k == ESlice3 {
         tag(mut out, e, "slice3")
         kNode(mut out, t, e, false, "base", x.a)
@@ -554,6 +565,9 @@ func emitExpr(out mut []byte, t Tree, e int, x Node) {
         kNode(mut out, t, e, false, "elem", x.a)
         kList(mut out, t, e, false, "elems", x.b)
         kBool(mut out, e, "mut", x.c)
+        if x.d == 1 {
+            kBool(mut out, e, "elided", 1)
+        }
         kTok(mut out, e, x)
     } else if k == EMaplit {
         tag(mut out, e, "maplit")
@@ -561,6 +575,9 @@ func emitExpr(out mut []byte, t Tree, e int, x Node) {
         kNode(mut out, t, e, false, "value", x.b)
         kList(mut out, t, e, false, "entries", x.c)
         kBool(mut out, e, "mut", x.d)
+        if x.e == 1 {
+            kBool(mut out, e, "elided", 1)
+        }
         kTok(mut out, e, x)
     } else if k == EComposite {
         tag(mut out, e, "composite")

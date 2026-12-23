@@ -341,8 +341,11 @@ func fields(out mut []byte, t ast.Tree, l int, d int, flat bool) {
 }
 
 func typeDecl(out mut []byte, t ast.Tree, x ast.Node) {
-    if x.f != 0 {
+    if (x.f & 1) != 0 {
         obuf.Lit(mut out, "@layout\n")
+    }
+    if (x.f & 2) != 0 {
+        obuf.Lit(mut out, "@scoped\n")
     }
     obuf.Lit(mut out, "type ")
     raw(mut out, t, x.a)
@@ -788,6 +791,8 @@ func expr(out mut []byte, t ast.Tree, n int, d int, flat bool) {
         out = append(out, '[')
         expr(mut out, t, x.b, d, flat)
         out = append(out, ']')
+    } else if k == ast.ETypeList {
+        typeList(mut out, t, x.a)
     } else if k == ast.ESlice3 {
         expr(mut out, t, x.a, d, flat)
         out = append(out, '[')
@@ -816,22 +821,28 @@ func expr(out mut []byte, t ast.Tree, n int, d int, flat bool) {
         }
         out = append(out, '"')
     } else if k == ast.ESlicelit {
-        if x.c != 0 {
-            obuf.Lit(mut out, "mut ")
+        // d = 1: 型を省いた要素（外側のリテラルの型から決まる）
+        if x.d == 0 {
+            if x.c != 0 {
+                obuf.Lit(mut out, "mut ")
+            }
+            obuf.Lit(mut out, "[]")
+            typeExpr(mut out, t, x.a)
         }
-        obuf.Lit(mut out, "[]")
-        typeExpr(mut out, t, x.a)
         out = append(out, '{')
         exprList(mut out, t, x.b, d, flat)
         out = append(out, '}')
     } else if k == ast.EMaplit {
-        if x.d != 0 {
-            obuf.Lit(mut out, "mut ")
+        // e = 1: 型を省いた要素
+        if x.e == 0 {
+            if x.d != 0 {
+                obuf.Lit(mut out, "mut ")
+            }
+            obuf.Lit(mut out, "map[")
+            typeExpr(mut out, t, x.a)
+            out = append(out, ']')
+            typeExpr(mut out, t, x.b)
         }
-        obuf.Lit(mut out, "map[")
-        typeExpr(mut out, t, x.a)
-        out = append(out, ']')
-        typeExpr(mut out, t, x.b)
         out = append(out, '{')
         mut i := 0
         while i < t.data[x.c] {
@@ -846,11 +857,14 @@ func expr(out mut []byte, t ast.Tree, n int, d int, flat bool) {
         }
         out = append(out, '}')
     } else if k == ast.EComposite {
-        raw(mut out, t, x.a)
-        if t.data[x.c] > 0 {
-            out = append(out, '[')
-            typeList(mut out, t, x.c)
-            out = append(out, ']')
+        // d = 1: 型を省いた要素
+        if x.d == 0 {
+            raw(mut out, t, x.a)
+            if t.data[x.c] > 0 {
+                out = append(out, '[')
+                typeList(mut out, t, x.c)
+                out = append(out, ']')
+            }
         }
         out = append(out, '{')
         mut i := 0

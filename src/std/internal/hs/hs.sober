@@ -71,7 +71,7 @@ func hrrRandom() []byte {
 // サーバの設定（std/tlsのConfigがここへコピーする）
 type Params struct {
     chain [][]byte          // 証明書の列（DER — 葉が先頭）
-    key crypto.rsa.PrivateKey      // 葉の鍵（RSA-2048 — ec が空のとき）
+    key crypto.rsa.PrivateKey?     // 葉の鍵（RSA-2048。無ければ ec が鍵か、署名しないParams）
     ec []byte               // 葉の鍵が P-256 の ECDSA ならそのスカラー（32 バイト — 空 = RSA）
     alpn []string           // 受ける ALPN（サーバの好みの順 — 空 = ALPN を使わない）
     suites []int            // suite の好みの順（internal.record.AesGcm / internal.record.ChaCha）
@@ -80,7 +80,7 @@ type Params struct {
 }
 
 // Params（std/tlsのConfigから — 検査からも）
-func NewParams(chain [][]byte, key crypto.rsa.PrivateKey, alpn []string, suites []int, seed []byte) Params {
+func NewParams(chain [][]byte, key crypto.rsa.PrivateKey?, alpn []string, suites []int, seed []byte) Params {
     return Params{chain: chain, key: key, alpn: alpn, suites: suites, seed: seed, allow12: false, ec: []byte{}}
 }
 
@@ -94,7 +94,7 @@ func isEc(p Params) bool {
 }
 
 // std/tls の Config からの Params（ec = 葉の鍵が P-256 の ECDSA ならそのスカラー・空 = key の RSA。allow12 = TLS 1.2 の ClientHello も受ける）
-func ConfigParams(chain [][]byte, key crypto.rsa.PrivateKey, ec []byte, alpn []string, suites []int, allow12 bool) Params {
+func ConfigParams(chain [][]byte, key crypto.rsa.PrivateKey?, ec []byte, alpn []string, suites []int, allow12 bool) Params {
     return Params{chain: chain, key: key, alpn: alpn, suites: suites, seed: []byte{}, allow12: allow12, ec: ec}
 }
 
@@ -190,8 +190,7 @@ func RecvState(h Hs) (internal.record.Dir, []byte) {
 
 // Connected の Feed に渡す空の Params（Connected の受けは Params を見ない）
 func Bare() Params {
-    k, _ := crypto.rsa.ParsePKCS8([]byte{})
-    return NewParams([][]byte{}, k, []string{}, []int{}, []byte{})
+    return NewParams([][]byte{}, nil, []string{}, []int{}, []byte{})
 }
 
 func emptyDir() internal.record.Dir {
@@ -921,7 +920,11 @@ func certificateVerify(p Params, th []byte) ([]byte, error?) {
             return []byte{}, alert(aInternal)
         }
     } else {
-        sig = crypto.rsa.SignPSS(p.key, freeze(c), rnd(p, "salt", 32)) catch return []byte{}, alert(aInternal)
+        k := p.key
+        if k == nil {
+            return []byte{}, alert(aInternal)
+        }
+        sig = crypto.rsa.SignPSS(k, freeze(c), rnd(p, "salt", 32)) catch return []byte{}, alert(aInternal)
     }
     mut b := mut []byte{}
     put16(mut b, if isEc(p) { sigEcdsaSha256 } else { sigPssSha256 })

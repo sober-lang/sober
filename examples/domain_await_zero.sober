@@ -1,0 +1,308 @@
+package main
+
+// The value of a task.Await that failed (io.Timeout) is the zero value of its type, also when the program reads it without
+// looking at the error. Each function below waits in a loop and keeps other values of the same size around the wait,
+// so a value that the failed wait left unset would show one of them
+
+import "std/task"
+
+type Gate struct {
+    open int
+}
+
+type W1 struct {
+    a int
+}
+
+type W2 struct {
+    a int
+    b int
+}
+
+type W3 struct {
+    a int
+    b int
+    c int
+}
+
+type W4 struct {
+    a int
+    b int
+    c int
+    d int
+}
+
+type W5 struct {
+    a int
+    b int
+    c int
+    d int
+    e int
+}
+
+type Pair struct {
+    a int
+    c string?
+}
+
+func toByte(n int) byte {
+    return byte(n)
+}
+
+func optInt(n int) int? {
+    if n == 2 {
+        return nil
+    }
+    return n
+}
+
+func optStr(n int) string? {
+    if n == 2 {
+        return nil
+    }
+    return "s"
+}
+
+func mk(n int) Pair {
+    return Pair{a: n, c: "s"}
+}
+
+func showInt(o int?) string {
+    return if o == nil { "nil" } else { "some ${o}" }
+}
+
+func showStr(o string?) string {
+    return if o == nil { "nil" } else { "some ${o}" }
+}
+
+func sum1(w W1) int {
+    return w.a
+}
+
+func sum2(w W2) int {
+    return w.a + w.b
+}
+
+func sum3(w W3) int {
+    return w.a + w.b + w.c
+}
+
+func sum4(w W4) int {
+    return w.a + w.b + w.c + w.d
+}
+
+func sum5(w W5) int {
+    return w.a + w.b + w.c + w.d + w.e
+}
+
+func awaitInt() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W1{a: i + 700}
+                used += sum1(before)
+            }
+            d := task.NewDomain(s, W1{a: i + 700})
+            y, e := task.Await(g, (st mut Gate) => st.open, when: (st Gate) => st.open == 2, wait: task.MS)
+            text := "${y}"
+            println("int: ${text} expired=${e != nil}")
+            used += sum1(task.Read(d, (st W1) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func awaitBool() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W1{a: i + 700}
+                used += sum1(before)
+            }
+            d := task.NewDomain(s, W1{a: i + 700})
+            y, e := task.Await(g, (st mut Gate) => st.open == 5, when: (st Gate) => st.open == 2, wait: task.MS)
+            text := "${y} ${y == false} ${if y { 1 } else { 0 }}"
+            println("bool: ${text} expired=${e != nil}")
+            used += sum1(task.Read(d, (st W1) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func awaitByte() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W1{a: i + 700}
+                used += sum1(before)
+            }
+            d := task.NewDomain(s, W1{a: i + 700})
+            y, e := task.Await(g, (st mut Gate) => toByte(st.open), when: (st Gate) => st.open == 2, wait: task.MS)
+            text := "${int(y)}"
+            println("byte: ${text} expired=${e != nil}")
+            used += sum1(task.Read(d, (st W1) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func awaitFloat() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W1{a: i + 700}
+                used += sum1(before)
+            }
+            d := task.NewDomain(s, W1{a: i + 700})
+            y, e := task.Await(g, (st mut Gate) => 1.5, when: (st Gate) => st.open == 2, wait: task.MS)
+            text := "${y}"
+            println("float: ${text} expired=${e != nil}")
+            used += sum1(task.Read(d, (st W1) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func awaitOptInt() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W2{a: i + 700, b: i + 800}
+                used += sum2(before)
+            }
+            d := task.NewDomain(s, W2{a: i + 700, b: i + 800})
+            y, e := task.Await(g, (st mut Gate) => optInt(st.open), when: (st Gate) => st.open == 2, wait: task.MS)
+            text := showInt(y)
+            println("optInt: ${text} expired=${e != nil}")
+            used += sum2(task.Read(d, (st W2) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func awaitOptString() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W4{a: i + 700, b: i + 800, c: i + 900, d: i + 1000}
+                used += sum4(before)
+            }
+            d := task.NewDomain(s, W4{a: i + 700, b: i + 800, c: i + 900, d: i + 1000})
+            y, e := task.Await(g, (st mut Gate) => optStr(st.open), when: (st Gate) => st.open == 2, wait: task.MS)
+            text := showStr(y)
+            println("optString: ${text} expired=${e != nil}")
+            used += sum4(task.Read(d, (st W4) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func awaitStruct() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W5{a: i + 700, b: i + 800, c: i + 900, d: i + 1000, e: i + 1100}
+                used += sum5(before)
+            }
+            d := task.NewDomain(s, W5{a: i + 700, b: i + 800, c: i + 900, d: i + 1000, e: i + 1100})
+            y, e := task.Await(g, (st mut Gate) => mk(st.open), when: (st Gate) => st.open == 2, wait: task.MS)
+            text := "${y.a} ${showStr(y.c)}"
+            println("struct: ${text} expired=${e != nil}")
+            used += sum5(task.Read(d, (st W5) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func awaitString() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W3{a: i + 700, b: i + 800, c: i + 900}
+                used += sum3(before)
+            }
+            d := task.NewDomain(s, W3{a: i + 700, b: i + 800, c: i + 900})
+            y, e := task.Await(g, (st mut Gate) => "s${st.open}", when: (st Gate) => st.open == 2, wait: task.MS)
+            text := "[${y}]"
+            println("string: ${text} expired=${e != nil}")
+            used += sum3(task.Read(d, (st W3) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func awaitSlice() int {
+    r, _ := task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        mut used := 0
+        mut i := 0
+        while i < 3 {
+            if i >= 0 {
+                before := W3{a: i + 700, b: i + 800, c: i + 900}
+                used += sum3(before)
+            }
+            d := task.NewDomain(s, W3{a: i + 700, b: i + 800, c: i + 900})
+            y, e := task.Await(g, (st mut Gate) => []int{st.open, 2}, when: (st Gate) => st.open == 2, wait: task.MS)
+            text := "${len(y)}"
+            println("slice: ${text} expired=${e != nil}")
+            used += sum3(task.Read(d, (st W3) => st))
+            i += 1
+        }
+        used
+    })
+    return r
+}
+
+func main() {
+    mut used := 0
+    used += awaitInt()
+    used += awaitBool()
+    used += awaitByte()
+    used += awaitFloat()
+    used += awaitOptInt()
+    used += awaitOptString()
+    used += awaitStruct()
+    used += awaitString()
+    used += awaitSlice()
+    println("used ${used}")
+}

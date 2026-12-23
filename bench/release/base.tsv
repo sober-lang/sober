@@ -1,3 +1,5 @@
 # 前の版（リリースの前の比較の基点）: 版の名前とそのコミット。scripts/releaseok.sh が読み、scripts/benchok.sh <コミット> <候補> を回す。リリースのコミットで、出した版へ更新する
-# version	commit
-v0.7.11	aa0e3eb8b0ba3a3fac5f398bbcc130e032fa3fc6
+# v0.7.12 の測った値は引き継いだ記録: bench-vals.tsv の commit=c582a34b1 の行（ELF md5 014dc60a・bfbe9f9a6と同じELF）。v0.7.12 のELF（md5 0adfdc59）とは本文の上限maxBodyの定数1つだけ違う。bench-runs.tsv の候補130ad6312の22行もこの値（2026-12-14 ユーザー決定）。次の版の比較で前の版の値を記録から読むときは、commit=c582a34b1 の行を読む
+# vals = 測った値を読むコミット（空ならcommitと同じ）。scripts/benchok.ts は前の版の記録を vals のコミットで引く
+# version	commit	vals
+v0.7.12	130ad6312cc23406c3d243f693f72c7b82fe51a9	c582a34b1e00a234140b5b307a7aa7c2465a7ead

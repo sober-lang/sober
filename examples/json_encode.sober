@@ -28,8 +28,7 @@ func main() {
     j2 := json.EncodeWith[Shape](s, r)
     println(j2)
     // 往復: 書いたものを読んで戻す（rename も同じ辞書で）
-    d, err := json.Parse(bytes(j2))
-    if err != nil {
+    d := json.Parse(bytes(j2)) catch {
         println("parse error")
         return
     }

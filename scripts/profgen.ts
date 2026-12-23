@@ -7,7 +7,7 @@
 // 版2の比の行（w）: 対象の関数の長さのあるブロックごとに、比 = 回数 ÷ 入口のブロックの回数 × 64 を、入口の回数が0でない題材で平均して丸めた整数
 // （1以上・64 × 4096 で頭打ち）。割り当ての重み（lower/raplace.sober の置き場の段）に使う。
 // 行は関数の鍵の昇順。同じ鍵の関数が2つ以上あれば、その鍵の行は出さない（コンパイラもその鍵を使わない）
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const [mapP, symsP, thS, ...subs] = process.argv.slice(2);
 const TH = Number(thS);
@@ -51,11 +51,28 @@ for (const l of readFileSync(mapP, "utf8").split("\n")) {
 }
 // 関数の入口の番地は blkat の行（--emit=syms と同じ番地。symsは表示の名前で、kid・lambdaは鍵と違う — 照合だけに使う）
 const symAt = new Set(readFileSync(symsP, "utf8").trim().split("\n").map((l) => parseInt(l.split(" ")[0], 16)));
-const rates = subs.map((s) => {
+// 題材ごとの1要求あたりの自己の命令（番地の昇順の表・全体の和）。関数の重みの表（PROFGEN_WEIGHTS）に使う
+const perReq = subs.map((s) => {
   const [a, b, n] = s.split(":");
   const sa = selfCost(a), sb = selfCost(b);
-  return (ad: number) => ((sb.get(ad) ?? 0) - (sa.get(ad) ?? 0)) / Number(n);
+  const m = new Map<number, number>();
+  for (const ad of new Set([...sa.keys(), ...sb.keys()])) m.set(ad, ((sb.get(ad) ?? 0) - (sa.get(ad) ?? 0)) / Number(n));
+  return m;
 });
+const rates = perReq.map((m) => (ad: number) => m.get(ad) ?? 0);
+const sorted = perReq.map((m) => {
+  const ads = [...m.keys()].sort((x, y) => x - y);
+  const cum = [0];
+  for (const ad of ads) cum.push(cum[cum.length - 1] + (m.get(ad) ?? 0));
+  return { ads, cum };
+});
+// [lo, hi) の番地の自己の命令の和
+const rangeSum = (k: number, lo: number, hi: number) => {
+  const { ads, cum } = sorted[k];
+  const at = (x: number) => { let l = 0, h = ads.length; while (l < h) { const m = (l + h) >> 1; if (ads[m] < x) l = m + 1; else h = m; } return l; };
+  return cum[at(hi)] - cum[at(lo)];
+};
+const weights: string[] = [];
 
 const keyCount = new Map<string, number>();
 for (const f of fns.values()) keyCount.set(f.key, (keyCount.get(f.key) ?? 0) + 1);
@@ -78,6 +95,8 @@ for (const f of fns.values()) {
     if (rates.every((r) => r(base + off) < TH)) cold.push(id);
   }
   nFn++;
+  // 重み = 題材ごとに、この関数の自己の命令 ÷ 題材の全体（0.01% 単位・四捨五入）
+  weights.push(`${sorted.map((t, k) => Math.round((10000 * rangeSum(k, base, base + f.end)) / t.cum[t.cum.length - 1])).join(" ")} ${f.key}`);
   nCold += cold.length;
   const live = rates.filter((r) => r(base) > 0);
   if (live.length > 0) {
@@ -103,4 +122,12 @@ wOut.sort(byKey);
 console.log("sober-profile 2");
 for (const l of out) console.log(l);
 for (const l of wOut) console.log(l);
+const wP = process.env.PROFGEN_WEIGHTS;
+if (wP) {
+  // 関数の重みの表: 1行目 = 題材の名前（callgrindのファイルの名前の頭）・行 = 題材ごとの重み（0.01% 単位）と関数の鍵（鍵の昇順）
+  const kOf = (l: string) => l.split(" ").slice(subs.length).join(" ");
+  weights.sort((x, y) => (kOf(x) < kOf(y) ? -1 : kOf(x) > kOf(y) ? 1 : 0));
+  const names = subs.map((s) => s.split(":")[0].replace(/^.*\//, "").split(".")[0]);
+  writeFileSync(wP, [`sober-profile-weights 1 ${names.join(" ")}`, ...weights].join("\n") + "\n");
+}
 console.error(`profgen: 対象の関数 ${nFn}・行 ${out.length}・冷たいブロック ${nCold}・比の行 ${nW}`);

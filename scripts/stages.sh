@@ -199,6 +199,7 @@ ratchet_cmp bench/ratchet.txt self/build3 rss "$rss"
 case $? in
     0) echo "ratchet: stage3 の自己 build の peak RSS ${rss} MB ≤ ${RATCHET_LIM} MB" ;;
     1) echo "FAIL: ratchet — stage3 の自己 build の peak RSS ${rss} MB > ${RATCHET_LIM} MB（bench/ratchet.txt）"; lfail=1 ;;
+    3) lfail=1 ;;
     *) echo "FAIL: ratchet — bench/ratchet.txt に self/build3 rss の行が無い"; lfail=1 ;;
 esac
 # 命令数のラチェット（bench/ratchet.txt の self/build3 inst — stage3 の自己 build の instructions:u・G。bench.sh の self/build inst は
@@ -209,6 +210,7 @@ if [ "${#INSTP[@]}" != 0 ]; then
     case $? in
         0) echo "ratchet: stage3 の自己 build の命令 ${inst} G ≤ ${RATCHET_LIM} G" ;;
         1) echo "FAIL: ratchet — stage3 の自己 build の命令 ${inst} G > ${RATCHET_LIM} G（bench/ratchet.txt — scripts/inst/README.md の 2×2 で切り分け）"; lfail=1 ;;
+        3) lfail=1 ;;
         *) echo "FAIL: ratchet — bench/ratchet.txt に self/build3 inst の行が無い"; lfail=1 ;;
     esac
 fi
@@ -220,6 +222,7 @@ ratchet_cmp bench/ratchet.txt self/elf size "$emb"
 case $? in
     0) echo "ratchet: 閉包の木の自己 build の ELF ${esz} バイト ≤ ${RATCHET_LIM} MB（全部の木の stage3 = $(stat -c %s "$W/stage3") バイト — 参考）" ;;
     1) echo "FAIL: ratchet — 閉包の木の自己 build の ELF ${esz} バイト > ${RATCHET_LIM} MB（bench/ratchet.txt）"; lfail=1 ;;
+    3) lfail=1 ;;
     *) echo "FAIL: ratchet — bench/ratchet.txt に self/elf size の行が無い"; lfail=1 ;;
 esac
 if cmp -s "$W/stage3" "$W/stage4"; then
@@ -241,6 +244,12 @@ elif cmp -s "$W/stage3c" "$W/stage3z"; then
     echo "cross: stage3（--backend=copy）の ELF ≡ stage1 が同じ IR テキストから建てた ELF"
 else
     echo "FAIL: cross — stage3（--backend=copy）の ELF ≠ stage1 の ELF ($(cmp "$W/stage3c" "$W/stage3z" 2>&1 | head -1))"; fail=1
+fi
+# 畳んだブートストラップチェーンの照合。公開のリポジトリはscripts/boot.commitを持たないので対象の外
+if [ -f scripts/boot.commit ]; then
+    scripts/bootcheck.sh --memo || fail=1
+else
+    echo "bootcheck: 対象の外（scripts/boot.commitが無い）"
 fi
 if cmp -s "$W/stage3.ll" "$W/stage4.ll"; then
     echo "fixed point: stage2 の .ll ≡ stage3 の .ll ($(stat -c %s "$W/stage3.ll") bytes)"

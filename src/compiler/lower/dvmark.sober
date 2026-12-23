@@ -7,7 +7,8 @@ package lower
 //   深度が入口の深度より深い  → 呼び先が自分のregionへ作った値。宛先構築の外なので外す
 //   印が無い                → 着かなかった（点ごとに数えて外す）
 //   印がある                → 呼び手の出口で判定する（呼び手が結果を捨てれば、そこで着かなかったになる）
-// 各確保は1回だけ判定される。歩けない呼び出し（taskの子・クロージャ・ラムダ・再帰型へ届く歩き）は、その出口の記録を丸ごと「数えられない」に入れる。
+// 各確保は1回だけ判定される。歩けない呼び出し（taskの子・クロージャ・ラムダ）は、その出口の記録を丸ごと「数えられない」に入れる。
+// 再帰型へ届く歩きは型ごとの補助 rt.dvm_recmark#n（ネイティブの再帰）を通る。
 // 境界コピーが写した確保の元は、写した後の結果から届かないので着かなかったに入る（元のセルは捨てられる）。
 // 計量のカウンタと記録の列は原子的でない（測る実行は SOBER_WORKERS=1）
 
@@ -411,9 +412,37 @@ func dvmMarkCells0(st mut St, h int, cellw int, t int, inner int) {
     setCur(mut st, after)
 }
 
-// 再帰型へ届く歩き: この出口を数えられないに
-func dvmMarkRec(st mut St) {
-    call(mut st, st.rtDvmUnc, list0(mut st))
+// 再帰型へ届く歩き: 型ごとの補助 rt.dvm_recmark#n(値の番地) を呼ぶ。補助は1レベルをその場で開き、中の同じ組の値は補助を呼ぶ
+// （ネイティブの再帰 — 開発用の計量なので、深い木ではスタックを使う。共有した部分木は2回歩く）
+func dvmMarkRec(st mut St, t int, vp int) {
+    call(mut st, dvmRecMarkFn(mut st, t), list1(mut st, vp))
+}
+
+func dvmRecMarkFn(st mut St, t int) FnRef {
+    for i <- iter.Range(0, len(st.dvmRmT)) {
+        if st.dvmRmT[i] == t {
+            return FnRef(st.dvmRmF[i])
+        }
+    }
+    w := addFunc(mut st, int(strLit(mut st, "rt.dvm_recmark#${len(st.dvmRmT)}")), desugar.ListRef(list1(mut st, TyPtr)), -1)
+    st.dvmRmT = append(st.dvmRmT, t)
+    st.dvmRmF = append(st.dvmRmF, int(w))
+    saved := st.fn
+    savedCur := st.cur
+    savedLen := st.slen
+    savedTop := st.dvmRmTop
+    savedMark := st.relocMark
+    begin(mut st, w)
+    st.relocMark = true
+    st.dvmRmTop = t
+    relocateTo(mut st, 0, 0, t, iconst(mut st, 0))
+    st.dvmRmTop = savedTop
+    st.relocMark = savedMark
+    ret(mut st, -1)
+    st.fn = saved
+    st.cur = savedCur
+    st.slen = savedLen
+    return w
 }
 
 // ── 関数への計装（dvfyの計量の後 — 最後のregionのパスの後のIRへ）──

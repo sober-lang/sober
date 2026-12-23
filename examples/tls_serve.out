@@ -1,4 +1,4 @@
 parse: ok
-broken pem: bad pem
-cert as key: bad key
-no certificate: bad pem
+broken pem: pem: body is not base64
+cert as key: key: malformed PKCS#8
+no certificate: no CERTIFICATE block

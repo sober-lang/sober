@@ -1,0 +1,105 @@
+package zlib
+
+// zlib（RFC 1950）の符号化と復号（中身は std/compress/flate）。HTTP の Content-Encoding: deflate の本文はこの形（RFC 9110 8.4.1.2）
+
+import "std/compress/flate"
+import "std/internal/inflate"
+import "std/iter"
+
+// data を zlib（RFC 1950）に符号化する: 2 バイトのヘッダ（CMF 78: deflate・ウィンドウ 32 KiB・FLG = FLEVEL と FCHECK・辞書なし）+
+// compress.flate.Encode(data, level) + Adler-32（big endian）。level は flate と同じ 0〜9（範囲外は panic(arg.OutOfRange)）:
+//
+//     z := compress.zlib.Encode(bytes(body), 6)   // HTTP の Content-Encoding: deflate の本文
+//
+// FLEVEL は level 0・1 で 0（最速）・2〜5 で 1・6 で 2（既定）・7〜9 で 3（最大圧縮）。Go の compress/zlib と同じヘッダ（対は Decode）
+@effects(!io, !block, !nondet)
+func Encode(data []byte, level int) []byte {
+    mut w := compress.flate.Work{}
+    return EncodeWith(mut w, data, level)
+}
+
+// Encode と同じ符号化を flate の作業域 w で行う（compress.flate.EncodeWith と同じ API。結果は Encode と同じバイト列）
+@effects(!io, !block, !nondet)
+func EncodeWith(w mut compress.flate.Work, data []byte, level int) []byte {
+    z := compress.flate.EncodeWith(mut w, data, level)
+    fl := if level <= 1 { 0 } else if level <= 5 { 1 } else if level == 6 { 2 } else { 3 }
+    h := 0x7800 | (fl << 6)
+    hc := h + 31 - h % 31
+    mut out := mut []byte{}
+    out = append(out, byte(hc >> 8))
+    out = append(out, byte(hc & 0xff))
+    for i <- iter.Range(0, len(z)) {
+        out = append(out, z[i])
+    }
+    a := adler32(data)
+    for i <- iter.Range(0, 4) {
+        out = append(out, byte((a >> (24 - 8 * i)) & 0xff))
+    }
+    return freeze(out)
+}
+
+// Decode の入力の zlib のヘッダの形が違う（2 バイトに足りない・CM が 8 でない・ウィンドウが 32 KiB を越える・FCHECK が合わない・
+// 辞書つき〔FDICT。辞書を渡す口は無い〕・末尾の後に余りのバイト）。中身の DEFLATE の誤りは compress.flate のラベル
+type MalformedHeader error
+
+// 末尾の 4 バイト（Adler-32）が足りない（切り詰め）
+type Truncated error
+
+// 末尾の Adler-32 が、復号した中身と合わない（転送や保存の途中で壊れた）
+type ChecksumMismatch error
+
+// zlib（RFC 1950）の data を復号したバイト列（Encode の対）。ヘッダを確かめ、末尾の Adler-32 を照合する。maxSize は出力の上限
+// （compress.flate.Decode と同じ。越えたら compress.flate.TooLarge・省略 = 上限なし。信頼できない入力には必ず渡す）:
+//
+//     body := compress.zlib.Decode(r.body, maxSize: 1 << 20)?   // Content-Encoding: deflate のリクエストの本文
+@errors(MalformedHeader, Truncated, ChecksumMismatch, compress.flate.Malformed, compress.flate.Truncated, compress.flate.TooLarge)
+@effects(!io, !block, !nondet)
+func Decode(data []byte, maxSize int?) ([]byte, error?) {
+    if len(data) < 2 {
+        return []byte{}, MalformedHeader{}
+    }
+    cmf := int(data[0])
+    flg := int(data[1])
+    if cmf & 0x0f != 8 || cmf >> 4 > 7 || (cmf * 256 + flg) % 31 != 0 || flg & 0x20 != 0 {
+        return []byte{}, MalformedHeader{}
+    }
+    body, q, st := internal.inflate.At(data, 2, if maxSize != nil { maxSize } else { 0 - 1 })
+    if st == internal.inflate.Large {
+        return []byte{}, compress.flate.TooLarge{}
+    }
+    if st == internal.inflate.Short {
+        return []byte{}, compress.flate.Truncated{}
+    }
+    if st != internal.inflate.Ok {
+        return []byte{}, compress.flate.Malformed{}
+    }
+    if q + 4 > len(data) {
+        return []byte{}, Truncated{}
+    }
+    if q + 4 < len(data) {
+        return []byte{}, MalformedHeader{}
+    }
+    a := (int(data[q]) << 24) | (int(data[q + 1]) << 16) | (int(data[q + 2]) << 8) | int(data[q + 3])
+    if a != adler32(body) {
+        return []byte{}, ChecksumMismatch{}
+    }
+    return body, nil
+}
+
+// data の Adler-32（RFC 1950 8.2）。剰余は 5552 バイトごとに1回（その間は s2 が 2^32 を越えない。zlib の NMAX）
+func adler32(data []byte) int {
+    mut s1 := 1
+    mut s2 := 0
+    mut i := 0
+    while i < len(data) {
+        e := if i + 5552 < len(data) { i + 5552 } else { len(data) }
+        while i < e {
+            s1 += int(data[i])
+            s2 += s1
+            i += 1
+        }
+        s1 = s1 % 65521
+        s2 = s2 % 65521
+    }
+    return (s2 << 16) | s1
+}

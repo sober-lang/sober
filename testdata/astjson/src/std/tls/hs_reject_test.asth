@@ -1,4 +1,4 @@
-@@full	91971c14174d30c9	12361	396174
+@@full	81e9e1f52abc0a92	12382	396882
 @head	5595fc7f0c6a73aa	0	505
 func TestFrameType	641b2e8d8b715b66	93	2714
 func TestReject	2e30cebedebe4a31	847	34267
@@ -17,7 +17,7 @@ func rjFrames	c129f66b0e46acc9	51	1847
 func rjGood	dda8f100c32ecd78	32	1410
 func rjP16	8e699811e203eb72	25	937
 func rjP8	b3aef1f2bc040c0c	13	564
-func rjParams	11cfc58b17b1c43e	55	2089
+func rjParams	51a8fad0ba808a73	59	2243
 func rjPatch	495acf81da35ec4d	41	1443
 func rjPb	29571943666ac465	14	602
 func rjRec	af87702bd3aa5d13	34	1156

@@ -1,0 +1,2 @@
+sober: desugar error at examples/pipe_neg_try_main.sober:8:38 (Malformed)
+exit=1

@@ -18,8 +18,6 @@
 @std/crypto/aesgcm.SealTo
 @std/crypto/aesgcm.OpenAt
 @std/crypto/aesgcm.OpenAtInto
-@std/crypto/aesgcm.newState
-@std/crypto/aesgcm.putEdge
 @std/crypto/chacha20.Block
 @std/crypto/chacha20.XorKeyStream
 @std/crypto/chacha20.XorKeyStreamAt
@@ -34,10 +32,22 @@
 @std/crypto/chacha20poly1305.Open
 @std/crypto/chacha20poly1305.SealInto
 @std/crypto/chacha20poly1305.SealTo
-@std/crypto/chacha20poly1305.ctTail
 @std/crypto/chacha20poly1305.OpenAt
 @std/crypto/chacha20poly1305.OpenAtInto
-@std/crypto/chacha20poly1305.polyKey
+@std/internal/aead.GcmPrepare
+@std/internal/aead.GcmSealTo
+@std/internal/aead.GcmSealInto
+@std/internal/aead.GcmOpenAt
+@std/internal/aead.GcmOpenAtInto
+@std/internal/aead.newState
+@std/internal/aead.putEdge
+@std/internal/aead.ChaChaPrepare
+@std/internal/aead.ChaChaSealTo
+@std/internal/aead.ChaChaSealInto
+@std/internal/aead.ChaChaOpenAt
+@std/internal/aead.ChaChaOpenAtInto
+@std/internal/aead.ctTail
+@std/internal/aead.polyKey
 @std/crypto/hkdf.Extract
 @std/crypto/hkdf.Expand
 @std/crypto/hmac.Sum256
@@ -274,8 +284,11 @@
 @std/internal/pgwire.xorBytes
 @std/pg.putConn
 @std/pg.startup
+-@std/pg.SplitUrl  接続の前に1回呼ぶURLの分解。URLの文字列は公開の型だが password を含むので、区切り（: と @）を探す分岐と percent-encoding を戻す分岐が password の中身に依る（時間から password の長さと区切りの位置が漏れうる）。policy の password は祝福した長さで0か否かだけを見る。呼ぶのは起動の1回で、相手が時間を繰り返し測れる経路に無い
 +@std/crypto/rsa.newMont  秘密の素数の Montgomery の文脈。T に入らない — struct リテラルの欄の仮引数由来の部分が文脈に鈍く、秘密の口で閉じると公開の法の mont まで秘密になる（report-983 3 節）
 +@std/tls.sealPut  T の外。送りの方向の鍵を持つDirをSealIntoへ渡すので残す。足した分岐（recordの長さ・seq・ワーカーの番号・予約の結果）が公開の値だけに依ることを照合し続ける
 @main.negEqEarly
 @main.negPrefix
 @main.negSelectIf
+@main.negEqInl
+@main.negDescRead

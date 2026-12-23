@@ -104,7 +104,7 @@ Goと同じ: 識別子、整数 / 浮動小数 / 文字リテラル（n進は `0
 | scope | `scope { }`、`scope(timeout: 200 * time.ms) { }`、`parallel scope { }` | 11節 |
 | spawn / await | `spawn f(x)` → `Task[T]`、`await(t)?` | 11節 |
 | shield | `shield { ... }`（式ブロック。`defer shield { }` と合成） | 11節 |
-| 注釈 | `@pure`、`@errors(NotFound, Timeout)`、`@layout(c)`、`@recursion(depth: 8)`、`@noblock { }`、`@exhaustive`（関数 — 表の網羅。language.md 13節の補）、`@secret(k)`（関数 — 仮引数の源）・`k []byte @secret`（structのフィールド）・`@secret const`、`@bless`（関数 — stdだけ。language.md 12節「秘密の値の宣言」）、`@credential`（関数 / structのフィールド — stdだけ）・`Fresh { … } @shared`（unionのvariant — stdだけ）・`@bless(origin)`（関数 — stdだけ。12節「出所の依存」）、`@effects(io, !block…)`（関数の前置 / 名前付き関数型の後置 — 12節「関数のエフェクトの宣言」）、`@const(sql)`（関数 — const仮引数。12節「const仮引数」）、`@logs(stdout)`（main packageのpackage節の前。ログの行き先・42節） | 10節 |
+| 注釈 | `@pure`、`@errors(NotFound, Timeout)`、`@layout(c)`、`@recursion(depth: 8)`、`@noblock { }`、`@exhaustive`（関数 — 表の網羅。language.md 13節の補）、`@secret(k)`（関数 — 仮引数の源）・`k []byte @secret`（structのフィールド）・`@secret const`、`@bless`（関数 — stdだけ。language.md 12節「秘密の値の宣言」）、`@credential`（関数 / structのフィールド — stdだけ）・`Fresh { … } @shared`（unionのvariant — stdだけ）・`@bless(origin)`（関数 — stdだけ。12節「出所の依存」）、`@effects(io, !block…)`（関数の前置 / 名前付き関数型の後置 — 12節「関数のエフェクトの宣言」）、`@const(sql)`（関数 — const仮引数。12節「const仮引数」）、`@logs(stdout)`（main packageのpackage節の前。ログの行き先・42節）、`@scoped`（名前付き関数型の宣言の前置。値がdomainを捕捉できる・25節） | 10節 |
 | 名前付き引数 | `f(x, sep: ",")`、`scope(timeout: 200 * time.ms)`、`@json(name: "x")`。位置が先・名前が後、省略は `T?` 引数のみ、直接呼び出しと名前付き関数型のみ（決定7） | 決定7 |
 
 ---
@@ -120,7 +120,7 @@ ImportDecl   = "import" ( ImportSpec | "(" { ImportSpec ";" } ")" ) .
 ImportSpec   = [ identifier ] string_lit .                 (* 別名のみ。"_" と "." は無い（決定 14）。init() も無い *)
 TopLevelDecl = { Annotation } ( ConstDecl | TypeDecl | FuncDecl | BindDecl ) .
 
-Annotation   = "@" identifier [ "(" [ AnnotArgs ] ")" ] .   (* 名前は閉じた集合 — errors・noinline・layout・embed・exhaustive〔関数の印 — 表の網羅〕・secret〔関数は仮引数の名前の列（空にしない）・const は引数なし〕・bless〔関数 — 引数なしか `(origin)`〕・credential〔関数〕・effects〔関数 — 語・否定の語・名前付き関数型の名前の列〕ほか（package 節の前の replaces・doubles・logs は PackageAnnot）。知らない名前は文法の外 *)
+Annotation   = "@" identifier [ "(" [ AnnotArgs ] ")" ] .   (* 名前は閉じた集合 — errors・noinline・layout・embed・exhaustive〔関数の印 — 表の網羅〕・secret〔関数は仮引数の名前の列（空にしない）・const は引数なし〕・bless〔関数 — 引数なしか `(origin)`〕・credential〔関数〕・effects〔関数 — 語・否定の語・名前付き関数型の名前の列〕・scoped〔名前付き関数型の宣言 — 引数なし〕ほか（package 節の前の replaces・doubles・logs は PackageAnnot）。知らない名前は文法の外 *)
 AnnotArgs    = AnnotArg { "," AnnotArg } .
 AnnotArg     = [ identifier ":" ] ConstExpr .            (* 名前付き / 位置。Argument と同じ並びで引数が const 式に限られるだけ *)
 
@@ -220,7 +220,9 @@ PostfixExpr  = PrimaryExpr { Selector | Index | Call | Try } [ Catch ] .   (* Ca
 Catch        = "catch" ( "return" [ ExpressionList ] | UnaryExpr ) .   (* f() catch -1   f() catch return -1   f() catch panic(Unreachable{})（catch 式 — language.md 13 節・決定 2026-10-02。
                二項演算子より強い。loader の固定テンプレートが多値の束縛と if に写す） *)
 Try          = "?" [ CompositeLit ] .                       (* f()?   f()? BadLine{line: n} *)
-Call         = [ TypeArgs ] "(" [ ArgumentList ] ")" .     (* readInt[int64](b, off, endian.little) *)
+Index        = "[" ( Expression [ ":" Expression ] | TypeList ) "]" .   (* 順の選択: 式として読めれば式、読めなければ型の並び。角括弧の前が関数の名前なら中は型引数（language.md 25節「明示の型引数」）— 式として読めた `T`・`p.T`・`T?`・`G[T]` もloaderが型に読み替える *)
+TypeList     = TypeArg { "," TypeArg } .
+Call         = "(" [ ArgumentList ] ")" .                  (* 明示の型引数は Index が読む: readInt[int](b, off)・json.Decode[[]Item](d, n)・f[A, B](x) *)
 ArgumentList = Argument { "," Argument } [ "," ] .
 Argument     = [ identifier ":" ] ( "mut" identifier { "." identifier } | Expression ) [ "..." ] .   (* 決定 7: 名前付きは位置の後にのみ。
                "mut" identifier は mut 引数への参照渡しの印（language.md 26 節）— 後続が "," / ")" のときだけ読み、
@@ -232,6 +234,12 @@ Operand      = Literal | OperandName | "(" Expression ")" | "_" .   (* _ は Pip
 Literal      = BasicLit | CompositeLit | InterpString .
 InterpString = '"' { char | "${" Expression "}" } '"' .   (* 字句は "..." 全体で 1 トークン（補間の中の入れ子の文字列・raw 文字列・{ } を読み飛ばす。改行は補間の中でも不可）。式は cst_to_ast が部分文字列を 1 つの Expression として解析し直す。`\$` で `$` を書ける（R7 2026-09-27） *)
 CompositeLit = LiteralType LiteralValue .                   (* Go と同じ。名前付き / 位置フィールド *)
+LiteralType  = TypeName [ TypeArgs ] | SliceType | MapType .  (* 配列の型 [N]T のリテラルは無い（配列の型は @layout の欄だけ） *)
+LiteralValue = "{" [ ElementList [ "," ] ] "}" .
+ElementList  = KeyedElement { "," KeyedElement } .
+KeyedElement = [ Key ":" ] Element .
+Key          = FieldName | Expression | LiteralValue .     (* LiteralValue は map のキーの位置だけ（下の Element と同じ規則） *)
+Element      = Expression | LiteralValue .               (* 型を省いた LiteralValue は、スライスの要素と map のキー・値の位置だけ（Go と同じ）。値は外側のリテラルに書いた要素の型（T? なら T）の値。その型が struct でない（union・型引数・基本型）なら拒否（どの値か決まらない）。struct の欄・実引数・return の位置では省けない（決定6） *)
 
 IfExpr       = "if" Expression Block [ "else" ( IfExpr | Block ) ] .          (* 初期化文は無い（決定 12） *)
 SwitchExpr   = "switch" [ ExpressionList ] "{" { CaseClause } "}" .             (* subject 無しは bool case の if-else 連鎖。初期化文は無い *)
@@ -258,7 +266,9 @@ ShieldExpr   = "shield" Block .
 
 ### 5.5 Goから変えていないもの（確認用）
 
-演算子とliteralの字句、`package` / `import`、`const` のuntyped constant意味論、slice / map / 配列の型構文とindex / slice式、`...` 可変長引数、`return` の多値、composite literalの名前付き / 位置フィールド、`//` `/* */`、セミコロン自動挿入（`?` を末尾トークン集合に追加）。
+演算子とliteralの字句、`package` / `import`、`const` のuntyped constant意味論、slice / map / 配列の型構文とindex / slice式、`return` の多値、composite literalの名前付き / 位置フィールドと要素の型の省略（スライスと map の要素の位置）、`//` `/* */`、セミコロン自動挿入（`?` を末尾トークン集合に追加）。
+
+注: `...` 可変長引数は、上の EBNF（ParameterDecl・Argument）に残っているが、実装は受けない（仮引数も実引数も grammar で落ちる。`append` は2引数の組み込み）。文書を直すか実装するかは未決（台帳 F-variadic1）。
 
 ---
 
@@ -384,7 +394,7 @@ v0をPEGに書き起こして分かったこと。EBNFの意図は変えず、�
 | `panic` のキーワード化（2026-10-03 — panicラベル） | `type L panic` の行末にもセミコロンを挿す（`error` と同じ — 末尾トークン集合に `panic` を追加）。式の位置の `panic` は組み込みの名前として読む（呼び出しのcalleeだけ — 値としては使えない） | 字句・構文 |
 | 条件位置（if / while / switch subject / forの `<-` 右辺とガード）のcomposite literal | 決定5どおり読まない。PEGに文脈が無いので式の二項階層を2系統生成（`expression` / `c_expression`）。括弧の中は通常に戻る | 構文 |
 | `case 1 \| 2:` の選択と二項 `\|` | 同じ木になる（定数パターンは `c_expression`。subject無しswitchのbool caseも同じ規則）。AST層でパターン最上位の `\|` 連鎖を選択と解釈。ビットマスク値が要るなら括弧 `case (A \| B):`。棄てた案: 単項式の並びに限る（`case a > 0:` が書けない） | AST |
-| Callの `[TypeArgs]` とindex | 同形（`f[int](x)` はindex + call）。型検査で解決 — calleeがジェネリック関数で、indexが型名なら型適用（V3-3。当面1個まで） | 型検査 |
+| Callの `[TypeArgs]` とindex | 同形（`f[int](x)` はindex + call）。角括弧の前が関数か型の名前なら、中を型引数として読む。式として読めない `[]T`・`map[K]V`・`A, B` は文法が型の並びとして読む（順の選択 — 個数の制限は無い）。トップレベルの名前はローカルと同名にできないので、名前だけで決まる | 構文・loader |
 | 注釈を自分の行に書く | `@pure` の `pure` は識別子なので行末で `;` が入る。`(Annotation [";"])*` と直後の自動 `;` を許す。棄てた案: 宣言と同じ行に限る（複数注釈が横に伸びる） | 構文 |
 | `_`（破棄・穴・`import _`） | 識別子トークン。束縛位置の破棄、`\|>` ステージの穴、`import _` の拒否（決定14）はAST層 | AST |
 | ラムダ引数 `(a, b) => e` | `Parameters` を流用するので「型aと型b」とも読める（Goの `func(a, b)` と同じ） | AST |

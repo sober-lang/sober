@@ -1,0 +1,2 @@
+sober: load error at examples/scoped_neg_result.sober:19:27: the result of task.Run cannot hold a task.Scope, task.Handle or task.Domain (it would outlive the scope)
+exit=1

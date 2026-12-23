@@ -1,0 +1,124 @@
+package main
+
+import "std/iter"
+
+// 着かないバイトの計量（SOBER_DVFY_METER）の自己検査の題材: 返る列への追記の緩めた条件（SOBER_DEST_RELAX=1）の負例。
+// cut は ks へ追記した後、ループの後で ks を含まない値を返しうる（追記した子は捨てられる）。下の (i)〜(v) も、ks を含まない return へ
+// 追記を通った経路が着く形。緩めた条件でもフラグを立てない（着かなかったバイトは0）。経路の判定を壊したミュータント
+// （SOBER_DEST_RELAX=2）では、どの関数でも追記した子が宛先に作られて着かなかったに入る
+
+type N struct {
+    id int
+    pad []int
+    kids []N
+}
+
+func leaf(id int) N {
+    return N{id: id, pad: []int{id, id, id, id}, kids: []N{}}
+}
+
+func cut(id int, n int) N {
+    if n < 0 {
+        return leaf(id)
+    }
+    mut ks := mut []N{}
+    for i <- iter.Range(0, n) {
+        ks = append(ks, leaf(id * 10 + i))
+    }
+    if n == 4 {
+        return leaf(id + 1000)
+    }
+    return N{id: id, pad: []int{}, kids: freeze(ks)}
+}
+
+// (i) 同じ腕の中で、ループの後の return（n == 4 の腕で4件を追記した後に捨てる）
+func armLoop(id int, n int) N {
+    mut ks := mut []N{}
+    switch n % 2 {
+    case 0: {
+        for i <- iter.Range(0, n) {
+            ks = append(ks, leaf(id * 10 + i))
+        }
+        if n == 4 {
+            return leaf(id + 1000)
+        }
+    }
+    default: {
+        return leaf(id)
+    }
+    }
+    return N{id: id, pad: []int{}, kids: freeze(ks)}
+}
+
+// (ii) ループの中の return（前の反復の追記から届く — 3件を追記した後に捨てる）
+func inLoop(id int, n int) N {
+    mut ks := mut []N{}
+    for i <- iter.Range(0, n) {
+        if i == 3 {
+            return leaf(id + 2000)
+        }
+        ks = append(ks, leaf(id * 10 + i))
+    }
+    return N{id: id, pad: []int{}, kids: freeze(ks)}
+}
+
+// (iii) 入れ子の switch（内の switch の腕どうしは別の経路だが、内の switch の後の return へは追記の腕から届く — 4件を捨てる）
+func nested(id int, n int) N {
+    mut ks := mut []N{}
+    switch n % 2 {
+    case 0: {
+        switch n {
+        case 4: {
+            for i <- iter.Range(0, n) {
+                ks = append(ks, leaf(id * 10 + i))
+            }
+        }
+        default: {
+            return leaf(id)
+        }
+        }
+        if n > 2 {
+            return leaf(id + 3000)
+        }
+    }
+    default: {}
+    }
+    return N{id: id, pad: []int{}, kids: freeze(ks)}
+}
+
+// (iv) break で抜けた後の return（追記は break の直前だけ — ループの先頭へは戻らず、break の経路だけが追記を通る。1件を捨てる）
+func brk(id int, n int) N {
+    mut ks := mut []N{}
+    for i <- iter.Range(0, n) {
+        if i == 2 {
+            ks = append(ks, leaf(id * 10 + i))
+            break
+        }
+    }
+    if n == 4 {
+        return leaf(id + 4000)
+    }
+    return N{id: id, pad: []int{}, kids: freeze(ks)}
+}
+
+// (v) 追記の呼び出しの実引数の中の return（前の反復の追記から届く — 3件を追記した後に捨てる）
+func argRet(id int, n int) N {
+    mut ks := mut []N{}
+    for i <- iter.Range(0, n) {
+        ks = append(ks, leaf(if i == 3 { return leaf(id + 5000) } else { id * 10 + i }))
+    }
+    return N{id: id, pad: []int{}, kids: freeze(ks)}
+}
+
+// swapの最初の列（mut []int{n}・8 B）は次の書きで置き換わり、着かない（ミュータント dvmeter-mark-all を見分ける点）
+func swap(xs mut []int, n int) {
+    xs = mut []int{n}
+    xs = mut []int{n, n}
+}
+
+func main() {
+    mut a := mut []int{}
+    swap(mut a, 3)
+    println(cut(1, 4).id + len(cut(2, 3).kids))
+    println(armLoop(1, 4).id + inLoop(1, 4).id + nested(1, 4).id + brk(1, 4).id + argRet(1, 4).id)
+}

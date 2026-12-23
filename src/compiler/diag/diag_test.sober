@@ -12,6 +12,13 @@ func TestWhere() {
     assert(Where("a.sober", src, 0 - 1) == "token -1")
 }
 
+// 読み込みの後に書き換えられたファイルは、行と列の代わりにそのことを言う（誤りの1行の形にそのまま入る）
+func TestWhereChanged() {
+    w := WhereChanged("a.sober")
+    assert(w == "a.sober (changed during the check, so the line and column are not known)")
+    assert(Format(Shadow{at: Pos{file: 0, tok: 1}}, w) == "load error at a.sober (changed during the check, so the line and column are not known): a local binding cannot shadow or redeclare another local binding")
+}
+
 func TestAt() {
     p := Pos{file: 2, tok: 7}
     at := At(Shadow{at: p})

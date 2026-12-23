@@ -19,7 +19,7 @@ import "std/internal/record"
 func rjParams() internal.hs.Params {
     cb, _ := crypto.pem.Parse(testFile(testCerts, "testdata/crypto/httparena-server.crt"))
     kb, _ := crypto.pem.Parse(testFile(testCerts, "testdata/crypto/httparena-server.key"))
-    k, _ := crypto.rsa.ParsePKCS8(kb[0].der)
+    k := crypto.rsa.ParsePKCS8(kb[0].der) catch panic(InvariantBroken{})
     return internal.hs.NewParams([][]byte{cb[0].der}, k, []string{"http/1.1"}, []int{internal.record.AesGcm, internal.record.ChaCha}, bytes("sober-tls-reject"))
 }
 

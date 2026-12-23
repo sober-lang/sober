@@ -1,0 +1,48 @@
+package main
+
+// 行のハンドラが、データベースのコネクションプールを捕捉する。プールは pg.OpenPool の中だけで生きるので、表もサーバーもその中で作る。
+// リクエストは並行に走り、それぞれが pg.With で接続を1本借りて、答えたら返す
+
+import "std/convert"
+import "std/http"
+import "std/http/server"
+import "std/os"
+import "std/pg"
+
+func item(p pg.Pool, r http.server.Request) http.server.Response {
+    q := http.server.Param(r, "id")
+    id := if q == nil { -1 } else { convert.ParseInt(q) catch -1 }
+    mut name := ""
+    e := pg.With(p, (c) => {
+        name = nameOf(c, id) catch ""
+    })
+    if e != nil {
+        return http.server.Status(http.ServiceUnavailable)
+    }
+    return if name == "" { http.server.Status(http.NotFound) } else { http.server.Text(name) }
+}
+
+func nameOf(c pg.Conn, id int) (string, error?) {
+    mut name := ""
+    for row <- pg.Query(c, "select name from item where id = $1", args: []pg.Value{pg.Int{v: id}})? {
+        name = pg.ColString(row, 0)?
+    }
+    return name, nil
+}
+
+func main() int {
+    // 例: postgres://app@127.0.0.1:5432/shop
+    url := os.Getenv("PG_URL") catch nil
+    if url == nil {
+        println("PG_URL is not set")
+        return 1
+    }
+    mut code := 0
+    e := pg.OpenPool(url, (p) => {
+        t := http.server.NewTable([]http.server.Route{{method: "GET", path: "/items/:id", handler: (r) => item(p, r)}})
+        if http.server.Serve([]http.server.Listen{{addr: "127.0.0.1:8080"}}, t) != nil {
+            code = 1
+        }
+    }, size: 16)
+    return if e != nil { 1 } else { code }
+}

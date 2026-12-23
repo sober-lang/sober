@@ -306,6 +306,10 @@ func buildTaskPromote(st mut St) {
     wk := globaladdr(mut st, st.wkG)
     p := itop(mut st, load(mut st, tk, TK_CUR))
     c := itop(mut st, load(mut st, p, TC_LAZYC))
+    // 子が直接のキューへ積んだメッセージを通常のキューへ繋ぐ（子の死のマーカーは、子が走る間は今のtaskの欄にある — 入れ替えの前に読む）
+    if st.dieOn {
+        muxSpliceDirect(mut st, load(mut st, p, TC_DIE))
+    }
     d0 := load(mut st, c, TC_DEPTH)
     // 逐次の子（seq.sober — TC_WAKER = 0）は欄の控えを戻し、表の(d0, own]をそのままcへ
     bJ0 := newBlock(mut st)

@@ -11,6 +11,11 @@
 #   scripts/gates.sh                 = --level 1
 #   scripts/gates.sh --level 1       枝の組: 全ゲートから、タグ zig の Zig 単体のゲート（主役交代 R39: src/ は凍結）と、置き場所の表（gatedeps.txt の @place）で
 #                                    train・nightly に置いたゲートを除く。枝の取り込みの前の契約（contractok.sh）
+#                                    重い組（gatedeps.txt の @place train heavy: 13本）は枝では回さず、列車の level 2 でだけ回す（ユーザー決定 2026-12-19）
+#   scripts/gates.sh --related[=<基点>]   重い組のうち、基点（既定 = main との merge-base）からの枝の変更が、ゲートの見る物に当たるゲートだけを回す（gatememo.ts related —
+#                                    道具〔gates.sh・gatememo・gatedeps・stagelib・contractok・gatelib〕の変更は13本の全部。ほかはゲートの台本の閉包と、
+#                                    gatedeps.txt の @watch〔ゲートの目的が見る物のパス〕を見る。@regen だけの変更は数えない）。
+#                                    枝の作者が候補の前に回す。contractok.sh が、出たゲートの記録を求める
 #   scripts/gates.sh --level 2 --from=<基点>:<枝の先端>,…   列車の組（push前）: 枝の組 + @place train。枝の組は scripts/carry.ts の条件の下で枝の全件の結果を持ち越し（CARRY・
 #                                    抜き打ちで1本だけ走らせる）、@place train だけを走らせる。条件が崩れたら全部を走らせる。契約 = contractok.sh --from=…
 #   scripts/gates.sh --level 4      リリースの組: レベル3の全部 + タグ release のゲート（取り込みのたびのレベル1から外した検査 — splitcache・cachekey）。
@@ -22,12 +27,13 @@
 #                                    往復の順（1..N, N..1, 1..N …）で配る — 時間の記録に依らないので、どの機械でも同じ割り方になる
 #   scripts/gates.sh --compose ...   ゲートを走らせず、選んだ組の各ゲートの冷の記録を鍵で合成した結果を OK / MISS の行で出す（releaseok.sh が呼ぶ — ゲートの方針 Y-1）
 #   scripts/gates.sh --list ...      選んだゲート（--part があれば割った後）の名前を1行ずつ出して、回さずに終わる
+#   scripts/gates.sh … --toolcheck    選んだゲートの道具（sober-check・h2spec・tlsfuzzer）がそろっているかだけを見る。足りなければ置き方を出して1で終わる
 #   scripts/gates.sh --all           全ゲート + タグ zig（src/ を触ったとき）+ stages の重い照合（STAGES_RAW — 掛けた / 掛けないの check の経路の道具の出力 — scripts/rawcheck.sh）
 #   scripts/gates.sh --fast TAG...   タグに関係するゲートだけ（タグ: lex parse fmt load desugar check lower backend lean zig all — 下の表）
 #   scripts/gates.sh --gate NAME...  名前で指定したゲートだけ（M2のscripts/gatemut.sh・監査のscripts/gateaudit.shが使う）
 #   scripts/gates.sh --auto          作業木の変更ファイル（git status）からタグを推定（推定できない変更があれば --level 1、src/ の変更は --all）
 #   オプション: -j G（同時に走らせるゲートの数、既定8 — 2026-10-27に6から: フェーズ3の検査4本で -j 6の詰めの下限がゲート秒の和 / 6 ≈ 657 sになり、
-#   24コアのマシンで -j 8 = 592 s。--fullのwallの上限値は10分〔旧8分〕— ナビ決定・report-1204 3 節）・--jobs J（ゲートの中の並列、既定 = CPU数 / 同時ゲート数、最低4）・--no-cache（差分スキップ・toolの再利用を切る）
+#   24コアのマシンで -j 8 = 592 s。--fullのwallの上限値は10分〔旧8分〕— ナビ決定・report-1204 3 節）・--jobs J（ゲートの中の並列、既定 = CPU数 / 同時ゲート数、最低4・最高は機械の半分）・--no-cache（差分スキップ・toolの再利用を切る）
 #   --budget S（起動から S 秒で打ち切り — 新しいゲートを始めず、走行中のゲートは止めて「未走」に。PASS / FAIL / 未走の三分類と、未走を走らせる
 #   `scripts/gates.sh --gate …` の行を印字する。PASS は記録に残るので、同じコマンドの再走は HIT で飛ばして続きから走る = 分割実行）
 #   --fail-fast（最初の FAIL で打ち切る — 新しいゲートを始めず、走行中のゲートは止めて「未走」に。--budget と同じ三分類と未走の行を印字する。
@@ -83,9 +89,11 @@ BUDGET=
 failfast=0
 part=
 listonly=0
+toolonly=0
 nightly=0
 carry=
 level=
+ARGS=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
         --level) level=$2; shift ;;
@@ -95,6 +103,12 @@ while [ $# -gt 0 ]; do
         --fast) mode=fast; shift; while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do tags+=("$1"); shift; done; continue ;;
         --auto) mode=auto ;;
         --gate) mode=list; shift; while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do tags+=("$1"); shift; done; continue ;;
+        --related|--related=*)
+            rbase=${1#--related}; rbase=${rbase#=}; [ -n "$rbase" ] || rbase=$(git merge-base HEAD main)
+            rel=$(NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/gatememo.ts related "$rbase") || exit 2
+            if [ "$rel" = 無し ]; then echo "gates: --related（基点 ${rbase:0:12} から）: 枝の変更が見る物に当たる重いゲートは無し"; exit 0; fi
+            echo "gates: --related（基点 ${rbase:0:12} から）: $rel" >&2
+            mode=list; read -ra tags <<< "$rel" ;;
         --all) mode=full; withzig=1 ;;
         --release) level=4; echo "gates: --release は --level 4 の旧名（移行の別名）" >&2 ;;
         --nightly) level=3; echo "gates: --nightly は --level 3 の旧名（移行の別名）" >&2 ;;
@@ -108,6 +122,7 @@ while [ $# -gt 0 ]; do
         --fail-fast) failfast=1 ;;
         --part) part=$2; shift ;;
         --list) listonly=1 ;;
+        --toolcheck) toolonly=1 ;;
         --compose) composeonly=1 ;;
         *) echo "gates: unknown argument $1"; exit 2 ;;
     esac
@@ -123,6 +138,7 @@ case "$level" in
     4) [ "$mode" = list ] || mode=release; cache=0 ;;
     *) echo "gates: --level は 1〜4（1 = 変更の検証・2 = 合成の検証・3 = 包括の網・4 = リリース）"; exit 2 ;;
 esac
+if [ "$listonly$toolonly" = 00 ]; then source scripts/stagelib.sh; runlock scripts/gates.sh "${ARGS[@]}"; fi
 [ "${SOBER_GATES_COLD:-}" = 1 ] && cache=0
 [ "$cache" = 1 ] || memo=0
 
@@ -179,6 +195,7 @@ declare -A GTAG=(
     [analyzer_neg]="parse load desugar analyzer"
     [secretdump]="load desugar analyzer"
     [effectsdump]="load desugar analyzer"
+    [semdump]="load desugar analyzer"
     [efftrace]="load desugar analyzer lower backend"
     [fixcheck]="load desugar analyzer"
     [uniqfreeze]="desugar analyzer lean"
@@ -187,6 +204,8 @@ declare -A GTAG=(
     [doubles]="load desugar analyzer lower backend"
     [jsonsuite]="load lower backend"
     [unittest]="lex parse load desugar check lower backend"
+    [unittest_mut]="lex parse load desugar check lower backend"
+    [unittest_mut2]="lex parse load desugar check lower backend"
     [x86enc]="lower backend"
     [r11lint]="lower"
     [trapprobe]="lower backend"
@@ -214,6 +233,7 @@ declare -A GTAG=(
     [racheck]="lower backend"
     [ragap]="lower backend"
     [reqinst]="lower backend"
+    [reqinstmut]="lower backend"
     [ringinst]="lower backend"
     [sortcheck]="lower backend"
     [matchlencheck]="lower backend"
@@ -236,6 +256,7 @@ declare -A GTAG=(
     [cacheaudit]="all"
     [incrbuild_self]="all"
     [incrbuild_ex]="all"
+    [incrwedit]="all"
     [incrmut]="all"
     [incrcheck_self]="check desugar load"
     [incrcheck_ex]="check desugar load"
@@ -262,6 +283,7 @@ declare -A GTAG=(
     [slowcheck]="lower backend"
     [signprobe]="lower backend"
     [pid1stop]="lower backend"
+    [stopcheck]="lower backend"
     [logcheck]="lower backend"
     [mdwecheck]="lower backend"
     [vaslot]="lower backend"
@@ -292,7 +314,10 @@ declare -A GTAG=(
 # 長いものから（並列の詰め順 — 2026-10-27にR1の実測の札で並べ直した: selfparの並列化〔R0〕で最長の札がincrbuild / leanbatch / hermeticの群に移った）。フェーズ3のキャッシュの検査4本（incrmut / incrbuild / incrrace / cacheaudit — 3〜4分ずつ）はstagesの直後に置く —
 # 後ろに置くと最後に長い札が重なって --full の wall が伸びる（R3 の 766 s — report-1204 3 節）
 # incrmut は単独で最長の札（冷の --full で 900 s 級）— 13 番目に置くと開始が 5 分近く遅れて臨界路になるので先頭に置く
-ORDER=(incrmut zigtest incrbuild_self incrbuild_ex leanbatch hermetic implicitfreeze cachesplit pkgfin splitcache selfhost_check stages nextgen elfeq incrrace iouring selfpar xpar buildcwd incrcheck_self incrcheck_ex watchcheck testreplay quickfuzz cover mutate guidetest fnpkg modcheck a1oracle memcheck errtrace typerdiff efftrace cachekey streq strix fitcheck profcov numpert sobi obs cacheaudit tyorder selfhost_ll selfhost_e2e selfhost_lower selfhost_fmt selfhost_load toolcheck pkgcheck selfhost_parse io_args passes regionbound checkverdict checksplit checkpos panicmsg optdiff corejson irtext lltext llcheck astjson loaderjson selfhost_lex pool_oracle analyzer_neg secretdump effectsdump fixcheck uniqfreeze sobertest doubles jsonsuite unittest x86enc r11lint trapprobe seqpar lparcfg schedvec schedfuzz parbudget cutstat vecchk mapfuse partinl docsync clidoc outline doclead benchsync confsync maprepr ubfstat framestat racheck ragap reqinst ringinst sortcheck matchlencheck keepcheck jcleancheck jsonmark flatecheck ctcheck cryptocheck tlsfsm tlsfuzz tls12interop h2spec iterregion rflowmeter fnhash tyhash gatememo gateenv httpcheck fdcap mapcap parkres acceptretry slowcheck signprobe starve tschain fusecheck wincheck stackcheck segvcheck areacheck pincheck oversub laypin pid1stop logcheck mdwecheck vaslot refs stdref rootsync tzsync datadce corevec kindwit kindbuild kindexpand kindinfer writeform genmono extract axes obs_zig hermetic_zig ir_roundtrip)
+ORDER=(incrmut zigtest incrbuild_self incrbuild_ex incrwedit leanbatch hermetic implicitfreeze cachesplit pkgfin splitcache selfhost_check stages nextgen elfeq incrrace iouring selfpar xpar buildcwd incrcheck_self incrcheck_ex watchcheck testreplay quickfuzz cover mutate guidetest fnpkg modcheck a1oracle memcheck errtrace typerdiff efftrace cachekey streq strix fitcheck profcov numpert sobi obs cacheaudit tyorder selfhost_ll selfhost_e2e selfhost_lower selfhost_fmt selfhost_load toolcheck pkgcheck selfhost_parse io_args passes regionbound checkverdict checksplit checkpos panicmsg optdiff corejson irtext lltext llcheck astjson loaderjson selfhost_lex pool_oracle analyzer_neg secretdump semdump effectsdump fixcheck uniqfreeze sobertest doubles jsonsuite unittest unittest_mut unittest_mut2 x86enc r11lint trapprobe seqpar lparcfg schedvec schedfuzz parbudget cutstat vecchk mapfuse partinl docsync clidoc outline doclead benchsync confsync maprepr ubfstat framestat racheck ragap reqinst reqinstmut ringinst sortcheck matchlencheck keepcheck jcleancheck jsonmark flatecheck ctcheck cryptocheck tlsfsm tlsfuzz tls12interop h2spec iterregion rflowmeter fnhash tyhash gatememo gateenv httpcheck fdcap mapcap parkres acceptretry slowcheck signprobe starve tschain fusecheck wincheck stackcheck segvcheck areacheck pincheck oversub laypin pid1stop stopcheck logcheck mdwecheck vaslot refs stdref rootsync tzsync datadce corevec kindwit kindbuild kindexpand kindinfer writeform genmono extract axes obs_zig hermetic_zig ir_roundtrip)
+# 打ち切りの番人の検査だけに使う2つの模擬のゲート（--gate で名前を指定して回す・ふつうの組には入らない）
+if [ "${GATES_STAGESIM:-}" = 1 ]; then ORDER+=(stagesim_q1 stagesim_q2 stagesim_s stagesim_p stagesim_p2); for g in stagesim_q1 stagesim_q2 stagesim_s stagesim_p stagesim_p2; do GTAG[$g]=sim; done; fi
+if [ "${GATES_HANGSIM:-}" = 1 ]; then ORDER+=(hangsim_stall hangsim_busy); GTAG[hangsim_stall]=sim; GTAG[hangsim_busy]=sim; fi
 
 auto_tags() { # 変更ファイル → タグ（推定できない変更は all）
     local f
@@ -312,13 +337,13 @@ auto_tags() { # 変更ファイル → タグ（推定できない変更は all�
             scripts/a1oracle.sh|testdata/a1/*|src/compiler/tools/a1dump/*) echo desugar ;;
             scripts/doubles.sh|testdata/doubles/*|testdata/cells/*|testdata/cells.expect|testdata/celldie/*) echo load ;;
             scripts/jsonsuite.sh|testdata/jsontestsuite/*|scripts/oracles/jsonsuite.go) echo backend ;;
-            scripts/unittest.sh|src/compiler/*_test.sober) echo all ;;
+            scripts/unittest.sh|scripts/unittest_mut.sh|scripts/unittest_mut2.sh|src/compiler/*_test.sober) echo all ;;
             src/compiler/lexer/*|src/compiler/tools/lexdump/*) echo lex ;;
             src/compiler/parser/*|src/compiler/ast/*|src/compiler/tools/parsedump/*) echo parse ;;
             src/compiler/printer/*|src/compiler/tools/fmtdump/*) echo fmt ;;
             src/compiler/loader/*|src/compiler/tools/loaderdump/*) echo load ;;
             src/compiler/desugar/*|src/compiler/tools/desugardump/*) echo desugar ;;
-            src/compiler/analyzer/*|scripts/pool_oracle.sh|scripts/errtrace.sh|scripts/analyzer_neg.sh|scripts/secretdump.sh|testdata/secretdump/*|scripts/effectsdump.sh|testdata/effectsdump/*|scripts/efftrace.sh|scripts/efftrace.ts|scripts/fixcheck.sh|testdata/fix/*|testdata/fixgold/*) echo analyzer ;;
+            src/compiler/analyzer/*|scripts/pool_oracle.sh|scripts/errtrace.sh|scripts/analyzer_neg.sh|scripts/secretdump.sh|testdata/secretdump/*|scripts/effectsdump.sh|testdata/effectsdump/*|scripts/semdump.sh|testdata/semdump/*|scripts/efftrace.sh|scripts/efftrace.ts|scripts/fixcheck.sh|testdata/fix/*|testdata/fixgold/*) echo analyzer ;;
             src/compiler/checker/*|src/compiler/tools/checkdump/*|src/compiler/tools/sobercheck/*) echo check ;;
             scripts/selfpar.sh|testdata/selfpar/*|scripts/checkstats.sh) echo check ;;
             scripts/nextgen.sh|scripts/xpar.sh|scripts/buildcwd.sh) echo lower ;;
@@ -332,7 +357,7 @@ auto_tags() { # 変更ファイル → タグ（推定できない変更は all�
             scripts/selfhost_desugar.sh|scripts/corejson.sh) echo desugar ;;
             scripts/selfhost_check.sh|scripts/selfhost_e2e.sh|scripts/checkmut.ts|scripts/corevec.sh) echo check ;;
             scripts/obs.sh|scripts/hermetic.sh|scripts/pkgcheck.sh|scripts/io_args.sh|scripts/x86enc.sh|scripts/elfeq.sh|scripts/elfeq.list) echo backend ;;
-            scripts/selfhost_lower.sh|scripts/lparcfg.sh|scripts/lparcfg.ts|scripts/trapprobe.sh|testdata/trapprobe/*|scripts/seqpar.sh|scripts/seqpar.list|scripts/schedvec.sh|scripts/schedvec.ts|scripts/schedvec.list|scripts/schedfuzz.sh|scripts/schedfuzz.list|testdata/readyspill/*|scripts/parbudget.sh|testdata/parbudget/*|scripts/cutstat.sh|scripts/vecchk.sh|scripts/mapfuse.sh|scripts/partinl.sh|scripts/maprepr.sh|scripts/streq.sh|scripts/strix.sh|scripts/sortcheck.sh|scripts/matchlencheck.sh|testdata/matchlen/*|scripts/keepcheck.sh|testdata/keepcheck/*|scripts/jcleancheck.sh|testdata/jclean/*|scripts/jsonmark.sh|testdata/jsonmark/*|scripts/iterregion.sh|scripts/rflowmeter.sh|testdata/sortcheck/*|scripts/flatecheck.sh|testdata/flatecheck/*|scripts/ctcheck.sh|testdata/ctcheck/*|scripts/cryptocheck.sh|scripts/ubfstat.sh|scripts/ubfstat.list|scripts/framestat.sh|scripts/framestat.list|scripts/racheck.sh|scripts/mirgen.ts|scripts/ragap.sh|scripts/ragap.list|scripts/ragap/*|scripts/reqinst.sh|scripts/reqinst.ts|scripts/ringinst.sh|scripts/fitcheck.sh|scripts/profcov.sh|scripts/profgen.*|scripts/numpert.sh|scripts/tyorder.sh|scripts/cacheaudit.sh|scripts/incrbuild.sh|scripts/incrmut.sh|scripts/incrrace.sh|scripts/iouring.sh|testdata/dlchain/*|scripts/httpcheck.sh|scripts/fdcap.sh|testdata/fdcap/*|scripts/mapcap.sh|scripts/mapcap.ts|testdata/mapcap/*|scripts/parkres.sh|scripts/parkres.ts|testdata/parkres/*|scripts/acceptretry.sh|testdata/acceptretry/*|testdata/httpcheck/*|scripts/slowcheck.sh|scripts/signprobe.sh|testdata/slowcheck/*|scripts/pid1stop.*|testdata/pid1stop/*|scripts/logcheck.*|testdata/logcheck/*|scripts/mdwecheck.sh|testdata/mdwe/*|scripts/vaslot.sh|testdata/vaslot/*|scripts/starve.sh|testdata/starve/*|scripts/tschain.sh|testdata/delaylat/*|scripts/fusecheck.sh|scripts/wincheck.sh|scripts/stackcheck.*|scripts/segvcheck.sh|testdata/segvcheck/*|scripts/areacheck.*|testdata/areacheck/*|scripts/pincheck.sh|testdata/pin/*|scripts/oversub.sh|testdata/oversub/*|scripts/laypin.*|testdata/wincheck/*|testdata/cutstat/*|scripts/optdiff.sh|scripts/r11lint.sh|scripts/typerdiff.sh|scripts/irtext.sh|scripts/lltext.sh|scripts/llcheck.sh|scripts/selfhost_ll.sh|scripts/stages.sh|scripts/selfhost_cli.sh|scripts/passes.sh|scripts/regionbound.sh|scripts/memcheck.sh|testdata/memcheck/*) echo lower ;;
+            scripts/selfhost_lower.sh|scripts/lparcfg.sh|scripts/lparcfg.ts|scripts/trapprobe.sh|testdata/trapprobe/*|scripts/seqpar.sh|scripts/seqpar.list|scripts/schedvec.sh|scripts/schedvec.ts|scripts/schedvec.list|scripts/schedfuzz.sh|scripts/schedfuzz.list|testdata/readyspill/*|scripts/parbudget.sh|testdata/parbudget/*|scripts/cutstat.sh|scripts/vecchk.sh|scripts/mapfuse.sh|scripts/partinl.sh|scripts/maprepr.sh|scripts/streq.sh|scripts/strix.sh|scripts/sortcheck.sh|scripts/matchlencheck.sh|testdata/matchlen/*|scripts/keepcheck.sh|testdata/keepcheck/*|scripts/jcleancheck.sh|testdata/jclean/*|scripts/jsonmark.sh|testdata/jsonmark/*|scripts/iterregion.sh|scripts/rflowmeter.sh|testdata/sortcheck/*|scripts/flatecheck.sh|testdata/flatecheck/*|scripts/ctcheck.sh|testdata/ctcheck/*|scripts/cryptocheck.sh|scripts/ubfstat.sh|scripts/ubfstat.list|scripts/framestat.sh|scripts/framestat.list|scripts/racheck.sh|scripts/mirgen.ts|scripts/ragap.sh|scripts/ragap.list|scripts/ragap/*|scripts/reqinst.sh|scripts/reqinst.ts|scripts/ringinst.sh|scripts/fitcheck.sh|scripts/profcov.sh|scripts/profgen.*|scripts/numpert.sh|scripts/tyorder.sh|scripts/cacheaudit.sh|scripts/incrbuild.sh|scripts/incrmut.sh|scripts/incrrace.sh|scripts/iouring.sh|testdata/dlchain/*|scripts/httpcheck.sh|scripts/fdcap.sh|testdata/fdcap/*|scripts/mapcap.sh|scripts/mapcap.ts|testdata/mapcap/*|scripts/parkres.sh|scripts/parkres.ts|testdata/parkres/*|scripts/acceptretry.sh|testdata/acceptretry/*|testdata/httpcheck/*|scripts/slowcheck.sh|scripts/signprobe.sh|testdata/slowcheck/*|scripts/pid1stop.*|testdata/pid1stop/*|scripts/stopcheck.*|testdata/stopcheck/*|scripts/logcheck.*|testdata/logcheck/*|scripts/mdwecheck.sh|testdata/mdwe/*|scripts/vaslot.sh|testdata/vaslot/*|scripts/starve.sh|testdata/starve/*|scripts/tschain.sh|testdata/delaylat/*|scripts/fusecheck.sh|scripts/wincheck.sh|scripts/stackcheck.*|scripts/segvcheck.sh|testdata/segvcheck/*|scripts/areacheck.*|testdata/areacheck/*|scripts/pincheck.sh|testdata/pin/*|scripts/oversub.sh|testdata/oversub/*|scripts/laypin.*|testdata/wincheck/*|testdata/cutstat/*|scripts/optdiff.sh|scripts/r11lint.sh|scripts/typerdiff.sh|scripts/irtext.sh|scripts/lltext.sh|scripts/llcheck.sh|scripts/selfhost_ll.sh|scripts/stages.sh|scripts/selfhost_cli.sh|scripts/passes.sh|scripts/regionbound.sh|scripts/memcheck.sh|testdata/memcheck/*) echo lower ;;
             scripts/checkverdict.sh|testdata/checkverdict/*) echo check; echo docs ;;
             scripts/checkpos.sh|scripts/checkpos.ts|scripts/incrcheck.sh|scripts/watchcheck.sh|testdata/watchcheck/*) echo check ;;
             scripts/refs.sh|scripts/alphacheck.sh|scripts/alphamap.ts|src/compiler/tools/refs/*|testdata/refs/*) echo load ;;
@@ -375,6 +400,13 @@ declare -A TAG=()
 for t in "${tags[@]}"; do TAG[$t]=1; done
 [ "$mode" = fast ] && [ -n "${TAG[all]:-}" ] && mode=full
 
+# 独りで回すゲート（gatedeps.txt の @solo — 時間に依る待ちと、実測を線と比べる計測）: 並列の段が全部終わった後に、GATES_SOLO_J 本（既定2）ずつ回す
+declare -A SOLO=()
+while IFS= read -r g; do [ -n "$g" ] && SOLO[$g]=1; done < <(NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/gatememo.ts place solo)
+# 静かな段のゲート（@quiet — 待ちが主でCPUを使わない・負荷で待ちが時間切れになる）: 並列の段の後に、独りの段と同時に全部を並べる
+declare -A QUIET=()
+while IFS= read -r g; do [ -n "$g" ] && QUIET[$g]=1; done < <(NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/gatememo.ts place quiet)
+if [ "${GATES_STAGESIM:-}" = 1 ]; then QUIET[stagesim_q1]=1; QUIET[stagesim_q2]=1; SOLO[stagesim_s]=1; fi
 declare -A PLACE=()
 for pl in train nightly; do
     while IFS= read -r g; do [ -n "$g" ] && PLACE[$g]=$pl; done < <(NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/gatememo.ts place "$pl")
@@ -419,16 +451,75 @@ if [ -n "$part" ]; then
     [ "${#sel[@]}" -gt 0 ] || { echo "gates: --part $part — この part に入るゲートが無い"; exit 2; }
 fi
 if [ "$listonly" = 1 ]; then printf '%s\n' "${sel[@]}"; exit 0; fi
+# 木の外から持ってくる道具（gitに入らず、gates.shも作らないもの）が、選んだゲートの分だけそろっているか。足りなければ、名前と置き方を全部出して止まる。
+# --toolcheck: この確認だけをして終わる（待ち行列に並ぶ前に呼ぶ）。同じリポジトリの別の作業木にあれば、そこから写すコマンドを出す
+tool_missing=0
+tool_need() { # $1 = 使うゲート・$2 = 有無を見るファイル・$3 = 写すディレクトリ・$4 = 作るコマンド（$2 と $3 は木のルートからの相対）
+    local t from=""
+    [ -e "$ROOT/$2" ] && return 0
+    tool_missing=1
+    while read -r t; do [ -e "$t/$2" ] && { from=$t; break; }; done < <(git worktree list --porcelain 2> /dev/null | sed -n 's/^worktree //p')
+    echo "gates: $2 not found (needed by $1)"
+    [ -n "$from" ] && echo "  copy:  mkdir -p $ROOT/$(dirname "$3") && cp -a $from/$3 $ROOT/$(dirname "$3")/"
+    echo "  make:  cd $ROOT && $4"
+}
+# Lean の実行ファイル（sober-check・sober-gen・sober-extract）は scripts/leanbin.sh がそろえる（作業木の lean/ の中身の鍵で、共有の置き場から写すか、
+# 鍵つきで1本ずつ建てる）。--toolcheck（待ち行列の前）はそろっているかだけを見て、建ては回の中（待ち行列の枠の内）で行う。SOBER_CHECK を渡した回と、
+# GATES_PREBUILT=1 の回（gatemut の写し — .git が無く鍵が決まらない。lean/.lake の成果物は元の木で leanbin.sh が確かめた物を写してある）は見ない
+if [ -z "${SOBER_CHECK:-}" ] && [ "${GATES_PREBUILT:-}" != 1 ]; then
+    if [ "$toolonly" = 1 ]; then
+        scripts/leanbin.sh --check || echo "  (the run builds or copies them first — scripts/leanbin.sh)"
+    else
+        scripts/leanbin.sh || { echo "gates: FAIL: scripts/leanbin.sh could not provide the Lean tools, no gate was run"; exit 1; }
+    fi
+fi
+for g in "${sel[@]}"; do
+    case "$g" in
+        h2spec) tool_need h2spec out/h2spec/h2spec out/h2spec "scripts/h2spec-fetch.sh   # network" ;;
+        tlsfuzz) tool_need tlsfuzz out/tlsfuzz/.stamp out/tlsfuzz "scripts/tlsfuzz-fetch.sh   # network" ;;
+    esac
+done
+[ "$tool_missing" = 0 ] || { echo "gates: FAIL: tools are missing, no gate was run"; exit 1; }
+[ "$toolonly" = 0 ] || { echo "gates: tools ok (${#sel[@]} gates)"; exit 0; }
 if [ -z "$J" ]; then
     conc=$(( ${#sel[@]} < G ? ${#sel[@]} : G ))
     J=$(( $(nproc) / conc ))
+    # ゲートを1本か少数だけ選んだ時も、機械の半分まで（ほかの実行と並んで走る）
+    [ "$J" -le $(( $(nproc) / 2 )) ] || J=$(( $(nproc) / 2 ))
     [ "$J" -ge 4 ] || J=4
 fi
+# 中の並列1本あたりのメモリの見込み（gatedeps.txt の @jobmem <MB>: ゲート…・GATES_JOBMEM="<ゲート>=<MB> …" は検査が足す分）。
+# 宣言のあるゲートの --jobs は、始める時の空きメモリの半分に入る本数まで下げる（4本より下には下げない。--jobs を明示した時も同じ）
+declare -A JM=()
+while read -r m gs; do for x in $gs; do JM[$x]=$m; done; done < <(sed -n 's/^@jobmem \([0-9][0-9]*\): *\([^#]*\).*/\1 \2/p' scripts/gatedeps.txt)
+for x in ${GATES_JOBMEM:-}; do JM[${x%%=*}]=${x#*=}; done
+jobfit() { # jobfit <ゲート> <本数> → メモリに入る本数
+    local m=${JM[$1]:-} a n=$2 c
+    if [ -n "$m" ] && [ "$n" -gt 4 ]; then
+        a=${GATES_MEMAVAIL_MB:-$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)}
+        c=$(( a / 2 / m )); [ "$c" -ge 4 ] || c=4
+        [ "$n" -le "$c" ] || n=$c
+    fi
+    echo "$n"
+}
 
-CACHE=$ROOT/scripts/.gatecache
+CACHE=${GATES_CACHE:-$ROOT/scripts/.gatecache}   # GATES_CACHE = 木の鍵・ログ・記録の印の置き場（gateenv の段の模擬が、走っている gates.sh の中から別の置き場で回す）
 LOGS=$CACHE/logs
 # 落ちたゲートのログの置き場（LOGS は実行ごとに消すので、その外。サマリが写す）
 FAILED=$CACHE/failed
+# 同じ木で gates.sh を並べない: 始めに LOGS を消し、ログ・記録の印（<gate>.hit など）・道具の置き場・ゲートが木に書く出力を木の中で共有するので、
+# 後から来た実行が先の実行のログを消して、先の実行のゲートが理由の行を残さずに落ちる。後から来た方を止める（鍵の持ち主が死んでいれば取り直す）
+TREELOCK=$CACHE/run.lock
+mkdir -p "$CACHE"
+source scripts/gatelib.sh
+# ディスクの空き（gatelib.sh の disk_low）: 始める前に足りなければ、1本も走らせずに止まる。走っている間は memguard が5秒ごとに見て、最初に割った時を $W/disk に残す
+DISKS=("$ROOT" "${TMPDIR:-/tmp}" "$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null || echo "$ROOT")")
+if dl=$(disk_low "${DISKS[@]}"); then
+    read -r dp da dm <<< "$dl"
+    echo "gates: FAIL: not enough disk space, no gate was run: $dp has $da MB free, less than $dm MB (GATES_DISK_MIN_GB)"; exit 1
+fi
+disk_check() { [ -s "$W/disk" ] || { local l; l=$(disk_low "${DISKS[@]}") && echo "$l $(( $(date +%s) - T0 ))" > "$W/disk"; }; }
+tree_lock "$TREELOCK" "${ARGS[*]}" || exit 2
 rm -rf "$LOGS"
 mkdir -p "$CACHE"
 mkdir -p "$LOGS"
@@ -454,7 +545,26 @@ status() { # $1 = phase、$2 = 結果の要約の JSON（done のときだけ）
         printf '}\n'
     } > "$tmpf" && mv -f "$tmpf" "$STATUS"
 }
-trap '[ "${STATUS_DONE:-0}" = 1 ] || status aborted; rm -rf "$W"' EXIT
+# 走っている gates.sh の札（gitの共通ディレクトリの gates-active/ — 木ごとに1つ・10秒ごとに触る）: 並べ方が time のとき、ほかの木の gates.sh の
+# 札（120秒以内に触られた物）があれば、幅の上限 BT を半分にする。待ち行列はふつうの実行を2本まで同時に走らせるので、どちらも機械の全部を前提にすると
+# 幅の和が CPU の数の2倍を越える。判定は幅に依らない（並べ方と時間だけが変わる）
+ACTIVE_DIR=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null)/gates-active
+ACTIVE_ME=$ACTIVE_DIR/$(printf '%s' "$ROOT" | sha256sum | cut -c1-8).$
+# 札の中身 = train（列車の組 — --level 2 --from=…）か branch。列車は、相手も列車の時だけ半分にする（枝の側が譲る — 12-20 の train180 は、枝と重なった
+# 24分を幅の半分で走り、臨界の incrbuild_self の始まりが遅れて level 2 が 1076 → 1633秒に延びた）
+ME_KIND=branch; [ "$level" = 2 ] && [ -n "$carry" ] && ME_KIND=train
+mkdir -p "$ACTIVE_DIR" 2> /dev/null && echo "$ME_KIND" > "$ACTIVE_ME" 2> /dev/null
+peers() { # $1 = 中身で絞る（train）・無ければ全部
+    local f n=0
+    for f in $(find "$ACTIVE_DIR" -maxdepth 1 -type f -mmin -2 ! -name "$(basename "$ACTIVE_ME")" 2> /dev/null); do
+        [ -z "${1:-}" ] || grep -qx "$1" "$f" 2> /dev/null || continue
+        n=$((n + 1))
+    done
+    echo "$n"
+}
+bt_now() { if [ "$(peers $([ "$ME_KIND" = train ] && echo train))" -gt 0 ]; then echo $(( BT_FULL / 2 )); else echo "$BT_FULL"; fi; }
+bt_say() { [ "$BT" = "${BT_SAID:-$BT_FULL}" ] || echo "gates: width ≤ $BT threads from $(date +%H:%M:%S) ($( [ "$BT" = "$BT_FULL" ] && echo "no other gates.sh" || echo "another gates.sh is running"))"; BT_SAID=$BT; }
+trap '[ "${STATUS_DONE:-0}" = 1 ] || status aborted; rm -rf "$W" "$TREELOCK" "$ACTIVE_ME"' EXIT
 status build
 
 # ── 1. 共有ビルド ──
@@ -471,10 +581,10 @@ grep -q 'stage2 rebuilt' "$LOGS/build.log" && s2note="stage2 rebuilt" || s2note=
 SOBER=$ROOT/bin/sober
 export SOBER
 export SOBER_CHECK=${SOBER_CHECK:-$ROOT/lean/.lake/build/bin/sober-check}
-[ -x "$SOBER_CHECK" ] || { echo "gates: $SOBER_CHECK not found (cd lean && lake build sober-check sober-gen sober-extract)"; exit 1; }
+[ -x "$SOBER_CHECK" ] || { echo "gates: $SOBER_CHECK not found (run scripts/leanbin.sh)"; exit 1; }
 # Leanの道具（sober-gen — tlsfsm・corevec・selfhost_check・extract／sober-extract — extract）はここで1回ビルドする。ゲートの中でビルドすると、
 # 並走する2本の lake build が実行中の道具を書き直してETXTBSYになり、ビルドしないゲートは順序次第で道具が無い（新しいworktreeの最初の --full）
-if [ "$prebuilt" = 0 ] && ! (cd lean && lake build sober-gen sober-extract) >> "$LOGS/build.log" 2>&1; then echo "gates: FAIL lake build sober-gen sober-extract (see $LOGS/build.log)"; exit 1; fi
+# sober-gen・sober-extract は上の scripts/leanbin.sh がそろえた（lake build をここで呼ぶと、写した実行ファイルを建て直してしまう）
 export GATES_LEANTOOLS=1   # tlsfsm・extractは、これがあれば自分でビルドしない
 # tool は sober バイナリ・compiler/・std/ の内容ハッシュが前回と同じなら前回のビルドを使う（scripts/.gatecache/bin）
 source scripts/gatelib.sh
@@ -557,8 +667,10 @@ run_gate() { # $1 = ゲート名。終了コードと所要を $W/res/<gate> に
         local gc
         gc=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
         export INCRMUT_MEMO_DIR=${GATEMEMO_SHARED:-$([ -n "$gc" ] && echo "$gc/gatememo" || echo "$ROOT/scripts/.gatecache/memo")}/incrmut
+        # selfhost_check の Lean の判定の覚え（gatelib.sh の lean_batch — 入力の中身と sober-check の像のハッシュが鍵）。夜の level 3・4 と --no-cache では渡さない
+        export SELFHOST_LEAN_MEMO=${INCRMUT_MEMO_DIR%/incrmut}/lean SELFHOST_LEAN_SRC="$(git rev-parse --short=12 HEAD 2> /dev/null)"
     else
-        unset INCRMUT_MEMO_DIR
+        unset INCRMUT_MEMO_DIR SELFHOST_LEAN_MEMO SELFHOST_LEAN_SRC
     fi
     mkdir -p "$W/meas"
     : > "$GATE_MEAS"
@@ -581,6 +693,8 @@ run_gate() { # $1 = ゲート名。終了コードと所要を $W/res/<gate> に
         # G-e（3'' M3）: 小分けのcheck（`check --split`）の出力 ≡ 一括のゴールデン（testdata/checkverdict）。全数はsplitcacheの冷の相（格納場所に書く小分け — リリースの組）が覆うので、
         # ここは格納場所なしの小分けのパスの抜き取り
         checksplit) CV_SAMPLE=eighth scripts/checkverdict.sh --split > "$LOGS/$g.log" 2>&1 || ec=$? ;;
+        # unittest = 素のテスト・unittest_mut = ミュータントと別の構成の実行（scripts/unittest_mut.sh — 2本に分けて並べる。クリティカルパスの約半分ずつ）
+        unittest) scripts/unittest.sh --part plain > "$LOGS/$g.log" 2>&1 || ec=$? ;;
         selfhost_check) scripts/selfhost_check.sh --fast > "$LOGS/$g.log" 2>&1 || ec=$? ;;
         # corevec v2: golden の一致 + 被覆ラチェット + 全数を sober-check のバッチ経路で照合
         corevec) scripts/corevec.sh --binary > "$LOGS/$g.log" 2>&1 || ec=$? ;;
@@ -601,9 +715,15 @@ run_gate() { # $1 = ゲート名。終了コードと所要を $W/res/<gate> に
         # incrbuild も同じ形で2本に（柱3 — 例題・testdata・bench だけのコミットでは自己のチェーンが記録に当たる）
         incrbuild_self) scripts/incrbuild.sh --self > "$LOGS/$g.log" 2>&1 || ec=$? ;;
         incrbuild_ex) scripts/incrbuild.sh --ex > "$LOGS/$g.log" 2>&1 || ec=$? ;;
+        # 束のキャッシュの編集つきの照合（incrwedit.sh — 種は木から・穴の形の題材 + 種で選ぶ例題に自動の編集を当てる）
+        incrwedit) scripts/incrwedit.sh > "$LOGS/$g.log" 2>&1 || ec=$? ;;
         incrcheck_ex) scripts/incrcheck.sh --ex > "$LOGS/$g.log" 2>&1 || ec=$? ;;
-        # 夜とリリースの組（冷）だけ、spillの下界と線（千分率）もログに出す。判定は費用の列だけで、どの組でも同じ
-        ragap) scripts/ragap.sh $([ "$level" = 3 ] || [ "$level" = 4 ] && echo --lb) > "$LOGS/$g.log" 2>&1 || ec=$? ;;
+        ragap) scripts/ragap.sh > "$LOGS/$g.log" 2>&1 || ec=$? ;;
+        # 打ち切りの番人の検査（GATES_HANGSIM=1 のときだけ組に入る）: 止まるゲート（sleepだけ）と遅いだけのゲート（CPUを使い続ける）
+        # 段の模擬（GATES_STAGESIM=1）: 静かな段・独りの段・ふつうの段に置いた 1 秒のゲート。gateenv が、段の組み合わせごとに全部が結果を持つことを見る
+        stagesim_*) { sleep 1; echo "$g: ok"; } > "$LOGS/$g.log" 2>&1 ;;
+        hangsim_stall) sleep "${GATES_HANGSIM_SECS:-100000}" > "$LOGS/$g.log" 2>&1 || ec=$? ;;
+        hangsim_busy) { e=$(( $(date +%s) + ${GATES_HANGSIM_SECS:-100000} )); while [ "$(date +%s)" -lt "$e" ]; do :; done; echo "hangsim_busy: done"; } > "$LOGS/$g.log" 2>&1 || ec=$? ;;
         *) "scripts/$g.sh" > "$LOGS/$g.log" 2>&1 || ec=$?
             if [ -f "$LOGS/$g.mutspot" ]; then
                 echo "#mutants (spot): scripts/$g.sh --mutants" >> "$LOGS/$g.log"
@@ -629,6 +749,8 @@ run_gate() { # $1 = ゲート名。終了コードと所要を $W/res/<gate> に
     # （times は組み込みのままファイルへ — パイプや $(…) の子では子自身の値になる）
     times > "$W/cpu/$g.raw"
     awk 'NR == 2 { t = 0; for (i = 1; i <= 2; i++) { split($i, a, "m"); t += a[1] * 60 + a[2] } printf "%d\n", t + 0.5 }' "$W/cpu/$g.raw" > "$W/cpu/$g"
+    # user と sys を分けて（cpu.tsv の6・7列目）: sys が大きいゲート（プロセスの起動・初めて触るページのフォールトが多い形）を見分ける
+    awk 'NR == 2 { for (i = 1; i <= 2; i++) { split($i, a, "m"); v[i] = a[1] * 60 + a[2] } printf "%d\t%d\n", v[1] + 0.5, v[2] + 0.5 }' "$W/cpu/$g.raw" > "$W/cpu/$g.us"
 }
 mkdir -p "$W/res" "$W/cpu"
 run=("${sel[@]}")
@@ -645,7 +767,8 @@ if [ "$memo" = 1 ]; then
     # 鍵はゲートを走らせる前に計算する（木はゲートの間は変えない規律）。HIT のゲートは結果のファイルを HIT で書いて飛ばす
     s=$(date +%s)
     rm -rf scripts/.gatecache/memo/rejudge
-    if GATEMEMO_TKEY="$tkey" NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/gatememo.ts check "${sel[@]}" > "$W/memo" 2> "$LOGS/gatememo-check.log"; then
+    # 列車の level 2 は @nondet（判定が時間・負荷に依る）を記録で済ませずに走らせる（合成が @nondet を同じコミットの記録でしか数えないのと揃える）
+    if GATEMEMO_TKEY="$tkey" NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/gatememo.ts check $([ "$mode" = train ] && echo --fresh-nondet) "${sel[@]}" > "$W/memo" 2> "$LOGS/gatememo-check.log"; then
         run=()
         hits=()
         rejudged=()
@@ -700,7 +823,13 @@ fi
 carried=()
 carrynote=""
 if [ "$mode" = train ]; then
-    if NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/carry.ts "$carry" > "$W/carry" 2> "$LOGS/carry.log"; then
+    NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/carry.ts "$carry" > "$W/carry" 2> "$LOGS/carry.log"; crc=$?
+    # 引数の誤り（carry.ts の終了 2）は持ち越しの断りではなく --from の形の誤り: 全部を走らせずに止める
+    if [ "$crc" = 2 ]; then
+        echo "gates: --from の形の誤り（$(tail -n 1 "$LOGS/carry.log" | cut -c1-160)）。形 = --from=<基点>:<枝の先端>,<枝の先端>…"
+        exit 2
+    fi
+    if [ "$crc" = 0 ]; then
         declare -A CAR=()
         while read -r k g; do [ "$k" = CARRY ] && CAR[$g]=1; done < "$W/carry"
         rest=()
@@ -720,7 +849,8 @@ if [ "$mode" = train ]; then
         [ -n "$cspot" ] && checkhit+=("$cspot")
         carrynote="carry: ${#carried[@]} carried from $carry (re-run 1 of them: ${cspot:-none})"
     else
-        carrynote="carry: refused — all gates run ($(grep -m1 '^NOCARRY' "$W/carry" | cut -c9- | cut -c1-140))"
+        why=$(grep -m1 '^NOCARRY' "$W/carry" | cut -c9- | cut -c1-140)
+        carrynote="carry: refused — all gates run (${why:-carry.ts の終了 $crc・理由の行なし: $(tail -n 1 "$LOGS/carry.log" | cut -c1-120)})"
         cat "$W/carry" >> "$LOGS/carry.log"
     fi
     echo "gates: $carrynote"
@@ -737,6 +867,7 @@ memguard() { # 5 秒ごとに available を記録（$W/mem）。床 GUARD_MB を
         a=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
         t=$(( $(date +%s) - T0 ))
         echo "$t $a" >> "$W/mem"
+        disk_check
         # ゲートごとのメモリ（プロセスの木の RSS の和 — 共有のページは二重に数えるので多めに出る）のピークを $W/peak/<gate> に（A5 の材料・判定には使わない）
         ps -eo pid=,ppid=,rss= | awk -v root=$$ -v me=$BASHPID -v gdir="$W/gpid" '
             { pp[$1] = $2; rss[$1] = $3 }
@@ -781,6 +912,18 @@ memguard() { # 5 秒ごとに available を記録（$W/mem）。床 GUARD_MB を
 memguard &
 GUARD_PID=$!
 # 予算（--budget S）: 起動から S 秒で $W/expired を立て、走行中のゲートを「未走」に記してからプロセスの木ごと止める（結果は書かせない）
+# 打ち切りの証拠: プロセスの木を親から順に1行ずつ（経過が長くCPUの時間が止まっているプロセスが、止まっている本体の候補）
+ps_tree() {
+    local c w
+    ps -o pid=,stat=,etime=,time=,args= -p "$1" 2> /dev/null | cut -c1-300
+    # 待ちの場所（カーネルの関数）。flock で待っているなら、開いている鍵のファイルも出す（どの鍵を誰と取り合っているかを読めるように — F-goldlock1）
+    w=$(cat "/proc/$1/wchan" 2> /dev/null)
+    if [ -n "$w" ] && [ "$w" != 0 ]; then
+        echo "    待ちの場所: $w"
+        case $w in *lock*) find "/proc/$1/fd" -maxdepth 1 -type l -printf '%l\n' 2> /dev/null | grep -E '\.(lock|gen)$' | sed 's/^/    鍵のファイル: /' ;; esac
+    fi
+    for c in $(ps -o pid= --ppid "$1" 2> /dev/null); do ps_tree "$c"; done
+}
 kill_tree() { # $1 = PID。子孫から先に止める
     local c
     for c in $(ps -o pid= --ppid "$1" 2> /dev/null); do kill_tree "$c"; done
@@ -827,8 +970,9 @@ fi
 if [ "$sched" = time ]; then
     mapfile -t run < <(for g in "${run[@]}"; do printf '%s\t%s\n' "${TW[$g]}" "$g"; done | sort -t$'\t' -k1,1nr -s | cut -f2)
     for g in "${run[@]}"; do w=$(( (TC[$g] + TW[$g] / 2) / TW[$g] )); [ "$w" -ge 1 ] || w=1; WD[$g]=$w; done
-    BT=$(( $(nproc) * 5 / 4 ))
-    echo "gates: schedule: longest recorded wall first, running width ≤ $BT threads (records: $TIMES)"
+    BT_FULL=$(( $(nproc) * 5 / 4 ))
+    BT=$BT_FULL
+    echo "gates: schedule: longest recorded wall first, running width ≤ $BT threads, halved while another gates.sh runs (records: $TIMES)"
 else
     echo "gates: schedule: ORDER, -j $G$( [ -f "$TIMES" ] || echo " (no time records yet)")"
 fi
@@ -850,22 +994,50 @@ if [ -f "$TIMES" ]; then
     done < "$TIMES"
 fi
 hang_limit() { echo "${HL[$1]:-${GATES_HANG_NEW:-3600}}"; }
-# ハングの番人（hang_limit の定義の後に起動する — サブシェルは起動の時点の関数と表を写す）: 走っているゲートが打ち切りの上限を越えたら止め、結果を 124（打ち切り）で書く。ログに理由の行を足す
-mkdir -p "$W/hang"
+# ハングの番人（hang_limit の定義の後に起動する — サブシェルは起動の時点の関数と表を写す）: 走っているゲートが打ち切りの上限を越えたら、
+# プロセスの木のCPUの時間の進みを見る。直近 GATES_HANG_WIN 秒（既定600）の増えが GATES_HANG_CPU 秒（既定10）未満なら止まっているとみなして止める。
+# CPUを使い続けているゲートは遅いだけとみなして走らせ続け、上限の3倍（下限3600秒）で止める（空回りの上限）。止めたら結果を 124（打ち切り）で書き、
+# ログにプロセスの木と、どちらの理由で止めたかの行を足す。CPUの時間は木の外で走る仕事（コンテナの中・木から離れたデーモン）を数えない
+HWIN=${GATES_HANG_WIN:-600}
+HCPU=${GATES_HANG_CPU:-10}
+TCK=$(getconf CLK_TCK)
+tree_cpu() { # $1 = PID → 子孫を含むCPUの時間（tick）。生きているプロセスの utime + stime + cutime + cstime（終わった子の分は親の cutime に入る）
+    local c t
+    t=$(sed 's/.*) //' "/proc/$1/stat" 2> /dev/null | awk '{ print $12 + $13 + $14 + $15 }')
+    t=${t:-0}
+    for c in $(ps -o pid= --ppid "$1" 2> /dev/null); do t=$(( t + $(tree_cpu "$c") )); done
+    echo "$t"
+}
+mkdir -p "$W/hang" "$W/hcpu"
 (
     while :; do
         sleep 10
+        touch "$ACTIVE_ME" 2> /dev/null
         for g in $(ls "$W/gpid" 2> /dev/null); do
             { [ -f "$W/res/$g" ] || [ -f "$W/unrun/$g" ] || [ -f "$W/hang/$g" ]; } && continue
             st=$(stat -c %Y "$W/gpid/$g" 2> /dev/null) || continue
+            gp=$(cat "$W/gpid/$g")
             lim=$(hang_limit "$g")
-            el=$(( $(date +%s) - st ))
-            if [ "$el" -gt "$lim" ]; then
-                echo "$lim" > "$W/hang/$g"
-                kill_tree "$(cat "$W/gpid/$g")"
-                echo "FAIL: hang — not finished within ${lim}s（gates.sh の打ち切り: max(記録の wall の中央値 × 4, ${GATES_HANG_MIN:-1200}s)・記録なしは ${GATES_HANG_NEW:-3600}s）" >> "$LOGS/$g.log"
-                echo "124 $el" > "$W/res/$g"
+            now=$(date +%s)
+            el=$(( now - st ))
+            [ "$el" -gt $(( lim - HWIN )) ] || continue
+            c=$(tree_cpu "$gp")
+            echo "$now $c" >> "$W/hcpu/$g"
+            [ "$el" -gt "$lim" ] || continue
+            cap=$(( lim * 3 )); [ "$cap" -ge "${GATES_HANG_CAPMIN:-3600}" ] || cap=${GATES_HANG_CAPMIN:-3600}
+            old=$(awk -v t=$(( now - HWIN )) '$1 <= t { c = $2 } END { print c }' "$W/hcpu/$g")
+            why=
+            if [ -n "$old" ] && [ $(( c - old )) -lt $(( HCPU * TCK )) ]; then
+                why="the gate's processes used $(( (c - old) / TCK ))s of CPU in the last ${HWIN}s (< ${HCPU}s) — stopped, not slow"
+            elif [ "$el" -gt "$cap" ]; then
+                why="still using CPU at ${cap}s (3 × ${lim}s, at least ${GATES_HANG_CAPMIN:-3600}s)"
             fi
+            [ -n "$why" ] || continue
+            echo "$lim" > "$W/hang/$g"
+            { echo "hang: ゲートのプロセスの木（殺す前・pid 状態 経過 CPUの時間 コマンド・待ちの場所）:"; ps_tree "$gp"; } >> "$LOGS/$g.log" 2>&1
+            kill_tree "$gp"
+            echo "FAIL: hang — $why（gates.sh の打ち切り: 上限 max(記録の wall の中央値 × 4, ${GATES_HANG_MIN:-1200}s)・記録なしは ${GATES_HANG_NEW:-3600}s を越えた後、直近 ${HWIN}s のCPUの時間の増えが ${HCPU}s 未満か、上限の3倍〔下限${GATES_HANG_CAPMIN:-3600}s〕を越えたら止める）" >> "$LOGS/$g.log"
+            echo "124 $el" > "$W/res/$g"
         done
     done
 ) &
@@ -890,10 +1062,26 @@ width_note() { # 走っているゲートの幅の和を数え直して書く
     s=$(width_extra)
     alive=" $(jobs -rp | tr '\n' ' ') "
     for pid in "${!RW[@]}"; do case "$alive" in *" $pid "*) s=$((s + RW[$pid])) ;; *) unset "RW[$pid]" ;; esac; done
+    BT=$(bt_now)
     echo "$(( BT - s )) $(date +%s)" > "$WIDTH_FILE.tmp" && mv -f "$WIDTH_FILE.tmp" "$WIDTH_FILE"
 }
 [ "$sched" = time ] && export GATES_WIDTH_FILE=$WIDTH_FILE
+# 記録だけの実行（合否に入れない）: --level 3・4 で ragap を走らせるとき、spillの下界と差の比（scripts/ragap.sh --lb）を別に解いて
+# $LOGS/rec-ragaplb.log に残す。下界は並走の下で20分を越えうるので、ゲートの数・打ち切り・ALL PASSの判定の外に置く。
+# 上限 GATES_REC_MAX 秒（既定3600）を越えたら止めて、要約に記録なしと書く
+REC_PID=
+if { [ "$level" = 3 ] || [ "$level" = 4 ]; } && [[ " ${run[*]} " == *" ragap "* ]]; then
+    ( scripts/ragap.sh --lb > "$LOGS/rec-ragaplb.log" 2>&1; echo $? > "$W/rec-ragaplb.rc" ) &
+    REC_PID=$!
+    disown "$REC_PID"
+    REC_T0=$(date +%s)
+fi
+solo=(); quiet=()
+# 配る幅の勘定: 並列の段でまだ始まっていないゲートの記録の幅の和（独りの段・静かな段のゲートは並列の段の後か途中で別に始まるので数えない。配った後も、これが空きに収まる分だけ配る — ほかのゲートを待たせない）
+rest=0; [ "$sched" = time ] && for x in "${run[@]}"; do [ -n "${SOLO[$x]:-}${QUIET[$x]:-}" ] || rest=$((rest + WD[$x])); done
 for g in "${run[@]}"; do
+    if [ -n "${SOLO[$g]:-}" ]; then solo+=("$g"); continue; fi
+    if [ -n "${QUIET[$g]:-}" ]; then quiet+=("$g"); continue; fi
     if [ "$sched" = time ]; then
         while :; do
             sum=0; n=0
@@ -902,6 +1090,7 @@ for g in "${run[@]}"; do
                 case "$alive" in *" $pid "*) sum=$((sum + RW[$pid])); n=$((n + 1)) ;; *) unset "RW[$pid]" ;; esac
             done
             sum=$((sum + $(width_extra)))
+            BT=$(bt_now); bt_say
             { [ "$n" = 0 ] || { [ $((sum + WD[$g])) -le "$BT" ] && [ "$n" -lt "$G" ]; }; } && break
             wait -n || true
             width_note
@@ -910,10 +1099,56 @@ for g in "${run[@]}"; do
         while [ "$(jobs -rp | wc -l)" -ge "$((G + 1))" ]; do wait -n || true; done
     fi
     if expired; then : > "$W/unrun/$g"; continue; fi
-    run_gate "$g" &
-    [ "$sched" = time ] && { RW[$!]=${WD[$g]}; width_note; }
+    # 空いた幅を --jobs に配る（列車の level 2 のように同時のゲートが少ない組で、長いゲートの中の並列を増やす）: 並べ方が time で、記録の幅が
+    # 2 以上のゲート（中で JOBS 本を並べている見込み — 記録は --jobs 4 の下で幅 2〜3 になる）に、始める時の空き（BT − 走っている幅の和 − 自分の幅）を足した JOBS を渡す（上限
+    # GATES_JOBS_MAX・既定16）。並べた分は幅の和に足す。判定は JOBS に依らない（冒頭の「JOBSは鍵に入れない」）。GATES_JOBS_SPREAD=0 で切る
+    jg=$J; rw=${WD[$g]:-1}
+    [ "$sched" = time ] && rest=$(( rest - WD[$g] ))
+    if [ "$sched" = time ] && [ "${GATES_JOBS_SPREAD:-1}" = 1 ] && [ "${WD[$g]}" -ge 2 ]; then
+        free=$(( BT - sum - WD[$g] - rest ))
+        [ "$free" -gt 0 ] && jg=$(( J + free ))
+        [ "$jg" -gt "${GATES_JOBS_MAX:-16}" ] && jg=${GATES_JOBS_MAX:-16}
+        [ "$jg" -lt "$J" ] && jg=$J
+    fi
+    fit=$(jobfit "$g" "$jg")
+    [ "$fit" = "$jg" ] || echo "$g $jg → $fit" >> "$W/jobsmem"
+    jg=$fit
+    [ "$jg" -gt "$J" ] && { rw=$(( rw + jg - J )); echo "$g $jg" >> "$W/jobsgiven"; }
+    JOBS=$jg run_gate "$g" &
+    [ "$sched" = time ] && { RW[$!]=$rw; width_note; }
 done
-while [ "$(jobs -rp | grep -vx "$GUARD_PID" | wc -l)" -gt 0 ]; do wait -n || true; [ "$sched" = time ] && width_note; done
+[ -s "$W/jobsmem" ] && echo "gates: --jobs lowered to fit half of the available memory: $(awk '{ printf "%s%s", (NR > 1 ? " · " : ""), $0 }' "$W/jobsmem")"
+[ -s "$W/jobsgiven" ] && echo "gates: --jobs raised from the free width: $(awk '{ printf "%s%s %s", (NR > 1 ? " · " : ""), $1, $2 }' "$W/jobsgiven")"
+# 静かな段（@quiet）は、並列の段で走っているゲートの幅の和が GATES_QUIET_AT（既定4スレッド）以下になったら全部を同時に始める（長い1本の尾 —
+# strix など — を待たない。列車の level 2 では静かな段の3本〔slowcheck・mapcap・httpcheck〕が重い組に入っていて、尾の後に回すと level 2 が約9分延びた）。
+# 並べ方が ORDER の回は、並列の段の残りが1本以下になったら始める。独りの段（@solo — CPU を使う計測）は、並列の段が全部終わってから1本ずつ
+QPIDS=" "; qstarted=0
+start_quiet() {
+    [ "$qstarted" = 1 ] && return 0
+    qstarted=1
+    local g
+    for g in "${quiet[@]}"; do if expired; then : > "$W/unrun/$g"; continue; fi; run_gate "$g" & QPIDS+="$! "; done
+    [ "${#quiet[@]}" -gt 0 ] && echo "gates: quiet: ${#quiet[@]} wait-bound gates from $(date +%H:%M:%S), all at once: ${quiet[*]}"
+}
+nonquiet() { local p n=0; for p in $(jobs -rp | grep -vx "$GUARD_PID"); do case "$QPIDS" in *" $p "*) ;; *) n=$((n + 1)) ;; esac; done; echo "$n"; }
+run_width() { local p s=0 alive=" $(jobs -rp | tr '\n' ' ') "; for p in "${!RW[@]}"; do case "$alive" in *" $p "*) s=$((s + RW[$p])) ;; esac; done; echo "$s"; }
+while [ "$(nonquiet)" -gt 0 ]; do
+    wait -n || true
+    [ "$sched" = time ] && width_note
+    [ "$qstarted" = 0 ] && [ "${#quiet[@]}" -gt 0 ] || continue
+    if [ "$sched" = time ]; then [ "$(run_width)" -le "${GATES_QUIET_AT:-4}" ] && start_quiet; else [ "$(nonquiet)" -le 1 ] && start_quiet; fi
+done
+start_quiet
+if [ "${#solo[@]}" -gt 0 ]; then
+    echo "gates: solo: ${#solo[@]} gates after the parallel phase, ${GATES_SOLO_J:-1} at a time: ${solo[*]}"
+    for g in "${solo[@]}"; do
+        while [ "$(jobs -rp | grep -vx "$GUARD_PID" | wc -l)" -ge "$(( ${GATES_SOLO_J:-1} + ${#quiet[@]} ))" ]; do wait -n || true; done
+        if expired; then : > "$W/unrun/$g"; continue; fi
+        run_gate "$g" &
+    done
+fi
+# 静かな段と独りの段の全部を待つ（独りの段が空でも、静かな段のゲートは背景で走っている）
+while [ "$(jobs -rp | grep -vx "$GUARD_PID" | wc -l)" -gt 0 ]; do wait -n || true; done
 # 自動補走: memguard に止められたゲートは、他のゲートが全部終わってから available が GATES_RETRY_MB（既定 = 物理メモリの半分）に
 # 戻るのを待って（最長 GATES_RETRY_WAIT 秒）1 本ずつ単独でもう 1 回だけ走らせる。補走の判定がそのゲートの結果
 # （補走でも止められたら FAIL のまま・最初の走りのログは <gate>.log.memguard に残す）
@@ -940,9 +1175,30 @@ kill "$GUARD_PID" 2> /dev/null
 wait "$GUARD_PID" 2> /dev/null || true
 [ -n "$BUDGET_PID" ] && kill_tree "$BUDGET_PID"
 kill_tree "$HANG_PID"
+recnote=
+if [ -n "$REC_PID" ]; then
+    while kill -0 "$REC_PID" 2> /dev/null && [ $(( $(date +%s) - REC_T0 )) -lt "${GATES_REC_MAX:-3600}" ]; do sleep 5; done
+    REC_KEEP=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+    if kill -0 "$REC_PID" 2> /dev/null; then
+        { echo "record: stopped at ${GATES_REC_MAX:-3600}s（GATES_REC_MAX）・プロセスの木:"; ps_tree "$REC_PID"; } >> "$LOGS/rec-ragaplb.log" 2>&1
+        kill_tree "$REC_PID"
+        recnote="record ragap --lb: none (stopped at ${GATES_REC_MAX:-3600}s — not a gate, does not change the verdict)"
+    else
+        recnote="record ragap --lb: rc=$(cat "$W/rec-ragaplb.rc" 2> /dev/null || echo '?') in $(( $(date +%s) - REC_T0 ))s — scripts/.gatecache/logs/rec-ragaplb.log (not a gate, does not change the verdict)"
+        # 記録が取れた回だけ、gitの共通ディレクトリに写しと日付を残す（「記録なし」の回が続いたことに要約の行で気付けるように）
+        if [ "$(cat "$W/rec-ragaplb.rc" 2> /dev/null)" = 0 ] && [ -n "$REC_KEEP" ]; then
+            cp "$LOGS/rec-ragaplb.log" "$REC_KEEP/rec-ragaplb.log"
+            echo "$(date '+%Y-%m-%d %H:%M') $(git rev-parse --short HEAD 2> /dev/null)" > "$REC_KEEP/rec-ragaplb.last"
+        fi
+    fi
+    recnote="$recnote; last record: $(cat "$REC_KEEP/rec-ragaplb.last" 2> /dev/null || echo none)"
+fi
 rm -f "$STATUS".*.tmp
+# 空きが下限を割った回は、欠けた出力を読んで通ったゲートを見分けられないので、記録を1つも作らず、回の全体を FAIL にする（サマリ）
+disk_check
+norec=0; [ ! -s "$W/disk" ] || norec=1
 # 記録は PASS だけ（環境の SKIP を含むログは gatememo.ts が断る）。冷の回は冷の印つきで（GATEMEMO_COLD）
-if [ "$memo" = 1 ] || [ "$coldrec" = 1 ]; then
+if [ "$norec" = 0 ] && { [ "$memo" = 1 ] || [ "$coldrec" = 1 ]; }; then
     for g in "${run[@]}"; do
         [ -f "$W/res/$g" ] || continue
         read -r ec secs < "$W/res/$g"
@@ -964,9 +1220,11 @@ fi
 # ── サマリ ──
 fails=0
 unrun=()
+noresult=()
 echo "gates: summary (wall $(( $(date +%s) - T0 ))s, -j $G --jobs $J, logs in scripts/.gatecache/logs/)"
 [ -z "$memonote" ] || echo "gates: $memonote"
 [ -z "$carrynote" ] || echo "gates: $carrynote"
+[ -z "$recnote" ] || echo "gates: $recnote"
 for g in "${sel[@]}"; do
     # 結果のファイルが無い（走らず HIT でもない）= FAIL — 表示のない緑を作らない
     ec=none secs=0
@@ -977,6 +1235,7 @@ for g in "${sel[@]}"; do
         continue
     fi
     [ -f "$W/res/$g" ] && read -r ec secs < "$W/res/$g"
+    [ "$ec" = none ] && noresult+=("$g")
     if [ "$ec" = carry ]; then
         printf '  %-4s %-17s %4ss  %s\n' CARY "$g" - "$(cut -c1-140 "$LOGS/$g.log")"
         continue
@@ -999,7 +1258,9 @@ for g in "${sel[@]}"; do
     printf '  %-4s %-17s %4ss  %s\n' "$st" "$g" "$secs" "$last"
     # 落ちたゲートのログは、次の実行で消えない場所（scripts/.gatecache/failed/<ゲート>.<日時>.<pid>.log）へ写して残す。
     # ゲートごとに新しい順で FAILED_KEEP 本（既定 5）だけ残す。揺れて1回だけ落ちたゲートも、後から読める
-    if [ "$st" = FAIL ] && [ -f "$LOGS/$g.log" ]; then
+    if [ "$st" = FAIL ]; then
+        # ログが無いか空のまま落ちたゲート（起動の前に落ちた・リダイレクトの先が無かった）は、理由が読めるように道具が1行を足す
+        mkdir -p "$LOGS"; [ -s "$LOGS/$g.log" ] || echo "gates: $g は終了コード $ec・${secs} 秒で終わり、ログに何も書かなかった（ゲートの台本が始まる前に落ちたか、ログの置き場 $LOGS が無かった）" >> "$LOGS/$g.log"
         mkdir -p "$FAILED"
         fl="$g.$(date -d "@$T0" +%Y%m%d-%H%M%S).$$.log"
         cp "$LOGS/$g.log" "$FAILED/$fl"
@@ -1008,46 +1269,74 @@ for g in "${sel[@]}"; do
         printf '  %-4s %-17s %5s  %s\n' "" "" "" "log kept: scripts/.gatecache/failed/$fl"
     fi
 done
+# 記録を書いた後にもう1回見る: 待ち行列（gq.sh）が終わりの空きで失敗にする回を、実行の記録で ALL PASS にしない。ここで初めて割った回のゲートの記録は残る
+# （どのゲートも、空きが足りている間に終わって判定が済んでいる）
+disk_check
+if [ -s "$W/disk" ]; then
+    read -r dp da dm dt < "$W/disk"; fails=$((fails + 1))
+    echo "gates: FAIL: disk space fell below the minimum at +${dt}s: $dp had $da MB free, less than $dm MB (GATES_DISK_MIN_GB)$([ "$norec" = 1 ] && echo ". No pass of this run is recorded")"
+fi
+# 選んだゲートの本数 = 結果のある本数（＋打ち切りで未走にした本数）を照らす。合わなければ、結果の無いゲートの名前を出す（どれも FAIL に数えている）
+[ "${#noresult[@]}" = 0 ] || echo "gates: FAIL — ${#noresult[@]} of ${#sel[@]} selected gates have no result (gates.sh reached the summary before they finished): ${noresult[*]}"
 # 報告の軸（WARN — FAILにしない）: ゲート秒の和・CPU 秒の記録比（×1.3 かつ +60 s）・メモリの床（< 4 GB）
+# 種を木から導くゲート（gatedeps.txt の @treeseed）は、木ごとに題材が変わって所要が動くので、比を ×2 にする
+TSEED=" $(sed -n 's/^@treeseed: *\([^#]*\).*/\1/p' scripts/gatedeps.txt | tr -s ' ') "
 gsum=0
+INSTS=${TIMES%gates-times.tsv}gates-insts.tsv
+if [ -n "${TIMES%/gates-times.tsv}" ] && [ -f "$INSTS" ]; then
+    while IFS=$'\t' read -r tg th; do ti=$(inst_ref "$th"); [ -n "$ti" ] && HI[$tg]=$ti; done < "$INSTS"
+fi
 for g in "${sel[@]}"; do
     [ -f "$W/res/$g" ] || continue
     read -r ec secs < "$W/res/$g"
     { [ "$ec" = hit ] || [ "$ec" = carry ]; } && continue
     gsum=$((gsum + secs))
-    # 所要の増え（ゲートの方針 X-1 — 越えたら必ず報告・合否にしない）: instructions:u が記録（gates-times.tsv の6列目）の ×1.3 かつ +5×10^10 を越えた。
+    # 所要の増え（ゲートの方針 X-1 — 越えたら必ず報告・合否にしない）: instructions:u が記録（gates-insts.tsv の直近8回の2番目に大きい値 — gatelib.sh の inst_ref。
+    # 履歴の無いゲートは gates-times.tsv の6列目）の ×1.3 かつ +5×10^10 を越えた。
     # どちらかの数えが無ければ、CPU 秒（user + sys）が記録（3列目）の ×1.3 かつ +60 秒を越えた
-    # ミュータントの抜き打ちを足して走らせた回（<gate>.mutspot — --mutants の分が足される）は、記録と比べない
+    # ミュータントの抜き打ちを足して走らせた回（<gate>.mutspot — --mutants の分が足される）と、ゲートが cost-note の行を出した回（gatelib.sh の cost_note）は、記録と比べない
+    cn=$(cost_note "$LOGS/$g.log")
+    if [ -n "$cn" ]; then
+        [ "$ec" = 0 ] && echo "  note 所要 $g: $cn — not compared with the record, and the record is kept"
+        continue
+    fi
     ci=$([ -f "$LOGS/$g.mutspot" ] || awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { print $1 }' "$W/cpu/$g.perf" 2> /dev/null)
+    wr=13
+    [[ "$TSEED" == *" $g "* ]] && wr=20
     if [ -n "${HI[$g]:-}" ] && [ -n "$ci" ] && [ "$ec" = 0 ]; then
-        if awk -v a="$ci" -v b="${HI[$g]}" 'BEGIN { exit !(a >= b + 5e10 && a * 10 >= b * 13) }'; then
+        if awk -v a="$ci" -v b="${HI[$g]}" -v r="$wr" 'BEGIN { exit !(a >= b + 5e10 && a * 10 >= b * r) }'; then
             echo "  WARN 所要 $g instructions:u $(awk -v a="$ci" 'BEGIN { printf "%.3g", a }') (×$(awk -v a="$ci" -v b="${HI[$g]}" 'BEGIN { printf "%.2f", a / b }') vs the record $(awk -v b="${HI[$g]}" 'BEGIN { printf "%.3g", b }')) — report it"
         fi
     elif [ -n "${HC[$g]:-}" ] && [ -f "$W/cpu/$g" ] && [ "$ec" = 0 ] && [ ! -f "$LOGS/$g.mutspot" ]; then
         cs=$(cat "$W/cpu/$g")
-        if [ "$cs" -ge $(( HC[$g] + 60 )) ] && [ $(( cs * 10 )) -ge $(( HC[$g] * 13 )) ]; then
+        if [ "$cs" -ge $(( HC[$g] + 60 )) ] && [ $(( cs * 10 )) -ge $(( HC[$g] * wr )) ]; then
             echo "  WARN 所要 $g cpu ${cs}s (×$(awk -v a="$cs" -v b="${HC[$g]}" 'BEGIN { printf "%.2f", a / b }') vs the record ${HC[$g]}s) — report it"
         fi
     fi
 done
 echo "gates: gate-seconds ${gsum}s (run gates only — /${G} = $((gsum / G))s)"
-# CPU 秒の和と上位（表は logs/cpu.tsv — ゲート・CPU 秒・wall 秒・instructions:u・task-clock のミリ秒〔perf が無ければ -〕）
+# CPU 秒の和と上位（表は logs/cpu.tsv: ゲート・CPU 秒・wall 秒・instructions:u・task-clock のミリ秒〔perf が無ければ -〕・user 秒・sys 秒）
 : > "$LOGS/cpu.tsv"
 for g in "${sel[@]}"; do
     [ -f "$W/cpu/$g" ] || continue
     read -r ec secs < "$W/res/$g"
-    # ミュータントの抜き打ちの回の数えは記録に入れない（- = 前の値を保つ）
-    pf=$([ -f "$LOGS/$g.mutspot" ] && printf -- '-\t-' || awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { i = $1 } $3 == "task-clock" && $1 ~ /^[0-9.]+$/ { t = int($1 + 0.5) } END { printf "%s\t%s", (i == "" ? "-" : i), (t == "" ? "-" : t) }' "$W/cpu/$g.perf" 2> /dev/null || printf -- '-\t-')
-    printf '%s\t%s\t%s\t%s\n' "$g" "$(cat "$W/cpu/$g")" "$secs" "$pf" >> "$LOGS/cpu.tsv"
+    # ミュータントの抜き打ちの回と cost-note の回の数えは記録に入れない（- = 前の値を保つ）
+    pf=$({ [ -f "$LOGS/$g.mutspot" ] || [ -n "$(cost_note "$LOGS/$g.log")" ]; } && printf -- '-\t-' || awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { i = $1 } $3 == "task-clock" && $1 ~ /^[0-9.]+$/ { t = int($1 + 0.5) } END { printf "%s\t%s", (i == "" ? "-" : i), (t == "" ? "-" : t) }' "$W/cpu/$g.perf" 2> /dev/null || printf -- '-\t-')
+    printf '%s\t%s\t%s\t%s\t%s\n' "$g" "$(cat "$W/cpu/$g")" "$secs" "$pf" "$(cat "$W/cpu/$g.us" 2> /dev/null || printf -- '-\t-')" >> "$LOGS/cpu.tsv"
 done
 # 実行の時間の記録を足す（PASS のゲートだけ・ゲートごとに最後の値で上書き。並べ方の目安にだけ使う — 結果には効かない）
 if [ -n "${TIMES%/gates-times.tsv}" ] && [ -s "$LOGS/cpu.tsv" ]; then
     # 列 = ゲート・wall・CPU 秒・日時・wall の履歴・instructions:u・task-clock のミリ秒。5列目 = wall の履歴（gq の下で走らせた PASS の回だけ `秒:木の印` で足す —
     # ハングの打ち切りの上限の元・合否に使わない。木をまたいで直近16項）。6・7列目 = perf の数え（今回の値が無ければ前の値を保つ — 所要の増えの報告の元）
-    awk -F'\t' -v OFS='\t' -v t="$TREEID" -v d="$(date +%F_%T)" 'FILENAME == ARGV[1] { nw[$1] = ($3 + 0 >= 1 ? $3 + 0 : 1); nc[$1] = $2 + 0; if ($4 != "-") ni[$1] = $4; if ($5 != "-") nt[$1] = $5; if ($6 == 1) addh[$1] = 1; next }
+    awk -F'\t' -v OFS='\t' -v t="$TREEID" -v d="$(date +%F_%T)" 'FILENAME == ARGV[1] { nw[$1] = ($3 + 0 >= 1 ? $3 + 0 : 1); nc[$1] = $2 + 0; if ($4 != "-") ni[$1] = $4; if ($5 != "-") nt[$1] = $5; if ($NF == 1) addh[$1] = 1; next }
         { if (!($1 in nw)) print; else { hist[$1] = $5; oi[$1] = $6; ot[$1] = $7 } }
         END { for (g in nw) { h = hist[g]; if (g in addh) { n = split(h, a, ","); h = ""; for (i = (n >= 16 ? n - 14 : 1); i <= n; i++) if (a[i] != "") h = h (h == "" ? "" : ",") a[i]; h = h (h == "" ? "" : ",") nw[g] ":" t }; print g, nw[g], nc[g], d, h, (g in ni ? ni[g] : oi[g]), (g in nt ? nt[g] : ot[g]) } }' \
         <(for g in "${sel[@]}"; do [ -f "$W/res/$g" ] && read -r ec _ < "$W/res/$g" && [ "$ec" = 0 ] && grep -m1 "^$g	" "$LOGS/cpu.tsv" | awk -F'\t' -v OFS='\t' -v a="$([ "$under_gq" = 1 ] && echo 1 || echo 0)" '{ print $0, a }'; done) "$( [ -f "$TIMES" ] && echo "$TIMES" || echo /dev/null)" > "$TIMES.tmp.$$" && mv -f "$TIMES.tmp.$$" "$TIMES"
+    # 命令数の履歴（列 = ゲート・直近8回の instructions:u をカンマ区切り・新しい物が後ろ）: PASS で、数えのある回だけを足す（cpu.tsv の4列目が - の回は足さない）。
+    # gates-times.tsv と別のファイルに置く（列を知らない古い版の gates.sh が、行を書き直す時に落とさない）
+    awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { if ($4 ~ /^[0-9]+$/) v[$1] = $4; next } { h[$1] = $2 }
+        END { for (g in v) { n = split(h[g], a, ","); s = ""; for (i = (n >= 8 ? n - 6 : 1); i <= n; i++) if (a[i] != "") s = s (s == "" ? "" : ",") a[i]; h[g] = s (s == "" ? "" : ",") v[g] } for (g in h) print g, h[g] }' \
+        <(for g in "${sel[@]}"; do [ -f "$W/res/$g" ] && read -r ec _ < "$W/res/$g" && [ "$ec" = 0 ] && grep -m1 "^$g	" "$LOGS/cpu.tsv"; done) "$( [ -f "$INSTS" ] && echo "$INSTS" || echo /dev/null)" > "$INSTS.tmp.$$" && mv -f "$INSTS.tmp.$$" "$INSTS"
 fi
 if [ -s "$LOGS/cpu.tsv" ]; then
     csum=$(awk -F'\t' '{ t += $2 } END { print t + 0 }' "$LOGS/cpu.tsv")
@@ -1097,7 +1386,7 @@ fi
 runs=${GATES_RUNS:-$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null)/gates-runs.tsv}
 if [ -n "${runs%/gates-runs.tsv}" ]; then
     rev=$(git rev-parse HEAD 2> /dev/null || echo none)
-    clean=$([ -z "$(git status --porcelain --untracked-files=no 2> /dev/null)" ] && echo clean || echo dirty)
+    clean=$(tree_clean && echo clean || echo dirty)   # gatelib.sh の tree_clean（追跡されていないファイルも数える）
     res=$(if [ "$fails" = 0 ] && [ "${#unrun[@]}" = 0 ] && [ "${#skipped[@]}" -gt 0 ]; then echo "PASS with skipped"; elif [ "$fails" = 0 ] && [ "${#unrun[@]}" = 0 ]; then echo "ALL PASS"; elif [ "$fails" = 0 ]; then echo UNRUN; else echo FAIL; fi)
     # 組の欄 = チェックレベル（lv=1〜4・--all は lv=1+zig）。--fast / --auto / --gate は今までどおり fast / auto / list
     case "$mode" in
@@ -1111,8 +1400,19 @@ if [ -n "${runs%/gates-runs.tsv}" ]; then
     # HITから走らせ直したゲート（spot= — 抜き打ちの1本。--verify なら全部。記録の再利用を切った回は空）・13列目 carry=<--from の引数>:<持ち越した本数>（列車の組だけ。ほかは空）
     selhash=$(printf '%s\n' "${sel[@]}" | sha256sum | cut -c1-16)
     nfail=()
-    for g in "${sel[@]}"; do [ -f "$W/res/$g" ] && read -r ec _ < "$W/res/$g" && [ "$ec" != 0 ] && [ "$ec" != hit ] && [ "$ec" != carry ] && nfail+=("$g"); done
-    printf '%s\t%s\t%s\t%s\t%s\t%s\tpass=%s hit=%s fail=%s gates=%s\tsel=%s\twall=%s\tfails=%s\troot=%s\tspot=%s\tcarry=%s\n' "$(date +%F_%T)" "$rev" "$clean" "$setname" "$([ "$cache" = 1 ] && echo cache || echo cold)" "$res" "$npass" "$nhit" "$fails" "${#sel[@]}" "$selhash" "$(( $(date +%s) - T0 ))" "$(IFS=,; echo "${nfail[*]:-}")" "$ROOT" "$(IFS=,; echo "${checkhit[*]:-}")" "$([ "$mode" = train ] && echo "$carry:$ncarry")" >> "$runs"
+    # 結果のファイルが無いゲート（走らなかった・終わりを待たなかった）も、落ちたゲートとして名前を書く（要約は FAIL に数える）
+    for g in "${sel[@]}"; do if [ ! -f "$W/res/$g" ]; then [ -f "$W/unrun/$g" ] || nfail+=("$g"); elif read -r ec _ < "$W/res/$g" && [ "$ec" != 0 ] && [ "$ec" != hit ] && [ "$ec" != carry ]; then nfail+=("$g"); fi; done
+    [ ! -s "$W/disk" ] || nfail+=(diskspace)
+    printf '%s\t%s\t%s\t%s\t%s\t%s\tpass=%s hit=%s fail=%s skip=%s gates=%s\tsel=%s\twall=%s\tfails=%s\troot=%s\tspot=%s\tcarry=%s\n' "$(date +%F_%T)" "$rev" "$clean" "$setname" "$([ "$cache" = 1 ] && echo cache || echo cold)" "$res" "$npass" "$nhit" "$fails" "$nskip" "${#sel[@]}" "$selhash" "$(( $(date +%s) - T0 ))" "$(IFS=,; echo "${nfail[*]:-}")" "$ROOT" "$(IFS=,; echo "${checkhit[*]:-}")" "$([ "$mode" = train ] && echo "$carry:$ncarry")" >> "$runs"
+    # 回し直しで通った（同じコミットの clean な木で前に落ちたゲートが、この回に走って通った）: gitの共通ディレクトリの gates-reruns.tsv へ1行ずつ
+    # （日時・コミット・ゲート・組・前に落ちた回の日時・木）。日ごとの数は .pair/ops/opsreport.ts が読む。0 の日が続くのが目標
+    if [ "$clean" = clean ]; then
+        for g in "${sel[@]}"; do
+            { [ -f "$W/res/$g" ] && read -r ec _ < "$W/res/$g" && [ "$ec" = 0 ]; } || continue
+            pf=$(awk -F'\t' -v c="$rev" -v g="$g" '$2 == c && $3 == "clean" { for (i = 7; i <= NF; i++) if ($i ~ /^fails=/) { n = split(substr($i, 7), a, /[ ,]+/); for (j = 1; j <= n; j++) if (a[j] == g) t = $1 } } END { print t }' "$runs")
+            [ -n "$pf" ] && printf '%s\t%s\t%s\t%s\tfailed=%s\troot=%s\n' "$(date +%F_%T)" "$rev" "$g" "$setname" "$pf" "$ROOT" >> "${runs%/gates-runs.tsv}/gates-reruns.tsv"
+        done
+    fi
 fi
 status done "$(printf '{"exit":%s,"pass":%s,"hit":%s,"skip":%s,"skipped":"%s","fail":%s,"unrun":%s,"wall":%s}' "$ex" "$npass" "$nhit" "$nskip" "${skipped[*]}" "$fails" "${#unrun[@]}" "$(( $(date +%s) - T0 ))")"
 exit "$ex"

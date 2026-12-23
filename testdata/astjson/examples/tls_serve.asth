@@ -1,10 +1,10 @@
-@@full	426d151fbba689bc	2045	57234
+@@full	6104eb8a4ed13dc8	2244	63613
 @head	2fde6c32c07b228c	0	312
 const Certs	e5e1400ec76f696e	3	135
 func echo	c480f36eca271d01	20	691
 func file	73e474c5e72f1c93	16	576
 func half	a0d7d6a8c649cde7	19	718
-func main	6fa332e126fc5e8d	172	5684
+func main	4ed8c7b8b8e2a1e4	179	5874
 func once	5fadd8cd56ad61ca	45	1545
 func recvShow	e8770df3e6b6cae7	26	1233
-func show	fb55864b7c3dc6c0	16	726
+func show	b63e9a1fea93eee9	35	1858

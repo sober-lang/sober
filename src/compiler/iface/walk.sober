@@ -36,7 +36,7 @@ func desc(k int) int {
     case ast.SExpr | ast.SDefer | ast.SYield | ast.TOpt | ast.TMutP | ast.EParen | ast.TSlice | ast.BDefined | ast.BAlias: d6(1, 0, 0, 0, 0, 0)
     case ast.TFunc | ast.BFunc: d6(3, 3, 4, 0, 0, 0)
     case ast.TGeneric | ast.KVariant: d6(2, 3, 0, 0, 0, 0)
-    case ast.TTuple: d6(3, 0, 0, 0, 0, 0)
+    case ast.TTuple | ast.ETypeList: d6(3, 0, 0, 0, 0, 0)
     case ast.KPType: d6(2, 2, 3, 0, 0, 0)
     case ast.KField | ast.KParam | ast.KConst | ast.KElem | ast.KLParam | ast.KFieldPat | ast.KNamedArg: d6(2, 1, 0, 0, 0, 0)
     case ast.KGen: d6(4, 1, 3, 0, 0, 0)

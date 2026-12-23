@@ -1,4 +1,4 @@
-@@full	cf3a4b528b066268	9877	278997
+@@full	31fe90a091c48b5c	9877	279003
 @head	d8a7d4d947f760c9	0	34
 func Clone	63cdc1acf0e22e55	35	1271
 func Contains	07e4030d18c18e2b	10	454
@@ -35,4 +35,4 @@ func runeEnd	66cd1e49f966e4c5	29	1037
 func seqLen	a92c97bf6ac5f8d7	162	4790
 func validPrefix	6baba69b77c43aff	6	333
 type Arena	5f8f5d2b6b84105e	3	151
-type BadUtf8	35abf0c2e0ae6f64	2	115
+type MalformedUtf8	8516a3cf8722a98b	2	121

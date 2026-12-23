@@ -1,0 +1,14 @@
+@@full	7dcb0227bd03b526	6462	230903
+@head	8a2d969434cc011c	0	389
+func TestBodyLimitH1	1457ceb724285e50	171	5479
+func TestBodyLimitH2	ca7b6528614917c5	141	4102
+func lim32	c20a1acf2000762d	40	1311
+func limBody	ecbcf586cface656	26	978
+func limChunked	1ea438d3fa286eb2	12	636
+func limFrames	10a365106003740e	136	4542
+func limH1	9c5f946391300353	104	3554
+func limH2	a8d7bd7a38e0899f	391	12998
+func limHex	9c8348971c8f4bc4	38	1273
+func limReq	86d780f38d9a3d19	7	454
+func limSize	f7b70cf948bc304a	12	501
+func limTable	211791522827e0c6	37	1871

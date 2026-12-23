@@ -44,11 +44,27 @@ wait
 for m in $MS; do
     [ -e "$W/bfail$m" ] && { echo "areacheck: FAIL build m$m ($(head -c 200 "$W/b$m.log"))"; exit 1; }
 done
+# ac <版> <出力>: areacheck.ts を1回走らせる。負荷でServeの期限が先に来た回（areacheck-late）は、サーバーの答えを見ていないので、期限を3倍にして
+# 1回だけ回し直す（ゲートの記録に1行残す）。負荷の無い時、期限の段に入るのは約3.7秒
+ac() {
+    AC_SERVE_MS=5000 AC_HOLD_MS=1500 timeout 60 node scripts/areacheck.ts "$W/srv$1" "$W/syms$1" > "$2" 2>&1
+    local rc=$? gd
+    if tail -1 "$2" | grep -q '^areacheck-late'; then
+        echo "gatenoise: areacheck m$1 $(tail -1 "$2" | cut -c1-160)" >&2
+        # 日ごとの数は .pair/ops/opsreport.ts が読む（gitの共通ディレクトリの gates-late.tsv — 日時・コミット・ゲート・版・木）。増えたら、サーバーか台本が遅くなっている
+        gd=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+        [ -n "$gd" ] && [ -z "${AC_SLOW:-}" ] && printf '%s\t%s\tareacheck\tm%s\troot=%s\n' "$(date +%F_%T)" "$(git rev-parse HEAD)" "$1" "$PWD" >> "$gd/gates-late.tsv"
+        AC_FINAL=1 AC_SERVE_MS=12000 AC_HOLD_MS=1500 timeout 60 node scripts/areacheck.ts "$W/srv$1" "$W/syms$1" > "$2" 2>&1
+        rc=$?
+    fi
+    return $rc
+}
 # 60秒の時間切れで切られた回は、検出でも答えでもない。最後に出た観測の行のフェーズの名前を添えて areacheck-timeout を返し、ゲートの記録にも1行残す。
 # 負荷の下で、ミュータントが検出のフェーズを通り抜けて時間切れになる形を観測するため。呼び手は検出の漏れとして数える
 run() {
-    AC_SERVE_MS=4000 AC_HOLD_MS=1500 timeout 60 node scripts/areacheck.ts "$W/srv$1" "$W/syms$1" > "$W/r$1" 2>&1
-    if [ $? = 124 ]; then
+    ac "$1" "$W/r$1"
+    rc=$?
+    if [ $rc = 124 ]; then
         st=$(tail -1 "$W/r$1" | cut -d: -f1 | cut -c1-40)
         echo "gatenoise: areacheck timeout m$1 after phase '$st'" >&2
         echo "areacheck-timeout 60s after phase '$st'"
@@ -57,14 +73,19 @@ run() {
     fi
 }
 fail=0
-r=$(run 91)
+r=$(AC_DUMP=$W/dump91 SOBER_FLIGHT=$W/flight91 run 91)
 sw=$(sed -n 's/^areacheck-ok swapped-max \([0-9]*\) shallow-max \([0-9]*\) area_far \([0-9]*\) parkswap \([0-9]*\) awin \([0-9]*\) deepwin \([0-9]*\) band \([0-9]*\)$/\1 \2 \3 \4 \5 \6 \7/p' <<< "$r")
 read -r swm shm afm psw awm pdw bdm <<< "$sw"
 if [ -z "$sw" ]; then
     echo "areacheck: FAIL ($r)"; sed 's/^/  /' "$W/r91" | head -12; fail=1
+    # 時間切れなら、その時のサーバーの状態（areacheck.ts の dumpState）
+    [ -s "$W/dump91" ] && sed 's/^/  dump: /' "$W/dump91" | cut -c1-300
 elif [ "$swm" -eq 0 ] || [ "$shm" -eq 0 ] || [ "$psw" -eq 0 ] || [ "$afm" != 0 ] || [ "$awm" -eq 0 ] || [ "$pdw" -eq 0 ] || [ "$bdm" -eq 0 ]; then
     echo "areacheck: FAIL — swapped-max $swm · shallow-max $shm · parkSwap $psw (all must be > 0) · area_far $afm ≠ 0: the connection tasks did not run in the area form, never slept shallow, never swapped before a shallow park, never used the area window (awin $awm), never parked deep for a partial request in it (parkDeepWin $pdw) or never took a band element (band $bdm)"; fail=1
 fi
+# 回し直しが、答えの遅いサーバーを隠さないこと: 答えを1つにつき400 ms遅らせると、期限を延ばした回でも最後の段に着く前に期限が来て落ちる
+rl=$(AC_SLOW=400 run 91)
+if [[ "$rl" != areacheck-bad* ]]; then echo "areacheck: FAIL — a server that answers 400 ms late was not caught by the rerun with the longer deadline ($rl)"; fail=1; fi
 # ミュータント73 = シャロースリープからウェイクアップされた本体にいつも見直し（2）を返す（本体がもう一度rt.netwaitを呼ぶパス — 保存則も答えも保つ）・74 = 同じ点で誤りを返す（落ちる — 73がその値のパスを踏む証）
 r73=$(run 73)
 if [[ "$r73" =~ ^areacheck-ok\ swapped-max\ [0-9]+\ shallow-max\ [1-9] ]]; then :; else echo "areacheck: FAIL — the recheck path (mutant 73) broke: $r73"; fail=1; fi
@@ -95,7 +116,7 @@ if [[ "$r178" == areacheck-bad*"depth-0 save pair"* ]]; then echo "areacheck: m1
 # 相ごとの「常駐のページ」の型ごとのチャンクの数（スタックのページ — ページ0から下だけ。頭のページ〔チャンクの予約ページ・エリアの予約ページ〕はエリアの予約ページの段で変わるので見ない。スタックの深さは見ない: 受けの待ちは本体のrt.netwaitの点でスリープするのでエリアを使わない形〔read_fdの中でスリープする〕より浅く、
 # 各ワーカーが最後に走らせたtask〔そのスタックの上で次を待つ〕のワード0はシャロースリープの記しの戻り先のことがある）
 # 比べ方: 片方にしか無い型が、その相のチャンクの 1/4 以上を占めれば違い。まれな道で1本の接続だけが深いページを触って残る型（1/12 前後）は数えない
-sigs() { AC_FAR=1 AC_REF=${2:-0} AC_SERVE_MS=4000 AC_HOLD_MS=1500 timeout 60 node scripts/areacheck.ts "$W/srv$1" "$W/syms$1" > "$W/f$1" 2>&1
+sigs() { AC_FAR=1 AC_REF=${2:-0} ac "$1" "$W/f$1"
     awk '/^sig (parked|deep-wait|after-deep-wait) / { delete c; for (i = 3; i <= NF; i++) { split($i, p, "×"); t = p[2]; sub(/^\[[0-9]+:/, "[", t); gsub(/,[1-9][0-9]*/, "", t); c[t] += p[1] }
         for (t in c) print $2, t "=" c[t] }' "$W/f$1" | sort; }
 # 片方にしか無い型が占める割合の、相と向きについての最大

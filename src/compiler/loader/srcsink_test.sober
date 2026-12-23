@@ -1,0 +1,63 @@
+package loader
+
+import "std/io"
+
+func keyProg(path string, src string) Program {
+    mut p := located([]string{path}, []bool{false})
+    mut m := mut map[string]string{}
+    m[path] = SrcKey(bytes(src))
+    p.src_keys = freeze(m)
+    return p
+}
+
+const TMP_SRC = "/tmp/sober-loader-srcsink-test.sober"
+
+// 位置は、読み直した中身が読み込みの読んだ中身と同じときだけ数える（読み込みの後に替わったファイルでは数えず、替わったことを返す）
+func TestSourceFsKey() {
+    _ = io.WriteFile(TMP_SRC, bytes("package main\n"))
+    p := keyProg(TMP_SRC, "package main\n")
+    b, ok := SourceFs(p, 0, map[string]string{})
+    s := string(b) catch ""
+    assert(ok && s == "package main\n")
+    assert(!SourceChanged(p, 0))
+    // 読み込みの後に書き換えた
+    _ = io.WriteFile(TMP_SRC, bytes("package main\n\nfunc main() {\n}\n"))
+    _, ok2 := SourceFs(p, 0, map[string]string{})
+    assert(!ok2)
+    assert(SourceChanged(p, 0))
+    // 鍵を持たない Program はディスクにファイルがあっても引かない
+    q := located([]string{TMP_SRC}, []bool{false})
+    _, qok := SourceFs(q, 0, map[string]string{})
+    assert(!qok)
+    assert(!SourceChanged(q, 0))
+}
+
+func TestSourceFsStd() {
+    p := located([]string{"std/x/x.sober"}, []bool{true})
+    b, ok := SourceFs(p, 0, map[string]string{"std/x/x.sober": "package x\n"})
+    s := string(b) catch ""
+    assert(ok && s == "package x\n")
+}
+
+func TestSrcKeys() {
+    mut p := keyProg("a.sober", "A")
+    p.src_keys = map[string]string{"a.sober": SrcKey(bytes("A")), "c.sober": SrcKey(bytes("C"))}
+    ks := SrcKeys(p, []string{"a.sober", "b.sober", "c.sober"})
+    assert(ks[0] == SrcKey(bytes("A")))
+    assert(ks[1] == "")
+    assert(ks[2] == SrcKey(bytes("C")))
+}
+
+// 判定で読んだ中身といまの中身が違えば回し直す。同じなら・比べないファイルなら回し直さない。上限で止める
+func TestRedoRound() {
+    old := SrcKey(bytes("return len(\"s\")"))
+    now := SrcKey(bytes("return x + \"a\""))
+    assert(RedoRound([]string{old}, []string{now}, 0))
+    assert(!RedoRound([]string{now}, []string{now}, 0))
+    assert(!RedoRound([]string{""}, []string{now}, 0))
+    // 消えたファイル（読めない）も違いに数える
+    assert(RedoRound([]string{old}, []string{"!"}, 0))
+    assert(SrcChanged([]string{now, old}, []string{now, now}) == 1)
+    assert(RedoRound([]string{old}, []string{now}, REDO_MAX - 1))
+    assert(!RedoRound([]string{old}, []string{now}, REDO_MAX))
+}

@@ -114,7 +114,7 @@ That changing how a value is passed did not change what it means is a consequenc
 
 ### `@effects` has the same shape
 
-What a function can do to the outside world (`block`, `io`, `panic`, `nondet`) is derived by the analyzer from the call graph ([chapter 12, A-15](spec/12-annotations.ja.md), in Japanese). `@effects(…)` declares an upper bound on that, and `sober check` confirms the derived result fits inside the declaration (A-16).
+What a function can do to the outside world (`block`, `io`, `panic`, `nondet`, `obs`) is derived by the analyzer from the call graph ([chapter 12, A-15](spec/12-annotations.ja.md), in Japanese). `@effects(…)` declares an upper bound on that, and `sober check` confirms the derived result fits inside the declaration (A-16).
 
 ```sober
 // examples/effects_annot.sober（抜粋）
@@ -202,7 +202,7 @@ The copy happens at the level of meaning. Making a value, whose destination is a
 
 ### Task: a mutable value never crosses a task boundary
 
-Only immutable values and channel endpoints can be passed to a child task. A `mut` binding cannot be captured ([chapter 10, C-2](spec/10-concurrency.ja.md), in Japanese). A task's result, and the values sent over a channel, are also immutable data, and a value that owns a region is copied (C-3, C-13). Because there is no shared mutable state, a data race cannot be written.
+Only immutable values, channel endpoints and domains can be passed to a child task. A `mut` binding cannot be captured ([chapter 10, C-2](spec/10-concurrency.ja.md), in Japanese). A task's result, and the values sent over a channel, are also immutable data, and a value that owns a region is copied (C-3, C-13). Because tasks never share a mutable value directly, a data race cannot be written.
 
 This safety property, and the determinism of parallel output, have proofs in Lean 4 against a model that formalizes the core of the language. The proofs are properties of the model, not directly of the compiler's implementation (the [safety note](design-notes/safe.md), in Japanese).
 
@@ -259,9 +259,9 @@ Examples: [`examples/net_serve.sober`](../examples/net_serve.sober), [`examples/
 
 ### Isn't it impossible to hold data that outlives a single request (a cache, a session, a connection pool)?
 
-Answer: it can be held. There are three places to put it: serializing the receiving side, a domain, or an outside store. There are limits today as well.
+Answer: it can be held. There are three places to put it: serializing the receiving side, a domain, or an outside store. A server normally chooses between the last two. There are limits today as well.
 
-- To serialize the receiving side, receive connections one at a time and pass a `mut` table into each request's handling with `mut` ([Web server guide, section 3](guide/web-server.md#3-where-state-lives--serial-or-an-outside-store), [`examples/web_login.sober`](../examples/web_login.sober))
+- To serialize the receiving side, receive connections one at a time and pass a `mut` table into each request's handling with `mut`. This does not work with `net.Serve`, whose handler cannot capture a `mut` binding
 - To receive in parallel, put it in a domain. A connection pool takes this form ([`examples/pg_pool.sober`](../examples/pg_pool.sober))
 - A login session is represented by a signed token from std/session together with a generation in a table of users ([Web server guide, section 7](guide/web-server.md#7-login-and-sessions--stdsession))
 
@@ -283,7 +283,7 @@ Examples: [`examples/iter_region_inner.sober`](../examples/iter_region_inner.sob
 
 Answer: growing at the tip the whole way produces no garbage. But there are rules to follow.
 
-`append` grows a `mut` slice in place only when its tail coincides with the tip of the region ([chapter 9, M-4](spec/09-memory.ja.md), in Japanese). Growing several sequences in one region by turns makes the tip stop coinciding, which causes copies and piles up garbage. In a measurement with a small parser, growing in turns produced 85% garbage and O(n²) usage, while keeping one sequence growing per region produced zero garbage and O(n) ([language.md, section 21](language.md), in Japanese).
+`append` grows a `mut` slice in place only when its tail coincides with the tip of the region ([chapter 9, M-4](spec/09-memory.ja.md), in Japanese). Growing several sequences in one region by turns makes the tip stop coinciding, which causes copies. The current implementation gives those copies spare capacity, so usage stays proportional to the length even when sequences grow by turns. With more than about 2,000 sequences growing by turns, it goes back to the square of the length. In a measurement with a small parser, taken before the spare capacity was added, growing in turns produced 85% garbage and O(n²) usage, while keeping one sequence growing per region produced zero garbage and O(n) ([language.md, section 21](language.md), in Japanese).
 
 The rule is: keep one growing structure per region, and copy only the finished value across the boundary to the parent. When you need to grow several things in turns, use std/builder (a sequence grown by chaining chunks) and std/table (a large table read and written by index). Neither one moves its chunks, so neither produces garbage even mixed in with other allocations.
 
@@ -334,7 +334,7 @@ Answer: Sober's own compiler is written in Sober (`src/compiler/`).
 
 Mixed lifetimes are separated by the structure they are placed in. A large table, such as a function table or a record of desugaring and code generation, is placed in std/table, and once it is finished being built, `table.Freeze` makes it immutable without copying its contents ([language.md, section 17](language.md), in Japanese). Small sequences are built with std/builder.
 
-There has been a case that broke this rule. The compiler's loader used to build a function table by appending to 8 separate `mut []T` slices once per pass, so the "tip coincides" property only held for one of them, and usage reached O(n²). It was moved to std/builder to fix it ([language.md, section 21](language.md), in Japanese). There is not yet an analyzer lint that flags this shape.
+There has been a case that broke this rule. The compiler's loader used to build a function table by appending to 8 separate `mut []T` slices once per pass, so the "tip coincides" property only held for one of them, and usage reached O(n²) (in the implementation before spare capacity). It was moved to std/builder to fix it ([language.md, section 21](language.md), in Japanese). There is not yet an analyzer lint that flags this shape.
 
 ## Related
 

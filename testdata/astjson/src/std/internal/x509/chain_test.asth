@@ -1,17 +1,17 @@
-@@full	f2bc372688d0e986	11672	369700
+@@full	fd5d655e0ed7167f	11696	370497
 @head	8f29d128d5762f90	0	326
 const Limbo	84fb0f558595b5d1	3	135
 const Vectors	a236eb31e4a5e3ec	3	137
 const pkNow	d997eafd38da31bf	1	54
 func TestDistrustAfter	ccd636e6633a5553	76	2768
 func TestGoVerify	bb25333a1bfa50dd	311	14770
-func TestLimbo	54d6d5fd03ba30e3	293	9788
+func TestLimbo	b932f8b9622c9271	293	9786
 func TestNames	37dacc34b52b6219	281	8372
-func TestPkits	c05a3b0807bff9a6	289	9518
+func TestPkits	5410859dfc9ec673	289	9516
 func TestRoots	a9763757a6daacef	68	2317
 func TestRootsFromPEM	2201102de21db00b	54	1921
 func derOf	afd4541227535fe9	21	808
-func errName	0c5b868845868631	34	1656
+func errName	e1363a63a1183196	37	1832
 func goDer	824ddaef79a30080	18	738
 func ipCert	f9d875aca03b2fa4	58	2883
 func limboKnown	5e9d129b17a8f4eb	89	4974

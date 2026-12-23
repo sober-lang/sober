@@ -6,7 +6,7 @@
 
 アノテーション `@名前(引数)` は宣言に付ける。受理されたプログラムの意味を変えず、拒否を起こすか、宣言の形を決めるだけ。コンパイル時の計算（comptime）は無い。
 
-A-1. 言語が知るアノテーションは `@errors`（7章）・`@layout`・`@embed`・`@noinline`・`@exhaustive`・`@secret`・`@bless`・`@credential`・`@shared`・`@stored`・`@personal`・`@effects`・`@const`・`@replaces`・`@doubles`（13章）・`@logs`の閉じた集合（interfaceファイル `.sobi` にだけ書く `@expand` と `@kind` を除く。`@kind` は総称関数の型引数の性質で、5章F-25）。知らないアノテーションは拒否する。
+A-1. 言語が知るアノテーションは `@errors`（7章）・`@layout`・`@embed`・`@noinline`・`@exhaustive`・`@secret`・`@bless`・`@credential`・`@shared`・`@stored`・`@personal`・`@effects`・`@const`・`@replaces`・`@doubles`（13章）・`@logs`・`@scoped`の閉じた集合（interfaceファイル `.sobi` にだけ書く `@expand` と `@kind` を除く。`@kind` は総称関数の型引数の性質で、5章F-25）。知らないアノテーションは拒否する。
 例: [`examples/errval.sober`](../../examples/errval.sober)・[`examples/layout_elf.sober`](../../examples/layout_elf.sober)・[`examples/embed_demo.sober`](../../examples/embed_demo.sober)・[`examples/noinline.sober`](../../examples/noinline.sober)
 拒否: [`examples/annot_neg_unknown.sober`](../../examples/annot_neg_unknown.sober)
 決定: [language.md 10節](../language.md)
@@ -131,3 +131,10 @@ A-23. `@logs(stdout)` のプログラムでは、mainからprintlnに届いて�
 例: [`examples/logs_stdout.sober`](../../examples/logs_stdout.sober)
 拒否: [`examples/logs_neg_println.sober`](../../examples/logs_neg_println.sober)
 決定: [language.md 42節](../language.md)
+
+## 12.7 domainを捕捉できる関数型
+
+A-24. `@scoped` は、名前つきの関数型の宣言の前に書く。その型の値だけが、domain（とdomainを持つ値）を捕捉できる（5章F-10）。`@scoped` の型の値と、その値を持つstruct・union・slice・mapは、domainを持つ値と同じ規則（10章C-21）に従う。捕捉したdomainを作ったscopeより外の場所に置けず、そのscopeの値にできず、それより外のscopeの札でSpawnしたtaskに捕捉させられない。引数で受けたdomainを捕捉した値は、関数から返せる。domainを捕捉していない値は、どのscopeにも縛られない。mutの束縛から読んだ値は、束縛のあるscopeに縛られる。置けない所は、置く先の寿命で決まる: 捕捉したdomainを作ったscopeより外で作ったチャネル・それより外のscopeのdomainの状態・mut仮引数の先（呼び出しの所で比べる）。捕捉の無い値は、どのチャネルで送ってもよく、どのdomainの状態にも入れられる。domainを持たないことを求める総称関数の型引数（5章F-25の(3)）には、捕捉の有無によらず置けない（0.7.13の制限。0.7.14で、チャネルと子は置く先の寿命で、domainの状態は呼び先の要約と呼び出しの所の比べで決める形にする）。
+例: [`examples/scoped_capture.sober`](../../examples/scoped_capture.sober)・[`examples/scoped_capture_local.sober`](../../examples/scoped_capture_local.sober)・[`examples/scoped_return.sober`](../../examples/scoped_return.sober)・[`examples/scoped_join.sober`](../../examples/scoped_join.sober)・[`examples/scoped_generic.sober`](../../examples/scoped_generic.sober)・[`examples/scoped_chan_same.sober`](../../examples/scoped_chan_same.sober)・[`examples/scoped_chan_inner.sober`](../../examples/scoped_chan_inner.sober)・[`examples/scoped_chan_plain.sober`](../../examples/scoped_chan_plain.sober)・[`examples/scoped_chan_domain.sober`](../../examples/scoped_chan_domain.sober)・[`examples/scoped_state_same.sober`](../../examples/scoped_state_same.sober)・[`examples/scoped_state_plain.sober`](../../examples/scoped_state_plain.sober)
+拒否: [`examples/scoped_neg_target.sober`](../../examples/scoped_neg_target.sober)・[`examples/scoped_neg_unmarked.sober`](../../examples/scoped_neg_unmarked.sober)・[`examples/scoped_neg_outlive.sober`](../../examples/scoped_neg_outlive.sober)・[`examples/scoped_neg_result.sober`](../../examples/scoped_neg_result.sober)・[`examples/scoped_neg_chan_out.sober`](../../examples/scoped_neg_chan_out.sober)・[`examples/scoped_neg_capture_out.sober`](../../examples/scoped_neg_capture_out.sober)・[`examples/scoped_neg_give_out.sober`](../../examples/scoped_neg_give_out.sober)・[`examples/scoped_neg_state_out.sober`](../../examples/scoped_neg_state_out.sober)・[`examples/scoped_neg_recv_out.sober`](../../examples/scoped_neg_recv_out.sober)
+決定: [language.md 25節「domainを捕捉できる関数型」](../language.md)

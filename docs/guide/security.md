@@ -13,7 +13,7 @@ Sober answers each kind of accident in one of two layers.
 - Removed by structure: the shape that causes the accident cannot be written in the language. Memory corruption, data races, resource leaks and path traversal are here. Write the shape and both `sober build` and `sober check` reject it.
 - Removed by declarations and analysis: properties that structure cannot express are derived by the analyzer from the call graph and the flow of values, and compared with declarations. Unhandled errors, branches on secrets, storing authenticated responses in shared caches, and function effects are here.
 
-The analyzer's rules are applied only by `sober check`. `sober build` does not run the analyzer and does not change what it accepts (the analyzer only narrows what is accepted; it never changes a program's meaning). To make the rules marked "rejected by check" in this guide take effect, run `sober check <file.sober>` in CI or before you commit. The rules that build rejects (the structural layer) stop the program either way.
+With two exceptions, the analyzer's rules are applied only by `sober check` (the analyzer only narrows what is accepted; it never changes a program's meaning). The exceptions are a mutable alias that outlives `freeze`, and waiting inside a domain body. These two are soundness rules, so `sober build` rejects them too. To make the rules marked "rejected by check" in this guide take effect, run `sober check <file.sober>` in CI or before you commit. The rules that build rejects (the structural layer) stop the program either way.
 
 The sections that follow go threat by threat, but as a quick reference, three classes cover most of them.
 
@@ -89,7 +89,7 @@ More: [language spec 9 Memory](../spec/09-memory.ja.md) (Japanese) · [Design no
 
 Threat: several threads read and write the same mutable value at the same time, producing broken values or results that depend on timing.
 
-Sober's answer: only immutable values (frozen with `freeze`, or immutable bindings) and channels can be passed into a parallel scope (the children of `task.Spawn`, the element tasks of `task.Map`). A `mut` value never crosses a task boundary. The send end and the receive end of a channel are each owned by a single task. Shared mutable state cannot be written, so data races cannot be written. This rule applies in both build and check.
+Sober's answer: only immutable values (frozen with `freeze`, or immutable bindings), channels and domains can be passed into a parallel scope (the children of `task.Spawn`, the element tasks of `task.Map`). A `mut` value never crosses a task boundary. The send end and the receive end of a channel are each owned by a single task. State that several tasks change goes in a domain, which applies updates one at a time. Tasks cannot share a mutable value directly, so data races cannot be written. This rule applies in both build and check.
 
 ```sober
 // examples/security_race_neg.sober
@@ -476,16 +476,17 @@ func route(r http.server.Request) http.server.Response {
 }
 
 // app serves one connection; oversized heads and bodies get 431 / 413 before route runs
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route, maxHead: 8 * task.KB, maxBody: 64 * task.KB)
+func app(c net.Conn, t http.server.Table) error? {
+    return http.server.ServeConn(c, t, maxHead: 8 * task.KB, maxBody: 64 * task.KB)
 }
 
 func run() error? {
+    t := http.server.NewTable(handler: route)
     for l <- net.Listen("0.0.0.0:8080")? {
         // at most 2,000 connections at once (the 2,001st gets the reject bytes and is closed without running app);
         // each connection reserves 256 KiB (beyond that it borrows from the free part of the ceiling, and dies if the ceiling is full);
         // a connection whose region passes 32 MiB dies alone
-        net.Serve(l, app, budget: 256 * task.KB, conns: 2000, reject: "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n", region: 32 * task.MB)?
+        net.Serve(l, (c) => app(c, t), budget: 256 * task.KB, conns: 2000, reject: "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n", region: 32 * task.MB)?
     }
     return nil
 }
@@ -592,7 +593,7 @@ Threat: malicious code or vulnerabilities slip in through dependency packages, b
 
 Sober's answer:
 
-- Zero dependencies. The compiler is a single static ELF that depends on neither libc nor LLVM, and the executables it produces are static ELFs too. The standard library depends on no outside libraries. There is no package manager yet, and a program can import only std and its own source packages.
+- Zero dependencies. The compiler is a single static ELF that depends on neither libc nor LLVM, and the executables it produces are static ELFs too. The standard library depends on no outside libraries. There is no package manager yet, and a program can import only std, its own source packages, and modules at local paths listed as deps in `sober.mod`.
 - Full bootstrap. The compiler is built from the frozen first version written in Zig, by building the source snapshots in `bootstrap/` in order. There is no seed binary ([Install](install.md)).
 - The runtime environment can be empty. The output is a single static ELF, so a container image needs nothing but `FROM scratch` and that one executable — no shell, no libc, no packages. The [Dockerfile](../../bench/httparena/Dockerfile) of the HttpArena entry has this shape (the build stage is the official sober image, the run stage is scratch). It also stops on SIGTERM / SIGINT when run as PID 1, so no init tool is needed. For io_uring and resource-limit settings see [Install — running servers](install.md#running-servers).
 
@@ -606,7 +607,7 @@ A language can remove only some kinds of accidents. The following stay the write
 - SQL injection: it cannot be written as long as you use `std/pg`. The SQL text must be a string literal or a const, and values are always passed as arguments ([the PostgreSQL guide, section 2](postgres.md)). Building SQL and sending it through any path other than std/pg is outside this protection.
 - Mishandling secrets: `@secret` looks only at timing flows in the source (branches, indexes, division). It does not stop writing a secret to a response or to `println` (writing one to `print.Log` is stopped), reusing keys or nonces, or misusing randomness. For user code, it does not go as far as checking that the generated machine code has no branches.
 - What remains of caching: a CDN configured to ignore `private`, missing Vary, tokens in the query or the body, and responses that vary by the client's IP are outside section 8's check.
-- Requests that choke on computation: a deadline (`deadline:`) is a limit on waiting, not on running time. Computation that is running is not stopped. Where you accept heavy computation, put a limit on the size of the input yourself. There is also no graceful shutdown that drains in-flight connections yet (stopping cuts them).
+- Requests that choke on computation: a deadline (`deadline:`) is a limit on waiting, not on running time. Computation that is running is not stopped. Where you accept heavy computation, put a limit on the size of the input yourself. The same holds when the server stops: the `drain:` limit does not stop running computation (when a signal stops the server, the whole process ends at the limit).
 - Sharing a port with processes of the same uid: `net.Listen` sets SO_REUSEPORT (so that `net.Serve` can add one listener per worker on the same address and accept on every worker in parallel). As a result, another process running as the same uid can bind the same address, and the kernel splits incoming connections between them. A second start on the same address does not fail with "address in use"; it silently takes a share of the connections. Processes of a different uid cannot bind it. The same uid can already reach the process through ptrace or `/proc/<pid>/mem`, so this is not a new boundary being broken — but give each service its own uid (systemd `DynamicUser`, or the default separation of a container).
 - The reach of the proofs: memory safety and data-race freedom are proved in Lean 4 for a formal model of the language's core, but what is proved is a property of the model, not of the compiler's implementation itself ([Design note: safe](../design-notes/safe.md) (Japanese)). Bugs in the compiler, the runtime or the kernel are outside every answer in this guide.
 

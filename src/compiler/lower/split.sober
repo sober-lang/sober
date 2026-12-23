@@ -95,6 +95,9 @@ const NEED_MUX = 44
 const NEED_MUXDIE = 45
 // rt.mux_<op>（arg = op）・arg = 0はopが定数でない呼び所のrt.mux
 const NEED_MUXOP = 46
+const NEED_JCOPY = 47
+// arg = 停止のシグナルのスレッドが要る（stopsig.sober）
+const NEED_STOP = 48
 
 // 安定な鍵の材料: 発見順の番号で名前が付く関数・番号を、持ち主（下ろしていた関数の記録）と持ち主の中の序数で
 // 引けるようにst.skへ積む（[種類, 語数, 中身…]）。直のパスはlsEvの鉤（事象と同じ点）・模擬のパスはlsReplayの1周目（持ち主 = 積み戻す記録）・
@@ -902,6 +905,7 @@ func lsReplayNeed(st mut St, id int, arg int) {
     case NEED_ADMITW: needAdmitWake(mut st)
     case NEED_MATCHLEN: needMatchLen(mut st)
     case NEED_JCLEAN: needJClean(mut st)
+    case NEED_JCOPY: needJCopy(mut st)
     case NEED_ERRRELOC: _ = needErrReloc(mut st)
     case NEED_ERRALLOC: _ = needErrAlloc(mut st)
     case NEED_VDSO: needVdso(mut st)
@@ -911,5 +915,6 @@ func lsReplayNeed(st mut St, id int, arg int) {
     case NEED_MUX: needMuxBase(mut st)
     case NEED_MUXOP: _ = if arg == 0 { needMux(mut st) } else { muxOpFn(mut st, arg) }
     case NEED_MUXDIE: needMuxDie(mut st)
+    case NEED_STOP: needStop(mut st, arg)
     }
 }

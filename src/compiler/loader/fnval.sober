@@ -632,14 +632,20 @@ func fvTArgTy(cx Cx, ft FnTab, f int, t ast.Tree, n int, gi int, pte0 int) (int,
     // 型パラメータのoption（`T?`）も同じ値の位置
     pte := if pte0 >= 0 && gt.nodes[pte0].kind == ast.TOpt { gt.nodes[pte0].a } else { pte0 }
     tps := gt.nodes[ft.node[gi]].b
-    if t.nodes[c].kind != ast.EIndex || pte < 0 || gt.nodes[pte].kind != ast.TName || tps < 0 || ast.ListLen(gt, tps) != 1 {
+    if t.nodes[c].kind != ast.EIndex || pte < 0 || gt.nodes[pte].kind != ast.TName || tps < 0 {
         return 0 - 1, 0 - 1
     }
-    if Name(gt, gt.nodes[pte].a) != Name(gt, ast.ListAt(gt, tps, 0)) {
+    tl := t.nodes[t.nodes[c].b]
+    if tl.kind != ast.ETypeList || ast.ListLen(t, tl.a) != ast.ListLen(gt, tps) {
         return 0 - 1, 0 - 1
     }
-    ta := t.nodes[c].b
-    if t.nodes[ta].kind != ast.EIdent {
+    mut ta := 0 - 1
+    for k <- iter.Range(0, ast.ListLen(gt, tps)) {
+        if Name(gt, gt.nodes[pte].a) == Name(gt, ast.ListAt(gt, tps, k)) {
+            ta = ast.ListAt(t, tl.a, k)
+        }
+    }
+    if ta < 0 || t.nodes[ta].kind != ast.TName {
         return 0 - 1, 0 - 1
     }
     tf, tn := typeDeclAt(cx, f, Name(t, t.nodes[ta].a))

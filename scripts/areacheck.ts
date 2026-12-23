@@ -6,7 +6,7 @@
 // 定数はsrc/compiler/lowerのconstから引く。印字: 相ごとに1行・最後に "areacheck-ok swapped-max <交換済みのチャンクの最大> shallow-max <シャロースリープしているチャンクの最大> … band <帯の要素の最大>" か "areacheck-bad <理由>"
 import * as net from "node:net";
 import * as fs from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 const [srv, symf] = process.argv.slice(2);
 const W = +(process.env.AC_WORKERS ?? "2");
@@ -101,8 +101,48 @@ function socks(): number {
 // 読みの最中の判定は投げるだけにする（snap が、サーバーが動かずに読めたかを見てから判定する）
 class Unsettled extends Error {}
 let probing = false;
+// 答えや状態の時間切れの記録（AC_DUMP = 書く先。判定は変えない）: 待っている接続・スレッドごとの状態とCPU時間（0.5秒おいて2回）・wchan・syscall・
+// 飛行記録の末尾。時間切れが決まった後にだけ取る
+const conns: Conn[] = [];
+function dumpState(why: string) {
+  const f = process.env.AC_DUMP;
+  if (!f || !why.startsWith("timeout")) return;
+  const threads = () => fs.readdirSync(`/proc/${pid}/task`).map((t) => {
+    const rd = (n: string) => { try { return fs.readFileSync(`/proc/${pid}/task/${t}/${n}`, "utf8").trim(); } catch (e) { return String((e as NodeJS.ErrnoException).code); } };
+    const st = rd("stat").replace(/^\d+ \(.*\) /, "").split(" ");
+    return `tid ${t} state ${st[0]} cpu ${+st[11] + +st[12]} wchan ${rd("wchan")} syscall ${rd("syscall")}`;
+  });
+  const o = [why, ...conns.filter((c) => c.wait).map((c) => `waiting: local port ${c.lport} path ${c.path} closed ${c.closed} buffered ${c.buf.length}`)];
+  try {
+    o.push("threads:", ...threads());
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    o.push("threads after 0.5 s:", ...threads(), `sockets ${socks()}`);
+  } catch (e) { o.push(String(e)); }
+  const fl = process.env.SOBER_FLIGHT;
+  if (fl) {
+    for (const a of [["--anomaly"], []]) {
+      const r = spawnSync("node", ["--experimental-strip-types", "--no-warnings", "scripts/flight.ts", fl, ...a], { encoding: "utf8", timeout: 5000, maxBuffer: 1 << 28 });
+      o.push(`flight ${a.join(" ")}:`, ...(r.stdout ?? "").trimEnd().split("\n").slice(-60));
+    }
+  }
+  fs.writeFileSync(f, o.join("\n") + "\n");
+}
+// サーバーのServeの期限（argv[1] ms）は、段 (c) で眠ったままの接続を捨てるための物。負荷で段の進みが遅れ、(c) の前に期限が来ると、接続が閉じて
+// 途中の段の答えがnullになる。サーバーの誤りではないので、areacheck-late と出し、呼び手（areacheck.sh の run）が期限を延ばして回し直す。
+// AC_FINAL=1（回し直しの回）では、いつもどおりareacheck-badと出す
+const SERVE_MS = +(process.env.AC_SERVE_MS ?? "6000");
+let readyAt = 0, wantExpire = false;
+// 期限までの残りが margin ms を切っていたら、areacheck-late で終える
+function lateIf(margin: number, why: string) {
+  if (process.env.AC_FINAL === "1" || readyAt === 0 || Date.now() - readyAt < SERVE_MS - margin) return;
+  console.log(`areacheck-late the Serve deadline (${SERVE_MS} ms) came before the expiry phase: ${why.replace(/\s+/g, " ")}`);
+  p.kill("SIGKILL");
+  process.exit(1);
+}
 function bad(why: string): never {
   if (probing) throw new Unsettled(why);
+  if (!wantExpire) lateIf(100, why);
+  dumpState(why);
   // 理由は1行で出す（areacheck.sh は最後の1行で判定する。答えの本文に改行が入ると、捕まえた変異が「捕まらない」に見える）
   // 照合のビルドのrtが印字した破れ（exit 103の理由）は、どの相の症状で落ちたかに依らず添える。areacheck.shはこの印で照合の検出を見分ける
   const rc = /^(?:aw|area)-check: .*$/m.exec(errText());
@@ -268,10 +308,14 @@ function snapRaw(tag: string): number {
 // keep-aliveの接続1本（リクエスト → レスポンスの本文〔Content-Length〕・閉じられたらnull）
 // リクエスト1つの答えの待ちの上限（正常な実行の最長は約0.5秒・Serveの期限で捨てられる接続の答え〔null〕はAC_SERVE_MS以内 — その3倍以上）
 const GET_MS = 3 * Math.max(5000, +(process.env.AC_SERVE_MS ?? "6000"));
+const SLOW = +(process.env.AC_SLOW ?? "0");
 class Conn {
   s: net.Socket; buf = ""; closed = false; wait: ((v: string | null) => void) | null = null;
+  lport = 0; path = "";
   constructor(port: number) {
+    conns.push(this);
     this.s = net.connect(port, "127.0.0.1");
+    this.s.on("connect", () => { this.lport = this.s.localPort ?? 0; });
     this.s.on("data", (d) => { this.buf += d.toString("latin1"); this.pump(); });
     this.s.on("close", () => { this.closed = true; this.pump(); });
     this.s.on("error", () => {});
@@ -300,9 +344,12 @@ class Conn {
   }
   // 答え1つを待つ（GET_MSを越えたらbad — 答えずに止まったサーバ〔ミュータントの未定義の動作でありうる〕を待ち続けて外側のtimeoutに切られ、結果が空になるのを防ぐ）
   answer(path: string, send: () => void): Promise<string | null> {
+    this.path = path;
+    if (this.closed) return Promise.resolve(null);   // もう閉じた接続には答えが来ない（closeの出来事は済んでいる）
     return new Promise((r) => {
       const t = setTimeout(() => bad(`timeout waiting for the answer to ${path}`), GET_MS);
-      this.wait = (v) => { clearTimeout(t); r(v); };
+      // AC_SLOW（検査の検査用）: 答えを受けるのを遅らせる
+      this.wait = (v) => { clearTimeout(t); if (SLOW > 0) setTimeout(() => r(v), SLOW); else r(v); };
       send();
     });
   }
@@ -310,6 +357,7 @@ class Conn {
 
 async function main() {
   await until(() => /^ready \d+/m.test(out), 5000, "ready");
+  readyAt = Date.now();
   const port = +/^ready (\d+)/m.exec(out)![1];
   const N = 16, ROUNDS = 3;
   const cs = Array.from({ length: N }, () => new Conn(port));
@@ -400,6 +448,8 @@ async function main() {
   // (c) スリープしたままServeの期限で捨てられる
   const ls = Array.from({ length: 6 }, () => new Conn(port));
   await Promise.all(ls.map((c) => c.get("/ok")));
+  lateIf(400, "no time left for the expiry phase");
+  wantExpire = true;
   for (const c of ls) void c.get("/sleep/60000");
   await sleep(300);
   mx = Math.max(mx, snap("long-wait"));

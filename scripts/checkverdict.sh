@@ -106,5 +106,16 @@ grep -v '^@@ ' "$tmp/list" || true
 ok=$(par_count ok "$tmp/list")
 fail=$(par_count fail "$tmp/list")
 known=$(par_count known "$tmp/list")
+# 子のtaskの本体に文を3,000個並べても、check が通る（捕捉する変数を探す desugar/par.sober の coreFree と coreCapture は、文の数だけ深いコアの木を辿る）。
+# ミュータント SOBER_CAPTURE_MUT=1（再帰で辿る）では、region の深度の上限で落ちること
+if [ ${#split[@]} -eq 0 ] && [ -z "${CV_SAMPLE:-}" ]; then
+    { printf 'package main\n\nimport "std/task"\n\nfunc main() {\n    k := 7\n    v, _ := task.Run((s) => {\n        h := task.Spawn(s, () => {\n            x0 := k\n'
+        for i in $(seq 1 3000); do echo "            x$i := x$((i - 1)) + 1"; done
+        printf '            x3000\n        })\n        task.Join(h)\n    })\n    println(v)\n}\n'; } > "$tmp/deepbody.sober"
+    "$STAGE2" check "$tmp/deepbody.sober" > /dev/null 2> "$tmp/deepbody.err" || { echo "FAIL: check of a child task body with 3000 statements: $(grep -m1 -E 'panic|error' "$tmp/deepbody.err" | cut -c1-160)"; fail=$((fail + 1)); }
+    if SOBER_CAPTURE_MUT=1 "$STAGE2" check "$tmp/deepbody.sober" > /dev/null 2> "$tmp/deepbody.err" || ! grep -q 'depth_limit' "$tmp/deepbody.err"; then
+        echo "FAIL: the mutant SOBER_CAPTURE_MUT=1 did not reach the region depth limit (the deep body check is weak)"; fail=$((fail + 1))
+    fi
+fi
 echo "checkverdict${split:+ --split (G-e)}${CV_SAMPLE:+ (sample $CV_SAMPLE)}: $ok entries match testdata/checkverdict${split:+ + $known known (SPLIT-KNOWN.txt)}, fail=$fail"
 [ "$fail" = 0 ]

@@ -99,6 +99,11 @@ function textRows(kind: Kind, buf: Buffer): Row[] {
   return rows;
 }
 
+// 差分を見せるための字面。入れ子が深い大きい木は、字下げだけで文字列の長さの上限（約512 MB）を越えるので、節点ごとの改行だけにする
+const INDENT_MAX = 4 << 20;
+const pretty = (norm: string, o?: unknown) =>
+  norm.length > INDENT_MAX ? norm.replaceAll('{"k":', '\n{"k":') + "\n" : JSON.stringify(o ?? JSON.parse(norm), null, 1) + "\n";
+
 function coreRows(buf: Buffer): Row[] {
   const j = JSON.parse(buf.toString("utf8"));
   const defs: unknown[] = j.defs ?? [];
@@ -108,7 +113,7 @@ function coreRows(buf: Buffer): Row[] {
   const ref = (n: number) => names[n] ?? `?${n}`;
   const row = (name: string, o: unknown, idx: number): Row => {
     const norm = withF(o, ref);
-    return { name, norm, show: JSON.stringify(JSON.parse(norm), null, 1) + "\n", lines: norm.split('"k":').length - 1, idx };
+    return { name, norm, show: pretty(norm), lines: norm.split('"k":').length - 1, idx };
   };
   const rows = defs.map((d, i) => row(names[i], d, i));
   rows.push(row("@main", j.e, -1));
@@ -122,7 +127,7 @@ function astRows(buf: Buffer): Row[] {
   const POS = new Set(["tok", "span", "sig_end"]);
   const row = (name: string, o: unknown, idx: number): Row => {
     const norm = JSON.stringify(o, (k, v) => (POS.has(k) ? undefined : v));
-    return { name, norm, show: JSON.stringify(o, null, 1) + "\n", lines: norm.split('"k":').length - 1, idx };
+    return { name, norm, show: pretty(norm, o), lines: norm.split('"k":').length - 1, idx };
   };
   const rows: Row[] = [];
   const head: Record<string, unknown> = {};

@@ -8,7 +8,7 @@
 #   ④ 要求ごとに子を1本走らせる（接続の task が生む子の返しはワーカーごとに溜めて反映する — admit.sober admitReturn / parkFlush）: 閉じた後に Serve の節の
 #      task の数も張る前の値に戻る。自己点検: ミュータント131（反映でプールの節から子の task の数も引く）では戻らない
 #   ⑤ 照合のbuild（ミュータント134〜137 — 子の返しの溜めの不変条件を照合し、破れたら exit 103）: 134（照合だけ）は 64 本・8 本を張って閉じても破れない
-#      （PARKRES_CONNS=8 で天井が埋まり受け付けのループが入場の待ちに入る構成でも）。自己点検: 135（= 130 待ち手がいても溜める）は天井が埋まる構成で、
+#      （PARKRES_CONNS=16 で天井が埋まり受け付けのループが入場の待ちに入る構成でも。子の入場は天井 − 余白までなので、8本では接続の借りで子が縮退に回り、子の返しを溜める場面が起きない）。自己点検: 135（= 130 待ち手がいても溜める）は天井が埋まる構成で、
 #      136（= 132 暇の点で反映しない）は子の返しを溜めたまま眠る点で、137（= 133 打ち消しの前にあふれを見ない — 照合のbuildは打ち消しの点の根の語を
 #      あふれて見せる）は打ち消しの点で、exit 103
 #   ⑥ 頭を途中まで（7,000バイト）送って待つ接続 2,000本: 待つ接続はregionに頭のバイトとスロットのページテーブルを持ち続けるので、縮めはそれを残す。
@@ -42,6 +42,7 @@ done
 run() {
     local bin=$1
     shift
+    : > "$W/srv.out"
     env "$@" "$bin" > "$W/srv.out" 2>&1 &
     local p=$! port="" u0 u1 u2 t0 t2
     for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.1; done
@@ -88,6 +89,7 @@ read -r per2 back2 tb2 held <<< "$(run "$W/m131" SOBER_WORKERS=4)"
 chk() {
     local n=$1 bin=$2
     shift 2
+    : > "$W/c.out"
     env "$@" "$bin" > "$W/c.out" 2>&1 &
     local p=$! port="" h
     for _ in $(seq 600); do port=$(sed -n 's/^ready //p' "$W/c.out"); [ -n "$port" ] && break; sleep 0.1; done
@@ -107,9 +109,9 @@ chk() {
     fi
     if kill -0 $p 2> /dev/null; then kill $p 2> /dev/null; wait $p 2> /dev/null; echo alive; else wait $p 2> /dev/null; echo $?; fi
 }
-r134a=$(chk 64 "$W/m134" SOBER_WORKERS=4); cp "$W/c.out" "$W/c134a"; r134b=$(chk 64 "$W/m134" SOBER_WORKERS=4 PARKRES_CONNS=8); cp "$W/c.out" "$W/c134b"
+r134a=$(chk 64 "$W/m134" SOBER_WORKERS=4); cp "$W/c.out" "$W/c134a"; r134b=$(chk 64 "$W/m134" SOBER_WORKERS=4 PARKRES_CONNS=16); cp "$W/c.out" "$W/c134b"
 r134c=$(chk 8 "$W/m134" SOBER_WORKERS=4); cp "$W/c.out" "$W/c134c"
-r135=$(PARKRES_WANT=exit chk 64 "$W/m135" SOBER_WORKERS=4 PARKRES_CONNS=8); r136=$(PARKRES_WANT=exit chk 8 "$W/m136" SOBER_WORKERS=4)
+r135=$(PARKRES_WANT=exit chk 64 "$W/m135" SOBER_WORKERS=4 PARKRES_CONNS=16); r136=$(PARKRES_WANT=exit chk 8 "$W/m136" SOBER_WORKERS=4)
 # 137 が鳴るのは、子の入場の打ち消しの点（同じワーカーに溜めた子の返しがあるうちに次の子が同じ節に入場する）に来たときだけで、来るかは負荷の下の
 # スケジューリングに依る。照合のbuildは打ち消しの点に来るたびに "led-check: at the netting point" を書くので、生きていてその行が無い回は「場面が
 # 起きなかった」として走らせ直す（3回まで。3回とも来なければ赤 — report-bld-207・210）。来ていて生きていれば捕まえ損ねた赤
@@ -127,6 +129,7 @@ done
 [ "$r137" = 103 ] || { echo "parkres: FAIL mutant 137 (133 + check) not caught: $r137"; fail=1; }
 # ledx <bin> → led_direct（PARKRES_SECS=2で期限つきのServeが返り、mainが返るときの計測の行から）
 ledx() {
+    : > "$W/x.out"
     env SOBER_WORKERS=1 SOBER_PAR_STATS=1 PARKRES_SECS=2 "$1" > "$W/x.out" 2> "$W/x.err" &
     local p=$! port=""
     for _ in $(seq 100); do port=$(sed -n "s/^ready //p" "$W/x.out"); [ -n "$port" ] && break; sleep 0.05; done

@@ -1,21 +1,21 @@
 package server
 
-// HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2も受ける〔平文のh2c・TLSではALPNでh2に決まった接続〕）: 接続1本のリクエストを順にrouteへ渡し、レスポンスを書く。接続1本 = task 1本はnet.Serveの仕事で、
-// ここは包まない（利用者が `func app(c net.Conn) error? { return http.server.ServeConn(c, route) }` を net.Serve に渡す）。
-// リクエスト1件 = routeの呼び出し1回 = 反復1回のregion（DOMの「1フレーム1 region」と同じ基準）。切片1つに入ったリクエスト（パイプライン）のレスポンスは
-// まとめてsend 1回（積んだ列が64 KiBを超えたら、そこで送ってから続きを処理する）。ヘッダは頭のバイト列の上の位置の線形の表（mapにしない）。ルーターはルートの表（`[]Route`。データ）と
-// 純関数の合成（Mount / Merge）+ Dispatch（route のコールバックに包んで渡す — ServeConn は無変更）。ミドルウェアは before / after の組。
+// HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2も受ける〔平文のh2c・TLSではALPNでh2に決まった接続〕）: 接続1本のリクエストを順に表のハンドラへ渡し、レスポンスを書く。接続1本 = task 1本はnet.Serveの仕事で、
+// ServeConnは包まない（利用者が `(c) => http.server.ServeConn(c, t)` を net.Serve に渡す）。ポートを開く所から止める所までを任せるなら、Serveを使う。
+// リクエスト1件 = 表のハンドラの呼び出し1回 = 反復1回のregion（DOMの「1フレーム1 region」と同じ基準）。チャンク1つに入ったリクエスト（パイプライン）のレスポンスは
+// まとめてsend 1回（積んだ列が64 KiBを超えたら、そこで送ってから続きを処理する）。ヘッダはヘッダ部のバイト列の上の位置の線形の表（mapにしない）。ルーターはルートの表（`[]Route`。データ）と
+// 純関数の合成（Mount / Merge）+ dispatch（ServeConn が表を引いてハンドラを呼ぶ）。ミドルウェアは before / after の組。
 // 範囲: HTTP/1.1と1.0のリクエスト・keep-alive（1.1の既定。1.0はConnection: keep-alive）・Connection: close・パイプライン・本文はContent-Lengthとchunked
 // （chunkの拡張は文法を確かめて読み捨てる。trailerは読み捨てる）・レスポンスのgzip（ServeConnのcompression:）・レスポンスのstream（Responseのstream。長さ既知はContent-Length、
 // 長さ不定はchunked〔HTTP/1.0は閉じで区切る〕）・SSEのイベントの組み立て（FormatEvent）。誤りのレスポンスの後は閉じる。誤りのstatusはRFC 9110・9112に合わせる:
 // 400 = 形の誤り（Hostが無いHTTP/1.1のリクエスト・2本以上のHost・形の誤ったHostの値・ヘッダの値の制御文字・chunkの拡張の文法の誤り・chunkedが最後に1回でない
 // Transfer-Encoding・HTTP/1.0のTransfer-Encoding・版の文字列の文法の誤りを含む。Transfer-Encodingの空の要素は読み飛ばす）・414 = リクエスト行のターゲットの途中で
-// 頭の上限・431 = それ以外の頭の上限・413 = 本文の上限・501 = chunkedが最後に1回あり、ほかの符号化を含むTransfer-Encoding（chunkedのパラメータは読み捨てる）・505 = 形は正しく1.0と1.1
-// 以外の版。入れないもの: HTTP/2・TLS・br・レスポンスのtrailer・URLのデコード・Serverヘッダ。Expect: 100-continueは、頭が揃い本文が未着のときに100を送る（本文が上限を越えるなら頭の時点で413）。
-// リクエストの頭はUTF-8で検査する（0x80以上のobs-textは400）
-// 切片をまたぐリクエスト: 残りを接続ごとの持ち越しの列へコピーし、次の切片と繋いだコピーを反復のregionに作って読み直す。頭が揃って本文を待つリクエストは、
+// ヘッダ部の上限・431 = それ以外のヘッダ部の上限・413 = 本文の上限・501 = chunkedが最後に1回あり、ほかの符号化を含むTransfer-Encoding（chunkedのパラメータは読み捨てる）・505 = 形は正しく1.0と1.1
+// 以外の版。TLSは、Serveに渡すListenの tls: か tls.Serve で受ける。入れないもの: 動的なbrの圧縮（前もって圧縮したbrのファイルは、Staticの precompressed: で送れる）・レスポンスのtrailer・URLのデコード・Serverヘッダ。Expect: 100-continueは、ヘッダ部が揃い本文が未着のときに100を送る（本文が上限を越えるならヘッダ部の時点で413）。
+// リクエストのヘッダ部はUTF-8で検査する（0x80以上のobs-textは400）
+// チャンクをまたぐリクエスト: 残りを接続ごとの持ち越しの列へコピーし、次のチャンクと繋いだコピーを反復のregionに作って読み直す。ヘッダ部が揃って本文を待つリクエストは、
 // 本文が揃うまで読み直さない: Content-Lengthの本文は持ち越しの列へ足し、chunkedの本文は届いた分から解いて、解いた本文だけを持ち越しの列へ積む（生のバイトは
-// 途中で切れた1行だけ）。持ち越しの列は、頭の上限 + 本文の上限 + 18バイトまで伸びる
+// 途中で切れた1行だけ）。持ち越しの列は、ヘッダ部の上限 + 本文の上限 + 18バイトまで伸びる
 
 import "std/arg"
 import "std/binary"
@@ -34,30 +34,30 @@ import "std/strings"
 import "std/task"
 import "std/utf8"
 
-// リクエスト1件（この反復のregion — routeが返ったら消える。外へ持ち出すならコピーする）
+// リクエスト1件（この反復のregion — ハンドラが返ったら消える。外へ持ち出すならコピーする）
 type Request struct {
     method string
     // リクエストの対象の '?' の前（生のまま — %のデコードはしない）
     path string
     query string // リクエストの対象の '?' の後（生のまま — %のデコードはしない）
-    // リクエストの頭（リクエスト行からヘッダの終わりの空行まで — 検査済み）。認証のヘッダを含むので認証の源（stdの外のpackageで読むと、その値と読んだ関数は
-    // 認証に届く — language.md 12 節「出所の依存」。stdの中の読み〔Header・Dispatchのコピー〕は源にしない）
+    // リクエストのヘッダ部（リクエスト行からヘッダの終わりの空行まで — 検査済み）。認証のヘッダを含むので認証の源（stdの外のpackageで読むと、その値と読んだ関数は
+    // 認証に届く — language.md 12 節「出所の依存」。stdの中の読み〔Header・dispatchのコピー〕は源にしない）
     head utf8.View @credential
-    // headの上のヘッダの位置 × 本数。1本 = 2ワード [名前の始め | 終わり << 32, 値の始め | 終わり << 32]（lo32 / hi32で読む — 頭は4 GiB未満）
+    // headの上のヘッダの位置 × 本数。1本 = 2ワード [名前の始め | 終わり << 32, 値の始め | 終わり << 32]（lo32 / hi32で読む — ヘッダ部は4 GiB未満）
     headers []int
     // 本文（Content-Lengthの分・chunkedは繋いだコピー）
     body []byte
-    // Dispatchが一致させたルートのpath（"/users/:id" — ルーターを通らないリクエストは ""。Paramはこれとpathを並べて歩く）
+    // dispatchが一致させたルートのpath（"/users/:id" — ルーターを通らないリクエストは ""。Paramはこれとpathを並べて歩く）
     pattern string
 }
 
-// レスポンス（status・Content-Type〔"" なら書かない〕・本文）。streamがあれば本文の代わりにServeConnが頭の後でstreamを呼び、streamが
-// emitに渡したバイト列をそのまま送る（コールバック形式〔継続渡し / CPS〕— language.md 28 節w2の「レスポンスの枠」）。emit 1回 = 送り1回（emitをまたいでバッファしない）。
+// レスポンス（status・Content-Type〔"" なら書かない〕・本文）。streamがあれば本文の代わりにServeConnがstreamを呼び、streamが
+// emitに渡したバイト列をそのまま送る（コールバック形式〔継続渡し / CPS〕— language.md 28 節w2の「レスポンスの枠」）。レスポンスヘッダは、streamが最初に待つか走り終えた時までに送る（待たずに長く計算するstreamでは、ヘッダの到着が遅れる。SSE・Sleep・I/Oで待つstreamは、最初の待ちでヘッダが出る）。emit 1回 = 送り1回（emitをまたいでバッファしない）。
 // length があれば Content-Length（stream が emit で送る合計は length ちょうどであること — ServeConn は合計を数え、超えた emit は送らず・stream が返った時点で
 // 合計が length でなければ閉じる〔相手は本文の切れで知る〕）。length が nil（長さ不定）なら Transfer-Encoding: chunked（emit 1 回 = chunk 1 つ・空の emit は送らない・stream が nil で
 // 返ったら終端のchunk）— HTTP/1.0のリクエストにはContent-Lengthもchunkedも書かず、streamが返ったら閉じる（閉じで区切る）。streamが誤りを返したら終端を書かずに閉じる。
 // compression: があり・Content-Typeが圧縮向き・リクエストがgzipを受け・codedが無いstreamのレスポンス（長さ既知ならlengthが1024以上のとき）はgzipにしてchunkedで送る
-// （emit 1回 = deflateの sync flush 1回 = chunk 1つ・ウィンドウはemitをまたいで持ち越す・HTTP/1.0は閉じで区切る・Varyはbodyのレスポンスと同じ）。HEADでは呼ばない（頭はGETと同じ）。
+// （emit 1回 = deflateの sync flush 1回 = chunk 1つ・ウィンドウはemitをまたいで持ち越す・HTTP/1.0は閉じで区切る・Varyはbodyのレスポンスと同じ）。HEADでは呼ばない（レスポンスヘッダはGETと同じ）。
 // streamはリクエストの値（pathなど）を捕捉してよいクロージャ。Fileは捕捉させずpathを捕捉してstreamの中で開く。送りの状態out（Out — 中身は
 // std/http/serverの外から見えない）は呼び手が持ち、emitを呼ぶたびに `emit(mut out, b)` と渡す（クロージャはmutを捕捉しない — language.md 25 節「関数型のmut仮引数」）:
 //
@@ -89,7 +89,7 @@ type Response struct {
     // Content-Encoding を書き、compression: を掛けない
     coded Coded?
     // 保存の方針（Cache-Control）。レスポンス1件で書くのはPrivate / NoStore — 共有キャッシュも保存してよい方針（Fresh）はルートの行（Route.cache・
-    // Staticのcache:）で書き、Dispatchがこのフィールドの無いレスポンスにコピーする〔stdの外でレスポンス1件にFresh / Sharedを書くとanalyzerが拒否する〕）。どこにも無ければ `Cache-Control: private`（利用者のブラウザだけが保存してよい —
+    // Staticのcache:）で書き、dispatchがこのフィールドの無いレスポンスにコピーする〔stdの外でレスポンス1件にFresh / Sharedを書くとanalyzerが拒否する〕）。どこにも無ければ `Cache-Control: private`（利用者のブラウザだけが保存してよい —
     // 認証つきのリクエストのレスポンスをCDNの規則が拾う形〔web cache deception〕の入口を狭める既定）
     //
     //     http.server.Response{status: 200, contentType: "text/plain", body: b, cache: http.server.NoStore{}}
@@ -115,7 +115,7 @@ type validSeal struct {
 }
 
 // レスポンスの本文がリクエストのAccept-Encodingで選ばれたこと（encoding = 選んだ符号化〔"br" / "gzip"〕・"" = 候補を見たが元のまま）。
-// 本文は既にその符号化のバイト列（ServeConnは圧縮しない — 選ぶだけ）。同じURLのレスポンスがリクエストの頭で変わるので、元のままのレスポンスにもVaryを付ける
+// 本文は既にその符号化のバイト列（ServeConnは圧縮しない — 選ぶだけ）。同じURLのレスポンスがリクエストのヘッダで変わるので、元のままのレスポンスにもVaryを付ける
 type Coded struct {
     encoding string
 }
@@ -167,7 +167,7 @@ type Out struct {
     n int
     lim int?
     over bool
-    // HTTP/2の子の送り（置き場の記録から送るstreamが、本文を写さずに参照で積む — h2SendRec）: muxの記録・ストリームID・枠。
+    // HTTP/2の子の送り（ファイルのキャッシュの記録から送るstreamが、本文を写さずに参照で積む — h2SendRec）: muxの記録・ストリームID・スロット。
     // rfin = 最後のRespEndまで積んだ
     rm internal.mux.Mux?
     rsid int
@@ -181,7 +181,7 @@ func Text(s string) Response {
     return Response{status: http.OK, contentType: "text/plain", body: bytes(s)}
 }
 
-// rをmsミリ秒待ってから送るレスポンス（ms ≤ 0は待たない）。待つのはそのレスポンスの頭を書く直前で、同じ接続の前のリクエストのレスポンスは先に送る。
+// rをmsミリ秒待ってから送るレスポンス（ms ≤ 0は待たない）。待つのはそのレスポンスヘッダを書く直前で、同じ接続の前のリクエストのレスポンスは先に送る。
 // ハンドラの中でos.Sleepしてから返すのと送る時刻は同じだが、待つ間ハンドラのスタックとリクエストのregionを持たない（接続のtaskは
 // ハンドラから戻った浅い点でスリープする）。接続の期限はos.Sleepと同じく待ちを切る（language.md 28 節）
 //
@@ -191,6 +191,25 @@ func Delayed(ms int, r Response) Response {
     // フィールドを並べてコピーしない。フィールドを足したときにコピー漏れが起きない
     mut w := r
     w.delay = ms
+    return w
+}
+
+// r の任意ヘッダの列の末尾に name: value を1本足したレスポンス（ほかのフィールドはそのまま）。書けない名前と値は、送るときに Response の
+// headers と同じく panic(BadHeader):
+//
+//     return http.server.WithHeader(http.server.Status(http.OK), "Allow", "GET, HEAD, POST, OPTIONS")
+@effects()
+func WithHeader(r Response, name string, value string) Response {
+    mut list := mut []http.Field{}
+    fs := r.headers
+    if fs != nil {
+        for f <- fs.list {
+            list = append(list, f)
+        }
+    }
+    list = append(list, http.Field{name: name, value: value})
+    mut w := r
+    w.headers = Headers{list: freeze(list)}
     return w
 }
 
@@ -293,11 +312,11 @@ func Status(code http.StatusCode) Response {
 
 // ServeConnのcompression: の値（レスポンスのgzip — RFC 1952。levelはstd/compress/flateと同じ1〜9・0は既定の6と読む — ゼロ値 `http.server.Gzip{}` が既定）:
 //
-//     http.server.ServeConn(c, route, compression: http.server.Gzip{level: 6})
+//     http.server.ServeConn(c, t, compression: http.server.Gzip{level: 6})
 //
 // ServeConnがリクエストのAccept-Encodingを見て、レスポンスのContent-Typeが圧縮向き（text/* かapplication/json）で本文が1024バイト以上なら、本文を
-// gzipにしてContent-Encoding: gzipを付ける。圧縮しうるレスポンスには受けないリクエストにもVary: Accept-Encodingを付ける（同じURLのレスポンスがリクエストの頭で変わる — 中継の
-// キャッシュの正しさ）。routeは圧縮を知らない（middlewareと同じ位置 — リクエストごとに直列化 + 圧縮・圧縮済みのコピーをバッファしない）。0〜9の外のlevelはpanic(arg.OutOfRange)。
+// gzipにしてContent-Encoding: gzipを付ける。圧縮しうるレスポンスには受けないリクエストにもVary: Accept-Encodingを付ける（同じURLのレスポンスがリクエストのヘッダで変わる — 中継の
+// キャッシュの正しさ）。ハンドラは圧縮を知らない（middlewareと同じ位置 — リクエストごとに直列化 + 圧縮・圧縮済みのコピーをバッファしない）。0〜9の外のlevelはpanic(arg.OutOfRange)。
 // 接続ごとに直近の動的Huffmanの木を記録し（compress.gzip.History — 最初に圧縮したレスポンスで接続あたり4 KB: 記録 ≈1.5 KBが接続のページを1枚持つ）、似た本文の続く接続では木を作らずに使う:
 // 圧縮した本文は接続のリクエストの列で決まる（同じ列なら同じバイト列）・大きさは記録を使ったブロックで記録なしの1.03倍まで（ε = 0.03）。
 // `Gzip{fresh: true}` で記録を持たない（毎回最適の木 = 今までの決定的なパス）
@@ -325,7 +344,7 @@ func Header(r Request, name string) string? {
     return headerOf(r, nb)
 }
 
-// rのヘッダの全部（受けた順・同じ名前の行は別の要素）。名前は小文字にする（大文字を含む名前だけコピーし、ほかは頭の上の区間）。値は頭の上の区間で、コピーしない。
+// rのヘッダの全部（受けた順・同じ名前の行は別の要素）。名前は小文字にする（大文字を含む名前だけコピーし、ほかはヘッダ部の上の区間）。値はヘッダ部の上の区間で、コピーしない。
 // 認証のヘッダ（Authorization・Proxy-Authorization・Cookie）は含まない。読むインターフェースはAuthorizationとCookieだけ（Headerと同じ）
 @effects()
 func HeaderList(r Request) []http.Field {
@@ -467,8 +486,8 @@ func Form(r Request, key string) string? {
 }
 
 // 本文を JSON として読んだ表（std/json の Doc — 型へは `json.Decode[T](d, json.Root(d))`）
-// FIXME(decode-generic): json.Decode の型引数は具体の struct でないといけないので、T を受ける総称の包みが書けない。外れたら、本文を T へ読む JsonBody[T](r) を足す
-@errors(json.BadJson)
+// FIXME(decode-generic): json.Decode の型引数には型パラメータを書けないので、T を受ける総称の包みが書けない。外れたら、本文を T へ読む JsonBody[T](r) を足す
+@errors(json.Malformed, json.MalformedUtf8, json.TooDeep, json.DuplicateKey)
 @effects()
 func JsonDoc(r Request) (json.Doc, error?) {
     return json.Parse(r.body)
@@ -509,17 +528,20 @@ func pairOf(s string, key string) string? {
 }
 
 // リクエスト1件の処理（ルートの表の行が持つ）
+@scoped
 type Handler func(r Request) Response
 
 // ハンドラの前に走るコールバック（nil = 続ける・レスポンスを返すとshort-circuit — 内側のmiddlewareとハンドラは走らない）
+@scoped
 type Before func(r Request) Response?
 
 // ハンドラの後に走るコールバック（内側が返したレスポンスwを受けてレスポンスを返す）
+@scoped
 type After func(r Request, w Response) Response
 
 // ルートの前後に挟む処理（beforeとafterの組 — どちらも省ける）。チェーンの順は外から内: beforeは外→内、ハンドラ、afterは内→外。
 // beforeがレスポンスを返したら、それより外のmiddlewareのafterだけを内→外で掛ける（玉ねぎの意味 — short-circuitしたmw自身と内側のafterは走らない）。
-// nextを受けて内側を呼ぶ形（Express / Koa）は今の言語で書けない（型が自分を関数型の中で名前で参照する再帰型 — language.md 28 節）
+// nextを受けて内側を呼ぶ形（Express / Koa）は、この型では受けない。利用者の側に再帰する関数型を宣言して書く。例: examples/type_recursive_mw.sober
 type Middleware struct {
     before Before?
     after After?
@@ -535,18 +557,21 @@ type Middleware struct {
 //             []http.server.Route{http.server.Route{method: "GET", path: "/health", handler: health}})
 //     }
 //     t := http.server.NewTable(routes())
-//     http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))
+//     http.server.ServeConn(c, t)
 type Route struct {
     method string
     path string
     handler Handler
     middleware []Middleware
-    // この行のレスポンスの保存の方針（レスポンスがcacheを持たない2xxと304にDispatchがコピーする・レスポンスのcacheが勝つ・他の状態は既定のprivate。nil = 既定のprivate）。
+    // この行のレスポンスの保存の方針（レスポンスがcacheを持たない2xxと304にdispatchがコピーする・レスポンスのcacheが勝つ・他の状態は既定のprivate。nil = 既定のprivate）。
     // 共有キャッシュも保存してよい方針（Fresh）を書けるのはこの行とStaticだけ（Response.cacheのフィールドの説明）
     cache Cache?
+    // この行の要求の本文の上限（バイト）。nil = ServeConnのmaxBody。越えた要求は413で、handlerは走らない。
+    // どの行にも当たらない要求（404になる要求と、NewTableのhandlerが受ける要求）は、行の上限でなくServeConnのmaxBody（省けば16 KiB）で判定する
+    maxBody int?
 }
 
-// routes の各行の path の前に prefix を付け、mw を各行の middleware の列の頭に足した表（純関数 — 足した mw は元の行の mw より外側で走る）。
+// routes の各行の path の前に prefix を付け、mw を各行の middleware の列の先頭に足した表（純関数 — 足した mw は元の行の mw より外側で走る）。
 // アプリ単位の middleware は `Mount("", routes, appMw)`
 @effects()
 func Mount(prefix string, routes []Route, mw []Middleware) []Route {
@@ -559,7 +584,7 @@ func Mount(prefix string, routes []Route, mw []Middleware) []Route {
         for m <- x.middleware {
             ms = append(ms, m)
         }
-        out = append(out, Route{method: x.method, path: prefix + x.path, handler: x.handler, middleware: freeze(ms), cache: x.cache})
+        out = append(out, Route{method: x.method, path: prefix + x.path, handler: x.handler, middleware: freeze(ms), cache: x.cache, maxBody: x.maxBody})
     }
     return freeze(out)
 }
@@ -577,32 +602,66 @@ func Merge(a []Route, b []Route) []Route {
     return freeze(out)
 }
 
-// ルートの表と、完全一致の行の索引。NewTableが起動時に1回作る値で、欄は外から読み書きできない。作った後に元の[]Routeを変えても表は変わらない
+// ルートの表と、pathのセグメントの木。NewTableが起動時に1回作る値で、外では作ることも書き換えることもできない。作った後に元の[]Routeを変えても表は変わらない。
+// 節点は「/」で始まるpathのセグメントの列の接頭辞ごとに1つ（0 = 根）。節点ごとに、静的な子（散らしの表 slots）・:nameの子1つ・*nameの子1つと、
+// そこで終わる行の列（表の順）を持つ
 type Table struct {
     routes []Route
-    // 開番地法の索引。0は空、k > 0はroutes[k − 1]。大きさは2の冪で、索引に入れた行の数の2倍以上
-    slots []int
+    // 木の語の列: [ヘッダ trHdr語 | 静的な行の索引 | 静的な子の表 n語 | 節点ごとにndW語 | 行ごとに2語 | 「/」で始まらないpathの行]（行を引く関数へ列1本で渡す。
+    // 表の値は接続のtaskのクロージャに捕捉されて本体のスタックフレームに写るので、欄を増やさない。索引はヘッダの直後に置き、要求ごとに通る経路が読むヘッダの語を1つにする）。
+    // ヘッダ = 索引の大きさ・静的な子の表の始まり・静的な子の表の大きさ n・節点の始まり・行の語の始まり・字面の行の始まり・字面の行の数・行の maxBody の最大（0 = 無し）・
+    // 当たる行が無い要求を受ける行（k + 1・0 = 無し。NewTableのhandlerを最後の行としてroutesに置く。木と索引と字面の表には入れない）。
+    // 索引 = パラメータのセグメントを含まない「/」で始まる行の、method + pathの開番地法の表（0は空、k > 0はroutes[k − 1]。同じmethodとpathの行は最初の行だけ）。
+    // 字面の等しい要求には、木の深さ優先の最初の枝（静的な子だけ）が着く行と同じ行を、セグメントごとに辿らずに1回の散らしで引く。
+    // 字面の行 = 「/」で始まらないpathの行の番号（字面の等しい要求にだけ一致する）。
+    // 静的な子の表 = 開番地法。0は空、c > 0は節点c − 1。鍵 = (親の節点・セグメントのバイト列)。大きさは2の冪で、節点の数の2倍以上。
+    // 節点 = 親・ラベルの行（routes[lab]のpathの[lo, hi)がラベル）・lo・hi・:nameの子・*nameの子（−1 = 無し）・そこで終わる行の列の頭（k + 1・0 = 無し）。
+    // 行 = 同じ節点で終わる次の行（k + 1・0 = 終わり）・*nameで終わる行で *name がpathの最後のセグメントなら1（0個のセグメントにも一致する）
+    tr []int
     seal tableSeal
 }
+
+// 木の語の列の頭の語の数
+const trHdr = 10
+
+// 節点の語の数と、語の位置
+const ndW = 7
+const ndPar = 0
+const ndLab = 1
+const ndLo = 2
+const ndHi = 3
+const ndPc = 4
+const ndWc = 5
+const ndTerm = 6
 
 // Table の封（非公開。外で値を書けない）
 type tableSeal struct {
 }
 
-// routes の表を作る。索引に入れるのは、パラメータのセグメント（:name・*name）を含まない静的な行だけで、同じ method と path の行が
-// 複数あれば最初の行だけ。静的な行は、字面の等しい要求に一致するほかのどの行より具体的なので、走査でもその行が選ばれる
+// routes の表を作る。handler があれば、当たる行が無い要求（404・405・501・ターゲット "*" の答えを返す要求）を全部 handler へ渡す。
+// 行を書かずに handler だけの表（`NewTable(handler: handle)`）は、全部の要求を handler が受ける。
+// 行のpathを「/」で区切って根から辿り、:name は名前を見ずに :name の子へ、*name は *name の子へ入れてその後ろを見ない
+// （照合の規則と同じ — *name は残りを全部受ける）。同じ形の行は同じ節点に表の順で並ぶ
 @effects()
-func NewTable(routes []Route) Table {
-    mut keep := mut []int{}
-    mut i := 0
-    while i < len(routes) {
-        if staticPath(bytes(routes[i].path)) {
-            keep = append(keep, i)
+func NewTable(routes ([]Route)?, handler Handler?) Table {
+    rs := if routes == nil { []Route{} } else { routes }
+    // 節点の数の上界 = 全部の行のセグメントの数 + 根
+    mut cap := 1
+    for x <- rs {
+        p := bytes(x.path)
+        if len(p) > 0 && p[0] == '/' {
+            mut i := 1
+            cap += 1
+            while i < len(p) {
+                if p[i] == '/' {
+                    cap += 1
+                }
+                i += 1
+            }
         }
-        i += 1
     }
     mut n := 8
-    while n < 2 * len(keep) {
+    while n < 2 * cap {
         n *= 2
     }
     mut slots := mut []int{}
@@ -611,22 +670,393 @@ func NewTable(routes []Route) Table {
         slots = append(slots, 0)
         j += 1
     }
+    mut nd := mut []int{-1, -1, 0, 0, -1, -1, 0}
+    // 節点ごとの、そこで終わる行の列の尾（構築の間だけ）
+    mut tail := mut []int{0}
+    mut rk := mut []int{}
+    mut lit := mut []int{}
+    // 構築の途中の静的な子の引き当て（展開されるラムダ — 構築の列を可変のまま読む）
+    child := (node int, p []byte, at int, e int) => {
+        mut h := segHash(p, at, e, node) & (n - 1)
+        mut found := -1
+        while found < 0 && slots[h] != 0 {
+            c := slots[h] - 1
+            if nd[c * ndW + ndPar] == node && segEq(bytes(rs[nd[c * ndW + ndLab]].path), nd[c * ndW + ndLo], nd[c * ndW + ndHi], p, at, e) {
+                found = c
+            }
+            h = (h + 1) & (n - 1)
+        }
+        found
+    }
+    mut k := 0
+    while k < len(rs) {
+        rk = append(rk, 0)
+        rk = append(rk, 0)
+        p := bytes(rs[k].path)
+        if len(p) == 0 || p[0] != '/' {
+            lit = append(lit, k)
+        } else {
+            mut node := 0
+            mut at := 1
+            mut done := false
+            while !done {
+                e := segEnd(p, at)
+                kind := segKind(p, at)
+                mut c := -1
+                if kind == 0 {
+                    c = nd[node * ndW + ndWc]
+                } else if kind == 1 {
+                    c = nd[node * ndW + ndPc]
+                } else {
+                    c = child(node, p, at, e)
+                }
+                if c < 0 {
+                    c = len(tail)
+                    nd = append(nd, node)
+                    nd = append(nd, k)
+                    nd = append(nd, at)
+                    nd = append(nd, e)
+                    nd = append(nd, -1)
+                    nd = append(nd, -1)
+                    nd = append(nd, 0)
+                    tail = append(tail, 0)
+                    if kind == 0 {
+                        nd[node * ndW + ndWc] = c
+                    } else if kind == 1 {
+                        nd[node * ndW + ndPc] = c
+                    } else {
+                        mut h := segHash(p, at, e, node) & (n - 1)
+                        while slots[h] != 0 {
+                            h = (h + 1) & (n - 1)
+                        }
+                        slots[h] = c + 1
+                    }
+                }
+                node = c
+                if kind == 0 {
+                    rk[k * 2 + 1] = if e == len(p) { 1 } else { 0 }
+                    done = true
+                } else if e == len(p) {
+                    done = true
+                } else {
+                    at = e + 1
+                }
+            }
+            if nd[node * ndW + ndTerm] == 0 {
+                nd[node * ndW + ndTerm] = k + 1
+            } else {
+                rk[(tail[node] - 1) * 2] = k + 1
+            }
+            tail[node] = k + 1
+        }
+        k += 1
+    }
+    ix := staticIndex(rs)
+    ni := len(ix)
+    mut tr := mut []int{ni, trHdr + ni, n, trHdr + ni + n, trHdr + ni + n + len(nd), trHdr + ni + n + len(nd) + len(rk), len(lit), rowMin(rs), rowMax(rs), if handler == nil { 0 } else { len(rs) + 1 }}
+    for x <- ix {
+        tr = append(tr, x)
+    }
+    for x <- slots {
+        tr = append(tr, x)
+    }
+    for x <- nd {
+        tr = append(tr, x)
+    }
+    for x <- rk {
+        tr = append(tr, x)
+    }
+    for x <- lit {
+        tr = append(tr, x)
+    }
+    if handler == nil {
+        return Table{routes: rs, tr: freeze(tr), seal: tableSeal{}}
+    }
+    mut all := mut []Route{}
+    for x <- rs {
+        all = append(all, x)
+    }
+    all = append(all, Route{method: "", path: "", handler: handler, middleware: []Middleware{}})
+    return Table{routes: freeze(all), tr: freeze(tr), seal: tableSeal{}}
+}
+
+// 節点nodeの静的な子のうち、ラベルがb[s:e)の節点（無ければ −1）
+func treeChild(tr []int, routes []Route, node int, b []byte, s int, e int) int {
+    sb := tr[1]
+    n := tr[2]
+    nb := tr[3]
+    mut h := segHash(b, s, e, node) & (n - 1)
+    while tr[sb + h] != 0 {
+        c := nb + (tr[sb + h] - 1) * ndW
+        if tr[c + ndPar] == node && segEq(bytes(routes[tr[c + ndLab]].path), tr[c + ndLo], tr[c + ndHi], b, s, e) {
+            return tr[sb + h] - 1
+        }
+        h = (h + 1) & (n - 1)
+    }
+    return -1
+}
+
+// a[as, ae) と b[bs, be) がバイト一致するか
+func segEq(a []byte, as int, ae int, b []byte, bs int, be int) bool {
+    if ae - as != be - bs {
+        return false
+    }
+    mut i := 0
+    while as + i + 8 <= ae {
+        if sysLoad64(a, as + i) != sysLoad64(b, bs + i) {
+            return false
+        }
+        i += 8
+    }
+    while as + i < ae {
+        if a[as + i] != b[bs + i] {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+// 親の節点nodeとセグメントp[s:e)の散らし。8バイトずつ読み、8バイト以上のセグメントの尾は最後の8バイトを重ねて読む。
+// 索引の位置は下位のビットで取るので、上位のビットを畳んで返す
+func segHash(p []byte, s int, e int, node int) int {
+    n := e - s
+    mut h := (n + node * 131) * routeMul
+    if n < 8 {
+        mut i := s
+        while i < e {
+            h = (h ^ int(p[i])) * routeMul
+            i += 1
+        }
+    } else {
+        mut i := s
+        while i + 8 <= e {
+            h = (h ^ sysLoad64(p, i)) * routeMul
+            i += 8
+        }
+        if i < e {
+            h = (h ^ sysLoad64(p, e - 8)) * routeMul
+        }
+    }
+    return h ^ (h >> 32)
+}
+
+// 散らしの乗数（2^64 / 黄金比の奇数を符号つきで）
+const routeMul = -7046029254386353131
+
+// 表 t から r に一致する行を選んで middleware とハンドラを走らせる。一致は path のパターンと method（大文字小文字を区別する）。
+// 優先順は表の並びに依らない: 一致した行どうしは、先頭から見て最初に種類が違うセグメントで 静的 > :name > *name の方が勝つ（同じ具体さなら表の先の行）。
+// 要求のセグメントが「:」「*」で始まる字面でも同じ規則で選ぶ。HEADのリクエストはHEADの行が無ければGETの行へ（本文はServeConnが落とす）。
+// pathが一致する行があってmethodが合わなければ405・無ければ404（表にhandlerがあれば、当たる行が無い要求は下の決まった答えを返さずに全部handlerへ）。
+// パスはデコードしない・末尾の "/" は区別する（リダイレクトしない）。どの行にも一致しないCONNECTは501、ターゲットが "*" のリクエストは
+// OPTIONSなら204（本文とAllowなし。RFC 9110 9.3.7）、ほかのメソッドは400。absolute-form（http://host/path）のリクエストはpathの部分で照合する。
+// 行はpathのセグメントの木で選ぶ（費用は要求のセグメントの数に比例し、行の数に依らない）
+@effects(Handler, Before, After)
+func dispatch(t Table, r Request) Response {
+    routes := t.routes
+    pb := bytes(r.path)
+    // 静的な行の索引だけをここで引く（要求ごとの熱い道を小さく保つ — 接続の本体へ展開される）。外れた要求は木と代替をfindSlowで
+    hit := ixGet(t, r)
+    k := if hit >= 0 { hit } else { findSlow(t, r.method, r.path, pb) }
+    if k < 0 {
+        return unrouted(t, r, pb)
+    }
+    mut rr := r
+    rr.pattern = routes[k].path
+    if len(routes[k].middleware) != 0 {
+        return policed(chainAt(t, k, rr), routes[k].cache)
+    }
+    // 方針の無い行はレスポンスをそのまま返す — policedを通すとレスポンスを値で受けて返すコピーがリクエストごとに1段増える
+    if routes[k].cache == nil {
+        return routes[k].handler(rr)
+    }
+    return handled(t, k, rr)
+}
+
+// 方針のある行のハンドラを呼び、方針の欄を戻りの束縛へ直に書く（条件はpolicedと同じ）。
+// dispatchの外に置くのは、Responseの束縛をdispatchのスタックフレームに載せないため。行（Route）を値で渡さず、表と行の番号を渡す（行の値を引数へ写さない）
+// FIXME(F-respcopy1): Responseを仮引数で受けて欄を書いて返すと、返す所で本文がコピーされる。コピーされなくなったら、この関数を消して policed(routes[k].handler(rr), routes[k].cache) に戻す
+func handled(t Table, k int, rr Request) Response {
+    mut w := t.routes[k].handler(rr)
+    if w.cache == nil && (int(w.status) >= 200 && int(w.status) < 300 || w.status == http.NotModified) {
+        w.cache = t.routes[k].cache
+    }
+    return w
+}
+
+// 行の maxBody の最大（どの行も書いていなければ0）
+func rowMax(rs []Route) int {
+    mut n := 0
+    for x <- rs {
+        m := x.maxBody
+        if m != nil {
+            n = imax(n, imax(m, 1))
+        }
+    }
+    return n
+}
+
+// 行の maxBody の最小（どの行も書いていなければ、どの本文よりも大きい値）
+func rowMin(rs []Route) int {
+    mut n := 1 << 62
+    for x <- rs {
+        m := x.maxBody
+        if m != nil {
+            n = imin(n, m)
+        }
+    }
+    return n
+}
+
+// 本文がこの大きさまでなら、どの行の要求でも上限の内（行を引かずに通してよい）。mb = 接続の上限。表に maxBody の行が無ければ、frameAt が mb で断っている
+func freeLim(t Table, mb int) int {
+    return if t.tr[trHdr - 2] == 0 { 1 << 62 } else { imin(mb, t.tr[trHdr - 3]) }
+}
+
+// bのsから始まる要求（リクエスト行が揃っている）の本文の上限: 当たる行のmaxBody。行が無いか、行が書いていなければ接続の上限mb。
+// 表にmaxBodyの行が無ければ、行を引かずにmbを返す
+func rowLim(t Table, b []byte, s int, mb int) int {
+    if t.tr[trHdr - 2] == 0 {
+        return mb
+    }
+    n := len(b)
+    sp1 := indexIn(b, s, n, ' ')
+    if sp1 >= n || sp1 < 0 {
+        return mb
+    }
+    mut a := sp1 + 1
+    mut e := a
+    while e < n && b[e] != ' ' && b[e] != '?' && b[e] != '\r' && b[e] != '\n' {
+        e += 1
+    }
+    // absolute-form（http://host/path）はpathの部分で引く
+    if a < e && b[a] != '/' {
+        mut c := a
+        while c + 2 < e && !(b[c] == ':' && b[c + 1] == '/' && b[c + 2] == '/') {
+            c += 1
+        }
+        if c + 2 < e {
+            a = c + 3
+            while a < e && b[a] != '/' {
+                a += 1
+            }
+        }
+    }
+    m := string(b[s:sp1]) catch return mb
+    path := if a == e { "/" } else { string(b[a:e]) catch return mb }
+    hit := ixGetM(t, m, path)
+    k := if hit >= 0 { hit } else { findSlow(t, m, path, bytes(path)) }
+    if k < 0 {
+        return mb
+    }
+    x := t.routes[k].maxBody
+    return if x != nil { x } else { mb }
+}
+
+// 揃った要求fの本文が、当たる行の上限を越えているか（serveBufは、本文がfreeLimを越えた時だけ呼ぶ）
+func overRow(t Table, b []byte, f frame, mb int) bool {
+    lim := rowLim(t, b, f.s, mb)
+    return if f.chunked { chunkedEnd(b, f.he, lim) == 0 - 413 } else { f.end - f.he > lim }
+}
+
+// 索引で r の method と path に字面の等しい静的な行を引く（無ければ −1）。当たれば木の深さ優先の最初の枝と同じ行。
+// 索引には「/」で始まる行だけが入るので、「/」で始まらないpathの要求は当たらない
+func ixGet(t Table, r Request) int {
+    n := t.tr[0]
+    mut h := routeHash(bytes(r.path)) & (n - 1)
+    while t.tr[trHdr + h] != 0 {
+        k := t.tr[trHdr + h] - 1
+        if t.routes[k].path == r.path && t.routes[k].method == r.method {
+            return k
+        }
+        h = (h + 1) & (n - 1)
+    }
+    return -1
+}
+
+// method mとpathの静的な行を索引で引く（ixGetと同じ — 要求の値の無い呼び手のため）
+func ixGetM(t Table, m string, path string) int {
+    n := t.tr[0]
+    mut h := routeHash(bytes(path)) & (n - 1)
+    while t.tr[trHdr + h] != 0 {
+        k := t.tr[trHdr + h] - 1
+        if t.routes[k].path == path && t.routes[k].method == m {
+            return k
+        }
+        h = (h + 1) & (n - 1)
+    }
+    return -1
+}
+
+// 索引に外れた要求の行（無ければ −1）: 木を辿る。「/」で始まらないpathは字面の表。HEADは、HEADの行が1つも一致しなければGETの行
+// （パターンの照合だけ — 字面の表は見ない）。ミュータント tbl-head-noget（検査の自己検査 — TestTableMatchesReferenceDeep）: GETを辿らない
+func findSlow(t Table, m string, path string, pb []byte) int {
+    if len(pb) == 0 || pb[0] != '/' {
+        return findIn(t, m, path, pb, true)
+    }
+    k := walk(t.tr, t.routes, m, pb)
+    if k >= 0 || m != "HEAD" || (stdMutant() & 1048576) != 0 {
+        return k
+    }
+    return findIn(t, "GET", path, pb, false)
+}
+
+// method mとpathの行（HEADの代替なし）: 「/」で始まるpathは索引と木、始まらないpathは lit のときだけ字面の表
+func findIn(t Table, m string, path string, pb []byte, lit bool) int {
+    if len(pb) == 0 || pb[0] != '/' {
+        if lit {
+            mut i := 0
+            while i < t.tr[6] {
+                k := t.tr[t.tr[5] + i]
+                i += 1
+                if t.routes[k].method == m && t.routes[k].path == path {
+                    return k
+                }
+            }
+        }
+        return -1
+    }
+    k := ixGetM(t, m, path)
+    return if k >= 0 { k } else { walk(t.tr, t.routes, m, pb) }
+}
+
+// パラメータのセグメント（"/" の直後の : か *）を含まない「/」で始まる行の、method + pathの索引（同じmethodとpathの行は最初の行だけ）
+func staticIndex(routes []Route) []int {
+    mut keep := mut []int{}
+    mut i := 0
+    while i < len(routes) {
+        p := bytes(routes[i].path)
+        if len(p) > 0 && p[0] == '/' && staticPath(p) {
+            keep = append(keep, i)
+        }
+        i += 1
+    }
+    mut n := 8
+    while n < 2 * len(keep) {
+        n *= 2
+    }
+    mut ix := mut []int{}
+    mut j := 0
+    while j < n {
+        ix = append(ix, 0)
+        j += 1
+    }
     for k <- keep {
         mut h := routeHash(bytes(routes[k].path)) & (n - 1)
         mut dup := false
-        while slots[h] != 0 && !dup {
-            o := slots[h] - 1
+        while ix[h] != 0 && !dup {
+            o := ix[h] - 1
             dup = routes[o].method == routes[k].method && routes[o].path == routes[k].path
             h = (h + 1) & (n - 1)
         }
         if !dup {
-            slots[h] = k + 1
+            ix[h] = k + 1
         }
     }
-    return Table{routes: routes, slots: freeze(slots), seal: tableSeal{}}
+    return freeze(ix)
 }
 
-// p がパラメータのセグメント（"/" の直後の ':' か '*'）を含まないか
+// p がパラメータのセグメント（"/" の直後の : か *）を含まないか
 func staticPath(p []byte) bool {
     mut i := 1
     while i < len(p) {
@@ -660,85 +1090,96 @@ func routeHash(p []byte) int {
     return h ^ (h >> 32)
 }
 
-// 散らしの乗数（2^64 / 黄金比の奇数を符号つきで）
-const routeMul = -7046029254386353131
+// pbのセグメントを根から辿って、method mの行がある最初の終わりを探す（無ければ −1）。
+// 深さ優先で 静的な子 → :nameの子（セグメントが空でないとき）→ *nameの子 の順に試す。最初に着いた行が、一致する行のうち最も具体的な行
+// （最初に種類が違うセグメントで比べる規則の辞書順の最大）。pathが尽きた節点では、そこで終わる行を *name の0個のセグメントの一致より先に見る。
+// ループで辿る。戻るときは、親の節点を節点の表から、
+// 親のセグメントの始まりを pb の前の「/」から求め、どの子から戻ったか（静的か :name か）で次に試す子を決める
+// FIXME(F-recregion1): 再帰する関数は呼ぶたびに region を開く（要求ごとに rt.slot_new）ので、木の深さ優先の素直な再帰を避けてループにした。
+// 制限が外れたら、節点と at を実引数に取る再帰の walk に戻す
+func walk(tr []int, routes []Route, m string, pb []byte) int {
+    nb := tr[3]
+    rb := tr[4]
+    // ミュータント tbl-param-first（検査の自己検査）: 静的な子より先に :name の子を試す
+    pf := (stdMutant() & 262144) != 0
+    mut node := 0
+    mut at := 1
+    // 今の節点で試し終えた子の数（0 = 来たばかり・1 = 1つ目の子から戻った・2 = 2つ目の子から戻った）
+    mut tried := 0
+    while true {
+        b := nb + node * ndW
+        mut down := -1
+        mut e := 0
+        if at > len(pb) {
+            // ミュータント tbl-wild-first（検査の自己検査）: *name の0個のセグメントの一致を、そこで終わる行より先に見る
+            if (stdMutant() & 524288) != 0 && tr[b + ndWc] >= 0 {
+                kw := termOf(tr, rb, routes, m, tr[nb + tr[b + ndWc] * ndW + ndTerm], true)
+                if kw >= 0 {
+                    return kw
+                }
+            }
+            k := termOf(tr, rb, routes, m, tr[b + ndTerm], false)
+            if k >= 0 {
+                return k
+            }
+            if tr[b + ndWc] >= 0 {
+                kz := termOf(tr, rb, routes, m, tr[nb + tr[b + ndWc] * ndW + ndTerm], true)
+                if kz >= 0 {
+                    return kz
+                }
+            }
+        } else {
+            e = segEnd(pb, at)
+            pc := if tr[b + ndPc] >= 0 && e > at { tr[b + ndPc] } else { 0 - 1 }
+            while down < 0 && tried < 2 {
+                down = if (tried == 0) != pf { treeChild(tr, routes, node, pb, at, e) } else { pc }
+                tried += 1
+            }
+            if down < 0 && tr[b + ndWc] >= 0 {
+                k := termOf(tr, rb, routes, m, tr[nb + tr[b + ndWc] * ndW + ndTerm], false)
+                if k >= 0 {
+                    return k
+                }
+            }
+        }
+        if down >= 0 {
+            node = down
+            at = e + 1
+            tried = 0
+        } else if node == 0 {
+            return 0 - 1
+        } else {
+            // 親へ戻る: 親のセグメントは pb[親のat, at − 1)
+            p := tr[b + ndPar]
+            fromParam := node == tr[nb + p * ndW + ndPc]
+            tried = if fromParam != pf { 2 } else { 1 }
+            mut j := at - 2
+            while j >= 0 && pb[j] != '/' {
+                j -= 1
+            }
+            at = j + 1
+            node = p
+        }
+    }
+    return 0 - 1
+}
 
-// 索引で r の method と path に字面の等しい行を引く（無ければ -1）
-func lookup(t Table, r Request) int {
-    n := len(t.slots)
-    mut h := routeHash(bytes(r.path)) & (n - 1)
-    while t.slots[h] != 0 {
-        k := t.slots[h] - 1
-        if t.routes[k].path == r.path && t.routes[k].method == r.method {
+// 行の列（頭 h = k + 1・0 = 空）のうち method m の最初の行（無ければ −1）。zero なら、*name がpathの最後のセグメントの行だけ
+func termOf(tr []int, rb int, routes []Route, m string, h int, zero bool) int {
+    mut x := h
+    while x != 0 {
+        k := x - 1
+        if routes[k].method == m && (!zero || tr[rb + k * 2 + 1] == 1) {
             return k
         }
-        h = (h + 1) & (n - 1)
+        x = tr[rb + k * 2]
     }
     return -1
 }
 
-// 表 t から r に一致する行を選んで middleware とハンドラを走らせる。一致は path のパターンと method（大文字小文字を区別する）。
-// 優先順は表の並びに依らない: 一致した行どうしは、先頭から見て最初に種類が違うセグメントで 静的 > :name > *name の方が勝つ（同じ具体さなら表の先の行）。
-// HEADのリクエストはHEADの行が無ければGETの行へ（本文はServeConnが落とす）。pathが一致する行があってmethodが合わなければ405・無ければ404。
-// パスはデコードしない・末尾の "/" は区別する（リダイレクトしない）。どの行にも一致しないCONNECTは501、ターゲットが "*" のリクエストは
-// OPTIONSなら204（本文とAllowなし。RFC 9110 9.3.7）、ほかのメソッドは400。absolute-form（http://host/path）のリクエストはpathの部分で照合する。
-// 字面の等しい静的な行は索引で引き、索引に無い要求は表を先頭から走査する（どちらでも選ぶ行は同じ）
-@effects(Handler, Before, After)
-func Dispatch(t Table, r Request) Response {
-    routes := t.routes
-    pb := bytes(r.path)
-    hit := lookup(t, r)
-    k := if hit >= 0 { hit } else { scan(routes, r) }
-    if k < 0 {
-        return unrouted(routes, r.method, pb)
-    }
-    mut rr := r
-    rr.pattern = routes[k].path
-    if len(routes[k].middleware) != 0 {
-        return policed(chain(routes[k], rr), routes[k].cache)
-    }
-    // 方針の無い行はレスポンスをそのまま返す — policedを通すとレスポンスを値で受けて返すコピーがリクエストごとに1段増える
-    if routes[k].cache == nil {
-        return routes[k].handler(rr)
-    }
-    return policed(routes[k].handler(rr), routes[k].cache)
-}
-
-// routes を先頭から走査して r に一致する行（無ければ -1）
-func scan(routes []Route, r Request) int {
-    pb := bytes(r.path)
-    mut best := -1
-    mut bestGet := -1
-    mut i := 0
-    while i < len(routes) {
-        pp := bytes(routes[i].path)
-        // "/" の次のバイトが静的に違う行は照合しない（一致しない行の大半はここで落ちる）
-        near := len(pp) < 2 || len(pb) < 2 || pp[1] == pb[1] || pp[1] == ':' || pp[1] == '*'
-        if !near {
-            // 照合しない
-        } else if routes[i].method == r.method {
-            // 字面どおり等しい path は静的な一致（:name の字面の path も同じ行が選ばれる — 値は字面のまま）
-            mk := if routes[i].path == r.path { 1 } else { matchKind(pp, pb) }
-            if mk > 0 && (best < 0 || moreSpecific(pp, bytes(routes[best].path))) {
-                best = i
-                // 静的だけで一致した行は最も具体的（同じ具体さは表の先の行）— 残りを見ない
-                if mk == 1 {
-                    i = len(routes)
-                }
-            }
-        } else if routes[i].method == "GET" && r.method == "HEAD" {
-            if matchKind(pp, pb) > 0 && (bestGet < 0 || moreSpecific(pp, bytes(routes[bestGet].path))) {
-                bestGet = i
-            }
-        }
-        i += 1
-    }
-    return if best >= 0 { best } else { bestGet }
-}
-
 // ルートの方針rcをレスポンスwにコピーする — 成功のレスポンス（2xx）と304にだけ。404 / 412 / 500に行のmax-ageを付けると、CDNが「無い」を行の寿命だけ
 // 配り続ける（名前に版を入れた資産のFresh{immutable} なら1年）。コピーしないレスポンスは既定のprivate。
-// Dispatchの外に置くのは、レスポンスの受け皿をハンドラを呼ぶパスのスタックに載せないため。FIXME(frame-all-paths): 関数の枠は冷たい道の局所も合わせた大きさになる（shrink-wrappingは棄てた案）。冷たい道の中だけで枠を延ばす形が入ったら、Dispatchの中に戻す
+// dispatchの外に置くのは、レスポンスの受け皿をハンドラを呼ぶパスのスタックに載せないため。FIXME(F-frameallpaths1): 関数の枠は冷たい道の局所も合わせた大きさになる（shrink-wrappingは棄てた案）。冷たい道の中だけで枠を延ばす形が入ったら、dispatchの中に戻す
 func policed(w Response, rc Cache?) Response {
     st := int(w.status)
     if rc == nil || w.cache != nil || !(st >= 200 && st < 300 || w.status == http.NotModified) {
@@ -747,11 +1188,17 @@ func policed(w Response, rc Cache?) Response {
     return withCache(w, rc)
 }
 
-// 一致する行の無いリクエストのレスポンス（405 + Allowか404）。Dispatchの外に置くのは、レスポンスの組み立ての枠をハンドラを呼ぶパスのスタックに載せないため。FIXME(frame-all-paths): 関数の枠は冷たい道の局所も合わせた大きさになる（shrink-wrappingは棄てた案）。冷たい道の中だけで枠を延ばす形が入ったら、Dispatchの中に戻す
+// 一致する行の無いリクエストのレスポンス（405 + Allowか404）。dispatchの外に置くのは、レスポンスの組み立ての枠をハンドラを呼ぶパスのスタックに載せないため。FIXME(F-frameallpaths1): 関数の枠は冷たい道の局所も合わせた大きさになる（shrink-wrappingは棄てた案）。冷たい道の中だけで枠を延ばす形が入ったら、dispatchの中に戻す
 // どの行にも一致しないCONNECTは501（サーバーはCONNECTを実装しない。RFC 9110 9.1）・asterisk-form（ターゲットが "*"）はOPTIONSだけで、
 // ほかのメソッドは400（RFC 9112 3.2）。OPTIONS * はサーバー全体への問いで、204（本文なし）を返す（RFC 9110 9.3.7。Allowは付けない:
-// 表の外のハンドラ〔ServeConnのrouteで表の前に分ける経路〕があるので、表から全体のメソッドを列挙できない）。行のパターンは '/' で始まるので "*" と一致する行は無い
-func unrouted(routes []Route, method string, pb []byte) Response {
+// 表の外のハンドラ〔NewTableのhandlerで受ける経路〕があるので、表から全体のメソッドを列挙できない）。行のパターンは '/' で始まるので "*" と一致する行は無い。
+// 表にhandlerがあれば、これらの答えを返さずにhandlerを呼ぶ（当たる行が無い要求の冷たい道 — 熱い道の比べを増やさない）
+func unrouted(t Table, r Request, pb []byte) Response {
+    if t.tr[trHdr - 1] != 0 {
+        return t.routes[t.tr[trHdr - 1] - 1].handler(r)
+    }
+    routes := t.routes
+    method := r.method
     if method == "CONNECT" {
         return Status(http.NotImplemented)
     }
@@ -762,7 +1209,7 @@ func unrouted(routes []Route, method string, pb []byte) Response {
     return if allow == "" { Status(http.NotFound) } else { Response{status: http.MethodNotAllowed, contentType: "", body: []byte{}, headers: Headers{list: []http.Field{http.Field{name: "Allow", value: allow}}}} }
 }
 
-// wに行の方針rcをコピーしたレスポンス（Dispatchの外に置く理由はunroutedと同じ）。cache以外のフィールドは全部そのまま。
+// wに行の方針rcをコピーしたレスポンス（dispatchの外に置く理由はunroutedと同じ）。cache以外のフィールドは全部そのまま。
 // フィールドを並べてコピーしない（フィールドを足したときにコピー漏れが起きない）
 func withCache(w Response, rc Cache) Response {
     mut out := w
@@ -793,6 +1240,11 @@ func allowOf(routes []Route, pb []byte) string {
 }
 
 // middleware のある行 x の before（外→内）・ハンドラ・after（内→外）を r に掛ける
+// 表の k 番の行で chain する（行を値で写さない — 行は handler の欄に捕捉を持つので大きくなりうる）
+func chainAt(t Table, k int, r Request) Response {
+    return chain(t.routes[k], r)
+}
+
 func chain(x Route, r Request) Response {
     n := len(x.middleware)
     mut i := 0
@@ -825,22 +1277,22 @@ func chain(x Route, r Request) Response {
     return w
 }
 
-// Staticのmemory: の上限（置き場のrootごとの幅 — 4 GiB）
+// Staticのmemory: の上限（キャッシュのrootごとの幅 — 4 GiB）
 const staticMemMax = 4294967296
 
 // prefix の下の GET を root の下のファイルで返すルートの表（1 行 — `GET <prefix>/*path` — Mount / Merge で合成する。prefix は "" か "/" で始まり "/" で終わらない形）:
 //
 //     t := http.server.NewTable(http.server.Merge(http.server.Static("/assets", "/srv/www", precompressed: true, cache: http.server.Fresh{maxAge: 31536000, immutable: true}), app()))
-//     http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))
+//     http.server.ServeConn(c, t)
 //
-// ファイルの中身はメモリの置き場に持ち、リクエストごとにroot + pathをstatxで確かめて、記録と同じ実体
-// （dev・ino）で大きさ・更新時刻・ctimeも同じときだけ置き場から送る（ディスクに追従。rootの付け替えにも追従）。記録を作るのはrootの下を根の外へ出ない開き（openat2の
+// ファイルの中身はメモリのキャッシュに持ち、リクエストごとにroot + pathをstatxで確かめて、記録と同じ実体
+// （dev・ino）で大きさ・更新時刻・ctimeも同じときだけキャッシュから送る（ディスクに追従。rootの付け替えにも追従）。記録を作るのはrootの下を根の外へ出ない開き（openat2の
 // RESOLVE_BENEATH）で読んだときだけ。答えが開く形と違う場合: rootの中のディレクトリを、同じ実体へのハードリンクを持つ外のディレクトリを指すsymlinkに替えると、
-// 開く形は404・置き場は前に返した版を返す。
+// 開く形は404・キャッシュは前に返した版を返す。
 // memory: はそのrootの記録が持つバイトの上限（省略 = プロセス全体のメモリ上限の1/16で最大64 MiB・0 = 持たない・0〜4 GiBの外はStaticを呼んだ時点でpanic(arg.OutOfRange)）。
 // 上限はrootごとで、同じrootを指すStaticが複数あれば最大の値。1ファイルの上限はmemory: の1/8。rootを初めて引いたときに上限を計上に足し、常時確保している分として持つ（返さない）。
 // 足すとプロセス全体のメモリ上限を越えるなら足さず、そのrootは持たない。状態はhttp.server.Ledger()のstatic。
-// 置き場に持てないとき（大きいファイル・置き場が尽きた）は、リクエストごとにrootをio.OpenRootし、`*path` を
+// キャッシュに持てないとき（大きいファイル・キャッシュが尽きた）は、リクエストごとにrootをio.OpenRootし、`*path` を
 // io.OpenUnderで開いてio.Statの大きさをContent-Lengthに、本文をstreamで送る。root の外へ出ないのはカーネルの保証（io.OpenUnder —
 // `..`・絶対パス・外を指す symlink は拒否）で、ここは path を検査しない。
 // 無い・根の外・通常のファイルでない・権限なし・`*path` が空 = 404（存在を漏らさない）・それ以外の失敗 = 500。ドットファイルも出す（root は公開するもの）。
@@ -849,8 +1301,8 @@ const staticMemMax = 4294967296
 // 条件付きGET（RFC 9110 13 節）: レスポンスに弱いETag（送る実体の更新時刻と大きさ + 変種のマーク — `W/"<ns の 16 進>-<大きさの 16 進>[-br|-gz]"`）・
 // Last-Modified・Cache-Control（cache: — 省略は Revalidate）を付け、If-Match / If-Unmodified-Since が偽なら 412・If-None-Match が一致するか、
 // If-None-Match が無く If-Modified-Since が Last-Modified とちょうど等しければ 304（等しいだけ — 古い版へ戻したデプロイで新しい版を使い続けさせない）。
-// 304 の頭は ETag・Cache-Control・（precompressed なら）Vary だけ。置き場から送る本文は確かめた版の全体（送る間にファイルが変わっても混ざらない）。
-// 置き場に持てずに開いた形では、開いてから送るまでの間にファイルが差し替わったら（大きさか更新時刻が変われば）接続を閉じる。
+// 304 のヘッダは ETag・Cache-Control・（precompressed なら）Vary だけ。キャッシュから送る本文は確かめた版の全体（送る間にファイルが変わっても混ざらない）。
+// キャッシュに持てずに開いた形では、開いてから送るまでの間にファイルが差し替わったら（大きさか更新時刻が変われば）接続を閉じる。
 // FIXME(capture-identity): 値として持つラムダ（行の handler・stream）は同一性の型（io.Root）を捕捉できないので、root をパスで受けて開き直す。外れたら、Static は開いた io.Root を受けて行のラムダに捕捉させる
 @effects(panic)
 func Static(prefix string, root string, precompressed bool?, cache Cache?, memory int?) []Route {
@@ -880,7 +1332,7 @@ type Cache union {
     NoStore {}
     // `private`（maxAgeがあれば `private, max-age=<maxAge>`）— 利用者のブラウザだけが保存してよい（レスポンスの既定）
     Private { maxAge int? }    // Cache-Control を書かない — 保存の可否を受け手の経験則（RFC 9111 4.2.2）に任せるので、共有キャッシュも保存しうる側（`@shared` — ルートの行でだけ書ける）。
-    // 毎レスポンスの頭の24バイトが要らない公開のAPI向け（認証に届くルートでは書けない — 上のFresh / Sharedと同じ検査）
+    // 毎レスポンスのヘッダの24バイトが要らない公開のAPI向け（認証に届くルートでは書けない — 上のFresh / Sharedと同じ検査）
     Unstated {} @shared
 }
 
@@ -1006,7 +1458,7 @@ func staticGet(root string, pc bool, mem int, r Request) Response {
     return staticOf(r, root, rel, inf, ct, "", pc, rec, tag)
 }
 
-// 置き場の記録recの弱いETag（記録を作るときに書いた「更新時刻の16進-大きさの16進」から — etagOfと同じ綴り。呼び手は後でValidを確かめる）
+// キャッシュの記録recの弱いETag（記録を作るときに書いた「更新時刻の16進-大きさの16進」から — etagOfと同じ綴り。呼び手は後でValidを確かめる）
 func recTag(anc []int, rec int, enc string) string {
     t := internal.fcache.Tag(anc, rec)
     if len(t) == 0 {
@@ -1031,12 +1483,12 @@ func recTag(anc []int, rec int, enc string) string {
     return string(freeze(b)) catch ""
 }
 
-// 置き場の記録recの属性（通常のファイル）
+// キャッシュの記録recの属性（通常のファイル）
 func recInfo(anc []int, rec int) io.FileInfo {
     return io.FileInfo{size: internal.fcache.Size(anc, rec), modTime: internal.fcache.ModTime(anc, rec), kind: io.Regular{}}
 }
 
-// 置き場に持てないときの形（開いて属性を見てから閉じ、本文は stream の中で開き直す）
+// キャッシュに持てないときの形（開いて属性を見てから閉じ、本文は stream の中で開き直す）
 func staticOpen(root string, pc bool, r Request, rel string) Response {
     st, e := statUnder(root, rel)
     if e != nil {
@@ -1117,7 +1569,7 @@ func statUnder(root string, rel string) (io.FileInfo, error?) {
     return st, nil
 }
 
-// root の下の rel の先頭 n バイトを切片ずつ emit へ渡す（開き直した実体の大きさか更新時刻が handler で見た n / mt と違えば
+// root の下の rel の先頭 n バイトをチャンクずつ emit へ渡す（開き直した実体の大きさか更新時刻が handler で見た n / mt と違えば
 // 誤り〔ESTALE〕— ServeConn が接続を閉じる。読めた分が n より短くても誤り）
 func sendUnder(root string, rel string, n int, mt int, out mut Out, emit func(out mut Out, b []byte) error?) error? {
     d := io.OpenRoot(root)?
@@ -1144,9 +1596,14 @@ func sendUnder(root string, rel string, n int, mt int, out mut Out, emit func(ou
     return nil
 }
 
-// 置き場の記録recの中身n バイトを64 KiBずつemitへ渡す（記録は書き換わらない — 送る間にファイルが変わっても、渡すのは見た版）。HTTP/2の子（out.rm）では、写さずに参照で積む（h2SendRec）。
+// ファイルのキャッシュの記録recの中身n バイトを64 KiBずつemitへ渡す（記録は書き換わらない — 送る間にファイルが変わっても、渡すのは見た版）。HTTP/2の子（out.rm）では、写さずに参照で積む（h2SendRec）。
 // 送る間は読み手の席を持つ（その間は記録の半分が回収されない）。席が取れないか、引いた後で記録が回収されていたら、rootの下のfileを開いて送る形へ
 func sendRec(rec int, root string, file string, n int, mt int, out mut Out, emit func(out mut Out, b []byte) error?) error? {
+    // HTTP/2 の枠 rslot は Out の欄から来る（Out は封の型でないので、外で欄を書いた偽物が届きうる）。h2SendRec の最後の参照の
+    // SetWord は枠を見ないので、席を取る前に枠の外を断る
+    if out.rm != nil && (out.rslot < 0 || out.rslot >= internal.mux.Slots) {
+        return io.Expired{}
+    }
     anc := []int{0}
     seat := internal.fcache.Hold(anc, rec)
     if seat < 0 {
@@ -1576,7 +2033,7 @@ func mimeOf(name string) string {
     }
 }
 
-// rのパターンの :key / *keyの値（Dispatchが一致させたパターンとpathを並べて歩く — パターンにkeyが無い・ルーターを通らないリクエストはnil）
+// rのパターンの :key / *keyの値（dispatchが一致させたパターンとpathを並べて歩く — パターンにkeyが無い・ルーターを通らないリクエストはnil）
 @effects()
 func Param(r Request, key string) string? {
     p := bytes(r.pattern)
@@ -1705,14 +2162,14 @@ func moreSpecific(a []byte, b []byte) bool {
     return i > len(a) && j <= len(b)
 }
 
-// cのリクエストを順にrouteに渡してレスポンスを書く（keep-alive）。相手が閉じる（FIN）・Connection: close・HTTP/1.0の既定・誤りのレスポンスの後で返る
+// cのリクエストを順に表tのハンドラに渡してレスポンスを書く（keep-alive）。包むnet.Serve・tls.Serve・Serveが止まり始めたら、要求を待つだけの接続は閉じ、処理中の要求には答えてから閉じる（HTTP/1.1はConnection: close・HTTP/2はGOAWAY）。相手が閉じる（FIN）・Connection: close・HTTP/1.0の既定・誤りのレスポンスの後で返る
 // （閉じるのは呼び手 — net.Serveの接続のtaskの出口）。閉じると決めて返るとき（Connection: close・HTTP/1.0の既定・誤りのレスポンス）は、平文の接続なら
 // 送りを閉じてから、相手のFINか64 KiBか約2秒まで受けを読み捨ててから返る（lingering close。閉じを決めた後に届いたデータで閉じがRSTになり、相手が
-// 応答を失わないように）。期限切れと送り・受けの失敗で返るときは読み捨てない。maxHead = リクエストの頭の上限（既定8 KiB — 超えたら431）・maxBody = 本文の上限
+// 応答を失わないように）。期限切れと送り・受けの失敗で返るときは読み捨てない。maxHead = リクエストのヘッダ部の上限（既定8 KiB — 超えたら431）・maxBody = 本文の上限
 // （既定16 KiB。超えたら413。chunkの大きさの行の数がintに収まらなければ400）。ターゲットに0x80以上のバイトがあれば400（非ASCIIは%エンコードして送る）。
 // absolute-formのターゲット（RFC 9112 3.2.2）は受け、Hostはターゲットのauthorityを使う（受けたHostは無視する）。Transfer-Encodingのchunkedに付いた
-// パラメータは読み捨てる（Content-Lengthとの併記は400）。レスポンスの頭にはDate（IMF-fixdate。ワーカーごとに秒が変わったときだけ作り直す値で、
-// 最大で約0.3秒古い）を書く。本文と持ち越しは接続のtaskのregionに載る。本文を待つ間の置き場は、長さの分かる本文（Content-Length・
+// パラメータは読み捨てる（Content-Lengthとの併記は400）。レスポンスヘッダにはDate（IMF-fixdate。ワーカーごとに秒が変わったときだけ作り直す値で、
+// 最大で約0.3秒古い）を書く。本文と持ち越しは接続のtaskのregionに載る。本文を待つ間の格納先は、長さの分かる本文（Content-Length・
 // HTTP/2のcontent-length）なら本文の大きさだけ、長さの分からない本文（chunked・content-lengthの無いHTTP/2）なら倍々で伸ばすので本文の約2倍まで
 // （最後の長さ L の2倍以下。L は本文の2倍と maxHead + maxBody の小さい方以下）。net.Serveのbudget（既定64 KiB）は接続1本の予約で、maxBodyがそれを越えても
 // よい（予約を越える本文は天井の空きから借りて受け、天井が埋まっていればその接続が死ぬ）。budgetを上げるのは、借りずに済ませたいときだけ。compression: はレスポンスのgzip（上のGzip — 省略 = 圧縮しない）。
@@ -1720,26 +2177,27 @@ func moreSpecific(a []byte, b []byte) bool {
 // regionにページとして残る — 接続の数に比例）。渡すと同じワーカーのストレージを借りる（作業域は ≈ 200 KB × ワーカーの数で接続の数に依らない・結果は同じバイト列）:
 //
 //     gzw := task.NewLocal((w mut compress.flate.Work) => compress.flate.NewWork(mut w))   // Serve の前に 1 回
-//     net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route, compression: http.server.Gzip{}, work: gzw))
+//     net.Serve(l, (c net.Conn) => http.server.ServeConn(c, t, compression: http.server.Gzip{}, work: gzw))
 //
 // work: は compression: と組みで（compression: なしの work: は panic(WorkNoCompress{}) — 呼び手の契約違反）。1 つのストレージを全部の接続で共有してよい（中はワーカーごとに分かれている）
-// proto: は応じるプロトコル（下のProto — 省略 = H1）。H2・BothではHTTP/2（h2c — 事前知識）のストリーム1本 = 子task 1本でrouteを呼ぶので、routeは並行に呼ばれうる。
-// だからrouteは可変を捕獲できない（どのprotoでも同じ規則 — task.Spawnのラムダと同じ）
+// proto: は応じるプロトコル（下のProto — 省略 = H1）。H2・BothではHTTP/2（h2c — 事前知識）のストリーム1本 = 子task 1本で表のハンドラを呼ぶので、ハンドラは並行に呼ばれうる。
+// だからハンドラは可変を捕獲できない（どのprotoでも同じ規則 — task.Spawnのラムダと同じ）
 //
 // 期限（相手が送り終える・受け終えるのを待つ時間の上限。単位はtask.MS・0以下は開いた時点で期限切れ・期限なしは書けない）:
-// headWait = リクエストの頭が揃うまで（既定30秒。数え始めはServeConnに入った時刻と、前のリクエストのレスポンスを送り終えた時刻。keep-aliveの待ちを含む）・
-// bodyWait = 頭が揃ってから本文を受け終えるまで（既定60秒）・sendWait = 送りが1バイトも進まない間隔（既定60秒）。routeの実行中は効かない。
+// headWait = リクエストのヘッダ部が揃うまで（既定30秒。数え始めはServeConnに入った時刻と、前のリクエストのレスポンスを送り終えた時刻。keep-aliveの待ちを含む）・
+// bodyWait = ヘッダ部が揃ってから本文を受け終えるまで（既定60秒）・sendWait = 送りが1バイトも進まない間隔（既定60秒）。ハンドラの実行中は効かない。
 // 期限が来たら、待っていた受け・送りがio.Timeoutで戻り、ServeConnはio.Timeoutを返す（相手には何も送らずに閉じる）。net.ServeのLedgerの
 // プールの節のtimeoutが1増える。期限は最大で約2秒遅れて効く（早くは効かない）。scopeの期限（task.Runのdeadline:）とは別のもので、どちらも効く
 @errors(io.NotFound, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
-@effects(block, io, panic, nondet, Stream)
-func ServeConn(c net.Conn, route func(Request) Response, maxHead int?, maxBody int?, headWait int?, bodyWait int?, sendWait int?, compression Gzip?, work task.Local?, proto Proto?) error? {
-    return serveConnAny(c, route, maxHead, maxBody, headWait, bodyWait, sendWait, compression, work, if proto != nil { proto } else { H1 })
+@effects(block, io, panic, nondet, Stream, Handler, Before, After)
+func ServeConn(c net.Conn, table Table, maxHead int?, maxBody int?, headWait int?, bodyWait int?, sendWait int?, compression Gzip?, work task.Local?, proto Proto?) error? {
+    return serveConnAny(c, table, maxHead, maxBody, headWait, bodyWait, sendWait, compression, work, if proto != nil { proto } else { H1 })
 }
 
 // rtのnetのインターフェース（std/netのsysNetOpと同じ組み込み）。ここで使うのはop 9（今のtaskの次の送り1回を送信バッファリングにするフラグ・fdの位置 = 送る前の待ち〔ms〕）・
 // op 11（まとめて送信する。sendGather）・op 14（今のtaskの受けと送りの期限のワードを置く）・op 15（ワーカーの粗い時刻）・op 16（今のtaskをワーカーの期限の列へ入れる。fdの位置 = 接続の番号・負ならなし）・
-// op 17（ワーカーのDateの行の番地。0 = 無し）・op 18（fdの位置の番地の1ワード）・op 33（fdの送りを閉じる。未完の送りを待ってから → 0 / 負のerrno）
+// op 17（ワーカーのDateの行の番地。0 = 無し）・op 18（fdの位置の番地の1ワード）・op 33（fdの送りを閉じる。未完の送りを待ってから → 0 / 負のerrno）・
+// op 43（Serveが止まり始めたら、今のtaskの受けを終わらせる印を付ける。op 16の後）・op 45（その印を外す）・op 44（今のtaskのServeは止まり始めたか）
 @intrinsic("net_op")
 func sysNetOp(op int, fd int, a int, b int) int
 
@@ -1794,7 +2252,7 @@ func sendTimed(c net.Conn, b []byte, ms int) error? {
 // fsend（省略可）= 次に受けを待つレスポンスの送り（keep-aliveのループ — sendFused）: 閉じないレスポンスの列の送りだけがこれを使う。
 // tsend（省略可 — fsendと組み）= 待ってから送るレスポンスの送り（sendTimed）: ループの末尾のDelayedの待ちをserveBufが返したときに使う
 // gsend（省略可 — fsendと組み）= バッチの最後のレスポンスの頭と本文を、繋がずに1回で送る（sendGather）。断られたら（false）serveBufは本文をoutへ積み、fsendで送る
-func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, route func(Request) Response, fd int, cl mut closeAt, maxHead int?, maxBody int?, headWait int?, bodyWait int?, sendWait int?, compression Gzip?, work task.Local?, fsend (func(b []byte) error?)?, tsend (func(b []byte, ms int) error?)?, gsend (func(h []byte, b []byte) bool)?) error? {
+func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, table Table, fd int, cl mut closeAt, maxHead int?, maxBody int?, headWait int?, bodyWait int?, sendWait int?, compression Gzip?, work task.Local?, fsend (func(b []byte) error?)?, tsend (func(b []byte, ms int) error?)?, gsend (func(h []byte, b []byte) bool)?) error? {
     mh := if maxHead != nil { maxHead } else { 8192 }
     mb := if maxBody != nil { maxBody } else { 16384 }
     gz := if compression != nil { gzLevel(compression) } else { 0 }
@@ -1805,7 +2263,7 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
     // 持ち越し（未完のリクエスト）の状態とその列。持ち越しが無い受け（切片1つでリクエストが揃うふつうの往復）は、比較2つ（受けの直後のcs.pnと、
     // serveBufの後の残り）だけを通る。持ち越しの処理は別の関数（carryIn・展開しないcarryOut）に置く。持ち越しの列は未完のリクエストの長さまで伸ばす
     // （Content-Lengthの本文は頭が揃った時点で1回だけ取る・ほかはroomの倍々。接続のregionに残るのは最長の持ち越しの約2倍以内）
-    mut cs := carry{pn: 0, wait: 0, need: 0, ph: 0, ecode: 0, st: 0, rem: 0, total: 0, ln: 0, tb: 0, cont: false, dl: 0, bu: 0, pin: false}
+    mut cs := carry{pn: 0, wait: 0, need: 0, ph: 0, ecode: 0, st: 0, rem: 0, total: 0, ln: 0, tb: 0, cont: false, dl: 0, bu: 0, pin: false, mb: mb}
     mut pend := mut []byte{}
     mut line := mut []byte{}
     // レスポンスのgzipの動的の木の記録（接続ごと — 出力は接続のリクエストの列の決定的な関数。最初に圧縮したレスポンスで確保 — 接続あたりページ1枚 = 4 KB・圧縮しない接続は0 B）
@@ -1816,6 +2274,8 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
     su := imin(waitUnits(if sendWait != nil { sendWait } else { 60000 * task.MS }), 65535)
     cs.bu = bu
     _ = sysNetOp(16, fd, 0, 0)
+    // Serveが止まり始めたら、要求の境目で待つ間は、受けを終わらせてもらう（要求の途中の持ち越しがある間は外す — carryOut・carryIn）
+    _ = sysNetOp(43, 0, 0, 0)
     mut dl := sysNetOp(15, 0, 0, 0) + hu
     mut body := false
     _ = sysNetOp(14, dl, 0, 0)
@@ -1823,8 +2283,8 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
         // routeの実行中は期限を外す（受けの待ちの直前に置き直す）
         _ = sysNetOp(14, 0, 0, 0)
         // 持ち越しがあれば、carryInが繋いだコピー（反復のregion）を返す。本文がまだ揃わない・本文の誤りなら空の列（serveBufは何もしない）
-        in := if cs.pn == 0 { chunk } else { carryIn(mut cs, mut pend, mut line, chunk, mh, mb) }
-        used, shut0, out0, tms, hw, se := serveBuf(send, in, route, mh, mb, gz, fresh, work, mut hist, tsend != nil, su, gsend: gsend)
+        in := if cs.pn == 0 { chunk } else { carryIn(mut cs, mut pend, mut line, chunk, mh) }
+        used, shut0, out0, tms, hw, se := serveBuf(send, in, table, mh, mb, gz, fresh, work, mut hist, tsend != nil, su, gsend: gsend)
         // 送りの失敗・期限切れ（ここと下の ? の戻り）では読み捨てない: 相手はもう受けないか、待たせる上限を越えた相手で、読み捨てても届く応答が無い
         if se != nil {
             return se
@@ -1835,13 +2295,14 @@ func serveCore(recv func(k func([]byte)) error?, send func(b []byte) error?, rou
         // 本文の誤りはそのstatusのレスポンスを下の送りと読み捨ての経路で送る
         rest := len(in) - used
         if rest + cs.pn != 0 {
-            if carryOut(mut cs, mut pend, mut line, in, used, shut, hw, mh, mb) && !body {
+            if carryOut(mut cs, mut pend, mut line, in, used, shut, hw, mh, mb, table) && !body {
                 dl = sysNetOp(15, 0, 0, 0) + bu
                 cs.dl = dl
                 body = true
             }
             if cs.ecode != 0 {
-                out = respHead(Status(http.StatusCode(cs.ecode)), false, false, 0)
+                // 同じ切片で先に済んだ要求のレスポンスの後ろに置く
+                out = withError(out, cs.ecode)
                 shut = 2
             } else if cs.cont {
                 // 本文を待つ前に100を送る（RFC 9110 10.1.1。頭が揃って本文を待つ形へ移るのはリクエストごとに1回なので、100も1回）。
@@ -1995,6 +2456,8 @@ type carry struct {
     bu int
     // 本文の分の天井の頼みが通った（受け終えたら下限を外す）
     pin bool
+    // 待っている要求の本文の上限（行のmaxBodyか接続のmaxBody — carryOutが頭の揃った時点で決める）
+    mb int
 }
 
 // Content-Lengthの本文を待ち始めるときに、本文を受け終えるまでの分（本文の終わりまでの持ち越しの列と、揃ったときのjoinedのコピーで本文の約2倍）をまとめてrtへ頼む（net_op 19）:
@@ -2011,7 +2474,7 @@ func ceilNeed(cs mut carry, n int) {
 
 // 持ち越しのある受け（cs.pn > 0）の、serveBufへ渡す列: 持ち越しと切片を繋いだコピー（反復のregion）。本文を待っているリクエストは、揃うまで空の列を返す
 // （Content-Lengthの本文は持ち越しへ足し、chunkedの本文は解いて積む）。本文の誤りはcs.ecodeに置いて空の列を返す
-func carryIn(cs mut carry, pend mut []byte, line mut []byte, chunk []byte, mh int, mb int) []byte {
+func carryIn(cs mut carry, pend mut []byte, line mut []byte, chunk []byte, mh int) []byte {
     mut at := 0
     if cs.wait == 1 {
         // pendはcarryOutが本文の終わりまでの長さを取ってある（添字で書くだけ）
@@ -2020,7 +2483,7 @@ func carryIn(cs mut carry, pend mut []byte, line mut []byte, chunk []byte, mh in
             return []byte{}
         }
     } else if cs.wait == 2 {
-        r, n2 := unchunkFeed(mut cs, mut line, mut pend, cs.pn, chunk, mh, mb)
+        r, n2 := unchunkFeed(mut cs, mut line, mut pend, cs.pn, chunk, mh, cs.mb)
         cs.pn = n2
         if r == -1 {
             return []byte{}
@@ -2029,11 +2492,12 @@ func carryIn(cs mut carry, pend mut []byte, line mut []byte, chunk []byte, mh in
             cs.ecode = 0 - r
             return []byte{}
         }
-        cs.pn = chunkDone(mut pend, cs.pn, cs.ph, cs.total, pendLim(mh, mb))
+        cs.pn = chunkDone(mut pend, cs.pn, cs.ph, cs.total, pendLim(mh, cs.mb))
         at = r
     }
     in := joined(mut pend, cs.pn, chunk[at:len(chunk)])
     cs.pn = 0
+    _ = sysNetOp(43, 0, 0, 0)
     cs.wait = 0
     return in
 }
@@ -2042,17 +2506,26 @@ func carryIn(cs mut carry, pend mut []byte, line mut []byte, chunk []byte, mh in
 // 残り（in[used:]）を持ち越しの列へ移す。残りの頭が揃っていれば本文を待つ形へ移り、chunkedの本文はここから解く
 // （hw = serveBufが見た残りの頭が揃っている。済んだリクエストの後ろの残りも移す: Expect: 100-continueの相手は、100を受けるまで次を送らない）
 @noinline
-func carryOut(cs mut carry, pend mut []byte, line mut []byte, in []byte, used int, shut int, hw bool, mh int, mb int) bool {
+func carryOut(cs mut carry, pend mut []byte, line mut []byte, in []byte, used int, shut int, hw bool, mh int, mb0 int, t Table) bool {
     if cs.pn != 0 || cs.ecode != 0 || shut != 0 {
         return false
     }
+    _ = sysNetOp(45, 0, 0, 0)
     if used > 0 && !hw {
-        cs.pn = putAt(mut pend, 0, in[used:len(in)], pendLim(mh, mb))
+        cs.pn = putAt(mut pend, 0, in[used:len(in)], pendLim(mh, mb0))
         return false
     }
     rs := if used > 0 { in[used:len(in)] } else { in }
     he, cl, chunked, cont := bodyHead(rs)
     cs.cont = cont
+    mb := if he > 0 && (chunked || cl > freeLim(t, mb0)) { rowLim(t, rs, firstByte(rs), mb0) } else { mb0 }
+    cs.mb = mb
+    if he > 0 && !chunked && cl > mb {
+        // 接続の上限には入るが、当たる行の上限を越える本文（行の上限が無ければframeAtが断っている）
+        cs.cont = false
+        cs.ecode = 413
+        return false
+    }
     if he > 0 && chunked {
         cs.ph = he
         cs.pn = putAt(mut pend, 0, rs[0:he], pendLim(mh, mb))
@@ -2084,6 +2557,27 @@ func carryOut(cs mut carry, pend mut []byte, line mut []byte, in []byte, used in
     }
     cs.pn = putAt(mut pend, 0, rs, pendLim(mh, mb))
     return he > 0
+}
+
+// outの後ろに、本文の誤りcodeの閉じるレスポンスを繋ぐ
+func withError(out []byte, code int) []byte {
+    mut o := mut []byte{}
+    for x <- out {
+        o = append(o, x)
+    }
+    for x <- respHead(Status(http.StatusCode(code)), false, false, 0) {
+        o = append(o, x)
+    }
+    return freeze(o)
+}
+
+// 先頭の空行の後の位置
+func firstByte(b []byte) int {
+    mut p := 0
+    while p < len(b) && (b[p] == '\r' || b[p] == '\n') {
+        p += 1
+    }
+    return p
 }
 
 // frameAtが足りないとした未完のリクエストbの頭が揃っていれば → (頭の終わり, Content-Lengthの値, chunkedか)。揃っていなければ頭の終わりは0。
@@ -2351,10 +2845,10 @@ func lingerHalf(fd int, recv func(k func([]byte)) error?) {
 // 上限の時間は受けの期限（net_op 14）で置く。期限つきの scope（task.Run の deadline:）の中では受けない（その中の受けで scope の記録が壊れる不具合がある）
 func linger(recv func(k func([]byte)) error?) {
     _ = sysNetOp(14, sysNetOp(15, 0, 0, 0) + waitUnits(2000 * task.MS) * 65536, 0, 0)
-    _ = drain(recv)
+    _ = drainBody(recv)
 }
 
-func drain(recv func(k func([]byte)) error?) error? {
+func drainBody(recv func(k func([]byte)) error?) error? {
     mut n := 0
     for chunk <- recv()? {
         n += len(chunk)
@@ -2373,7 +2867,7 @@ func drain(recv func(k func([]byte)) error?) error? {
 // streamを呼ぶパスをServeConnの側の反復に置くと、streamの無いリクエストのパスが1件 ≈ 200命令・cycles +10%を払う（だからここに置く）。
 // レスポンスの列は1本のmutの列へ一括のコピーで積む（for x <- S { out = append(out, x) } — lowerの一括化。
 // 切片ごとのbuilder〔24本のシード + chunkの成長〕と片ごとのPushStringで積む形はレスポンス1件 ≈ 4.5K命令と遅い）
-func serveBuf(send func(b []byte) error?, b []byte, route func(Request) Response, mh int, mb int, gz int, fresh bool, wk task.Local?, hist mut compress.gzip.History, tsOk bool, su int, gsend (func(h []byte, b []byte) bool)?) (int, int, []byte, int, bool, error?) {
+func serveBuf(send func(b []byte) error?, b []byte, table Table, mh int, mb int, gz int, fresh bool, wk task.Local?, hist mut compress.gzip.History, tsOk bool, su int, gsend (func(h []byte, b []byte) bool)?) (int, int, []byte, int, bool, error?) {
     mut out := mut []byte{}
     mut at := 0
     mut shut := 0
@@ -2383,28 +2877,26 @@ func serveBuf(send func(b []byte) error?, b []byte, route func(Request) Response
     mut hw := false
     // outをgsendで送り終えた（バッチの最後の応答 — 以後outを使わない）
     mut gone := false
+    mbx := imax(mb, table.tr[trHdr - 2])
     while more && shut == 0 {
         mut hs := mut []int{}
-        f := frameAt(b, at, mh, mb, mut hs)
+        // 行のmaxBodyは要求の行を引くまで決まらないので、表の最大の上限で切り出し、揃ってから行の上限を見る
+        f := frameAt(b, at, mh, mbx, mut hs)
         if f.st == 0 {
             // 足りない: 先頭の空行だけは捨ててよい
             at = f.s
             hw = f.he > 0
             more = false
-        } else if f.st != 1 {
-            for x <- respHead(Status(http.StatusCode(f.st)), false, false, 0) {
+        } else if f.st != 1 || f.end > f.he && f.end - f.he > freeLim(table, mb) && overRow(table, b, f, mb) {
+            for x <- respHead(Status(http.StatusCode(if f.st != 1 { f.st } else { 413 })), false, false, 0) {
                 out = append(out, x)
             }
             shut = 2
         } else {
-            req, e := request(b, f, freeze(hs))
-            if e != nil {
-                for x <- respHead(Status(http.BadRequest), false, false, 0) {
-                    out = append(out, x)
-                }
-                shut = 2
-            } else {
-                resp := route(req)
+            // 値と誤りを名前で受けると、RequestがT?への写しになる（全要求の固定費）。分岐で受けて写さない
+            switch request(b, f, freeze(hs)) {
+            case req, nil:
+                resp := dispatch(table, req)
                 // 長さ不定の stream（圧縮する stream も — 圧縮後の長さは不定）を HTTP/1.0 へ送るときは閉じで区切る（keep-alive を外す — 頭は Connection: close）。
                 // Accept-Encodingは圧縮しうるレスポンスのときだけ読む（wireがaeを使うのはgzWantsの条件が全部立つパスだけ）
                 st := resp.stream
@@ -2412,7 +2904,8 @@ func serveBuf(send func(b []byte) error?, b []byte, route func(Request) Response
                 ae := gz > 0 && gzWants(resp.coded != nil, st != nil, ln, len(resp.body), resp.contentType) && acceptsGzip(req)
                 zs := ae && st != nil
                 ul := st != nil && (ln == nil || zs)
-                kp := f.keep && !(ul && f.v10)
+                // Serveが止まり始めていれば、この応答で閉じる（op 44）
+                kp := f.keep && !(ul && f.v10 || sysNetOp(44, 0, 0, 0) != 0)
                 // 頭と本文（compression: なら圧縮した本文 — 頭の Content-Length もそれに合わせる。HEAD は本文を書かない〔頭は GET と同じ〕）。
                 ms := resp.delay
                 if ms > 0 || dl > 0 && st != nil && req.method != "HEAD" {
@@ -2530,6 +3023,11 @@ func serveBuf(send func(b []byte) error?, b []byte, route func(Request) Response
                     }
                     out = mut []byte{}
                 }
+            default:
+                for x <- respHead(Status(http.BadRequest), false, false, 0) {
+                    out = append(out, x)
+                }
+                shut = 2
             }
         }
     }
@@ -3214,6 +3712,11 @@ func quotedEnd(b []byte, q0 int, c int) int {
     return -1
 }
 
+// 断るリクエストの、空のヘッダの塊（空の列は正しいUTF-8）
+func noHead() utf8.View {
+    return utf8.Check([]byte{}) catch panic(InvariantBroken{})
+}
+
 // 揃った枠fのRequest（頭がUTF-8でなければ誤り・hs = frameAtが積んだヘッダの位置の表）。origin-form（ターゲットが '/' で始まる）でなければ
 // 冷たいotherFormへ（absolute-form・asterisk-form・CONNECT。引数だけが生きている入口で分け、ふつうの形の割り当てを変えない）
 func request(b []byte, f frame, hs []int) (Request, error?) {
@@ -3221,7 +3724,7 @@ func request(b []byte, f frame, hs []int) (Request, error?) {
         return otherForm(b, f, hs)
     }
     if !hostCheck(b, f.s, f.v10, hs) {
-        return Request{method: "", path: "", query: "", head: utf8.View{}, headers: []int{}, body: []byte{}, pattern: ""}, badHost{}
+        return Request{method: "", path: "", query: "", head: noHead(), headers: []int{}, body: []byte{}, pattern: ""}, badHost{}
     }
     v := utf8.Check(b[f.s:f.he])?
     hb := utf8.Bytes(v)
@@ -3246,7 +3749,7 @@ func request(b []byte, f frame, hs []int) (Request, error?) {
 // Hostのヘッダが無い（HTTP/1.0）ときは足さない
 func otherForm(b []byte, f frame, hs []int) (Request, error?) {
     if !hostCheck(b, f.s, f.v10, hs) {
-        return Request{method: "", path: "", query: "", head: utf8.View{}, headers: []int{}, body: []byte{}, pattern: ""}, badHost{}
+        return Request{method: "", path: "", query: "", head: noHead(), headers: []int{}, body: []byte{}, pattern: ""}, badHost{}
     }
     v := utf8.Check(b[f.s:f.he])?
     hb := utf8.Bytes(v)
@@ -3261,14 +3764,14 @@ func otherForm(b []byte, f frame, hs []int) (Request, error?) {
     t := sp1 + 1
     a := if sp2 - t > 7 && eqFold(hb, t, t + 7, bytes("http://")) { t + 7 } else if sp2 - t > 8 && eqFold(hb, t, t + 8, bytes("https://")) { t + 8 } else { -1 }
     if a < 0 {
-        return Request{method: "", path: "", query: "", head: utf8.View{}, headers: []int{}, body: []byte{}, pattern: ""}, badTarget{}
+        return Request{method: "", path: "", query: "", head: noHead(), headers: []int{}, body: []byte{}, pattern: ""}, badTarget{}
     }
     mut ae := a
     while ae < sp2 && hb[ae] != '/' && hb[ae] != '?' {
         ae += 1
     }
     if !hostFull(hb, a, ae) {
-        return Request{method: "", path: "", query: "", head: utf8.View{}, headers: []int{}, body: []byte{}, pattern: ""}, badTarget{}
+        return Request{method: "", path: "", query: "", head: noHead(), headers: []int{}, body: []byte{}, pattern: ""}, badTarget{}
     }
     q := indexIn(hb, ae, sp2, '?')
     pe := if q >= 0 { q } else { sp2 }
@@ -3862,6 +4365,7 @@ func statusLine(code http.StatusCode) string {
     case http.MethodNotAllowed: "HTTP/1.1 405 Method Not Allowed\r\n"
     case http.PreconditionFailed: "HTTP/1.1 412 Precondition Failed\r\n"
     case http.ContentTooLarge: "HTTP/1.1 413 Content Too Large\r\n"
+    case http.UnsupportedMediaType: "HTTP/1.1 415 Unsupported Media Type\r\n"
     case http.RequestHeaderFieldsTooLarge: "HTTP/1.1 431 Request Header Fields Too Large\r\n"
     case http.InternalServerError: "HTTP/1.1 500 Internal Server Error\r\n"
     case http.NotImplemented: "HTTP/1.1 501 Not Implemented\r\n"

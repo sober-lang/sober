@@ -1,0 +1,635 @@
+package record
+
+// TLS 1.3 の record 層（RFC 9846 5 節 — 8446bis）。std/tls の内側で、利用者は import しない
+// （公開のAPIはstd/tlsのServe / Conn。stdのテストが例から叩けるように公開名で置いている）。
+//
+// - 送り: Seal は平文を 2^14 バイトずつの record に割り、1 record ごとに [頭 5 | 暗号文（平文 ‖ 内容の型 ‖ 0 埋め）| tag 16] を書く
+//   （AEAD は std/crypto の record 層向けの API SealTo — 頭 = 追加データ・nonce = iv ⊕ seq）
+// - 受け: Frames は転送路の受信コールバック recv から record の枠を切り出す呼び出し形の生成元（`for r <- internal.record.Frames(recv)? { … }`）。record が受けの
+//   切片に丸ごと入っていれば切片のまま（コピーしない）・切片をまたぐときだけ持ち越しの列にバッファして繋ぐ。Openは枠1つをDirの鍵で検証・復号して
+//   内容の型と中身を返す（剥がしは末尾 256 バイトを固定回数で舐める — 定数時間の対象・ctcheck）
+// - 鍵: Dir は 1 方向の traffic の鍵（traffic secret → HKDF-Expand-Label で key / iv）と seq。Update は KeyUpdate（secret を "traffic upd" で進め
+//   seq を 0 に）。AES-GCM の鍵の使用上限（RFC 9846 5.5 — 2^24.5 record）の手前で NeedUpdate が真になる（送りの KeyUpdate は handshake の層が送る）
+// - 誤りは Alert（TLS の alert の番号 — 閉じるときに相手へ送る値・RFC 9846 6 節）1 つ
+
+import "std/binary"
+import "std/crypto"
+import "std/crypto/aesgcm"
+import "std/crypto/chacha20poly1305"
+import "std/crypto/hkdf"
+import "std/crypto/aescbc"
+import "std/internal/cbcrec"
+import "std/iter"
+
+// cipher suite の番号（RFC 9846 B.4 — v1 は 2 つ・どちらも SHA-256）
+const AesGcm = 0x1301     // TLS_AES_128_GCM_SHA256
+const ChaCha = 0x1303     // TLS_CHACHA20_POLY1305_SHA256
+
+// record の内容の型（RFC 9846 5.1）
+const CtCcs = 20         // change_cipher_spec（互換の CCS）
+const CtAlert = 21       // alert
+const CtHandshake = 22   // handshake
+const CtApp = 23         // application_data
+
+// record の大きさ（RFC 9846 5.1 / 5.2）
+const MaxPlain = 16384           // TLSInnerPlaintext の中身の上限
+const MaxCipher = 16384 + 256    // TLSCiphertext の本体の上限（1.3）
+const MaxFrame = 16384 + 2048    // TLSCiphertext の本体の上限（1.2 — RFC 5246 6.2.3。std/tls の切り出しが 1.2 の鍵のときに使う）
+const HeadSize = 5              // record の頭のバイト数
+
+// TLS 1.2 の記録の種類（Dir.suite — 1.3 の suite の番号と重ならない内部の番号。Etm は CBC の種類に足す旗 — encrypt_then_mac）
+const Gcm12 = 0x1f01          // AES-128-GCM（RFC 5288 — 明示の nonce 8 バイト）
+const ChaCha12 = 0x1f02       // ChaCha20-Poly1305（RFC 7905）
+const CbcSha1 = 0x1f03        // AES-128-CBC + HMAC-SHA1
+const CbcSha256 = 0x1f04      // AES-128-CBC + HMAC-SHA256
+const Etm = 0x10
+
+// AES-GCM の 1 つの鍵で守る record の上限（RFC 9846 5.5 — 2^24.5 ≈ 23,726,566。手前で KeyUpdate）
+const aesLimit = 23726566
+
+// alert の番号（RFC 9846 6）
+const AlertUnexpected = 10    // unexpected_message
+const AlertBadMac = 20        // bad_record_mac
+const AlertOverflow = 22      // record_overflow
+const AlertDecode = 50        // decode_error
+const AlertInternal = 80      // internal_error
+
+// record 層の誤り（desc = 相手へ送る alert の番号）
+type Alert error {
+    desc int
+}
+
+// 転送路の受信コールバックが失敗した（相手の切断・期限など — 元の誤りは関数値越しでラベルを導出できないので包み替える。std/tls が tls.Closed に読む）
+type Transport error
+
+// 1 方向の traffic の鍵と seq
+type Dir struct {
+    suite int
+    secret []byte
+    aes crypto.aesgcm.Key
+    cc crypto.chacha20poly1305.Key
+    iv []byte
+    seq int
+    raw []byte
+}
+
+// 受けたrecordの枠1つ = b[off, off + n)（頭5バイト込み）。bは受けの切片か、切片をまたいだrecordを繋いだコピー（反復の間だけ生きる）
+type Frame struct {
+    b []byte
+    off int
+    n int
+}
+
+// HKDF-Expand-Label(secret, label, context, n)（RFC 9846 7.1 — info = 長さ 2 バイト ‖ "tls13 " ‖ label ‖ context の長さ付き）
+@effects()
+func ExpandLabel(secret []byte, label string, context []byte, n int) []byte {
+    lb := bytes(label)
+    mut info := mut []byte{}
+    info = append(info, byte((n >> 8) & 0xff))
+    info = append(info, byte(n & 0xff))
+    info = append(info, byte(6 + len(lb)))
+    for c <- bytes("tls13 ") {
+        info = append(info, c)
+    }
+    for c <- lb {
+        info = append(info, c)
+    }
+    info = append(info, byte(len(context)))
+    for c <- context {
+        info = append(info, c)
+    }
+    out, _ := crypto.hkdf.Expand(secret, freeze(info), n)
+    return out
+}
+
+// suite と traffic secret の Dir（key = ExpandLabel(secret, "key", "", 16 / 32)・iv = ExpandLabel(secret, "iv", "", 12)・seq 0）
+@errors(Alert)
+@effects()
+func NewDir(suite int, secret []byte) (Dir, error?) {
+    if suite != AesGcm && suite != ChaCha {
+        return emptyDir(), Alert{desc: AlertInternal}
+    }
+    iv := ExpandLabel(secret, "iv", []byte{}, 12)
+    if suite == AesGcm {
+        k, e := crypto.aesgcm.Prepare(ExpandLabel(secret, "key", []byte{}, 16))
+        if e != nil {
+            return emptyDir(), Alert{desc: AlertInternal}
+        }
+        return Dir{suite: suite, secret: secret, aes: k, cc: crypto.chacha20poly1305.Key{key: []byte{}}, iv: iv, seq: 0, raw: []byte{}}, nil
+    }
+    k, e := crypto.chacha20poly1305.Prepare(ExpandLabel(secret, "key", []byte{}, 32))
+    if e != nil {
+        return emptyDir(), Alert{desc: AlertInternal}
+    }
+    return Dir{suite: suite, secret: secret, aes: crypto.aesgcm.Key{ctx: []byte{}}, cc: k, iv: iv, seq: 0, raw: []byte{}}, nil
+}
+
+func emptyDir() Dir {
+    return Dir{suite: 0, secret: []byte{}, aes: crypto.aesgcm.Key{ctx: []byte{}}, cc: crypto.chacha20poly1305.Key{key: []byte{}}, iv: []byte{}, seq: 0, raw: []byte{}}
+}
+
+// TLS 1.2 の 1 方向の Dir（kind = Gcm12 / ChaCha12 / CbcSha1 / CbcSha256〔| Etm〕）。key = 書く鍵（AES-128 は 16・ChaCha20 は 32 バイト）・
+// iv = AEAD の固定の IV（GCM は 4・ChaCha20 は 12 バイト）か、CBC の明示の IV を作る鍵 ivKey（16 バイト — 送りの方向だけが使う）・mac = CBC の MAC の鍵
+@errors(Alert)
+@effects()
+func NewDir12(kind int, key []byte, iv []byte, mac []byte) (Dir, error?) {
+    if kind == Gcm12 {
+        k, e := crypto.aesgcm.Prepare(key)
+        if e != nil || len(iv) != 4 {
+            return emptyDir(), Alert{desc: AlertInternal}
+        }
+        return Dir{suite: kind, secret: []byte{}, aes: k, cc: crypto.chacha20poly1305.Key{key: []byte{}}, iv: iv, seq: 0, raw: []byte{}}, nil
+    }
+    if kind == ChaCha12 {
+        k, e := crypto.chacha20poly1305.Prepare(key)
+        if e != nil || len(iv) != 12 {
+            return emptyDir(), Alert{desc: AlertInternal}
+        }
+        return Dir{suite: kind, secret: []byte{}, aes: crypto.aesgcm.Key{ctx: []byte{}}, cc: k, iv: iv, seq: 0, raw: []byte{}}, nil
+    }
+    b := kind & ^Etm
+    if (b != CbcSha1 && b != CbcSha256) || len(key) != 16 || len(iv) != 16 || len(mac) != internal.cbcrec.MacSize(macAlg(kind)) || !crypto.aescbc.Available() {
+        return emptyDir(), Alert{desc: AlertInternal}
+    }
+    return Dir{suite: kind, secret: mac, aes: crypto.aesgcm.Key{ctx: []byte{}}, cc: crypto.chacha20poly1305.Key{key: []byte{}}, iv: iv, seq: 0, raw: key}, nil
+}
+
+// d が TLS 1.2 の記録か
+@effects()
+func Is12(d Dir) bool {
+    return (d.suite & 0xff00) == 0x1f00
+}
+
+// 記録の種類 suite の本文の長さの上限（1.2 = MaxFrame・それ以外 = MaxCipher）
+@effects()
+func BodyMax(suite int) int {
+    return if (suite & 0xff00) == 0x1f00 { MaxFrame } else { MaxCipher }
+}
+
+func isCbc(suite int) bool {
+    b := suite & ^Etm
+    return b == CbcSha1 || b == CbcSha256
+}
+
+func macAlg(kind int) int {
+    return if (kind & ^Etm) == CbcSha1 { internal.cbcrec.MacSha1 } else { internal.cbcrec.MacSha256 }
+}
+
+// KeyUpdate（secret' = ExpandLabel(secret, "traffic upd", "", 32) — RFC 9846 7.2・key / iv を作り直して seq を 0 に）
+@errors(Alert)
+@effects()
+func Update(d mut Dir) error? {
+    nd := NewDir(d.suite, ExpandLabel(d.secret, "traffic upd", []byte{}, 32))?
+    d = nd
+    return nil
+}
+
+// 送りの鍵を進めるべきか（AES-GCM の使用上限の手前 — ChaCha20-Poly1305 は seq の上限〔2^64〕まで来ない）
+@effects()
+func NeedUpdate(d Dir) bool {
+    return d.suite == AesGcm && d.seq >= aesLimit
+}
+
+// 内容の型ctypeの平文ptをrecordの列にしたもの。各recordの内側の末尾に0埋めをpadバイト足す（0は埋めない。padは2^14未満）。
+// 中身は2^14 - padバイトずつに割り、内側（中身‖内容の型‖0埋め）が2^14 + 1を超えないようにする（RFC 9846 5.4）。
+// 空のptは中身0バイトのrecord 1つ（application_dataには送らない約束は、呼び手が守る。RFC 9846 5.1）
+@effects()
+func Seal(d mut Dir, ctype int, pt []byte, pad int) []byte {
+    n := len(pt)
+    capa := if Is12(d) { MaxPlain } else if pad < MaxPlain { MaxPlain - pad } else { 1 }
+    if n <= capa {
+        return sealOne(mut d, ctype, pt, 0, n, pad)
+    }
+    mut out := mut []byte{}
+    mut at := 0
+    while at < n {
+        m := if n - at < capa { n - at } else { capa }
+        r := sealOne(mut d, ctype, pt, at, m, pad)
+        mut j := 0
+        while j < len(r) {
+            out = append(out, r[j])
+            j += 1
+        }
+        at += m
+    }
+    return freeze(out)
+}
+
+// Seal の宛先を呼び手の列 dst[at:] にした形（record 1 つ — pt が MaxPlain を越える・dst に入らなければ −1。書いたバイト数を返す）。
+// d は読むだけ（seq は呼び手が +1 して書き戻す — mut の仮引数を dst の 1 つに保つ）。作業の列（頭・nonce・tail・AEAD の作業）は呼び手の region に積もる
+@effects()
+func SealInto(d Dir, ctype int, pt []byte, dst mut []byte, at int) int {
+    m := len(pt)
+    if m > MaxPlain {
+        return 0 - 1
+    }
+    if Is12(d) {
+        return sealInto12(d, ctype, pt, mut dst, at)
+    }
+    tail := []byte{byte(ctype)}
+    hd := head(m + 1 + 16)
+    nonce := nonceOf(d.iv, d.seq)
+    if d.suite == AesGcm {
+        return crypto.aesgcm.SealInto(d.aes, nonce, hd, pt, hd, tail, mut dst, at)
+    }
+    return crypto.chacha20poly1305.SealInto(d.cc, nonce, hd, pt, hd, tail, mut dst, at)
+}
+
+// pt[at, at + m) を1 recordに（内側 = 中身 ‖ ctype ‖ 0 × pad・頭 = 23 / 0x0303 / 内側 + tagの長さ）。中身はコピーせず切り出しで渡し、
+// ctypeと詰め物はSealToのtailで後ろに繋ぐ（コピーはSealToの宛先への1回だけ）
+func sealOne(d mut Dir, ctype int, pt []byte, at int, m int, pad int) []byte {
+    if Is12(d) {
+        r := seal12(d, ctype, pt[at:at + m])
+        d.seq += 1
+        return r
+    }
+    mut tl := mut []byte{}
+    tl = append(tl, byte(ctype))
+    mut z := 0
+    while z < pad {
+        tl = append(tl, 0)
+        z += 1
+    }
+    tail := freeze(tl)
+    body := pt[at:at + m]
+    hd := head(m + len(tail) + 16)
+    nonce := nonceOf(d.iv, d.seq)
+    d.seq += 1
+    if d.suite == AesGcm {
+        r, _ := crypto.aesgcm.SealTo(d.aes, nonce, hd, body, hd, tail)
+        return r
+    }
+    r, _ := crypto.chacha20poly1305.SealTo(d.cc, nonce, hd, body, hd, tail)
+    return r
+}
+
+// 暗号化した record の頭（application_data・legacy_record_version 0x0303・本体の長さ n）
+func head(n int) []byte {
+    mut h := mut []byte{}
+    h = append(h, byte(CtApp))
+    h = append(h, byte(3))
+    h = append(h, byte(3))
+    h = append(h, byte((n >> 8) & 0xff))
+    h = append(h, byte(n & 0xff))
+    return freeze(h)
+}
+
+// iv ⊕ seq（seq は 64 ビットの大きい端を iv の後ろ 8 バイトに — RFC 9846 5.3）
+func nonceOf(iv []byte, seq int) []byte {
+    return []byte{iv[0], iv[1], iv[2], iv[3],
+        byte(int(iv[4]) ^ ((seq >> 56) & 0xff)), byte(int(iv[5]) ^ ((seq >> 48) & 0xff)), byte(int(iv[6]) ^ ((seq >> 40) & 0xff)), byte(int(iv[7]) ^ ((seq >> 32) & 0xff)),
+        byte(int(iv[8]) ^ ((seq >> 24) & 0xff)), byte(int(iv[9]) ^ ((seq >> 16) & 0xff)), byte(int(iv[10]) ^ ((seq >> 8) & 0xff)), byte(int(iv[11]) ^ ((seq >> 0) & 0xff))}
+}
+
+// 暗号化していないrecord（handshakeの最初のflight・互換のCCS）の内容の型と中身（枠rの頭の後ろ — コピーしない部分列）
+@effects()
+func Plain(r Frame) (int, []byte) {
+    return int(r.b[r.off]), r.b[r.off + HeadSize:r.off + r.n]
+}
+
+// 枠 r（外側の内容の型 = application_data）を d の鍵で検証・復号して、内側の内容の型と中身（0 埋めを剥がした平文）を返す（OpenIntoの宛先を新しい列にした形）
+@errors(Alert)
+@bless
+@effects()
+func Open(d mut Dir, r Frame) (int, []byte, error?) {
+    mut q := mut []byte{}
+    ct, n := OpenInto(mut d, r, mut q, 0)?
+    p := freeze(q)
+    return ct, p[0:n], nil
+}
+
+// 枠 r を d の鍵で検証・復号して、中身（0 埋めを剥がした平文）を呼び手の列 dst の at バイト目から書き、内側の内容の型と中身の長さ n を返す
+// （中身 = dst[at, at + n)）。dst が at + 本体の長さより短ければ、その長さまで dst の末尾を伸ばす（伸ばした所と dst[at + n:] の中身は決めない —
+// 次の record は at + n から書ける）。at が dst の外なら internal_error。
+// tag の不一致は bad_record_mac・本体が tag より短い / 長すぎるは record_overflow / decode_error・内側が全部 0（内容の型が無い）は unexpected_message。
+// 開いた平文（0埋めを含む）が2^14 + 1を超えるrecordもrecord_overflow
+@errors(Alert)
+@bless
+@effects()
+func OpenInto(d mut Dir, r Frame, dst mut []byte, at int) (int, int, error?) {
+    if at < 0 || at > len(dst) {
+        return 0, 0, Alert{desc: AlertInternal}
+    }
+    if Is12(d) {
+        ct, n := open12Into(d, r, mut dst, at)?
+        d.seq += 1
+        return ct, n, nil
+    }
+    if int(r.b[r.off]) != CtApp {
+        return 0, 0, Alert{desc: AlertUnexpected}
+    }
+    body := r.n - HeadSize
+    if body > MaxCipher {
+        return 0, 0, Alert{desc: AlertOverflow}
+    }
+    if body < 17 {
+        return 0, 0, Alert{desc: AlertDecode}
+    }
+    nonce := nonceOf(d.iv, d.seq)
+    ad := r.b[r.off:r.off + HeadSize]
+    room(mut dst, at + body, r)
+    // 本体を開く（tag の不一致なら −1）。呼び出しを1段挟まずにここで開く（受けの連鎖の深さ — 接続のスタックの常駐を1ページに収める）
+    m := if d.suite == AesGcm {
+        crypto.aesgcm.OpenAtInto(d.aes, nonce, ad, r.b, r.off + HeadSize, body, mut dst, at) catch (0 - 1)
+    } else {
+        crypto.chacha20poly1305.OpenAtInto(d.cc, nonce, ad, r.b, r.off + HeadSize, body, mut dst, at) catch (0 - 1)
+    }
+    if m < 0 {
+        return 0, 0, Alert{desc: AlertBadMac}
+    }
+    d.seq += 1
+    // TLSInnerPlaintext（中身‖内容の型‖0埋め）全体の上限は2^14 + 1（RFC 9846 5.4）
+    if m > MaxPlain + 1 {
+        return 0, 0, Alert{desc: AlertOverflow}
+    }
+    ct, n := strip(mut dst, at, at + m)
+    if n < 0 {
+        return 0, 0, Alert{desc: AlertUnexpected}
+    }
+    return ct, n, nil
+}
+
+// dst を need バイトまで伸ばす（足りなければ — 足す中身は枠 r の本体のコピー。中身は開く側が上書きする。0埋めのループは一括のコピーにならず重い）
+func room(dst mut []byte, need int, r Frame) {
+    b := r.b
+    mut z := r.off + HeadSize
+    e := z + need - len(dst)
+    while z < e {
+        dst = append(dst, b[z])
+        z += 1
+    }
+}
+
+// 内側の平文 p[a, e) の内容の型と中身の長さ（末尾から 0 でない最初のバイトの a からの位置 — RFC 9846 5.4。無ければ (0, -1)）。末尾 256 バイトは固定回数で
+// 舐め（stripTail — 0 埋めの長さを時間に出さない）、そこが全部 0 のときだけ前の全部を同じく固定回数で舐める（256 を超える 0 埋めは
+// 「長い」ことだけが時間に出る — 前の探索は早く抜けない。通常のrecordは末尾で決まるのでオーバーヘッドなし）
+func strip(p mut []byte, a int, e int) (int, int) {
+    lo := if e - a > 256 { e - 256 } else { a }
+    at, ct := stripTail(mut p, lo, e)
+    if at >= 0 {
+        return ct, at - a
+    }
+    at2, ct2 := stripTail(mut p, a, lo)
+    if at2 >= 0 {
+        return ct2, at2 - a
+    }
+    return 0, 0 - 1
+}
+
+// p[lo, m) で最後の 0 でないバイトの位置と値（無ければ (-1, 0)）。回数は m - lo（公開の長さ）だけで決まり、選択は mask（定数時間 — ctcheck）:
+// 頭の半端（8未満）は1バイトずつ・残りは8バイトのワードずつ最後の0でないワードと位置を選び、最後にそのワードの8バイトから選ぶ（ワードが無ければ0で何も選ばれない）
+@bless
+func stripTail(p mut []byte, lo int, m int) (int, int) {
+    mut at := 0 - 1
+    mut ct := 0
+    w0 := lo + (m - lo) % 8
+    for i <- iter.Range(lo, w0) {
+        nz := crypto.NonZero(int(p[i]))
+        at = crypto.Select(nz, i, at)
+        ct = crypto.Select(nz, int(p[i]), ct)
+    }
+    mut wv := 0
+    mut wa := 0
+    mut i := w0
+    while i < m {
+        x := int(p[i]) | (int(p[i + 1]) << 8) | (int(p[i + 2]) << 16) | (int(p[i + 3]) << 24) | (int(p[i + 4]) << 32) | (int(p[i + 5]) << 40) | (int(p[i + 6]) << 48) | (int(p[i + 7]) << 56)
+        nz := crypto.NonZero(x)
+        wv = crypto.Select(nz, x, wv)
+        wa = crypto.Select(nz, i, wa)
+        i += 8
+    }
+    for j <- iter.Range(0, 8) {
+        v := (wv >> (8 * j)) & 0xff
+        nz := crypto.NonZero(v)
+        at = crypto.Select(nz, wa + j, at)
+        ct = crypto.Select(nz, v, ct)
+    }
+    return at, ct
+}
+
+// 転送路の受信コールバック recv から record の枠を順に k へ渡す（呼び出し形の生成元 — `for r <- internal.record.Frames(recv)? { … }`）。
+// 枠の本体の長さがMaxCipherを超えればrecord_overflow（バッファしない）。recordが受けの切片に丸ごと入っていれば切片のまま渡し、切片をまたぐ
+// recordは持ち越しの列（最初にまたいだときに頭 + MaxCipherバイトを1回確保）にバッファして、揃ったら繋いだコピーを渡す。recvが閉じたときに
+// 半端な record が残っていれば decode_error。recv の失敗は Transport に包み替える。
+// recvの空の切片は合図（std/tlsのRecvMuxが混ぜる）で、長さ0の枠を1つ渡す。合図は持ち越しに混ぜない。
+// kを呼ぶ所は1つだけ（呼び手のループの本体を何か所にも展開させない）
+@errors(Alert, Transport)
+@effects()
+func Frames(recv func(k func([]byte)) error?, k func(Frame)) error? {
+    capa := HeadSize + MaxCipher
+    mut pend := mut []byte{}
+    mut pn := 0
+    for chunk <- (recv()? Transport{}) {
+        n := len(chunk)
+        mut at := 0
+        mut sig := n == 0
+        mut go := true
+        while go {
+            // 次に渡す枠（fl < 0 = 無し）
+            mut fb := chunk
+            mut fo := 0
+            mut fl := 0 - 1
+            if sig {
+                sig = false
+                fl = 0
+            } else if pn > 0 {
+                // 持ち越しがあれば、まず 1 record を揃える。頭（5バイト）を揃えてから本体を揃える — どちらも添字のコピーの形（copyloop (B) — 一括のコピーに下りる）
+                if pn < HeadSize {
+                    m := if HeadSize - pn < n - at { HeadSize - pn } else { n - at }
+                    carry(mut pend, pn, chunk, at, m)
+                    pn += m
+                    at += m
+                    if pn == HeadSize && (int(pend[3]) << 8 | int(pend[4])) > MaxCipher {
+                        return Alert{desc: AlertOverflow}
+                    }
+                }
+                if pn >= HeadSize {
+                    want := HeadSize + (int(pend[3]) << 8 | int(pend[4]))
+                    m := if want - pn < n - at { want - pn } else { n - at }
+                    carry(mut pend, pn, chunk, at, m)
+                    pn += m
+                    at += m
+                    if pn == want {
+                        fb = joined(mut pend, pn)
+                        fl = pn
+                        pn = 0
+                    }
+                }
+                // 揃わなければ切片を使い切っている
+                go = fl >= 0
+            } else {
+                // 丸ごと入っている record は切片のまま
+                mut whole := false
+                if n - at >= HeadSize {
+                    body := int(chunk[at + 3]) << 8 | int(chunk[at + 4])
+                    if body > MaxCipher {
+                        return Alert{desc: AlertOverflow}
+                    }
+                    whole = n - at >= HeadSize + body
+                    if whole {
+                        fo = at
+                        fl = HeadSize + body
+                        at += fl
+                    }
+                }
+                if !whole {
+                    // 残り（半端な record の頭）を持ち越す
+                    if at < n {
+                        if len(pend) == 0 {
+                            mut z := 0
+                            while z < capa {
+                                pend = append(pend, 0)
+                                z += 1
+                            }
+                        }
+                        m := n - at
+                        carry(mut pend, pn, chunk, at, m)
+                        pn += m
+                        at += m
+                    }
+                    go = false
+                }
+            }
+            if fl >= 0 {
+                k(Frame{b: fb, off: fo, n: fl})
+            }
+        }
+    }
+    if pn > 0 {
+        return Alert{desc: AlertDecode}
+    }
+    return nil
+}
+
+// chunk[at, at + m) をpend[pn, pn + m) へ（添字のコピーの形 — copyloop (B)）
+func carry(pend mut []byte, pn int, chunk []byte, at int, m int) {
+    mut j := 0
+    while j < m {
+        pend[pn + j] = chunk[at + j]
+        j += 1
+    }
+}
+
+// pendの先頭nバイトのコピー（切片をまたいだrecord — 反復のregionに）
+func joined(pend mut []byte, n int) []byte {
+    mut out := mut []byte{}
+    mut i := 0
+    while i < n {
+        out = append(out, pend[i])
+        i += 1
+    }
+    return freeze(out)
+}
+
+// ── std/tlsのAPI（Connの格納場所 — 接続の状態は値の外のintの列に住む）──
+
+// b[off, off + n) を枠に（std/tls の handshake の組み立て — 呼び手が頭の長さを検査した後）
+@effects()
+func At(b []byte, off int, n int) Frame {
+    return Frame{b: b, off: off, n: n}
+}
+
+// dのワードの列（[suite, seq, 秘密の長さ, 秘密 …, ivの長さ, iv …, 鍵の素材の長さ, 鍵の素材 …] — バイト列は8バイト / ワード。
+// 鍵の素材 = AES-GCM の展開済みの ctx か ChaCha20-Poly1305 の鍵 — 開くたびに展開し直さない）
+@effects(panic)
+func Pack(d Dir) []int {
+    mut w := mut []int{}
+    w = append(w, d.suite)
+    w = append(w, d.seq)
+    packBytes(mut w, d.secret)
+    packBytes(mut w, d.iv)
+    packBytes(mut w, if d.suite == AesGcm || d.suite == Gcm12 { d.aes.ctx } else if isCbc(d.suite) { d.raw } else { d.cc.key })
+    return freeze(w)
+}
+
+// Pack の逆（w[at:] から）
+@effects()
+func Unpack(w []int, at int) Dir {
+    suite := w[at]
+    seq := w[at + 1]
+    secret, a1 := unpackBytes(w, at + 2)
+    iv, a2 := unpackBytes(w, a1)
+    km, _ := unpackBytes(w, a2)
+    if suite == AesGcm || suite == Gcm12 {
+        return Dir{suite: suite, secret: secret, aes: crypto.aesgcm.Key{ctx: km}, cc: crypto.chacha20poly1305.Key{key: []byte{}}, iv: iv, seq: seq, raw: []byte{}}
+    }
+    if isCbc(suite) {
+        return Dir{suite: suite, secret: secret, aes: crypto.aesgcm.Key{ctx: []byte{}}, cc: crypto.chacha20poly1305.Key{key: []byte{}}, iv: iv, seq: seq, raw: km}
+    }
+    return Dir{suite: suite, secret: secret, aes: crypto.aesgcm.Key{ctx: []byte{}}, cc: crypto.chacha20poly1305.Key{key: km}, iv: iv, seq: seq, raw: []byte{}}
+}
+
+// Unpack と同じで、鍵の素材（secret・iv・鍵の文脈）を写さずに bv の切片で持つ。bv は w と同じ語の列の byte の view
+// （std/tls の格納場所 — 受けの1回ごとに方向を作り直すので、写すと record ごとの固定費になる）。返した Dir は bv の格納場所が書き換わるまで有効
+@effects()
+func UnpackView(w []int, bv []byte, at int) Dir {
+    suite := w[at]
+    seq := w[at + 1]
+    secret, a1 := viewBytes(w, bv, at + 2)
+    iv, a2 := viewBytes(w, bv, a1)
+    km, _ := viewBytes(w, bv, a2)
+    if suite == AesGcm || suite == Gcm12 {
+        return Dir{suite: suite, secret: secret, aes: crypto.aesgcm.Key{ctx: km}, cc: crypto.chacha20poly1305.Key{key: []byte{}}, iv: iv, seq: seq, raw: []byte{}}
+    }
+    if isCbc(suite) {
+        return Dir{suite: suite, secret: secret, aes: crypto.aesgcm.Key{ctx: []byte{}}, cc: crypto.chacha20poly1305.Key{key: []byte{}}, iv: iv, seq: seq, raw: km}
+    }
+    return Dir{suite: suite, secret: secret, aes: crypto.aesgcm.Key{ctx: []byte{}}, cc: crypto.chacha20poly1305.Key{key: km}, iv: iv, seq: seq, raw: []byte{}}
+}
+
+// packBytes で書いた w[at] の列を、bv（w と同じ語の列の byte の view）の切片として → (切片, 次の位置)
+func viewBytes(w []int, bv []byte, at int) ([]byte, int) {
+    n := w[at]
+    b := (at + 1) * 8
+    return bv[b:b + n], at + 1 + (n + 7) / 8
+}
+
+// dのseqをseqに差し替えたDir（鍵の素材はdと共有 — std/tlsが展開済みの送りの方向に格納場所のseqのワードを当てる）
+@effects()
+func WithSeq(d Dir, seq int) Dir {
+    return Dir{suite: d.suite, secret: d.secret, aes: d.aes, cc: d.cc, iv: d.iv, seq: seq, raw: d.raw}
+}
+
+// dのseq（std/tlsがストレージのseqのワードだけを書き戻す）
+@effects()
+func Seq(d Dir) int {
+    return d.seq
+}
+
+func packBytes(w mut []int, b []byte) {
+    n := len(b)
+    w = append(w, n)
+    mut i := 0
+    // 丸ごとの8バイトはワードの読み1回（little-endian — 端のバイトの組み立てと同じ並び）
+    while i + 8 <= n {
+        w = append(w, binary.Load64(b, i))
+        i += 8
+    }
+    if i < n {
+        mut v := 0
+        mut j := 0
+        while i + j < n {
+            v = v | (int(b[i + j]) << (j * 8))
+            j += 1
+        }
+        w = append(w, v)
+    }
+}
+
+// packBytesの逆。ワードごとに直列化のループ（copyloopの形D — 丸ごとのワードは8バイトのstore 1回に下りる）
+func unpackBytes(w []int, at int) ([]byte, int) {
+    n := w[at]
+    mut b := mut []byte{}
+    mut k := 0
+    while k < n {
+        mut v := w[at + 1 + k / 8]
+        mut x := if n - k < 8 { (n - k) * 8 } else { 64 }
+        while x >= 8 {
+            b = append(b, byte(v & 0xff))
+            v = v >> 8
+            x = x - 8
+        }
+        k += 8
+    }
+    return freeze(b), at + 1 + (n + 7) / 8
+}

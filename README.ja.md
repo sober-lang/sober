@@ -61,27 +61,16 @@ HTTPサーバも標準ライブラリだけで書けます（TLS 1.3もstdにあ
 package main
 
 import "std/http/server"
-import "std/net"
 
 func hello(r http.server.Request) http.server.Response {
     n := http.server.Param(r, "name")
     return http.server.Text("hello, ${if n != nil { n } else { "world" }}\n")
 }
 
-func serve() error? {
-    rs := []http.server.Route{http.server.Route{method: "GET", path: "/hello/:name", handler: hello}}
-    t := http.server.NewTable(rs)
-    for l <- net.Listen("127.0.0.1:8080")? {
-        net.Serve(l, (c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)))?
-    }
-    return nil
-}
-
 func main() int {
-    if serve() != nil {
-        return 1
-    }
-    return 0
+    t := http.server.NewTable([]http.server.Route{{method: "GET", path: "/hello/:name", handler: hello}})
+    e := http.server.Serve([]http.server.Listen{{addr: "127.0.0.1:8080"}}, t)
+    return if e != nil { 1 } else { 0 }
 }
 ```
 
@@ -132,7 +121,7 @@ Soberの値指向は、次の2つの約束を指します（詳しくは[値指�
 ### ミニマル
 
 - 依存ゼロの単バイナリ。コンパイラはlibcにもLLVMにも依らない静的なELF 1つで、出力の実行ファイルも同じく静的なELFです。
-- コンパイラは約16万行（開発道具の `src/compiler/tools/` を除く）。標準ライブラリは別に約36,000行です（テストを除くソース・コメントと空行を含む行数）。
+- コンパイラは約20万行（開発道具の `src/compiler/tools/` を除く）。標準ライブラリは別に約50,000行です（テストを除くソース・コメントと空行を含む行数）。
 - Zigとソースだけで完全ブートストラップ。凍結したZig製のstage1から、`bootstrap/` のソースのスナップショットを順にビルドして今のコンパイラに至ります（[チェーンの全行](bootstrap/chain.txt)）。種のバイナリはありません。
 
 → [なぜミニマルか](docs/design-notes/minimal.md)
@@ -189,7 +178,7 @@ bin/sober build examples/hello.sober -o hello && ./hello
 
 ## 検証の体系
 
-コンパイラの変更は `scripts/gates.sh --full` の検査を全部通してから入ります: 自己コンパイルの固定点（stage3 ≡ stage4）・ゴールデンテスト・最適化あり / なしの観測の一致・凍結したZig版との照合・独立のオラクル（GoのUTF-8・GNU as）・Leanで型安全性と並列の合流性を証明した形式モデル（`lean/`。[詳細](docs/formal.md)）との照合。
+コンパイラの変更は、`scripts/gates.sh --level 1` と、取り込むときの `--level 2` の検査を全部通してから入ります: 自己コンパイルの固定点（stage3 ≡ stage4）・ゴールデンテスト・最適化あり / なしの観測の一致・凍結したZig版との照合・独立のオラクル（GoのUTF-8・GNU as）・Leanで型安全性と並列の合流性を証明した形式モデル（`lean/`。[詳細](docs/formal.md)）との照合。
 
 ## 研究の素材として
 
@@ -228,11 +217,11 @@ Soberは言語そのものの他に、いくつかの「検証できる主張」
 全部この木の中の実物です:
 
 - HTTPのサーバ: HTTP/1.1とHTTP/2（h2cと、TLSの上でALPN）・TLS 1.3（明示すればTLS 1.2も）。`std/http/server` で書いたentryが [HttpArena](https://github.com/MDA2AV/HttpArena) の公開リーダーボードでC / Rust / Vの実装と並んでいます（`bench/httparena/`）。HTTP/2はゲートでh2specにかけています
-- このコンパイラ自身 — 約16万行のセルフホスト。字句解析からx86-64の機械語とELFの生成まで、libcなしでSoberで書かれています（`src/compiler/`）
+- このコンパイラ自身 — 約20万行のセルフホスト。字句解析からx86-64の機械語とELFの生成まで、libcなしでSoberで書かれています（`src/compiler/`）
 - stdの中身 — JSON・gzip / deflate・TLS 1.3・HTTPクライアント（証明書チェーンの検証つき）・暗号（AES-GCM / SHA-256 / RSA / x25519 / パスワードハッシュ）・セッショントークン・PostgreSQLのクライアント・io_uringのM:Nランタイム（`src/std/`）
 - 開発道具 — テストランナー・プロパティベーステスト・ファジング・カバレッジ・ミューテーションテスト・watch（`sober test` の一式もコンパイラの一部としてSober製）
 - データ処理の題材 — 1BRC・ベンチマークゲームの種目（Go / Rustの比較用の実装と出力一致 — `bench/`）
-- 小さな実例 約1,040本（検査が拒否する負例を含む） — ガイドのkvstoreほか（`examples/` — 全部ゲートで出力照合されています）
+- 小さな実例 約1,200本（検査が拒否する負例を含む） — ガイドのkvstoreほか（`examples/` — 全部ゲートで出力照合されています）
 
 ## 今あるもの
 
@@ -255,7 +244,7 @@ v0.7時点で実装済みの表面の一覧です。規則の全文は[言語仕
 
 - 入出力と通信: io・os・print（構造化ログ。print.Logはレコードを1行のJSON Linesにして書き、待たない。書き切れないレコードは捨て、捨てた件数は `$dropped` の行と `task.Ledger().logs` に残る）・net（IPv4とIPv6のTCP・dual-stackのlisten・AとAAAAを問い合わせるDNSのスタブリゾルバ）・http/server（HTTP/1.1とHTTP/2のサーバ・SSE・multipart・Cookie・受信と送信の期限・入場の待ち行列）・http/client（HTTP/1.1とHTTP/2のクライアント。TLS 1.3が既定・証明書チェーンは常に検証）・tls（TLS 1.3サーバ。明示すればTLS 1.2も）・url・session（署名つきのセッショントークン）・time（壁時計と単調時計・RFC 3339 / HTTP-date・タイムゾーン）・cli（宣言の表のCLI）・env（環境変数の宣言の表）・pg（PostgreSQLのクライアント。wire protocol 3.0・TLS / SCRAM・トランザクション・接続プール）
 - 暗号とハッシュ: crypto（AES-GCM・ChaCha20-Poly1305・SHA-256・HMAC・HKDF・X25519・RSA・PEM・パスワードハッシュ〔Argon2id・bcrypt・PBKDF2〕・暗号用の乱数・定数時間演算）・hash（crc32・sha256）・uuid（v4 / v7）
-- 符号化と変換: json・base64・hex・binary・convert・strings・utf8・compress（flate / gzipの符号と復号）
+- 符号化と変換: json・base64・hex・binary・convert・strings・utf8・compress（flate / gzip / zlibの符号と復号）
 - データと計算: iter・sort・math・rand・table・builder・pool・layout・arg（引数の範囲の違反を表すstdで共通のpanicラベル）
 - 並列とテスト: task（決定的な並列Map・domainほか）・testing（cell — テストのdoubleが状態を貯める格納場所）・quick（プロパティベーステスト）
 

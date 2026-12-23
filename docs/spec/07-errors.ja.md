@@ -78,9 +78,9 @@ E-2. `error` は組み込みの開いたvariant型。各packageが `type L error
 例: [`examples/errval.sober`](../../examples/errval.sober)・[`examples/tour_05_errors.sober`](../../examples/tour_05_errors.sober)
 決定: [language.md 13節](../language.md)
 
-E-3. 失敗しうる関数は最後の結果を `error?` にする（`(T, error?)`・単値なら `error?`）。成功は `nil` を返す。結果を複数返す呼び出しは全部を束縛するか、`?` / `catch` で受ける — 値1つの束縛には置けない。
-例: [`examples/tour_05_errors.sober`](../../examples/tour_05_errors.sober)
-拒否: [`examples/multibind.sober`](../../examples/multibind.sober)
+E-3. 失敗しうる関数は最後の結果を `error?` にする（`(T, error?)`・単値なら `error?`）。成功は `nil` を返す。結果を複数返す呼び出しは全部を束縛するか、`?` / `catch` で受ける — 値1つの束縛には置けない。束縛 `v, e := f()` で受けた結果のうち、外のpackageの封の型（2章T-22）か型パラメータを値で持つものは `T?` になり、失敗したときはnil（`v, _ := f()`・パイプ `f() |> g(_, _)`・`task.Run`・`task.Await` も同じ）。`?`・`catch`・`case v, nil:` で受けた値は `T` のまま。
+例: [`examples/tour_05_errors.sober`](../../examples/tour_05_errors.sober)・[`examples/sealed_bind.sober`](../../examples/sealed_bind.sober)
+拒否: [`examples/multibind.sober`](../../examples/multibind.sober)・[`examples/sealed_neg_fail.sober`](../../examples/sealed_neg_fail.sober)・[`examples/sealed_neg_generic.sober`](../../examples/sealed_neg_generic.sober)
 決定: [language.md 2節・13節・15節](../language.md)
 
 E-4. ラベルは型として書けない（仮引数・フィールド・戻りの型にならない）。ラベルのリテラルの値は組み込みの `error` で、ラベルのリテラルで束縛した名前には別のラベルも入る。ラベルの区別は型パターン（E-12）で行う。
@@ -129,7 +129,7 @@ E-12. `error?` の単値のswitchは `case nil:` の分岐とラベルの型パ�
 
 E-13. `(T, error?)` の2位置のswitch（`switch f() { … }` か `switch v, err { … }`）は `case v, nil:`・`case _, L{…}:`・`case _, e:` の分岐で書く。エラーの分岐の値のパターンは `_`。nilの分岐は `_`・束縛の分岐より前に置く。`case _, e:` があるときはnilの分岐が値を全部覆う。nilでないerrorの行き先（エラーの分岐かdefault）が要る。defaultはnilの分岐が値を全部覆うときだけ書ける。
 例: [`examples/switch_multi_nil.sober`](../../examples/switch_multi_nil.sober)
-拒否: [`examples/switch_multi_nil_order.sober`](../../examples/switch_multi_nil_order.sober)・[`examples/switch_multi_nil_value.sober`](../../examples/switch_multi_nil_value.sober)・[`examples/switch_multi_nil_cover.sober`](../../examples/switch_multi_nil_cover.sober)・[`examples/switch_multi_nil_default.sober`](../../examples/switch_multi_nil_default.sober)・[`examples/switch_multi_nil_noerr.sober`](../../examples/switch_multi_nil_noerr.sober)
+拒否: [`examples/switch_multi_nil_order.sober`](../../examples/switch_multi_nil_order.sober)・[`examples/switch_multi_nil_value.sober`](../../examples/switch_multi_nil_value.sober)・[`examples/switch_multi_nil_cover.sober`](../../examples/switch_multi_nil_cover.sober)・[`examples/switch_multi_nil_default.sober`](../../examples/switch_multi_nil_default.sober)・[`examples/switch_multi_nil_noerr.sober`](../../examples/switch_multi_nil_noerr.sober)・[`examples/switch_multi_nil_only.sober`](../../examples/switch_multi_nil_only.sober)
 決定: [language.md 13節](../language.md)
 
 E-14. errorのswitchの網羅の対象は、subjectが持ちうるラベルの集合（analyzerが導出する — packageの中はreturnの経路から・packageをまたぐ呼び先は `@errors` の宣言から）。集合を覆えばdefaultは要らない。覆っていなければ、覆っていないラベルを列挙して拒否する。集合を導出できないsubject（関数値の呼び出し・要素の読みなど）にはdefaultが要る。subjectが持ちえないラベルの分岐と、集合を覆った上でのdefaultは到達しないので拒否する（`@exhaustive` の関数の中の例外はA-8）。

@@ -1,9 +1,9 @@
 package main
 
 // std/crypto/aesgcm（AES-NI + PCLMULQDQ の塊）: NIST の GCM の仕様の例 1〜4（AES-128）・長さ 0〜300 × ad の長さ 3 通りの往復と
-// Go の crypto/aes + cipher.GCM の値（擬似乱数の鍵・nonce・平文の暗号文 ‖ tag を混ぜた値）・1 ビットの改竄が Auth で落ちること。
+// Go の crypto/aes + cipher.GCM の値（擬似乱数の鍵・nonce・平文の暗号文 ‖ tag を混ぜた値）・1 ビットの改竄が TagMismatch で落ちること。
 // record層のインターフェース: PrepareしたKey 1つを301 recordに使い回し（nonce = iv ⊕ seq・ad = recordの頭5バイト）・SealToの
-// head ‖ 暗号文 ‖ tag の値・前後に屑を挟んだ受けの切片からの OpenAt の往復・切片の中の改竄が Auth で落ち切片の外の改竄は効かないこと・長さの検査。
+// head ‖ 暗号文 ‖ tag の値・前後に屑を挟んだ受けの切片からの OpenAt の往復・切片の中の改竄が TagMismatch で落ち切片の外の改竄は効かないこと・長さの検査。
 // 比較用のGoの実装 = scripts/oracles/crypto_aesgcm.go。塊の無い機械（SOBER_NOAES=1）ではNoHardwareだけを印字する形（.outは塊ありの機械の値）
 
 import "std/crypto/aesgcm"
@@ -136,7 +136,7 @@ func flip(b []byte, at int, bit int) []byte {
 }
 
 func record() {
-    k, _ := crypto.aesgcm.Prepare(gen(40, 16))
+    k := crypto.aesgcm.Prepare(gen(40, 16)) catch return
     iv := gen(41, 12)
     mut acc := crypto.sha256.New()
     mut rt := 0
@@ -169,7 +169,7 @@ func record() {
         }
     }
     println("record tail", tall, tsame)
-    // 改竄: 切片の中（暗号文と tag）の 48 か所は Auth・切片の外（前後の屑）は通る
+    // 改竄: 切片の中（暗号文と tag）の 48 か所は TagMismatch・切片の外（前後の屑）は通る
     hd := recHead(100 + crypto.aesgcm.Overhead)
     nn := seqNonce(iv, 7)
     rec, _ := crypto.aesgcm.SealTo(k, nn, hd, gen(42, 100), hd, []byte{})

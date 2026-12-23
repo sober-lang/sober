@@ -154,7 +154,7 @@ func pullBy(conn int, blk []int, cp internal.hsc.CParams) ([]byte, bool, error?)
     }
     rem := dl - monoNs()
     if rem <= 0 {
-        return []byte{}, false, io.Expired{}
+        return []byte{}, false, limitErr()
     }
     mut got := []byte{}
     mut eof := false
@@ -167,7 +167,7 @@ func pullBy(conn int, blk []int, cp internal.hsc.CParams) ([]byte, bool, error?)
         0
     }, deadline: rem)
     if re != nil {
-        return []byte{}, false, io.Expired{}
+        return []byte{}, false, limitErr()
     }
     return got, eof, err
 }

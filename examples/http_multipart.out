@@ -7,6 +7,11 @@ Date: Sun, 06 Nov 1994 08:49:37 GMT
 title: field 7 bytes
 photo: file "beach.txt" (text/plain) 9 bytes
 extra: file "" (application/octet-stream) 0 bytes
+HTTP/1.1 415 Unsupported Media Type
+Cache-Control: private
+Content-Length: 0
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
 HTTP/1.1 400 Bad Request
 Cache-Control: private
 Content-Length: 0

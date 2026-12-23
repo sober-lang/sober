@@ -806,10 +806,15 @@ func siteLineColsC(p loader.Program, f int, tk []int, v BcView) SiteLc {
     return SiteLc{lcs: siteLineCols(src, tk), k1: k1, k2: k2, hit: false}
 }
 
-// ファイルfのソース（stdの焼き込みの表を持たないProgram〔Manifestで読む道具。lldump等〕はファイルを直に読む）
+// ファイルfのソース（stdの焼き込みの表を持たないProgram〔Manifestで読む道具。lldump等〕のstdはファイルを直に読む）。
+// 利用者のファイルは SourceFs だけ（読み込みの後に替わった中身の行と列を焼かない — 引けなければ空）
 func siteSrc(p loader.Program, f int) []byte {
     src0, ok := loader.SourceFs(p, f, p.std_src)
-    return if ok { src0 } else { io.ReadFile(p.file_path[f]) catch []byte{} }
+    if ok {
+        return src0
+    }
+    std := f >= 0 && f < len(p.file_std) && p.file_std[f]
+    return if std { io.ReadFile(p.file_path[f]) catch []byte{} } else { []byte{} }
 }
 
 // ソースsrcの字句tkの行・列の語

@@ -1,0 +1,39 @@
+package main
+
+// 型のパターンのswitchで、分岐の本体がブロックの形。defaultは残りの全部のvariantに当たり、同じ中身のブロックを別々のcaseに書いてもよい
+
+type Shape union {
+    Circle { r int }
+    Rect { w, h int }
+    Line { n int }
+    Dot {}
+    Text { s string }
+}
+
+func area(s Shape) int {
+    mut a := 0
+    switch s {
+    case Circle{r}: a = 3 * r * r
+    case Rect{w, h}: a = w * h
+    default: {}
+    }
+    return a
+}
+
+func kind(s Shape) int {
+    mut k := 5
+    switch s {
+    case Circle{r}: k = r
+    case Dot{}: {}
+    case Line{n}: {}
+    default: k = 6
+    }
+    return k
+}
+
+func main() {
+    shapes := []Shape{Circle{r: 2}, Rect{w: 2, h: 5}, Line{n: 7}, Dot{}, Text{s: "t"}}
+    for s <- shapes {
+        println(area(s), kind(s))
+    }
+}

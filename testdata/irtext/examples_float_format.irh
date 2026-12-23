@@ -1,4 +1,4 @@
-@@full	661a9cf672c4a57d	7706	147829
+@@full	38f29024cdbdc022	7701	147717
 @globals	ecc2fb09045a6bbe	61	929
 main.main	aab4f5216e0fde1f	189	3408
 rt.cat8	d7763d59e08dbc55	20	361
@@ -51,6 +51,6 @@ std/internal/floatfmt.bitLen	9606e020815ec21a	39	654
 std/internal/floatfmt.exactShort	9461ffe431974f44	366	6778
 std/internal/floatfmt.shortest	b7e647067df9e060	893	18943
 std/io.ReadStdin	57bdf441eede8fc5	191	3686
-std/io.errOf	0644f184cd99f68d	134	2356
+std/io.errOf	472229dfb8aa47d8	129	2244
 std/math.Bits	3c331ca9cd987c9e	15	220
 std/math.FromBits	626e1de27a92dac2	7	109

@@ -8,6 +8,7 @@
 #   そこでだけ通る関数には行が付かない（静的な判定のまま）
 #   冷たい = どの題材でも1要求あたりPROFGEN_TH（既定 1/64）回未満。プロファイルを取るELFはプロファイルなしでビルドする（プロファイルは
 #   吐く順にしか効かないので、ブロックの番号と指紋はプロファイルの有無で変わらない — 取り直しが前のプロファイルに依らない）
+#   あわせて <出力のファイル>.w に関数の重みの表（題材ごとの、関数の自己の命令の割合 — profcovのゲートが、指紋の外れた関数の重みを数える）
 #   --check: 2回取って同じファイルになることを確かめる（しきい値の近くのブロックが揺れで出入りしないか）
 set -uo pipefail
 export SOBER_HASH_SEED=0
@@ -50,8 +51,9 @@ ready() { # ready <出力のファイル> <pid>
 # run <題材> <束> <出力の頭> [<束の大きさ>]: サーバをcallgrindに掛けて題材を束の数だけ流す（束の大きさの既定は16）
 run() {
     local subj=$1 k=$2 o=$3 bsz=${4:-16} vp port
+    : > "$o.out"
     SOBER_WORKERS=1 SOBER_IO=2 SOBER_MDWE=0 TLS_CERT=/nonexistent TLS_KEY=/nonexistent DATASET_PATH=$DATA taskset -c "$CS" "$VG" --tool=callgrind --dump-instr=yes \
-        --callgrind-out-file="$o.cg" "$W/srv" 0 0 > "$o.out" 2>&1 &
+        --callgrind-out-file="$o.cg" "$W/srv" 0 0 0 0 > "$o.out" 2>&1 &
     vp=$!
     port=$(ready "$o.out" $vp)
     [ -n "$port" ] || { echo "profgen: FAIL — サーバが ready を出さない（$subj）"; return 1; }
@@ -61,7 +63,7 @@ run() {
     return 0
 }
 
-# once <出力>: 題材を全部流してプロファイルを書く
+# once <出力> <重みの表の出力>: 題材を全部流してプロファイルと関数の重みの表を書く
 once() {
     local args=() s k1 k2 bsz
     for s in pipeline:20:220:16 hdr:20:220:16 jsoncomp:2:22:16 bget:320:3520:1 bpost:320:3520:1 bchunk:320:3520:1; do
@@ -70,13 +72,14 @@ once() {
         run "$subj" "$k2" "$W/$subj.$k2" "$bsz" || return 1
         args+=("$W/$subj.$k1.cg:$W/$subj.$k2.cg:$(( (k2 - k1) * bsz ))")
     done
-    NODE_NO_WARNINGS=1 node --max-old-space-size=8000 --experimental-strip-types scripts/profgen.ts "$W/blkmap" "$W/srv.syms" "$TH" "${args[@]}" > "$1"
+    PROFGEN_WEIGHTS=$2 NODE_NO_WARNINGS=1 node --max-old-space-size=8000 --experimental-strip-types scripts/profgen.ts "$W/blkmap" "$W/srv.syms" "$TH" "${args[@]}" > "$1"
 }
 
-once "$OUT" || exit 1
+once "$OUT" "$OUT.w" || exit 1
 if [ $CHECK = 1 ]; then
-    once "$W/again.prof" || exit 1
+    once "$W/again.prof" "$W/again.prof.w" || exit 1
     cmp -s "$OUT" "$W/again.prof" || { echo "profgen: FAIL — 2回目のプロファイルが1回目と違う"; diff "$OUT" "$W/again.prof" | head -10; exit 1; }
+    cmp -s "$OUT.w" "$W/again.prof.w" || { echo "profgen: FAIL — 2回目の重みの表が1回目と違う"; diff "$OUT.w" "$W/again.prof.w" | head -10; exit 1; }
     echo "profgen: 2回の取りが一致"
 fi
-echo "profgen: $OUT（$(($(wc -l < "$OUT") - 1)) 行）"
+echo "profgen: $OUT（$(($(wc -l < "$OUT") - 1)) 行）・$OUT.w（$(($(wc -l < "$OUT.w") - 1)) 関数）"

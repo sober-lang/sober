@@ -1,5 +1,5 @@
-@@full	0baa893326638e08	19174	626006
-@globals	bf903dd2b4c10557	79	2270
+@@full	2f2b3debc2821b08	19208	626991
+@globals	d79eb22c72655152	79	2270
 main.main	c9a061cacfce08d4	2448	92821
 main.pattern	2c74db59a5e44763	245	8079
 main.rep	2eeaf883457e5745	239	7930
@@ -11,7 +11,7 @@ rt.copy	3de19df856ca0737	27	640
 rt.copy8	6216afe5d066d160	29	700
 rt.cstr	f8d93d3f89a5ba01	66	1569
 rt.depth_report	7626a2fd3dcb25e4	169	5192
-rt.err_relocate	5fc0b25b7882807c	8	227
+rt.err_relocate	53a0187cf00f29f0	8	227
 rt.extend8	d53e9ae3a3f525f5	41	1172
 rt.flush	62dd0e169a766cae	72	1742
 rt.grow_try	ef13bd6fe60bb8b3	87	2222
@@ -45,7 +45,7 @@ std/crypto.Equal	80dad8a9bd86db3b	196	6237
 std/crypto/hkdf.Expand	8a96a69b89fd9dff	1393	46465
 std/crypto/hkdf.Extract	266f10b103d90b0c	521	16528
 std/crypto/hmac.Sum256	c6a9e4bf3b542caa	806	28239
-std/crypto/sha256.New	ee892a3145adb07f	217	7732
+std/crypto/sha256.New	86a6a646eaa2f150	226	8050
 std/crypto/sha256.Sum	6c63c2c6e4a6402e	1328	43812
 std/crypto/sha256.Sum256	85a3fc189e379c32	135	5014
 std/crypto/sha256.Write	1cec67a22d7c1b45	163	5594
@@ -58,5 +58,5 @@ std/crypto/sha256.sha256K	b6fa00e9a035d646	250	8672
 std/crypto/sha256.writeHw	dedd450dfe588194	496	17310
 std/crypto/sha256.writeS	84697ef1e6d3411c	926	32470
 std/hex.Format	04aa1d4369f6bd9f	417	14122
-std/hex.Parse	1eb0ea9c90510505	639	21213
+std/hex.Parse	b97b4df10433302b	664	21880
 std/hex.nib	98785d2691aa09f7	104	2287

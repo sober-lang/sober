@@ -1,0 +1,35 @@
+package main
+
+// A value received from an inner channel may hold a domain of that scope, so it cannot be stored outside (diag.Par kind 39)
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        mut keep := Handler((k) => k)
+        v, _ := task.Run((t) => {
+            d := task.NewDomain(t, C{n: 7})
+            tx, rx := task.NewChannel[Handler](1)
+            task.Send(tx, Handler((k) => k + task.Read(d, (st C) => st.n)))
+            g := task.Recv(rx)
+            if g != nil {
+                keep = g
+            }
+            0
+        })
+        v + keep(1)
+    })
+    println("${r} ${e == nil}")
+}

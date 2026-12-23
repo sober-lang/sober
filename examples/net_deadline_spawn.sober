@@ -38,7 +38,8 @@ func child(addr string) int {
     case io.Closed{}: "closed"
     case io.Denied{}: "denied"
     case io.Other{errno}: "errno ${errno}"
-    case net.Bad{}: "bad"
+    case net.MalformedAddr{}: "bad"
+    case net.MalformedHostName{}: "bad"
     case net.NoHost{}: "nohost"
     case net.NonASCIIHost{}: "nonascii"
     }

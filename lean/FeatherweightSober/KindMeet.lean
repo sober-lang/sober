@@ -363,6 +363,18 @@ theorem MeetK.chanFree (H : MeetK k1 k2 m) : ∀ {A : Ty}, (A.tsubst (Kind.idArg
       clear e1 e2 e3; kind_bash a b h1 h2 n1 n2
   | _ => intro h1 h2; simp_all [Ty.tsubst, Ty.chanFree]
 
+theorem MeetK.payFree (H : MeetK k1 k2 m) : ∀ {A : Ty}, (A.tsubst (Kind.idArgs k1)).payFree = true →
+    (A.tsubst (Kind.idArgs k2)).payFree = true → (A.tsubst (Kind.idArgs m)).payFree = true := by
+  intro A; induction A with
+  | tvar i ρ kd =>
+    intro h1 h2
+    rcases H.tvar_cases i ρ kd with ⟨e1, e2, e3⟩ | ⟨a, b, n1, n2, e1, e2, e3⟩
+    · rw [e3]; rw [e1] at h1; exact h1
+    · rw [e1] at h1; rw [e2] at h2; rw [e3]; simp only [Ty.payFree] at h1 h2 ⊢
+      clear e1 e2 e3; kind_bash a b h1 h2 n1 n2
+  | muRs r n i b _ => intro h1 h2; simp only [Ty.tsubst, Ty.payFree] at h1 h2 ⊢; exact H.chanFree h1 h2
+  | _ => intro h1 h2; simp_all [Ty.tsubst, Ty.payFree]
+
 theorem MeetK.regionsBelow (H : MeetK k1 k2 m) : ∀ {A : Ty} {d : Nat}, (A.tsubst (Kind.idArgs k1)).regionsBelow d = true →
     (A.tsubst (Kind.idArgs k2)).regionsBelow d = true → (A.tsubst (Kind.idArgs m)).regionsBelow d = true := by
   intro A; induction A with
@@ -389,6 +401,9 @@ theorem MeetK.covOk (H : MeetK k1 k2 m) : ∀ {A : Ty}, (A.tsubst (Kind.idArgs k
     · exact h1
   | slice mu r t ih => intro h1 h2; cases mu <;> simp_all [Ty.tsubst, Ty.covOk]
   | map mu r t ih => intro h1 h2; cases mu <;> simp_all [Ty.tsubst, Ty.covOk]
+  | dom r t ih =>
+    intro h1 h2; simp only [Ty.tsubst, Ty.covOk, Bool.and_eq_true, Ty.rfree_idArgs] at h1 h2 ⊢
+    exact ⟨⟨ih h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, h1.2⟩
   | _ => intro h1 h2; simp_all [Ty.tsubst, Ty.covOk]
 
 theorem Ty.isFn_idArgs (k : List Kind) (A : Ty) : (A.tsubst (Kind.idArgs k)).isFn = A.isFn := by
@@ -405,7 +420,7 @@ theorem MeetK.argFree (H : MeetK k1 k2 m) : ∀ {A : Ty}, (A.tsubst (Kind.idArgs
     (A.tsubst (Kind.idArgs k2)).argFree = true → (A.tsubst (Kind.idArgs m)).argFree = true := by
   intro A; induction A with
   | tvar i ρ kd => intro _ _; simp [Ty.tsubst_idArgs_tvar', Ty.argFree]
-  | dom r t ih => intro h1 h2; simp only [Ty.tsubst, Ty.argFree] at h1 h2 ⊢; exact H.chanFree h1 h2
+  | dom r t ih => intro h1 h2; simp only [Ty.tsubst, Ty.argFree] at h1 h2 ⊢; exact ih h1 h2
   | _ => intro h1 h2; simp_all [Ty.tsubst, Ty.argFree]
 
 theorem MeetK.localOnly (H : MeetK k1 k2 m) : ∀ {A : Ty}, (A.tsubst (Kind.idArgs k1)).localOnly = true →
@@ -422,7 +437,7 @@ theorem MeetK.localOnly (H : MeetK k1 k2 m) : ∀ {A : Ty}, (A.tsubst (Kind.idAr
     exact ⟨⟨⟨h1.1.1.1, H.regionsBelow h1.1.1.2 h2.1.1.2⟩, H.chanFree h1.1.2 h2.1.2⟩, h1.2⟩
   | dom rc t ih =>
     intro h1 h2; simp only [Ty.tsubst, Ty.localOnly, Bool.and_eq_true, Ty.rfree_idArgs] at h1 h2 ⊢
-    exact ⟨⟨⟨h1.1.1.1, H.regionsBelow h1.1.1.2 h2.1.1.2⟩, H.chanFree h1.1.2 h2.1.2⟩, h1.2⟩
+    exact ⟨⟨⟨h1.1.1.1, ih h1.1.1.2 h2.1.1.2⟩, H.argFree h1.1.2 h2.1.2⟩, h1.2⟩
   | own o rc t ih =>
     intro h1 h2; simp only [Ty.tsubst, Ty.localOnly, Bool.and_eq_true, Ty.rfree_idArgs] at h1 h2 ⊢
     exact ⟨⟨⟨h1.1.1.1, H.regionsBelow h1.1.1.2 h2.1.1.2⟩, H.chanFree h1.1.2 h2.1.2⟩, h1.2⟩
@@ -498,8 +513,16 @@ theorem MeetK.retOk (H : MeetK k1 k2 m) : ∀ {A : Ty}, (A.tsubst (Kind.idArgs k
   | slice mu r t ih => intro h1 h2; cases mu <;> simp_all [Ty.tsubst, Ty.retOk]
   | map mu r t ih => intro h1 h2; cases mu <;> simp_all [Ty.tsubst, Ty.retOk]
   | muRs r n i b ih =>
+    intro h1 h2; simp only [Ty.tsubst, Ty.retOk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h1 h2 ⊢
+    refine ⟨H.mutFree h1.1 h2.1, ?_⟩
+    rcases h1.2 with a | a <;> rcases h2.2 with b | b
+    · exact .inl ⟨a.1, H.argFree a.2 b.2⟩
+    · exact .inl ⟨a.1, H.argFree a.2 (Ty.argFree_of_chanFree b.2.2)⟩
+    · exact .inl ⟨b.1, H.argFree (Ty.argFree_of_chanFree a.2.2) b.2⟩
+    · exact .inr ⟨a.1, ih a.2.1 b.2.1, H.chanFree a.2.2 b.2.2⟩
+  | dom r t _ =>
     intro h1 h2; simp only [Ty.tsubst, Ty.retOk, Bool.and_eq_true, decide_eq_true_eq] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, h1.1.2⟩, ih h1.2 h2.2⟩
+    exact ⟨h1.1, H.regionsBelow h1.2 h2.2⟩
   | _ => intro h1 h2; simp_all [Ty.tsubst, Ty.retOk]
 
 theorem MeetK.kindOk (H : MeetK k1 k2 m) {k : Kind} {A : Ty} (w : A.tvWf m = true)
@@ -764,7 +787,7 @@ theorem MeetK.clampOk (H : MeetK k1 k2 m) {b k : Nat} : ∀ {A : Ty}, (A.tsubst 
       · exact .inl h
       · rcases h2 with h' | h'
         · exact .inl h'
-        · exact .inr ⟨h.1, H.chanFree h.2 h'.2⟩
+        · exact .inr ⟨h.1, ih h.2 h'.2⟩
     · simp [Ty.tsubst, Ty.clampOk]
   | slice mu r t ih =>
     intro h1 h2; cases mu
@@ -773,7 +796,7 @@ theorem MeetK.clampOk (H : MeetK k1 k2 m) {b k : Nat} : ∀ {A : Ty}, (A.tsubst 
       · exact .inl h
       · rcases h2 with h' | h'
         · exact .inl h'
-        · exact .inr ⟨h.1, H.chanFree h.2 h'.2⟩
+        · exact .inr ⟨h.1, ih h.2 h'.2⟩
     · simp [Ty.tsubst, Ty.clampOk]
   | map mu r t ih =>
     intro h1 h2; cases mu
@@ -782,7 +805,7 @@ theorem MeetK.clampOk (H : MeetK k1 k2 m) {b k : Nat} : ∀ {A : Ty}, (A.tsubst 
       · exact .inl h
       · rcases h2 with h' | h'
         · exact .inl h'
-        · exact .inr ⟨h.1, H.chanFree h.2 h'.2⟩
+        · exact .inr ⟨h.1, ih h.2 h'.2⟩
     · simp [Ty.tsubst, Ty.clampOk]
   | muRs r n i bd ih =>
     intro h1 h2
@@ -1209,6 +1232,15 @@ theorem MeetK.keyCompat (H : MeetK k1 k2 m) {A B : Ty}
     cases Ty.idArgs_inv_byte xa; cases Ty.idArgs_inv_byte xb
     rfl
 
+theorem MeetK.homesBelow (H : MeetK k1 k2 m) {d : Nat} : ∀ {A : Ty}, (A.tsubst (Kind.idArgs k1)).homesBelow d = true →
+    (A.tsubst (Kind.idArgs k2)).homesBelow d = true → (A.tsubst (Kind.idArgs m)).homesBelow d = true := by
+  intro A; induction A with
+  | tvar i ρ kd => intro _ _; simp [Ty.tsubst_idArgs_tvar', Ty.homesBelow]
+  | dom r t _ =>
+    intro h1 h2; simp only [Ty.tsubst, Ty.homesBelow, Bool.and_eq_true] at h1 h2 ⊢
+    exact ⟨h1.1, H.regionsBelow h1.2 h2.2⟩
+  | _ => intro h1 h2; simp_all [Ty.tsubst, Ty.homesBelow]
+
 /-- 送りの条件（payOk）: 形の型は m の世界で整形 -/
 theorem MeetK.payOk (H : MeetK k1 k2 m) {A B : Ty} (wA : A.tvWf m = true) (wB : B.tvWf m = true)
     (h1 : Ty.payOk (A.tsubst (Kind.idArgs k1)) (B.tsubst (Kind.idArgs k1)) = true)
@@ -1217,8 +1249,8 @@ theorem MeetK.payOk (H : MeetK k1 k2 m) {A B : Ty} (wA : A.tvWf m = true) (wB : 
   simp only [Ty.payOk, Bool.and_eq_true, decide_eq_true_eq] at h1 h2 ⊢
   obtain ⟨⟨⟨⟨ma1, ca1⟩, mb1⟩, cb1⟩, q1⟩ := h1
   obtain ⟨⟨⟨⟨ma2, ca2⟩, mb2⟩, cb2⟩, q2⟩ := h2
-  have ma := H.mutFree ma1 ma2; have ca := H.chanFree ca1 ca2
-  have mb := H.mutFree mb1 mb2; have cb := H.chanFree cb1 cb2
+  have ma := H.mutFree ma1 ma2; have ca := H.payFree ca1 ca2
+  have mb := H.mutFree mb1 mb2; have cb := H.payFree cb1 cb2
   refine ⟨⟨⟨⟨ma, ca⟩, mb⟩, cb⟩, ?_⟩
   have wA' := H.wm wA; have wB' := H.wm wB
   have r1 : ((A.tsubst (Kind.idArgs m)).relocR 0).tsubst (Kind.idArgs k1) =
@@ -1247,164 +1279,179 @@ theorem MeetK.givable (H : MeetK k1 k2 m) {rs : Nat} : ∀ {A : Ty}, (A.tsubst (
     intro h1 h2; simp only [Ty.tsubst, Ty.givable, Bool.and_eq_true] at h1 h2 ⊢; exact ⟨ihl h1.1 h2.1, ihr h1.2 h2.2⟩
   | dom r t _ =>
     intro h1 h2; simp only [Ty.tsubst, Ty.givable, Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨h1.1.1, H.mutFree h1.1.2 h2.1.2⟩, H.chanFree h1.2 h2.2⟩
+    exact ⟨⟨⟨h1.1.1.1, H.mutFree h1.1.1.2 h2.1.1.2⟩, H.payFree h1.1.2 h2.1.2⟩, H.homesBelow h1.2 h2.2⟩
   | own o r t _ =>
     intro h1 h2
     cases o
     · simp [Ty.tsubst, Ty.givable, Ty.mutFree] at h1
     · simp [Ty.tsubst, Ty.givable, Ty.mutFree] at h1
-    · simp only [Ty.tsubst, Ty.givable, Bool.and_eq_true] at h1 h2 ⊢; exact ⟨H.mutFree h1.1 h2.1, H.chanFree h1.2 h2.2⟩
-    · simp only [Ty.tsubst, Ty.givable, Bool.and_eq_true] at h1 h2 ⊢; exact ⟨H.mutFree h1.1 h2.1, H.chanFree h1.2 h2.2⟩
+    · simp only [Ty.tsubst, Ty.givable, Bool.and_eq_true] at h1 h2 ⊢; exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.payFree h1.1.2 h2.1.2⟩, H.homesBelow h1.2 h2.2⟩
+    · simp only [Ty.tsubst, Ty.givable, Bool.and_eq_true] at h1 h2 ⊢; exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.payFree h1.1.2 h2.1.2⟩, H.homesBelow h1.2 h2.2⟩
   | int =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.int).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.int).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.int).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.int).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | bool =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.bool).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.bool).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.bool).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.bool).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | byte =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.byte).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.byte).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.byte).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.byte).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | f64 =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.f64).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.f64).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.f64).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.f64).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | unit =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.unit).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.unit).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.unit).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.unit).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | opt t _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.opt t).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.opt t).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.opt t).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.opt t).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | union l r _ _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.union l r).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.union l r).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.union l r).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.union l r).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | ref mu r t _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.ref mu r t).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.ref mu r t).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.ref mu r t).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.ref mu r t).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | slice mu r t _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.slice mu r t).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.slice mu r t).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.slice mu r t).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.slice mu r t).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | map mu r t _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.map mu r t).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.map mu r t).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.map mu r t).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.map mu r t).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | chan rc t _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.chan rc t).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.chan rc t).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.chan rc t).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.chan rc t).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | fn p q _ _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.fn p q).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.fn p q).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.fn p q).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.fn p q).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | mus n i t _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.mus n i t).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.mus n i t).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.mus n i t).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.mus n i t).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | rvar i =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.rvar i).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.rvar i).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.rvar i).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.rvar i).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
   | muRs r n i t _ =>
     intro h1 h2
     have hp : ∀ k : List Kind, ∀ l₀ r₀, ((Ty.muRs r n i t).tsubst (Kind.idArgs k)) ≠ .prod l₀ r₀ := by intro k l₀ r₀; simp [Ty.tsubst]
     have ho : ∀ k : List Kind, ∀ o₀ r₀ u₀, ((Ty.muRs r n i t).tsubst (Kind.idArgs k)) ≠ .own o₀ r₀ u₀ := by intro k o₀ r₀ u₀; simp [Ty.tsubst]
     have hd : ∀ k : List Kind, ∀ rc₀ u₀, ((Ty.muRs r n i t).tsubst (Kind.idArgs k)) ≠ .dom rc₀ u₀ := by intro k rc₀ u₀; simp [Ty.tsubst]
-    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1)] at h1
-    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2)] at h2
-    rw [Ty.givable_eq_data (hp m) (ho m) (hd m)]
+    have hv : ∀ k : List Kind, ∀ i₀ r₀ k₀, ((Ty.muRs r n i t).tsubst (Kind.idArgs k)) ≠ .tvar i₀ r₀ k₀ := by intro k i₀ r₀ k₀; simp [Ty.tsubst]
+    rw [Ty.givable_eq_data (hp k1) (ho k1) (hd k1) (hv k1)] at h1
+    rw [Ty.givable_eq_data (hp k2) (ho k2) (hd k2) (hv k2)] at h2
+    rw [Ty.givable_eq_data (hp m) (ho m) (hd m) (hv m)]
     simp only [Bool.and_eq_true] at h1 h2 ⊢
-    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.chanFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
+    exact ⟨⟨H.mutFree h1.1.1 h2.1.1, H.argFree h1.1.2 h2.1.2⟩, H.regionsBelow h1.2 h2.2⟩
 
 end
 

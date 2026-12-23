@@ -1,6 +1,7 @@
 package desugar
 
 import "std/iter"
+import "std/table"
 import "obuf"
 
 
@@ -87,11 +88,109 @@ func kindJson(out mut []byte, k int) {
 }
 
 // 型 t を印字する
+// 型の表に載せる型の印字の大きさの下限（バイト）。表に載せるのは、型変数を含まず、印字がこれ以上で、印字の中に2回以上出る型
+const JTyMin = 200
+
+// 型の印字（jty = 2 で表に載せた型なら参照 {"k":"tref","i":n}・jty = 1 なら出現と大きさを数える）
 func tyJson(st mut S, out mut []byte, t TyRef) {
+    if st.jty == 0 || int(t) < TBASE {
+        tyJsonRaw(mut st, mut out, t)
+        return
+    }
+    i := int(t) - TBASE
+    if st.jty == 2 {
+        x := if i * 4 < table.Len(mut st.jtyTab) { table.Get(mut st.jtyTab, i * 4 + 2) } else { 0 - 1 }
+        if x >= 0 {
+            obuf.Lit(mut out, "{\"k\":\"tref\",\"i\":")
+            obuf.Int(mut out, x)
+            out = append(out, '}')
+        } else {
+            tyJsonRaw(mut st, mut out, t)
+        }
+        return
+    }
+    while table.Len(mut st.jtyTab) <= i * 4 {
+        table.Push(mut st.jtyTab, 0)
+        table.Push(mut st.jtyTab, 0)
+        table.Push(mut st.jtyTab, 0 - 1)
+        table.Push(mut st.jtyTab, 0)
+    }
+    c := table.Get(mut st.jtyTab, i * 4)
+    if c == 0 {
+        table.Set(mut st.jtyTab, st.jtyN * 4 + 3, i)
+        st.jtyN += 1
+    }
+    table.Set(mut st.jtyTab, i * 4, c + 1)
+    tv := st.jtyTv
+    n0 := len(out)
+    tyJsonRaw(mut st, mut out, t)
+    table.Set(mut st.jtyTab, i * 4 + 1, if st.jtyTv != tv { 0 - 1 } else { len(out) - n0 })
+}
+
+// 数えた周（jty = 1）から表に載せる型を選び、子を先にした初めて出た順に番号を振る。載せた型の添字の列（番号の順）を返す
+func jtySelect(st mut S) []int {
+    mut ord := mut []int{}
+    for k <- iter.Range(0, st.jtyN) {
+        jtyNumber(mut st, table.Get(mut st.jtyTab, k * 4 + 3), mut ord)
+    }
+    return freeze(ord)
+}
+
+func jtyWanted(st mut S, i int) bool {
+    return i >= 0 && i * 4 < table.Len(mut st.jtyTab) && table.Get(mut st.jtyTab, i * 4) >= 2 && table.Get(mut st.jtyTab, i * 4 + 1) >= JTyMin
+}
+
+// 子を先にたどってから、i を表に載せるなら番号を振る（参照は常に前の要素を指す）。jtyIdx: −1 = まだ・−2 = たどった（載せない）・0 以上 = 番号
+func jtyNumber(st mut S, i int, ord mut []int) {
+    if i * 4 >= table.Len(mut st.jtyTab) || table.Get(mut st.jtyTab, i * 4 + 2) != 0 - 1 {
+        return
+    }
+    table.Set(mut st.jtyTab, i * 4 + 2, 0 - 2)
+    t := TyRef(TBASE + i)
+    for c <- iter.Slice(jtyKids(mut st, t)) {
+        if int(c) >= TBASE {
+            jtyNumber(mut st, int(c) - TBASE, mut ord)
+        }
+    }
+    if jtyWanted(mut st, i) {
+        table.Set(mut st.jtyTab, i * 4 + 2, len(ord))
+        ord = append(ord, i)
+    }
+}
+
+// 型の直の子（印字で tyJson を呼ぶ順）
+func jtyKids(st mut S, t TyRef) []TyRef {
+    k := tg(mut st, t)
+    return if k == TSl || k == TRef || k == TOwn {
+        []TyRef{tElem(mut st, t)}
+    } else if k == TMp {
+        []TyRef{tKey(mut st, t), tVal(mut st, t)}
+    } else if k == TOpt {
+        []TyRef{tInner(mut st, t)}
+    } else if k == TUn || k == TPr || k == TFn {
+        []TyRef{tLeft(mut st, t), tRight(mut st, t)}
+    } else if k == TChan {
+        []TyRef{tChanElem(mut st, t)}
+    } else if k == TMuS {
+        []TyRef{TyRef(tyAt(mut st, t).c)}
+    } else if k == TMuRs {
+        []TyRef{TyRef(tyAt(mut st, t).d)}
+    } else {
+        []TyRef{}
+    }
+}
+
+// 表の要素の印字（自分は参照にせず、載せた子は参照で）
+func jtyEntryJson(st mut S, out mut []byte, i int) {
+    tyJsonRaw(mut st, mut out, TyRef(TBASE + i))
+}
+
+func tyJsonRaw(st mut S, out mut []byte, t TyRef) {
     k := tg(mut st, t)
     if k == TInt {
         obuf.Lit(mut out, "{\"k\":\"int\"}")
     } else if k == TVar {
+        st.jtyTv += 1
         obuf.Lit(mut out, "{\"k\":\"tvar\",\"i\":")
         obuf.Int(mut out, tVarIdx(mut st, t))
         // kind は印字中の Def の推論した kind、置き直し先は Kind.place（rf なら 0 — 検査器へ写すときと同じ）

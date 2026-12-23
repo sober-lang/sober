@@ -420,7 +420,8 @@ func trRecord(st mut S, r mut TyRd) {
         }
         _ = yMk(mut st, k, a, b, c)
     case YTuple:
-        _ = yMk(mut st, k, trList(mut st, mut r), 0, 0)
+        a := trList(mut st, mut r)
+        _ = yMk(mut st, k, a, trGet(mut r), 0)
     case YVar:
         a := trGet(mut r)
         _ = yMk(mut st, k, a, int(trStr(mut st, mut r)), 0)

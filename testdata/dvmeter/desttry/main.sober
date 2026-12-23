@@ -1,0 +1,50 @@
+package main
+
+import "std/iter"
+
+// 着かないバイトの計量（SOBER_DVFY_METER）の自己検査の題材: 返る列への追記と `?` の脱出（F-destq1）。
+// gは ks へ追記した後に同じループの `?` で失敗する。gにはフラグを立てないので、leafNの結果は宛先（mainのregion）に残らない。
+// 直す前の形（フラグを立てる）では、追記した子（8件 × 64 B）が着かなかったに入る
+
+type Bad error {
+    code int
+}
+
+type N struct {
+    v int
+    pad []int
+    kids []N
+}
+
+func leafN(i int) N {
+    return N{v: i, pad: []int{i, i, i, i, i, i, i, i}, kids: []N{}}
+}
+
+func chk(i int, bad int) error? {
+    if i == bad {
+        return Bad{code: i}
+    }
+    return nil
+}
+
+func g(n int, bad int) (N, error?) {
+    mut ks := mut []N{}
+    for i <- iter.Range(0, n) {
+        ks = append(ks, leafN(i))
+        chk(i, bad)?
+    }
+    return N{v: n, pad: []int{}, kids: freeze(ks)}, nil
+}
+
+// swapの最初の列（mut []int{n}・8 B）は次の書きで置き換わり、着かない（ミュータント dvmeter-mark-all を見分ける点 — testdata/dvmeter/growと同じ形）
+func swap(xs mut []int, n int) {
+    xs = mut []int{n}
+    xs = mut []int{n, n}
+}
+
+func main() {
+    mut a := mut []int{}
+    swap(mut a, 3)
+    t, e := g(8, 7)
+    println(if e != nil { 1 } else { t.v })
+}

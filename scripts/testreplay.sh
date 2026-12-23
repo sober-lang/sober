@@ -2,7 +2,8 @@
 # `sober test` の結果の再生の網: 一時の package（テスト 2 本・testdata・環境変数のリテラルの読み）で、問い合わせの相ごとに
 # 当否（SOBER_CACHE_STAT の `cache: test-replay …`）と印字（置き場なし〔SOBER_CHECK_REPLAY=0〕の印字とのバイト一致）を見る。
 # 外れるべき相 = ソースの編集・.sober の追加・testdata の追加と編集・読む環境変数の値・SOBER_* の値・--run の違い・--fresh。
-# 覚えない相 = 失敗のある package・リテラルでない環境変数の読み。使い方: scripts/testreplay.sh
+# 覚えない相 = 失敗のある package・リテラルでない環境変数の読み。読み込みの後にファイルが替わった・足された相（build・run・test・check — 最後の節）。
+# 使い方: scripts/testreplay.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -220,5 +221,47 @@ kill "$WP" 2> /dev/null
 wait "$WP" 2> /dev/null
 n=$((n + 1))
 grep -q "^watch .* app: round $R2 ok · warm build=done test=done (stale)\$" <<< "$("$S" cache info)" || { echo "FAIL cache-info: stale"; "$S" cache info | grep '^watch'; fail=1; }
+# 読み込みの後にファイルが替わった相（build・run・test・check の再生と、位置）: 開発用の口 SOBER_DEV_AFTER_LOAD（読み込みの直後に <ファイル>.next を
+# <ファイル> へ置き換える）で、替わる時点を時間に依らずに作る。1回目 = 読み込み（古い中身）→ 置き換え → 覚える。2回目 = 新しい中身のまま同じコマンドで、
+# 新しい中身の結果であること（古い中身の結果を新しい中身の鍵で覚えない）
+export SOBER_CACHE=$W/stale
+sprog() { printf 'package main\n\nfunc main() {\n    println(%s)\n}\n' "$1"; }
+mkdir -p "$W/s/b" "$W/s/r" "$W/s/t/p/testdata" "$W/s/c" "$W/s/pos"
+cd "$W/s/b"
+sprog 1 > main.sober; sprog 2 > main.sober.next
+SOBER_DEV_AFTER_LOAD=main.sober "$S" build main.sober -o a1 > /dev/null 2>&1
+"$S" build main.sober -o a2 > /dev/null 2>&1
+n=$((n + 1))
+[ "$(./a2 2>&1)" = 2 ] || { echo "FAIL stale-build: the second build returned the executable of the old contents"; fail=1; }
+cd "$W/s/r"
+sprog 1 > main.sober; sprog 2 > main.sober.next
+SOBER_DEV_AFTER_LOAD=main.sober "$S" run main.sober > /dev/null 2>&1
+n=$((n + 1))
+[ "$("$S" run main.sober 2>&1)" = 2 ] || { echo "FAIL stale-run: the second run ran the old contents"; fail=1; }
+cd "$W/s/t"
+printf 'package p\n\nfunc One() int {\n    return 1\n}\n' > p/p.sober
+printf 'package p\n\nfunc TestOne() {\n    assert(One() == 1)\n}\n' > p/p_test.sober
+printf 'package p\n\nfunc TestOne() {\n    assert(One() == 2)\n}\n' > p/p_test.sober.next
+SOBER_DEV_AFTER_LOAD=p/p_test.sober "$S" test p > /dev/null 2>&1
+n=$((n + 1))
+"$S" test p > /dev/null 2>&1 && { echo "FAIL stale-test: the second test returned the result of the old contents"; fail=1; }
+cd "$W/s/c"
+sprog 1 > main.sober; sprog '"a" + 1' > main.sober.next
+SOBER_DEV_AFTER_LOAD=main.sober "$S" check main.sober > /dev/null 2>&1
+n=$((n + 1))
+"$S" check main.sober > /dev/null 2>&1 && { echo "FAIL stale-check: the second check returned the answer of the old contents"; fail=1; }
+# 一覧: 読み込みの後に package のディレクトリへ .sober ファイルが足された相（2回目は足したファイルを読んだ答えであること）
+mkdir -p "$W/s/l/app"
+cd "$W/s/l"
+sprog 1 > app/main.sober; printf 'package main\n\nfunc main() {\n}\n' > app/dup.sober.next
+SOBER_DEV_AFTER_LOAD=app/dup.sober "$S" check app > /dev/null 2>&1
+n=$((n + 1))
+"$S" check app > /dev/null 2>&1 && { echo "FAIL stale-list: the second check returned the answer for the old list of files"; fail=1; }
+# 位置: 検査した中身と違う中身の行と列を出さず、書き換えられたことを言う
+cd "$W/s/pos"
+sprog '"a" + 1' > main.sober; { printf '\n\n\n'; sprog '"a" + 1'; } > main.sober.next
+want='sober: type error at main.sober (changed during the check, so the line and column are not known)'
+n=$((n + 1))
+[ "$(SOBER_CACHE= SOBER_DEV_AFTER_LOAD=main.sober "$S" check main.sober 2>&1 | head -1)" = "$want" ] || { echo "FAIL stale-position: want '$want'"; fail=1; }
 echo "testreplay: $n queries, fail=$fail"
 [ "$fail" = 0 ]

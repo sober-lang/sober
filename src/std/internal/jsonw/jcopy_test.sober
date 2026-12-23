@@ -1,0 +1,124 @@
+package jsonw
+
+// 組み込み jcopy の照合: 写した dst のバイト・dst の at の前後のバイト・返す位置を、1 バイトずつの参照と比べる。
+// x86 の最適化のバックエンドでは手書きの本体（xJCopyBody）を通る。長さ 0〜48 × 当たりの位置の全部 × 置くバイト（エスケープの要る '"'・'\\'・0x00・0x1f・'\n' と、
+// 要らない境目の 0x20・0x7f・0x80・0xff）× 2 つ目の当たり（最初の位置を返すこと）× dst の at（0〜3）。src は大きな列の部分列で、直前と直後のバイトは '"'
+// （区間の外を読んで判定すると位置が変わる）。dst の at の前と終わりの後ろは目印のバイト 0xa5 で、書き換えていないことを見る
+
+import "std/iter"
+
+@intrinsic("jcopy")
+func testJCopy(dst []byte, at int, src []byte) int
+
+func rnd(x int) int {
+    mut y := x
+    y = y ^ (y << 13)
+    y = y ^ (y >> 7)
+    y = y ^ (y << 17)
+    return y
+}
+
+// 参照: s の中で最初に JSON のエスケープが要るバイトの位置（無ければ len(s)）
+func refClean(s []byte) int {
+    for i <- iter.Range(0, len(s)) {
+        c := int(s[i])
+        if c == 34 || c == 92 || c < 32 {
+            return i
+        }
+    }
+    return len(s)
+}
+
+// '"' + 長さ n の地 + '"' の列を作り、地の m 番目に x（m < n）・m2 番目に y（m < m2 < n）を置いた部分列 [1, 1 + n)
+func srcOf(n int, m int, x int, m2 int, y int, seed int) []byte {
+    mut b := mut []byte{}
+    b = append(b, '"')
+    mut r := seed * 2654435761 + 11
+    for _ <- iter.Range(0, n) {
+        r = rnd(r)
+        v := (r >> 11) & 255
+        // 地: エスケープの要らないバイト（0x20 以上で '"' と '\\' 以外 — 0x80 以上を含む）
+        c := if v < 32 || v == 34 || v == 92 { 65 + v % 26 } else { v }
+        b = append(b, byte(c))
+    }
+    b = append(b, '"')
+    if m < n {
+        b[1 + m] = byte(x)
+    }
+    if m2 > m && m2 < n {
+        b[1 + m2] = byte(y)
+    }
+    f := freeze(b)
+    return f[1:1 + n]
+}
+
+// 1 件の照合（失敗なら説明の文字列・成功なら ""）
+func one(s []byte, at int) string {
+    pad := 19
+    mut d := mut []byte{}
+    for _ <- iter.Range(0, at + len(s) + pad) {
+        d = append(d, byte(0xa5))
+    }
+    got := testJCopy(d, at, s)
+    if got != refClean(s) {
+        return "position"
+    }
+    for i <- iter.Range(0, at) {
+        if d[i] != byte(0xa5) {
+            return "before at"
+        }
+    }
+    for i <- iter.Range(0, len(s)) {
+        if d[at + i] != s[i] {
+            return "copied bytes"
+        }
+    }
+    for i <- iter.Range(at + len(s), len(d)) {
+        if d[i] != byte(0xa5) {
+            return "after end"
+        }
+    }
+    return ""
+}
+
+func TestJCopy() {
+    hits := []int{34, 92, 0, 31, 10, 32, 127, 128, 255}
+    mut cases := 0
+    for n <- iter.Range(0, 49) {
+        for m <- iter.Range(0, n + 1) {
+            for hx <- iter.Range(0, len(hits)) {
+                // 2 つ目の当たり: 無し・すぐ後ろ・区間の終わり
+                m2s := []int{n, m + 1, n - 1}
+                for k <- iter.Range(0, len(m2s)) {
+                    s := srcOf(n, m, hits[hx], m2s[k], hits[(hx + 1 + k) % 5], n * 1000 + m * 10 + hx)
+                    at := (n + m + hx + k) % 4
+                    e := one(s, at)
+                    assert(e == "", e)
+                    cases += 1
+                }
+            }
+        }
+    }
+    assert(cases > 0)
+}
+
+// 長さの節目（0・1・3・4・7・8・15・16・17・31・32・33）で、エスケープの要るバイトを先頭・末尾・16 バイトの境（14・15・16 番目）に置く形と、全部きれいな形
+func TestJCopyEdges() {
+    ns := []int{0, 1, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33}
+    xs := []int{34, 92, 0, 31}
+    for n <- ns {
+        for at <- iter.Range(0, 4) {
+            e0 := one(srcOf(n, n, 0, n, 0, n + at), at)
+            assert(e0 == "", e0)
+            ms := []int{0, n - 1, 14, 15, 16}
+            for x <- xs {
+                for m <- ms {
+                    if m >= 0 && m < n {
+                        e := one(srcOf(n, m, x, n, 0, n * 7 + m + at), at)
+                        assert(e == "", e)
+                    }
+                }
+            }
+        }
+    }
+}

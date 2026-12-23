@@ -1,0 +1,17 @@
+@@full	283c5ab2028b8743	7717	208258
+@head	7c6db2425481fc46	29	2137
+const GcmCtxSize	3b93ec40b602d8eb	1	52
+const GcmKeySize	68faedd1eb8c8289	1	51
+const stAd	105b6ae5a20a1083	1	45
+const stEdge	27ab06bbd541cd82	1	47
+const stKey	e078881a51b7caf3	1	46
+const stTag	df371b9586a15533	1	46
+func GcmAvailable	288f7d64597350db	6	274
+func GcmOpenAt	643cffc7063bd888	104	3594
+func GcmOpenAtInto	f31efbde107a4975	288	9449
+func GcmPrepare	1cd3dbc5b1f2b773	43	1508
+func GcmSealInto	e7ffb12b27909664	265	8726
+func GcmSealTo	9bb5651779ba2953	296	9707
+func newState	ce6566432ca2b48d	178	5917
+func putEdge	40429b3430ec7e8c	65	2269
+func zeros	fa54ac2b7606b305	25	928

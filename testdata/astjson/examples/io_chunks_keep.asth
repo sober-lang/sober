@@ -1,9 +1,9 @@
-@@full	80f61238dffd117b	1639	43476
+@@full	f0507899b671ea38	1701	45560
 @head	be19b77c3b8076f7	0	203
 func check	8c42322eaea4a92f	32	1110
 func main	b5d4aaaee4e4d6fb	78	2622
 func pat	820ed95aa8ea1130	8	346
 func removeAll	587e7712509490fc	18	694
-func run	4f8054aacbe0ac3f	78	2717
+func run	8af2e382db6bc300	89	3005
 func runDir	25a59a75464b1e89	37	1321
-type Keep	9d78e5e00ad669d7	4	194
+type Keep	3305bf055dd90ff9	6	267

@@ -1,0 +1,30 @@
+@@full	1ca1020ecd70d9b2	7402	300130
+@head	d1690951a85e209e	0	227
+func awaitBool	0f282951d3bcabf1	106	3778
+func awaitByte	e7dde51cb8906763	98	3562
+func awaitFloat	a282d8b234e78dc5	93	3434
+func awaitInt	a0d4a990825fe204	94	3441
+func awaitOptInt	7c5b49dc8d8d5008	103	3731
+func awaitOptString	f585dbdeb5c3b121	115	4159
+func awaitSlice	342ea66c8c45dd7a	111	4017
+func awaitString	96b33913f44dfa69	107	3919
+func awaitStruct	906ce4a443fb43b3	125	4511
+func main	4ad7b285bae3de1d	43	1616
+func mk	8209a9bf4b0d93a2	6	355
+func optInt	c803d942552b6241	12	436
+func optStr	ff1ea97083c092f5	12	441
+func showInt	d0d24167ed842f68	14	517
+func showStr	988c15449122ff7f	14	520
+func sum1	094f16f60f744254	5	262
+func sum2	9fb133d2f9c24d63	8	359
+func sum3	fa78726be130ab4a	11	456
+func sum4	a71199e2af7345c1	14	553
+func sum5	146a55b857d7fcaa	17	650
+func toByte	dddc0b4a0afd6c95	6	289
+type Gate	80ba8fb39e60ed62	2	114
+type Pair	955ced186e5390f2	4	179
+type W1	5340cd1fee7af8da	2	109
+type W2	b59e0dbe72f00d28	3	155
+type W3	7ad6a6d2dafaa9b7	4	201
+type W4	92a8b9c5def5dc87	5	247
+type W5	59022982aa2e0548	6	293

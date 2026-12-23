@@ -202,17 +202,17 @@ s のバイト列を a の region へコピーした string を返す（コピ�
 func Join(ps []string, sep string) string
 ```
 
-psをsepで繋いだstring（Goのstrings.Joinと同じ）。片の長さの和を1回だけコピーする — 素直な `s = s + sep + p` の繰り返しはコピーが積もる（先端一致のconcatのin-place成長はまだ無い）。積みは1本の列の先端なのでコピーが起きない
+psをsepで繋いだstring（Goのstrings.Joinと同じ）。片の長さの和を1回だけコピーする — `s = s + sep + p` の繰り返しは、毎回 s の全体をコピーする（その場で伸びるのは `s = s + x` の形だけ）。Joinの積みは1本の列の先端なのでコピーが起きない
 
-## BadUtf8
+## MalformedUtf8
 
 ```sober
-type BadUtf8 error {
+type MalformedUtf8 error {
     pos int
 }
 ```
 
-不正な UTF-8（pos = 最初の不正なシーケンスの先頭バイトのオフセット）
+バイト列が UTF-8 でない（pos = 最初の不正なシーケンスの先頭バイトのオフセット）
 
 ## IndexInvalid
 

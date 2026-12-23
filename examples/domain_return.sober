@@ -1,0 +1,21 @@
+package main
+
+// A function may return the domain it received as a parameter: the caller's scope outlives the call. The scope that made the domain still cannot return it (domain_neg_escape)
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+func pass(d task.Domain[C]) task.Domain[C] {
+    return d
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := pass(task.NewDomain(s, C{n: 0}))
+        task.Read(d, (st C) => st.n)
+    })
+    println("${r} ${e == nil}")
+}

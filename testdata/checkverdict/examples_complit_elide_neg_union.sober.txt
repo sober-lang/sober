@@ -1,0 +1,2 @@
+sober: desugar error at examples/complit_elide_neg_union.sober:11:23 (Malformed): a literal without a type name `{…}` is read as a value of the element type, and that type is not a struct (a union, a type parameter or a basic type), so it does not say which value to build. Write the type name, for example `A{…}` for a union variant
+exit=1

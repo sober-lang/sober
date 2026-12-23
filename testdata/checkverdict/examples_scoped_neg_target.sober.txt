@@ -1,0 +1,2 @@
+sober: load error at examples/scoped_neg_target.sober:6:6: @scoped applies only to a named function type declaration (@scoped type F func(…) R) — its values may capture a task.Domain
+exit=1

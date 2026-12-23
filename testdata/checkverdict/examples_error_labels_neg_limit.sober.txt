@@ -1,0 +1,2 @@
+examples/error_labels_neg_limit.sober:5:6: error: this program and the packages it imports declare 255 error labels, and the compiler can track at most 254: declare fewer error types (a label can carry fields) or import fewer packages (Analyzer)
+exit=1

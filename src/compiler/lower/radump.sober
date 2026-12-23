@@ -168,9 +168,15 @@ func xRaDump(st mut St, e mut xF, fi int, dir string, s1 mut []int, spills mut [
 }
 
 // 置き場の段の入力の部分区間を <dir>/<関数の番号>.r2 へ書く（置き場の段の直後・彩色の段が割る前）。
-// 行 = R2 <部分区間> <値> <始まり> <終わり> <初期解（1 = mem・e.r2i）>。机上の道具はこの部分区間と初期解から数え直す
+// 行 = O <順位 k> <ブロックの番号> <始まり> <終わり>（置き場の段の時点の順）と R2 <部分区間> <値> <始まり> <終わり> <初期解（1 = mem・e.r2i）>。
+// 机上の道具はブロックを O の順と位置に並べ直し、この部分区間と初期解から数え直す
 func xRaDumpR2(st mut St, e mut xF) {
     mut out := mut []byte{}
+    // 置き場の段の時点のブロックの順と位置（O k 番号 始まり 終わり）: プロファイルつきでは、この後の配置で順が変わり、B の行（割り当ての後）と違う
+    for k <- iter.Range(0, e.norder) {
+        bi := e.order[k]
+        xRaW(mut out, "O ${k} ${bi} ${e.bpos[bi]} ${xBlkEnd(mut st, mut e, bi)}\n")
+    }
     for q <- iter.Range(0, e.npc) {
         if e.ivS[q] >= 0 {
             xRaW(mut out, "R2 ${q} ${e.pv[q]} ${e.ivS[q]} ${e.ivE[q]} ${xRaAt(mut e.r2i, q)}\n")

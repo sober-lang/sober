@@ -14,23 +14,34 @@ entries=()
 for f in examples/*.out; do entries+=("examples/$(basename "$f" .out).sober"); done
 for f in testdata/*/app.out; do entries+=("${f%.out}"); done
 for b in 1brc binarytrees fannkuch fasta revcomp knucleotide nbody spectralnorm mandelbrot jsonapi routing logagg skynet/gran; do entries+=("bench/$b/main.sober"); done
+source scripts/gatelib.sh
 n=0; fail=0
+# entry ごとに独立（作業のファイルは $PAR_W の中）— gatelib の par_run で $JOBS 本ずつ並べる。各仕事は失敗の行と結果の1行
+# （@@ ok / @@ fail / @@ skip = 受理しない entry）を吐き、par_wait が entry の順に並べる（出力の順は直列と同じ）
 one() { # $1 = cwd $2 = src $3 = 名前
-    if ! (cd "$1" && "$S2" build "$2" --emit=elf --passes --fit-off -o "$W/off") > "$W/err" 2>&1; then
-        return 0 # 受理しない entry（負例）は照合の対象外
+    local ec=0
+    (cd "$1" && "$S2" build "$2" --emit=elf --passes --fit-off -o "$PAR_W/off") > "$PAR_W/err" 2>&1 || ec=$?
+    if [ $ec != 0 ]; then
+        died $ec "$3" "build --fit-off" "$PAR_W/err" && { echo "@@ fail"; return 0; }
+        echo "@@ skip"; return 0 # 受理しない entry（負例）は照合の対象外
     fi
-    n=$((n + 1))
-    if ! (cd "$1" && "$S2" build "$2" --emit=elf --passes --fit-check -o "$W/chk") > "$W/err" 2>&1; then
-        echo "FAIL: $3: --fit-check: $(head -c 200 "$W/err")"; fail=$((fail + 1)); return 0
+    if ! (cd "$1" && "$S2" build "$2" --emit=elf --passes --fit-check -o "$PAR_W/chk") > "$PAR_W/err" 2>&1; then
+        echo "FAIL: $3: --fit-check: $(head -c 200 "$PAR_W/err")"; echo "@@ fail"; return 0
     fi
-    cmp -s "$W/off" "$W/chk" || { echo "FAIL: $3: --fit-check ≢ --fit-off ($(cmp "$W/off" "$W/chk" 2>&1 | head -c 120))"; fail=$((fail + 1)); }
+    if cmp -s "$PAR_W/off" "$PAR_W/chk"; then echo "@@ ok"; else echo "FAIL: $3: --fit-check ≢ --fit-off ($(cmp "$PAR_W/off" "$PAR_W/chk" 2>&1 | head -c 120))"; echo "@@ fail"; fi
 }
+par_init "$W"
+# compiler 自身（一番長い）を先に始める
+mkdir -p "$W/tree"; cp -r src/compiler/. "$W/tree/"; cp -r src/std "$W/tree/std"
+par_run one "$W/tree" app src/compiler/app
 for src in "${entries[@]}"; do
     [ -f "$src" ] || src=$src.sober
     [ -f "$src" ] || continue
-    one . "$src" "$src"
+    par_run one . "$src" "$src"
 done
-mkdir -p "$W/tree"; cp -r src/compiler/. "$W/tree/"; cp -r src/std "$W/tree/std"
-one "$W/tree" app src/compiler/app
+par_wait > "$W/list"
+grep -v '^@@ ' "$W/list" || true
+n=$(( $(par_count ok "$W/list") + $(par_count fail "$W/list") ))
+fail=$(par_count fail "$W/list")
 echo "fitcheck: $n entries — ELF with windows spliced (no padding) ≡ ELF without windows, fail=$fail"
 [ "$fail" = 0 ]

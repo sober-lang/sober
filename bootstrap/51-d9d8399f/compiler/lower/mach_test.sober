@@ -1,0 +1,76 @@
+package lower
+
+// 機械の表（mach.sober）の値が、吐く処理と割り当て器の前提（x86の番号）と一致すること（`cd src/compiler && ../../bin/sober test lower`）
+
+import "std/iter"
+import "x86"
+
+func TestMachGpr() {
+    wr := []int{x86.Rbx, x86.R12, x86.R13, x86.R14, x86.R15, x86.Rsi, x86.Rdi, x86.R8, x86.R9, x86.R10, x86.R11}
+    for k <- iter.Range(0, len(wr)) {
+        assert(mcAllocGpr(k) == wr[k])
+        assert(mcCalleeSaved(wr[k]) == (k < MC_NCALLEE))
+    }
+    assert(MC_NALLOC == 10 && xNAlloc == MC_NALLOC)
+    assert(MC_NCALLEE == 5 && xNCallee == MC_NCALLEE)
+    // 予約の3本は割り当ての組に入らない
+    for k <- iter.Range(0, MC_NALLOC + 1) {
+        assert(!mcHas(mcScratch(MC_GPR), mcAllocGpr(k)))
+    }
+    assert(mcHas(mcScratch(MC_GPR), x86.Rax) && mcHas(mcScratch(MC_GPR), x86.Rcx) && mcHas(mcScratch(MC_GPR), x86.Rdx))
+}
+
+func TestMachCc() {
+    wr := []int{x86.Rsi, x86.R8, x86.R9, x86.R10}
+    assert(MC_NARGREG == 4 && xNArgReg == MC_NARGREG)
+    for k <- iter.Range(0, MC_NARGREG) {
+        assert(mcArgReg(k) == wr[k])
+        // 引数のレジスタはcaller-saved
+        assert(mcHas(mcCallClob(), wr[k]))
+    }
+    assert(mcRetReg() == x86.Rax)
+    // 呼び出しが壊す組 = 割り当ての組のうちcallee-savedでないもの
+    for k <- iter.Range(0, MC_NALLOC + 1) {
+        r := mcAllocGpr(k)
+        assert(mcHas(mcCallClob(), r) == !mcCalleeSaved(r))
+    }
+    assert(mcSysClob(false)[0] == x86.Rax && mcSysClob(true)[0] == x86.Rax)
+}
+
+func TestMachFpr() {
+    assert(MC_X0 == 16 && xX0 == MC_X0)
+    assert(MC_NFPR == 8 && xNXmm == MC_NFPR)
+    assert(MC_NFPR_WIDE == 14 && xNXmmWide == MC_NFPR_WIDE)
+    for k <- iter.Range(0, MC_NFPR_WIDE) {
+        wr := if k < 8 { 8 + k } else { 2 + (k - 8) }
+        assert(mcAllocFpr(k) == MC_X0 + wr)
+        assert(mcClass(mcAllocFpr(k)) == MC_FPR)
+        assert(!mcHas(mcScratch(MC_FPR), mcAllocFpr(k)))
+    }
+    assert(mcCrcFoldXmm() == 0x3c && mcScanBXmm(false) == 0xfc && mcScanBXmm(true) == 0)
+    // 塊が書くxmmはscanb・crcfoldの壊す組に入る
+    for k <- iter.Range(0, 8) {
+        if (mcScanBXmm(false) >> k) & 1 == 1 {
+            assert(mcHas(mcScanClob(), MC_X0 + k))
+        }
+    }
+    assert(mcHas(mcBlkClob(false), x86.R11) && !mcHas(mcBlkClob(false), MC_X0 + 8) && mcHas(mcBlkClob(true), MC_X0 + 15))
+}
+
+func TestMachRegSpace() {
+    // 番号の空間: クラス × 幅 + 番号。仮のレジスタはどの物理レジスタとも重ならない
+    assert(MC_NREG == MC_NCLS * MC_CLSW && MC_VR >= MC_NREG && MC_NREG <= 64)
+    for c <- iter.Range(0, MC_NCLS) {
+        for k <- iter.Range(0, MC_CLSW) {
+            r := mcReg(c, k)
+            assert(mcClass(r) == c && mcNum(r) == k && r < MC_NREG)
+        }
+    }
+    assert(mcReg(MC_FPR, 0) == MC_X0)
+    // callee-saved = 割り当てる順の前MC_NCALLEE本のGPRと、全部のFPR
+    for k <- iter.Range(0, MC_NFPR_WIDE) {
+        assert(mcCalleeSaved(mcAllocFpr(k)))
+    }
+    assert(mcCalleeSet() & mcScratch(MC_GPR) == 0)
+    assert(mcFrameReg() == x86.Rbp && !mcHas(mcCalleeSet(), x86.Rbp))
+}

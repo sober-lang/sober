@@ -1,0 +1,1024 @@
+package hpack
+
+// HTTP/2のヘッダの圧縮（RFC 7541）の復号と符号化。std/http/serverのHTTP/2が使う。
+// 復号は動的表を持つ（接続ごとに1つ・表の大きさは既定の4096から変えない）。符号化は動的表を使わない（静的表と字句だけ。状態を持たないので、どのtaskからでも呼べる）。
+
+import "std/iter"
+
+// Decodeの結果
+const Ok = 0
+// 形の誤り（RFC 9113ではCOMPRESSION_ERRORの接続の誤り）
+const Bad = 1
+// 解いた量がlimを越えた。表の更新はブロックの最後まで続けたので、接続は続けられる
+const Large = 2
+
+// Nextの種別（Badも返す）: 欄を1つ書いた
+const Got = 3
+// 書いた欄は無い（表の大きさの更新か、上限を越えて書かなかった欄）
+const Skip = 4
+
+// 動的表の大きさの上限（SETTINGS_HEADER_TABLE_SIZEの既定の値。広告しない）
+const TableMax = 4096
+
+// 表の項目のバイトの輪の大きさ。生きている項目（4096以下）と、書いている途中の新しい項目（4096以下）が重ならない
+const ringSize = 8192
+const ringMask = 8191
+// 項目の数の上限（4096 ÷ 32）
+const entMax = 128
+
+// 欄の検査済みの印（Ck・Mark）: 名前が空でなく、全部が小文字のtchar（RFC 9110 5.6.2）
+const CkName = 1
+// 欄の検査済みの印: 値の前後が空白（SP・HT）でなく、NUL・CR・LFを含まない（RFC 9113 8.2.1）
+const CkValue = 2
+// 項目の始まりの語の中の印の位置（輪の位置は下位13ビット・名前の静的表の添字は16〜23ビット）
+const ckShift = 24
+
+// 復号の状態。ゼロ値をInitで整えてから使う
+type Dec struct {
+    ring mut []byte
+    // 項目ごとに (輪の中の始まり | 名前の静的表の添字 << 16 | 検査済みの印 << ckShift, 名前の長さ, 値の長さ)。first = いちばん古い項目の番号
+    ents mut []int
+    first int
+    n int
+    // 次の項目を書く輪の位置・RFC 7541 4.1の大きさの和・今の上限
+    wpos int
+    size int
+    max int
+    // 書き込みの行き先（項目を解くあいだだけ使う）
+    toRing bool
+    ringW int
+    ringOver bool
+    toOut bool
+    outW int
+    used int
+    lim int
+    large bool
+    // fsの次に書く添字（Decodeが先に伸ばした範囲の中）
+    fw int
+    // Huffmanを輪の空きへ解く速い道（hw = 書き始めの輪の位置〔mask前〕・hk = 解いた字数）
+    fast bool
+    hw int
+    hk int
+    // outへ次に書く位置・表の大きさの更新を許す（ブロックの頭）
+    ow int
+    head bool
+    got bool
+    // Nextが欄を書いたとき: 名前の長さ・値の長さ・名前の静的表の添字（名前が静的表から来たとき〔動的表の項目の名前が静的表から来たときも〕。それ以外は0）
+    Nl int
+    Vl int
+    Si int
+    // Nextが欄を書いたとき: 名前と値のうち、検査済みと分かっている側の印（CkName | CkValue）。静的表から来た側と、Markで印を付けた動的表の
+    // 項目から来た側に立つ。印の無い側は呼び手が検査する
+    Ck int
+    // Nextが表に足した項目の番号（ents の添字。足していなければ -1）。Markが印を付ける先
+    le int
+    // 表の世代: 項目を足す・表の大きさを更新するたびに1つ進む。同じ世代の間、表の中身（Markの印を除く）は変わらない
+    Gen int
+}
+
+// Huffmanの字句の記憶（hmE項・項ごとにhmWバイト = 符号化したバイト列hmEnc + 解いた字hmDec）。欄を足さず、ringの尾（ringSizeから — 表と解く途中の
+// 字はringMaskで回るので触れない）にバイトを、entsの尾（entMax * 3から）に項ごとの 符号の長さ | 字数 << 8（0 = 空）と次に置き換える項を置く
+// （Decは接続のtaskの本体の枠に載る）。Huffmanの復号は入力のバイト列だけで決まるので、表の状態に依らず無効化は要らない
+const hmE = 8
+const hmEnc = 24
+const hmDec = 40
+const hmW = 64
+// 記憶のバイトの始まり（ringの中）と、長さの語の始まり（entsの中）
+const hmB = ringSize
+const hmL = entMax * 3
+
+func Init(d mut Dec) {
+    // 輪の後ろに控えの欄（hmE × hmW）・entsの後ろに控えの番号（hmE + 1）。どちらの列も続けて積み終える
+    // （2つの列へ交互に積むと、後の側が region の先端を外れて、1要素ごとに伸長の呼び出しになる）
+    for i <- iter.Range(0, ringSize + hmE * hmW) {
+        d.ring = append(d.ring, byte(0))
+    }
+    for i <- iter.Range(0, entMax * 3 + hmE + 1) {
+        d.ents = append(d.ents, 0)
+    }
+    d.first = 0
+    d.n = 0
+    d.wpos = 0
+    d.size = 0
+    d.max = TableMax
+}
+
+// ヘッダのブロックblkを解く。解いたヘッダは、名前と値のバイトをoutに積み、fsに (名前の位置, 名前の長さ, 値の位置, 値の長さ) の4つを書く（位置はoutの中）。
+// fsの後ろには使わない0が残るので、項目はFieldsで切り出して読む。
+// lim = 解いた量（名前 + 値 + 32 の和。RFC 7541 4.1）の上限。越えたらLargeで、outとfsの中身は途中までになる
+func Decode(d mut Dec, blk []byte, out mut []byte, fs mut []int, lim int) int {
+    Begin(mut d, lim)
+    // fsを先に伸ばしておき、項目は添字で書く。outとfsへ交互にappendすると、regionの先端を外れた側が毎回写しになる（spec 9章M-4）。
+    // 項目は1つごとにブロックの1バイト以上と、解いた量の32以上を使うので、数はその小さい方で抑えられる（16を越える分はappendで伸ばす）
+    d.fw = len(fs)
+    mut nf := len(blk)
+    if lim / 32 < nf {
+        nf = lim / 32
+    }
+    if nf > 16 {
+        nf = 16
+    }
+    for k <- iter.Range(0, nf * 4) {
+        fs = append(fs, 0)
+    }
+    mut p := 0
+    mut w := len(out)
+    while p < len(blk) {
+        q, k, w1 := Next(mut d, blk, p, mut out, w, bytes(""))
+        if k == Bad {
+            return Bad
+        }
+        if k == Got {
+            push(mut d, mut fs, w, d.Nl, w + d.Nl, d.Vl)
+        }
+        p = q
+        w = w1
+    }
+    return if d.large { Large } else { Ok }
+}
+
+// Decodeが書いたfsの項目の範囲（fsはDecodeが先に伸ばした分の後ろに使わない0を持つ。凍らせた後にここで切る）
+func Fields(d Dec, fs []int) []int {
+    return fs[0:d.fw]
+}
+
+// 動的表の大きさの和（RFC 7541 4.1）と項目の数（std/http/serverの応答の符号器の照合が、符号器の表と一致することを確かめる）
+func TableSize(d Dec) int {
+    return d.size
+}
+
+func TableLen(d Dec) int {
+    return d.n
+}
+
+// ブロックを解き始める（lim = 解いた量の上限。Decodeと同じ数え方）
+func Begin(d mut Dec, lim int) {
+    d.used = 0
+    d.lim = lim
+    d.large = false
+    d.head = true
+}
+
+// 解いた量がBeginのlimを越えた（ブロックの終わりに見る）
+func Over(d Dec) bool {
+    return d.large
+}
+
+// ブロックblkの位置p（< len(blk)）から表現を1つ解く。欄なら、out[w:]へ名前・sep・値を書く（outの長さを越える分は足す）。
+// 結果 = (次の位置, 種別, 書いた後の位置)。GotのときNl・Vl・Siに欄の形を置く。Badはブロックが壊れている（位置は使わない）。
+// Skipでは書いた後の位置はwのまま（上限を越えた欄の書きかけはout[w:]に残りうる）
+func Next(d mut Dec, blk []byte, p int, out mut []byte, w int, sep []byte) (int, int, int) {
+    d.ow = w
+    d.le = -1
+    b := int(blk[p])
+    if b >= 0x80 {
+        v, q := readInt(blk, p, 7)
+        if q < 0 || v == 0 {
+            return q, Bad, w
+        }
+        d.head = false
+        k := emitIndexed(mut d, v, mut out, sep)
+        return q, k, if k == Got { d.ow } else { w }
+    }
+    if b >= 0x20 && b < 0x40 {
+        // 表の大きさの更新はブロックの頭だけ（RFC 7541 4.2）
+        v, q := readInt(blk, p, 5)
+        if q < 0 || !d.head || v > TableMax {
+            return q, Bad, w
+        }
+        d.max = v
+        d.Gen += 1
+        evict(mut d, 0)
+        return q, Skip, w
+    }
+    ix := b >= 0x40
+    v, q := readInt(blk, p, if ix { 6 } else { 4 })
+    if q < 0 {
+        return q, Bad, w
+    }
+    d.head = false
+    r := literal(mut d, blk, q, v, ix, mut out, sep)
+    if r < 0 {
+        return r, Bad, w
+    }
+    return r, if d.got { Got } else { Skip }, if d.got { d.ow } else { w }
+}
+
+// blk[p]の下位nビットを前置きとする整数（RFC 7541 5.1）: (値, 次の位置)。形が壊れていれば位置 < 0
+func readInt(blk []byte, p int, n int) (int, int) {
+    mask := (1 << n) - 1
+    mut v := int(blk[p]) & mask
+    mut q := p + 1
+    if v < mask {
+        return v, q
+    }
+    mut m := 0
+    while true {
+        // 2^28を越える値は使い道が無い（長さは残りのブロックを越え、添字は表を越える）
+        if q >= len(blk) || m > 21 {
+            return 0, 0 - 1
+        }
+        c := int(blk[q])
+        q += 1
+        v += (c & 0x7f) << m
+        m += 7
+        if c < 0x80 {
+            return v, q
+        }
+    }
+    return 0, 0 - 1
+}
+
+// 表の添字のヘッダを書く。結果はNextの種別（添字が表の外ならBad）
+func emitIndexed(d mut Dec, idx int, out mut []byte, sep []byte) int {
+    if idx <= 61 {
+        nm := bytes(staticName(idx))
+        vl := bytes(staticValue(idx))
+        if !fits(mut d, len(nm) + len(vl)) {
+            return Skip
+        }
+        d.ow = wCat(mut out, d.ow, nm, 0, len(nm))
+        // 区切りは短いので、写しの部品を呼ばずに書く
+        mut j := 0
+        while j < len(sep) {
+            if d.ow < len(out) {
+                out[d.ow] = sep[j]
+            } else {
+                out = append(out, sep[j])
+            }
+            d.ow += 1
+            j += 1
+        }
+        d.ow = wCat(mut out, d.ow, vl, 0, len(vl))
+        d.Nl = len(nm)
+        d.Vl = len(vl)
+        d.Si = idx
+        d.Ck = staticCk(idx) | CkValue
+        return Got
+    }
+    k := idx - 62
+    if k >= d.n {
+        return Bad
+    }
+    e := ((d.first + d.n - 1 - k) & (entMax - 1)) * 3
+    st := d.ents[e] & ringMask
+    nl := d.ents[e + 1]
+    vl := d.ents[e + 2]
+    if !fits(mut d, nl + vl) {
+        return Skip
+    }
+    d.ow = wRing(mut out, d.ow, mut d.ring, st, nl)
+    mut j := 0
+    while j < len(sep) {
+        if d.ow < len(out) {
+            out[d.ow] = sep[j]
+        } else {
+            out = append(out, sep[j])
+        }
+        d.ow += 1
+        j += 1
+    }
+    d.ow = wRing(mut out, d.ow, mut d.ring, (st + nl) & ringMask, vl)
+    d.Nl = nl
+    d.Vl = vl
+    d.Si = (d.ents[e] >> 16) & 255
+    d.Ck = d.ents[e] >> ckShift
+    return Got
+}
+
+// 名前と値で長さnの項目を、解いた量の上限に数える。越えたらLargeの印を立ててfalse
+func fits(d mut Dec, n int) bool {
+    if d.large || d.used + n + 32 > d.lim {
+        d.large = true
+        return false
+    }
+    d.used += n + 32
+    return true
+}
+
+func push(d mut Dec, fs mut []int, a int, b int, c int, e int) {
+    if d.fw + 4 <= len(fs) {
+        fs[d.fw] = a
+        fs[d.fw + 1] = b
+        fs[d.fw + 2] = c
+        fs[d.fw + 3] = e
+    } else {
+        fs = append(fs, a)
+        fs = append(fs, b)
+        fs = append(fs, c)
+        fs = append(fs, e)
+    }
+    d.fw += 4
+}
+
+// src[a:b] をo[w:]へ書き、書いた後の位置を返す（w <= len(o)。oの長さの内は添字で、越えた分は足す。どちらもコピーのループの一括化に乗る形）
+func wCat(o mut []byte, w int, src []byte, a int, b int) int {
+    n := b - a
+    room := len(o) - w
+    n1 := if n <= room { n } else { room }
+    mut i := 0
+    while i < n1 {
+        o[w + i] = src[a + i]
+        i += 1
+    }
+    mut j := a + n1
+    while j < b {
+        o = append(o, src[j])
+        j += 1
+    }
+    return w + n
+}
+
+// sをoutへ足す（コピーのループの一括化に乗る形）
+func appendAll(out mut []byte, s []byte) {
+    mut j := 0
+    while j < len(s) {
+        out = append(out, s[j])
+        j += 1
+    }
+}
+
+// 輪の区間 r[a:b] をo[w:]へ書く（wCatと同じ形。輪はmutの持ち主から借りる）。FIXME(readonly-borrow): 読むだけの引数へ渡したmutの列は、その後ずっと凍結される（呼び出しの間だけ読ませる形が無い）。その形が入ったら、wCatで輪を[]byteで受けてこの関数を消す
+func rCat(o mut []byte, w int, r mut []byte, a int, b int) int {
+    n := b - a
+    room := len(o) - w
+    n1 := if n <= room { n } else { room }
+    mut i := 0
+    while i < n1 {
+        o[w + i] = r[a + i]
+        i += 1
+    }
+    mut j := a + n1
+    while j < b {
+        o = append(o, r[j])
+        j += 1
+    }
+    return w + n
+}
+
+// 輪の位置s（mask済み）からn字をo[w:]へ書く。輪の端で2つの区間に分ける
+func wRing(o mut []byte, w int, r mut []byte, s int, n int) int {
+    m := if n < ringSize - s { n } else { ringSize - s }
+    w1 := rCat(mut o, w, mut r, s, s + m)
+    return rCat(mut o, w1, mut r, 0, n - m)
+}
+
+// src[a:a+n] を輪の位置w（mask前）から書く。輪の端で2つの区間に分ける
+func ringWrite(ring mut []byte, w int, src []byte, a int, n int) {
+    s := w & ringMask
+    m := if n < ringSize - s { n } else { ringSize - s }
+    mut j := 0
+    while j < m {
+        ring[s + j] = src[a + j]
+        j += 1
+    }
+    b := a + m
+    e := n - m
+    mut k := 0
+    while k < e {
+        ring[k] = src[b + k]
+        k += 1
+    }
+}
+
+// 項目の途中で、outへn字を足せる数を数えて進める（putを1字ずつ呼んだのと同じ結果: 上限を越える字の手前で止め、Largeの印を立てる）
+func outTake(d mut Dec, n int) int {
+    if !d.toOut || n == 0 {
+        return 0
+    }
+    room := d.lim - d.used - d.outW - 32
+    if n <= room {
+        d.outW += n
+        return n
+    }
+    d.toOut = false
+    d.large = true
+    r := if room > 0 { room } else { 0 }
+    d.outW += r
+    return r
+}
+
+// src[a:a+n] を行き先へ書く（putをn回呼んだのと同じ結果）
+func span(d mut Dec, src []byte, a int, n int, out mut []byte) {
+    if d.toRing {
+        room := TableMax - 32 - d.ringW
+        k := if n <= room { n } else { room }
+        ringWrite(mut d.ring, d.wpos + d.ringW, src, a, k)
+        d.ringW += k
+        if n > room {
+            d.ringOver = true
+        }
+    }
+    k := outTake(mut d, n)
+    d.ow = wCat(mut out, d.ow, src, a, a + k)
+}
+
+// 字句の名前か値を持つヘッダ（blk[p]は名前の添字の後）。idx = 名前の添字（0 = 名前も字句）・ix = 表に足す形か。次の位置を返す（壊れていれば < 0）
+func literal(d mut Dec, blk []byte, p int, idx int, ix bool, out mut []byte, sep []byte) int {
+    d.toRing = ix
+    d.ringW = 0
+    d.ringOver = false
+    d.toOut = !d.large
+    d.outW = 0
+    d.got = false
+    d.Si = 0
+    d.Ck = 0
+    mut q := p
+    if idx == 0 {
+        q = readStr(mut d, blk, q, mut out)
+        if q < 0 {
+            return q
+        }
+    } else if idx <= 61 {
+        nm := bytes(staticName(idx))
+        span(mut d, nm, 0, len(nm), mut out)
+        d.Si = idx
+        d.Ck = staticCk(idx)
+    } else {
+        k := idx - 62
+        if k >= d.n {
+            return 0 - 1
+        }
+        e := ((d.first + d.n - 1 - k) & (entMax - 1)) * 3
+        st := d.ents[e] & ringMask
+        for j <- iter.Range(0, d.ents[e + 1]) {
+            put(mut d, d.ring[(st + j) & ringMask], mut out)
+        }
+        d.Si = (d.ents[e] >> 16) & 255
+        d.Ck = (d.ents[e] >> ckShift) & CkName
+    }
+    nl := d.outW
+    rnl := d.ringW
+    if d.toOut {
+        mut j := 0
+        while j < len(sep) {
+            if d.ow < len(out) {
+                out[d.ow] = sep[j]
+            } else {
+                out = append(out, sep[j])
+            }
+            d.ow += 1
+            j += 1
+        }
+    }
+    if q >= len(blk) {
+        return 0 - 1
+    }
+    q = readStr(mut d, blk, q, mut out)
+    if q < 0 {
+        return q
+    }
+    if d.toOut {
+        d.used += d.outW + 32
+        d.got = true
+        d.Nl = nl
+        d.Vl = d.outW - nl
+    }
+    if ix {
+        add(mut d, rnl, d.ringW - rnl, d.Si)
+    }
+    return q
+}
+
+// 1バイトを行き先へ書く。表の項目は上限を越えたら書くのをやめる（表に入らない大きさ）。outは解いた量の上限を越えたらやめてLargeの印を立てる
+func put(d mut Dec, c byte, out mut []byte) {
+    if d.toRing {
+        if d.ringW < TableMax - 32 {
+            d.ring[(d.wpos + d.ringW) & ringMask] = c
+            d.ringW += 1
+        } else {
+            d.ringOver = true
+        }
+    }
+    if d.toOut {
+        if d.used + d.outW + 1 + 32 > d.lim {
+            d.toOut = false
+            d.large = true
+        } else {
+            if d.ow < len(out) {
+                out[d.ow] = c
+            } else {
+                out = append(out, c)
+            }
+            d.ow += 1
+            d.outW += 1
+        }
+    }
+}
+
+// 文字列（RFC 7541 5.2）を解いて行き先へ書く。次の位置を返す（壊れていれば < 0）
+func readStr(d mut Dec, blk []byte, p int, out mut []byte) int {
+    h := int(blk[p]) >= 0x80
+    n, q := readInt(blk, p, 7)
+    if q < 0 || n > len(blk) - q {
+        return 0 - 1
+    }
+    if !h {
+        span(mut d, blk, q, n, mut out)
+        return q + n
+    }
+    // 解いた字数はn × 8 ÷ 5以下（最短の符号は5ビット）。輪の空き（新しい項目の上限の内）に収まるなら、輪へ解いてから一括で書く
+    // 同じ符号化のバイト列を前に解いていれば、記憶した字を輪へ写す（hmGet）
+    if d.ringW + n * 8 / 5 <= TableMax - 32 {
+        d.hw = d.wpos + d.ringW
+        mut k := hmGet(mut d, blk, q, n)
+        if k < 0 {
+            d.fast = true
+            d.hk = 0
+            ok := huffDecode(mut d, blk, q, q + n, mut out)
+            d.fast = false
+            if !ok {
+                return 0 - 1
+            }
+            k = d.hk
+            hmPut(mut d, blk, q, n, k)
+        }
+        if d.toRing {
+            d.ringW += k
+        }
+        t := outTake(mut d, k)
+        d.ow = wRing(mut out, d.ow, mut d.ring, d.hw & ringMask, t)
+        return q + n
+    }
+    return if huffDecode(mut d, blk, q, q + n, mut out) { q + n } else { 0 - 1 }
+}
+
+// blk[q:q+n]（Huffmanの符号）を記憶から引き、当たれば解いた字を輪のd.hwから書いて字数を返す（外れ = -1）。
+// 比べるのは末尾から（:pathの字句は頭が共通で末尾が違うことが多い）
+func hmGet(d mut Dec, blk []byte, q int, n int) int {
+    if len(d.ents) < hmL + hmE + 1 {
+        return 0 - 1
+    }
+    mut e := 0
+    while e < hmE {
+        l := d.ents[hmL + e]
+        if l & 255 == n && n > 0 {
+            b := hmB + e * hmW
+            mut i := n
+            while i > 0 && d.ring[b + i - 1] == blk[q + i - 1] {
+                i -= 1
+            }
+            if i == 0 {
+                k := l >> 8
+                mut j := 0
+                while j < k {
+                    d.ring[(d.hw + j) & ringMask] = d.ring[b + hmEnc + j]
+                    j += 1
+                }
+                return k
+            }
+        }
+        e += 1
+    }
+    return 0 - 1
+}
+
+// 解いたblk[q:q+n]（字は輪のd.hwからk字）を記憶へ置く（大きいものと記憶の無いDecは置かない）
+func hmPut(d mut Dec, blk []byte, q int, n int, k int) {
+    if n == 0 || n > hmEnc || k > hmDec || len(d.ents) < hmL + hmE + 1 {
+        return
+    }
+    e := d.ents[hmL + hmE]
+    b := hmB + e * hmW
+    mut i := 0
+    while i < n {
+        d.ring[b + i] = blk[q + i]
+        i += 1
+    }
+    mut j := 0
+    while j < k {
+        d.ring[b + hmEnc + j] = d.ring[(d.hw + j) & ringMask]
+        j += 1
+    }
+    d.ents[hmL + e] = n | k << 8
+    d.ents[hmL + hmE] = (e + 1) & (hmE - 1)
+}
+
+// 正準Huffmanの符号の長さごとの数（長さ0〜30。2桁の16進）と、長さの順・同じ長さは記号の順に並べた記号（2桁の16進。最後の "--" = EOS）
+const huffCounts = "00000000000a1a20060005030206020300000003080d1a1d0c040f131d0004"
+const huffSyms = "303132616365696f737420252d2e2f333435363738393d415f62646667686c6d6e7072753a42434445464748494a4b4c4d4e4f5051525354555657596a6b71767778797a262a2c3b585a212228293f272b7c233e0024405b5d7e5e7d3c607b5cc3d0808283a2b8c2e0e299a1a7acb0b1b3d1d8d9e3e5e68184858688929a9ca0a3a4a9aaadb2b5b9babbbdbec4c6e4e8e90187898a8b8c8d8f93959697989b9d9ea5a6a8aeafb4b6b7bcbfc5e7ef098e9091949fabced7e1ecedc7cfeaebc0c1c8c9cacdd2d5dadbeef0f2f3ffcbccd3d4d6dddedff1f4f5f6f7f8fafbfcfdfe020304050607080b0c0e0f1011121314151718191a1b1c1d1e1f7fdcf90a0d16--"
+
+func hexv(c byte) int {
+    x := int(c)
+    return if x <= 0x39 { x - 0x30 } else { x - 0x61 + 10 }
+}
+
+func hex2(s []byte, i int) int {
+    return (hexv(s[i]) << 4) | hexv(s[i + 1])
+}
+
+// 先頭の12ビット（上位から）で引く表: 1項 = 4字で (記号1 << 12) | (記号2 << 4) | 使うビットの数。1字 = 6ビット（字 − 0x30・下位から。0x5Cの字はエスケープで書く）。12ビットに収まる符号を最大2つ解く。
+// 記号2 = 0は1つだけ（記号0の符号は13ビットなので2つ目には来ない）。ビットの数0 = 12ビットに収まらない符号の頭（1ビットずつの読みへ）。
+// テストのTestHuffTableが符号の表（huffCodes）から作り直して一致を見る
+const huffFast = ":<`0:<`0:<`0:<`0J<`0J<`0J<`0J<`0Z<`0Z<`0Z<`0Z<`0JH`0JH`0JH`0JH`0jH`0jH`0jH`0jH`0JI`0JI`0JI`0JI`0JJ`0JJ`0JJ`0JJ`0jK`0jK`0jK`0jK`0jL`0jL`0jL`0jL`0:M`0:M`0:M`0:M`0;8`0;8`0K9`0K9`0K;`0K;`0[;`0[;`0k;`0k;`0k<`0k<`0;=`0;=`0K=`0K=`0[=`0[=`0k=`0k=`0;>`0;>`0K>`0K>`0K?`0K?`0K@`0K@`0kG`0kG`0[H`0[H`0;I`0;I`0[I`0[I`0kI`0kI`0;J`0;J`0;K`0;K`0KK`0KK`0[K`0[K`0;L`0;L`0[L`0[L`0KM`0KM`0\\>`0\\@`0l@`0<A`0LA`0\\A`0lA`0<B`0LB`0\\B`0lB`0<C`0LC`0\\C`0lC`0<D`0LD`0\\D`0lD`0<E`0LE`0\\E`0lE`0LF`0\\J`0lJ`0LL`0\\M`0lM`0<N`0LN`0\\N`050`050`050`050`0:<a0:<a0:<a0:<a0J<a0J<a0J<a0J<a0Z<a0Z<a0Z<a0Z<a0JHa0JHa0JHa0JHa0jHa0jHa0jHa0jHa0JIa0JIa0JIa0JIa0JJa0JJa0JJa0JJa0jKa0jKa0jKa0jKa0jLa0jLa0jLa0jLa0:Ma0:Ma0:Ma0:Ma0;8a0;8a0K9a0K9a0K;a0K;a0[;a0[;a0k;a0k;a0k<a0k<a0;=a0;=a0K=a0K=a0[=a0[=a0k=a0k=a0;>a0;>a0K>a0K>a0K?a0K?a0K@a0K@a0kGa0kGa0[Ha0[Ha0;Ia0;Ia0[Ia0[Ia0kIa0kIa0;Ja0;Ja0;Ka0;Ka0KKa0KKa0[Ka0[Ka0;La0;La0[La0[La0KMa0KMa0\\>a0\\@a0l@a0<Aa0LAa0\\Aa0lAa0<Ba0LBa0\\Ba0lBa0<Ca0LCa0\\Ca0lCa0<Da0LDa0\\Da0lDa0<Ea0LEa0\\Ea0lEa0LFa0\\Ja0lJa0LLa0\\Ma0lMa0<Na0LNa0\\Na050a050a050a050a0:<b0:<b0:<b0:<b0J<b0J<b0J<b0J<b0Z<b0Z<b0Z<b0Z<b0JHb0JHb0JHb0JHb0jHb0jHb0jHb0jHb0JIb0JIb0JIb0JIb0JJb0JJb0JJb0JJb0jKb0jKb0jKb0jKb0jLb0jLb0jLb0jLb0:Mb0:Mb0:Mb0:Mb0;8b0;8b0K9b0K9b0K;b0K;b0[;b0[;b0k;b0k;b0k<b0k<b0;=b0;=b0K=b0K=b0[=b0[=b0k=b0k=b0;>b0;>b0K>b0K>b0K?b0K?b0K@b0K@b0kGb0kGb0[Hb0[Hb0;Ib0;Ib0[Ib0[Ib0kIb0kIb0;Jb0;Jb0;Kb0;Kb0KKb0KKb0[Kb0[Kb0;Lb0;Lb0[Lb0[Lb0KMb0KMb0\\>b0\\@b0l@b0<Ab0LAb0\\Ab0lAb0<Bb0LBb0\\Bb0lBb0<Cb0LCb0\\Cb0lCb0<Db0LDb0\\Db0lDb0<Eb0LEb0\\Eb0lEb0LFb0\\Jb0lJb0LLb0\\Mb0lMb0<Nb0LNb0\\Nb050b050b050b050b0:<Q1:<Q1:<Q1:<Q1J<Q1J<Q1J<Q1J<Q1Z<Q1Z<Q1Z<Q1Z<Q1JHQ1JHQ1JHQ1JHQ1jHQ1jHQ1jHQ1jHQ1JIQ1JIQ1JIQ1JIQ1JJQ1JJQ1JJQ1JJQ1jKQ1jKQ1jKQ1jKQ1jLQ1jLQ1jLQ1jLQ1:MQ1:MQ1:MQ1:MQ1;8Q1;8Q1K9Q1K9Q1K;Q1K;Q1[;Q1[;Q1k;Q1k;Q1k<Q1k<Q1;=Q1;=Q1K=Q1K=Q1[=Q1[=Q1k=Q1k=Q1;>Q1;>Q1K>Q1K>Q1K?Q1K?Q1K@Q1K@Q1kGQ1kGQ1[HQ1[HQ1;IQ1;IQ1[IQ1[IQ1kIQ1kIQ1;JQ1;JQ1;KQ1;KQ1KKQ1KKQ1[KQ1[KQ1;LQ1;LQ1[LQ1[LQ1KMQ1KMQ1\\>Q1\\@Q1l@Q1<AQ1LAQ1\\AQ1lAQ1<BQ1LBQ1\\BQ1lBQ1<CQ1LCQ1\\CQ1lCQ1<DQ1LDQ1\\DQ1lDQ1<EQ1LEQ1\\EQ1lEQ1LFQ1\\JQ1lJQ1LLQ1\\MQ1lMQ1<NQ1LNQ1\\NQ150Q150Q150Q150Q1:<S1:<S1:<S1:<S1J<S1J<S1J<S1J<S1Z<S1Z<S1Z<S1Z<S1JHS1JHS1JHS1JHS1jHS1jHS1jHS1jHS1JIS1JIS1JIS1JIS1JJS1JJS1JJS1JJS1jKS1jKS1jKS1jKS1jLS1jLS1jLS1jLS1:MS1:MS1:MS1:MS1;8S1;8S1K9S1K9S1K;S1K;S1[;S1[;S1k;S1k;S1k<S1k<S1;=S1;=S1K=S1K=S1[=S1[=S1k=S1k=S1;>S1;>S1K>S1K>S1K?S1K?S1K@S1K@S1kGS1kGS1[HS1[HS1;IS1;IS1[IS1[IS1kIS1kIS1;JS1;JS1;KS1;KS1KKS1KKS1[KS1[KS1;LS1;LS1[LS1[LS1KMS1KMS1\\>S1\\@S1l@S1<AS1LAS1\\AS1lAS1<BS1LBS1\\BS1lBS1<CS1LCS1\\CS1lCS1<DS1LDS1\\DS1lDS1<ES1LES1\\ES1lES1LFS1\\JS1lJS1LLS1\\MS1lMS1<NS1LNS1\\NS150S150S150S150S1:<U1:<U1:<U1:<U1J<U1J<U1J<U1J<U1Z<U1Z<U1Z<U1Z<U1JHU1JHU1JHU1JHU1jHU1jHU1jHU1jHU1JIU1JIU1JIU1JIU1JJU1JJU1JJU1JJU1jKU1jKU1jKU1jKU1jLU1jLU1jLU1jLU1:MU1:MU1:MU1:MU1;8U1;8U1K9U1K9U1K;U1K;U1[;U1[;U1k;U1k;U1k<U1k<U1;=U1;=U1K=U1K=U1[=U1[=U1k=U1k=U1;>U1;>U1K>U1K>U1K?U1K?U1K@U1K@U1kGU1kGU1[HU1[HU1;IU1;IU1[IU1[IU1kIU1kIU1;JU1;JU1;KU1;KU1KKU1KKU1[KU1[KU1;LU1;LU1[LU1[LU1KMU1KMU1\\>U1\\@U1l@U1<AU1LAU1\\AU1lAU1<BU1LBU1\\BU1lBU1<CU1LCU1\\CU1lCU1<DU1LDU1\\DU1lDU1<EU1LEU1\\EU1lEU1LFU1\\JU1lJU1LLU1\\MU1lMU1<NU1LNU1\\NU150U150U150U150U1:<Y1:<Y1:<Y1:<Y1J<Y1J<Y1J<Y1J<Y1Z<Y1Z<Y1Z<Y1Z<Y1JHY1JHY1JHY1JHY1jHY1jHY1jHY1jHY1JIY1JIY1JIY1JIY1JJY1JJY1JJY1JJY1jKY1jKY1jKY1jKY1jLY1jLY1jLY1jLY1:MY1:MY1:MY1:MY1;8Y1;8Y1K9Y1K9Y1K;Y1K;Y1[;Y1[;Y1k;Y1k;Y1k<Y1k<Y1;=Y1;=Y1K=Y1K=Y1[=Y1[=Y1k=Y1k=Y1;>Y1;>Y1K>Y1K>Y1K?Y1K?Y1K@Y1K@Y1kGY1kGY1[HY1[HY1;IY1;IY1[IY1[IY1kIY1kIY1;JY1;JY1;KY1;KY1KKY1KKY1[KY1[KY1;LY1;LY1[LY1[LY1KMY1KMY1\\>Y1\\@Y1l@Y1<AY1LAY1\\AY1lAY1<BY1LBY1\\BY1lBY1<CY1LCY1\\CY1lCY1<DY1LDY1\\DY1lDY1<EY1LEY1\\EY1lEY1LFY1\\JY1lJY1LLY1\\MY1lMY1<NY1LNY1\\NY150Y150Y150Y150Y1:<_1:<_1:<_1:<_1J<_1J<_1J<_1J<_1Z<_1Z<_1Z<_1Z<_1JH_1JH_1JH_1JH_1jH_1jH_1jH_1jH_1JI_1JI_1JI_1JI_1JJ_1JJ_1JJ_1JJ_1jK_1jK_1jK_1jK_1jL_1jL_1jL_1jL_1:M_1:M_1:M_1:M_1;8_1;8_1K9_1K9_1K;_1K;_1[;_1[;_1k;_1k;_1k<_1k<_1;=_1;=_1K=_1K=_1[=_1[=_1k=_1k=_1;>_1;>_1K>_1K>_1K?_1K?_1K@_1K@_1kG_1kG_1[H_1[H_1;I_1;I_1[I_1[I_1kI_1kI_1;J_1;J_1;K_1;K_1KK_1KK_1[K_1[K_1;L_1;L_1[L_1[L_1KM_1KM_1\\>_1\\@_1l@_1<A_1LA_1\\A_1lA_1<B_1LB_1\\B_1lB_1<C_1LC_1\\C_1lC_1<D_1LD_1\\D_1lD_1<E_1LE_1\\E_1lE_1LF_1\\J_1lJ_1LL_1\\M_1lM_1<N_1LN_1\\N_150_150_150_150_1:<c1:<c1:<c1:<c1J<c1J<c1J<c1J<c1Z<c1Z<c1Z<c1Z<c1JHc1JHc1JHc1JHc1jHc1jHc1jHc1jHc1JIc1JIc1JIc1JIc1JJc1JJc1JJc1JJc1jKc1jKc1jKc1jKc1jLc1jLc1jLc1jLc1:Mc1:Mc1:Mc1:Mc1;8c1;8c1K9c1K9c1K;c1K;c1[;c1[;c1k;c1k;c1k<c1k<c1;=c1;=c1K=c1K=c1[=c1[=c1k=c1k=c1;>c1;>c1K>c1K>c1K?c1K?c1K@c1K@c1kGc1kGc1[Hc1[Hc1;Ic1;Ic1[Ic1[Ic1kIc1kIc1;Jc1;Jc1;Kc1;Kc1KKc1KKc1[Kc1[Kc1;Lc1;Lc1[Lc1[Lc1KMc1KMc1\\>c1\\@c1l@c1<Ac1LAc1\\Ac1lAc1<Bc1LBc1\\Bc1lBc1<Cc1LCc1\\Cc1lCc1<Dc1LDc1\\Dc1lDc1<Ec1LEc1\\Ec1lEc1LFc1\\Jc1lJc1LLc1\\Mc1lMc1<Nc1LNc1\\Nc150c150c150c150c1:<d1:<d1:<d1:<d1J<d1J<d1J<d1J<d1Z<d1Z<d1Z<d1Z<d1JHd1JHd1JHd1JHd1jHd1jHd1jHd1jHd1JId1JId1JId1JId1JJd1JJd1JJd1JJd1jKd1jKd1jKd1jKd1jLd1jLd1jLd1jLd1:Md1:Md1:Md1:Md1;8d1;8d1K9d1K9d1K;d1K;d1[;d1[;d1k;d1k;d1k<d1k<d1;=d1;=d1K=d1K=d1[=d1[=d1k=d1k=d1;>d1;>d1K>d1K>d1K?d1K?d1K@d1K@d1kGd1kGd1[Hd1[Hd1;Id1;Id1[Id1[Id1kId1kId1;Jd1;Jd1;Kd1;Kd1KKd1KKd1[Kd1[Kd1;Ld1;Ld1[Ld1[Ld1KMd1KMd1\\>d1\\@d1l@d1<Ad1LAd1\\Ad1lAd1<Bd1LBd1\\Bd1lBd1<Cd1LCd1\\Cd1lCd1<Dd1LDd1\\Dd1lDd1<Ed1LEd1\\Ed1lEd1LFd1\\Jd1lJd1LLd1\\Md1lMd1<Nd1LNd1\\Nd150d150d150d150d1;<P0;<P0K<P0K<P0[<P0[<P0KHP0KHP0kHP0kHP0KIP0KIP0KJP0KJP0kKP0kKP0kLP0kLP0;MP0;MP0<8P0L9P0L;P0\\;P0l;P0l<P0<=P0L=P0\\=P0l=P0<>P0L>P0L?P0L@P0lGP0\\HP0<IP0\\IP0lIP0<JP0<KP0LKP0\\KP0<LP0\\LP0LMP060P060P060P060P060P060P060P060P060P060P060P060P060P060P060P060P060P060P0;<U0;<U0K<U0K<U0[<U0[<U0KHU0KHU0kHU0kHU0KIU0KIU0KJU0KJU0kKU0kKU0kLU0kLU0;MU0;MU0<8U0L9U0L;U0\\;U0l;U0l<U0<=U0L=U0\\=U0l=U0<>U0L>U0L?U0L@U0lGU0\\HU0<IU0\\IU0lIU0<JU0<KU0LKU0\\KU0<LU0\\LU0LMU060U060U060U060U060U060U060U060U060U060U060U060U060U060U060U060U060U060U0;<]0;<]0K<]0K<]0[<]0[<]0KH]0KH]0kH]0kH]0KI]0KI]0KJ]0KJ]0kK]0kK]0kL]0kL]0;M]0;M]0<8]0L9]0L;]0\\;]0l;]0l<]0<=]0L=]0\\=]0l=]0<>]0L>]0L?]0L@]0lG]0\\H]0<I]0\\I]0lI]0<J]0<K]0LK]0\\K]0<L]0\\L]0LM]060]060]060]060]060]060]060]060]060]060]060]060]060]060]060]060]060]060]0;<^0;<^0K<^0K<^0[<^0[<^0KH^0KH^0kH^0kH^0KI^0KI^0KJ^0KJ^0kK^0kK^0kL^0kL^0;M^0;M^0<8^0L9^0L;^0\\;^0l;^0l<^0<=^0L=^0\\=^0l=^0<>^0L>^0L?^0L@^0lG^0\\H^0<I^0\\I^0lI^0<J^0<K^0LK^0\\K^0<L^0\\L^0LM^060^060^060^060^060^060^060^060^060^060^060^060^060^060^060^060^060^060^0;<_0;<_0K<_0K<_0[<_0[<_0KH_0KH_0kH_0kH_0KI_0KI_0KJ_0KJ_0kK_0kK_0kL_0kL_0;M_0;M_0<8_0L9_0L;_0\\;_0l;_0l<_0<=_0L=_0\\=_0l=_0<>_0L>_0L?_0L@_0lG_0\\H_0<I_0\\I_0lI_0<J_0<K_0LK_0\\K_0<L_0\\L_0LM_060_060_060_060_060_060_060_060_060_060_060_060_060_060_060_060_060_060_0;<c0;<c0K<c0K<c0[<c0[<c0KHc0KHc0kHc0kHc0KIc0KIc0KJc0KJc0kKc0kKc0kLc0kLc0;Mc0;Mc0<8c0L9c0L;c0\\;c0l;c0l<c0<=c0L=c0\\=c0l=c0<>c0L>c0L?c0L@c0lGc0\\Hc0<Ic0\\Ic0lIc0<Jc0<Kc0LKc0\\Kc0<Lc0\\Lc0LMc060c060c060c060c060c060c060c060c060c060c060c060c060c060c060c060c060c060c0;<d0;<d0K<d0K<d0[<d0[<d0KHd0KHd0kHd0kHd0KId0KId0KJd0KJd0kKd0kKd0kLd0kLd0;Md0;Md0<8d0L9d0L;d0\\;d0l;d0l<d0<=d0L=d0\\=d0l=d0<>d0L>d0L?d0L@d0lGd0\\Hd0<Id0\\Id0lId0<Jd0<Kd0LKd0\\Kd0<Ld0\\Ld0LMd060d060d060d060d060d060d060d060d060d060d060d060d060d060d060d060d060d060d0;<e0;<e0K<e0K<e0[<e0[<e0KHe0KHe0kHe0kHe0KIe0KIe0KJe0KJe0kKe0kKe0kLe0kLe0;Me0;Me0<8e0L9e0L;e0\\;e0l;e0l<e0<=e0L=e0\\=e0l=e0<>e0L>e0L?e0L@e0lGe0\\He0<Ie0\\Ie0lIe0<Je0<Ke0LKe0\\Ke0<Le0\\Le0LMe060e060e060e060e060e060e060e060e060e060e060e060e060e060e060e060e060e060e0;<f0;<f0K<f0K<f0[<f0[<f0KHf0KHf0kHf0kHf0KIf0KIf0KJf0KJf0kKf0kKf0kLf0kLf0;Mf0;Mf0<8f0L9f0L;f0\\;f0l;f0l<f0<=f0L=f0\\=f0l=f0<>f0L>f0L?f0L@f0lGf0\\Hf0<If0\\If0lIf0<Jf0<Kf0LKf0\\Kf0<Lf0\\Lf0LMf060f060f060f060f060f060f060f060f060f060f060f060f060f060f060f060f060f060f0;<g0;<g0K<g0K<g0[<g0[<g0KHg0KHg0kHg0kHg0KIg0KIg0KJg0KJg0kKg0kKg0kLg0kLg0;Mg0;Mg0<8g0L9g0L;g0\\;g0l;g0l<g0<=g0L=g0\\=g0l=g0<>g0L>g0L?g0L@g0lGg0\\Hg0<Ig0\\Ig0lIg0<Jg0<Kg0LKg0\\Kg0<Lg0\\Lg0LMg060g060g060g060g060g060g060g060g060g060g060g060g060g060g060g060g060g060g0;<h0;<h0K<h0K<h0[<h0[<h0KHh0KHh0kHh0kHh0KIh0KIh0KJh0KJh0kKh0kKh0kLh0kLh0;Mh0;Mh0<8h0L9h0L;h0\\;h0l;h0l<h0<=h0L=h0\\=h0l=h0<>h0L>h0L?h0L@h0lGh0\\Hh0<Ih0\\Ih0lIh0<Jh0<Kh0LKh0\\Kh0<Lh0\\Lh0LMh060h060h060h060h060h060h060h060h060h060h060h060h060h060h060h060h060h060h0;<i0;<i0K<i0K<i0[<i0[<i0KHi0KHi0kHi0kHi0KIi0KIi0KJi0KJi0kKi0kKi0kLi0kLi0;Mi0;Mi0<8i0L9i0L;i0\\;i0l;i0l<i0<=i0L=i0\\=i0l=i0<>i0L>i0L?i0L@i0lGi0\\Hi0<Ii0\\Ii0lIi0<Ji0<Ki0LKi0\\Ki0<Li0\\Li0LMi060i060i060i060i060i060i060i060i060i060i060i060i060i060i060i060i060i060i0;<m0;<m0K<m0K<m0[<m0[<m0KHm0KHm0kHm0kHm0KIm0KIm0KJm0KJm0kKm0kKm0kLm0kLm0;Mm0;Mm0<8m0L9m0L;m0\\;m0l;m0l<m0<=m0L=m0\\=m0l=m0<>m0L>m0L?m0L@m0lGm0\\Hm0<Im0\\Im0lIm0<Jm0<Km0LKm0\\Km0<Lm0\\Lm0LMm060m060m060m060m060m060m060m060m060m060m060m060m060m060m060m060m060m060m0;<11;<11K<11K<11[<11[<11KH11KH11kH11kH11KI11KI11KJ11KJ11kK11kK11kL11kL11;M11;M11<811L911L;11\\;11l;11l<11<=11L=11\\=11l=11<>11L>11L?11L@11lG11\\H11<I11\\I11lI11<J11<K11LK11\\K11<L11\\L11LM11601160116011601160116011601160116011601160116011601160116011601160116011;<O1;<O1K<O1K<O1[<O1[<O1KHO1KHO1kHO1kHO1KIO1KIO1KJO1KJO1kKO1kKO1kLO1kLO1;MO1;MO1<8O1L9O1L;O1\\;O1l;O1l<O1<=O1L=O1\\=O1l=O1<>O1L>O1L?O1L@O1lGO1\\HO1<IO1\\IO1lIO1<JO1<KO1LKO1\\KO1<LO1\\LO1LMO160O160O160O160O160O160O160O160O160O160O160O160O160O160O160O160O160O160O1;<R1;<R1K<R1K<R1[<R1[<R1KHR1KHR1kHR1kHR1KIR1KIR1KJR1KJR1kKR1kKR1kLR1kLR1;MR1;MR1<8R1L9R1L;R1\\;R1l;R1l<R1<=R1L=R1\\=R1l=R1<>R1L>R1L?R1L@R1lGR1\\HR1<IR1\\IR1lIR1<JR1<KR1LKR1\\KR1<LR1\\LR1LMR160R160R160R160R160R160R160R160R160R160R160R160R160R160R160R160R160R160R1;<T1;<T1K<T1K<T1[<T1[<T1KHT1KHT1kHT1kHT1KIT1KIT1KJT1KJT1kKT1kKT1kLT1kLT1;MT1;MT1<8T1L9T1L;T1\\;T1l;T1l<T1<=T1L=T1\\=T1l=T1<>T1L>T1L?T1L@T1lGT1\\HT1<IT1\\IT1lIT1<JT1<KT1LKT1\\KT1<LT1\\LT1LMT160T160T160T160T160T160T160T160T160T160T160T160T160T160T160T160T160T160T1;<V1;<V1K<V1K<V1[<V1[<V1KHV1KHV1kHV1kHV1KIV1KIV1KJV1KJV1kKV1kKV1kLV1kLV1;MV1;MV1<8V1L9V1L;V1\\;V1l;V1l<V1<=V1L=V1\\=V1l=V1<>V1L>V1L?V1L@V1lGV1\\HV1<IV1\\IV1lIV1<JV1<KV1LKV1\\KV1<LV1\\LV1LMV160V160V160V160V160V160V160V160V160V160V160V160V160V160V160V160V160V160V1;<W1;<W1K<W1K<W1[<W1[<W1KHW1KHW1kHW1kHW1KIW1KIW1KJW1KJW1kKW1kKW1kLW1kLW1;MW1;MW1<8W1L9W1L;W1\\;W1l;W1l<W1<=W1L=W1\\=W1l=W1<>W1L>W1L?W1L@W1lGW1\\HW1<IW1\\IW1lIW1<JW1<KW1LKW1\\KW1<LW1\\LW1LMW160W160W160W160W160W160W160W160W160W160W160W160W160W160W160W160W160W160W1;<X1;<X1K<X1K<X1[<X1[<X1KHX1KHX1kHX1kHX1KIX1KIX1KJX1KJX1kKX1kKX1kLX1kLX1;MX1;MX1<8X1L9X1L;X1\\;X1l;X1l<X1<=X1L=X1\\=X1l=X1<>X1L>X1L?X1L@X1lGX1\\HX1<IX1\\IX1lIX1<JX1<KX1LKX1\\KX1<LX1\\LX1LMX160X160X160X160X160X160X160X160X160X160X160X160X160X160X160X160X160X160X1;<\\1;<\\1K<\\1K<\\1[<\\1[<\\1KH\\1KH\\1kH\\1kH\\1KI\\1KI\\1KJ\\1KJ\\1kK\\1kK\\1kL\\1kL\\1;M\\1;M\\1<8\\1L9\\1L;\\1\\;\\1l;\\1l<\\1<=\\1L=\\1\\=\\1l=\\1<>\\1L>\\1L?\\1L@\\1lG\\1\\H\\1<I\\1\\I\\1lI\\1<J\\1<K\\1LK\\1\\K\\1<L\\1\\L\\1LM\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\160\\1;<]1;<]1K<]1K<]1[<]1[<]1KH]1KH]1kH]1kH]1KI]1KI]1KJ]1KJ]1kK]1kK]1kL]1kL]1;M]1;M]1<8]1L9]1L;]1\\;]1l;]1l<]1<=]1L=]1\\=]1l=]1<>]1L>]1L?]1L@]1lG]1\\H]1<I]1\\I]1lI]1<J]1<K]1LK]1\\K]1<L]1\\L]1LM]160]160]160]160]160]160]160]160]160]160]160]160]160]160]160]160]160]160]1;<^1;<^1K<^1K<^1[<^1[<^1KH^1KH^1kH^1kH^1KI^1KI^1KJ^1KJ^1kK^1kK^1kL^1kL^1;M^1;M^1<8^1L9^1L;^1\\;^1l;^1l<^1<=^1L=^1\\=^1l=^1<>^1L>^1L?^1L@^1lG^1\\H^1<I^1\\I^1lI^1<J^1<K^1LK^1\\K^1<L^1\\L^1LM^160^160^160^160^160^160^160^160^160^160^160^160^160^160^160^160^160^160^1;<`1;<`1K<`1K<`1[<`1[<`1KH`1KH`1kH`1kH`1KI`1KI`1KJ`1KJ`1kK`1kK`1kL`1kL`1;M`1;M`1<8`1L9`1L;`1\\;`1l;`1l<`1<=`1L=`1\\=`1l=`1<>`1L>`1L?`1L@`1lG`1\\H`1<I`1\\I`1lI`1<J`1<K`1LK`1\\K`1<L`1\\L`1LM`160`160`160`160`160`160`160`160`160`160`160`160`160`160`160`160`160`160`1;<b1;<b1K<b1K<b1[<b1[<b1KHb1KHb1kHb1kHb1KIb1KIb1KJb1KJb1kKb1kKb1kLb1kLb1;Mb1;Mb1<8b1L9b1L;b1\\;b1l;b1l<b1<=b1L=b1\\=b1l=b1<>b1L>b1L?b1L@b1lGb1\\Hb1<Ib1\\Ib1lIb1<Jb1<Kb1LKb1\\Kb1<Lb1\\Lb1LMb160b160b160b160b160b160b160b160b160b160b160b160b160b160b160b160b160b160b1;<e1;<e1K<e1K<e1[<e1[<e1KHe1KHe1kHe1kHe1KIe1KIe1KJe1KJe1kKe1kKe1kLe1kLe1;Me1;Me1<8e1L9e1L;e1\\;e1l;e1l<e1<=e1L=e1\\=e1l=e1<>e1L>e1L?e1L@e1lGe1\\He1<Ie1\\Ie1lIe1<Je1<Ke1LKe1\\Ke1<Le1\\Le1LMe160e160e160e160e160e160e160e160e160e160e160e160e160e160e160e160e160e160e1<<j0L<j0\\<j0LHj0lHj0LIj0LJj0lKj0lLj0<Mj070j070j070j070j070j070j070j070j070j070j070j070j070j070j070j070j070j070j070j070j070j070j0<<21L<21\\<21LH21lH21LI21LJ21lK21lL21<M217021702170217021702170217021702170217021702170217021702170217021702170217021702170217021<<31L<31\\<31LH31lH31LI31LJ31lK31lL31<M317031703170317031703170317031703170317031703170317031703170317031703170317031703170317031<<41L<41\\<41LH41lH41LI41LJ41lK41lL41<M417041704170417041704170417041704170417041704170417041704170417041704170417041704170417041<<51L<51\\<51LH51lH51LI51LJ51lK51lL51<M517051705170517051705170517051705170517051705170517051705170517051705170517051705170517051<<61L<61\\<61LH61lH61LI61LJ61lK61lL61<M617061706170617061706170617061706170617061706170617061706170617061706170617061706170617061<<71L<71\\<71LH71lH71LI71LJ71lK71lL71<M717071707170717071707170717071707170717071707170717071707170717071707170717071707170717071<<81L<81\\<81LH81lH81LI81LJ81lK81lL81<M817081708170817081708170817081708170817081708170817081708170817081708170817081708170817081<<91L<91\\<91LH91lH91LI91LJ91lK91lL91<M917091709170917091709170917091709170917091709170917091709170917091709170917091709170917091<<:1L<:1\\<:1LH:1lH:1LI:1LJ:1lK:1lL:1<M:170:170:170:170:170:170:170:170:170:170:170:170:170:170:170:170:170:170:170:170:170:170:1<<;1L<;1\\<;1LH;1lH;1LI;1LJ;1lK;1lL;1<M;170;170;170;170;170;170;170;170;170;170;170;170;170;170;170;170;170;170;170;170;170;170;1<<<1L<<1\\<<1LH<1lH<1LI<1LJ<1lK<1lL<1<M<170<170<170<170<170<170<170<170<170<170<170<170<170<170<170<170<170<170<170<170<170<170<1<<=1L<=1\\<=1LH=1lH=1LI=1LJ=1lK=1lL=1<M=170=170=170=170=170=170=170=170=170=170=170=170=170=170=170=170=170=170=170=170=170=170=1<<>1L<>1\\<>1LH>1lH>1LI>1LJ>1lK>1lL>1<M>170>170>170>170>170>170>170>170>170>170>170>170>170>170>170>170>170>170>170>170>170>170>1<<?1L<?1\\<?1LH?1lH?1LI?1LJ?1lK?1lL?1<M?170?170?170?170?170?170?170?170?170?170?170?170?170?170?170?170?170?170?170?170?170?170?1<<@1L<@1\\<@1LH@1lH@1LI@1LJ@1lK@1lL@1<M@170@170@170@170@170@170@170@170@170@170@170@170@170@170@170@170@170@170@170@170@170@170@1<<A1L<A1\\<A1LHA1lHA1LIA1LJA1lKA1lLA1<MA170A170A170A170A170A170A170A170A170A170A170A170A170A170A170A170A170A170A170A170A170A170A1<<B1L<B1\\<B1LHB1lHB1LIB1LJB1lKB1lLB1<MB170B170B170B170B170B170B170B170B170B170B170B170B170B170B170B170B170B170B170B170B170B170B1<<C1L<C1\\<C1LHC1lHC1LIC1LJC1lKC1lLC1<MC170C170C170C170C170C170C170C170C170C170C170C170C170C170C170C170C170C170C170C170C170C170C1<<D1L<D1\\<D1LHD1lHD1LID1LJD1lKD1lLD1<MD170D170D170D170D170D170D170D170D170D170D170D170D170D170D170D170D170D170D170D170D170D170D1<<E1L<E1\\<E1LHE1lHE1LIE1LJE1lKE1lLE1<ME170E170E170E170E170E170E170E170E170E170E170E170E170E170E170E170E170E170E170E170E170E170E1<<F1L<F1\\<F1LHF1lHF1LIF1LJF1lKF1lLF1<MF170F170F170F170F170F170F170F170F170F170F170F170F170F170F170F170F170F170F170F170F170F170F1<<G1L<G1\\<G1LHG1lHG1LIG1LJG1lKG1lLG1<MG170G170G170G170G170G170G170G170G170G170G170G170G170G170G170G170G170G170G170G170G170G170G1<<I1L<I1\\<I1LHI1lHI1LII1LJI1lKI1lLI1<MI170I170I170I170I170I170I170I170I170I170I170I170I170I170I170I170I170I170I170I170I170I170I1<<Z1L<Z1\\<Z1LHZ1lHZ1LIZ1LJZ1lKZ1lLZ1<MZ170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z170Z1<<[1L<[1\\<[1LH[1lH[1LI[1LJ[1lK[1lL[1<M[170[170[170[170[170[170[170[170[170[170[170[170[170[170[170[170[170[170[170[170[170[170[1<<a1L<a1\\<a1LHa1lHa1LIa1LJa1lKa1lLa1<Ma170a170a170a170a170a170a170a170a170a170a170a170a170a170a170a170a170a170a170a170a170a170a1<<f1L<f1\\<f1LHf1lHf1LIf1LJf1lKf1lLf1<Mf170f170f170f170f170f170f170f170f170f170f170f170f170f170f170f170f170f170f170f170f170f170f1<<g1L<g1\\<g1LHg1lHg1LIg1LJg1lKg1lLg1<Mg170g170g170g170g170g170g170g170g170g170g170g170g170g170g170g170g170g170g170g170g170g170g1<<h1L<h1\\<h1LHh1lHh1LIh1LJh1lKh1lLh1<Mh170h170h170h170h170h170h170h170h170h170h170h170h170h170h170h170h170h170h170h170h170h170h1<<i1L<i1\\<i1LHi1lHi1LIi1LJi1lKi1lLi1<Mi170i170i170i170i170i170i170i170i170i170i170i170i170i170i170i170i170i170i170i170i170i170i1<<j1L<j1\\<j1LHj1lHj1LIj1LJj1lKj1lLj1<Mj170j170j170j170j170j170j170j170j170j170j170j170j170j170j170j170j170j170j170j170j170j170j180V080V080V080V080V080V080V080V080V080V080V080V080V080V080V080V080Z080Z080Z080Z080Z080Z080Z080Z080Z080Z080Z080Z080Z080Z080Z080Z080\\080\\080\\080\\080\\080\\080\\080\\080\\080\\080\\080\\080\\080\\080\\080\\080k080k080k080k080k080k080k080k080k080k080k080k080k080k080k080k080H180H180H180H180H180H180H180H180H180H180H180H180H180H180H180H180J180J180J180J180J180J180J180J180J180J180J180J180J180J180J180J1:0Q0:0Q0:0Q0:0Q0:0R0:0R0:0R0:0R0:0X0:0X0:0X0:0X0:0Y0:0Y0:0Y0:0Y0:0o0:0o0:0o0:0o0;0W0;0W0;0[0;0[0;0l1;0l1<0S0<0n00000000000000000"
+
+// huffFastの1項（4字・分岐なし）
+func fast4(s []byte, i int) int {
+    return (int(s[i]) - 48) | (int(s[i + 1]) - 48) << 6 | (int(s[i + 2]) - 48) << 12 | (int(s[i + 3]) - 48) << 18
+}
+
+// blk[a:b]のHuffmanの符号を解く（RFC 7541 5.2・付録B）。12ビットに収まる符号は表（huffFast）を1回引き、最大2字を出す。
+// 長い符号と、残りのビットが足りない末尾は、上位のビットから1ビットずつ長さごとの符号の始まりと比べる（puffの形）
+func huffDecode(d mut Dec, blk []byte, a int, b int, out mut []byte) bool {
+    ft := bytes(huffFast)
+    cs := bytes(huffCounts)
+    ss := bytes(huffSyms)
+    // 読んだまだ使っていないビット（下位nbビット・上位のビットが先）
+    mut acc := 0
+    mut nb := 0
+    mut i := a
+    while true {
+        while nb <= 48 && i < b {
+            acc = (acc << 8) | int(blk[i])
+            nb += 8
+            i += 1
+        }
+        if nb == 0 {
+            return true
+        }
+        pk := if nb >= 12 { acc >> (nb - 12) } else { (acc << (12 - nb)) & 4095 }
+        e := fast4(ft, pk * 4)
+        ln := e & 15
+        if ln != 0 && ln <= nb {
+            hput(mut d, byte(e >> 12), mut out)
+            c2 := (e >> 4) & 255
+            if c2 != 0 {
+                hput(mut d, byte(c2), mut out)
+            }
+            nb -= ln
+            acc = acc & ((1 << nb) - 1)
+        } else {
+            mut code := 0
+            mut first := 0
+            mut index := 0
+            mut l := 0
+            mut more := true
+            while more {
+                // ここへ来るときは、入力が尽きたか、48ビットを越えて読んである（最長の符号は30ビット）。ビットが尽きたら入力の終わり
+                if nb == 0 {
+                    // 埋め草: 7ビット以下で、全部1（EOSの頭）
+                    return l <= 7 && (code >> 1) == (1 << l) - 1
+                }
+                nb -= 1
+                code = code | ((acc >> nb) & 1)
+                acc = acc & ((1 << nb) - 1)
+                l += 1
+                cnt := hex2(cs, l * 2)
+                if code - cnt < first {
+                    at := (index + (code - first)) * 2
+                    if ss[at] == byte(0x2d) {
+                        // EOSは符号の中に現れてはいけない
+                        return false
+                    }
+                    hput(mut d, byte(hex2(ss, at)), mut out)
+                    more = false
+                } else {
+                    index += cnt
+                    first = (first + cnt) << 1
+                    code = code << 1
+                    if l >= 30 {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    return true
+}
+
+// Huffmanの1字: 速い道は輪の空きへ、それ以外はput
+func hput(d mut Dec, c byte, out mut []byte) {
+    if d.fast {
+        d.ring[(d.hw + d.hk) & ringMask] = c
+        d.hk += 1
+    } else {
+        put(mut d, c, mut out)
+    }
+}
+
+// 輪のwposに書いた名前nlと値vlの項目を表に足す（RFC 7541 4.4: 入らない大きさなら表を空にする）。
+// si = 名前の静的表の添字（無ければ0）。項目の始まりの上位のビットに置き、添字で引いたときにSiへ出す
+func add(d mut Dec, nl int, vl int, si int) {
+    d.Gen += 1
+    s := nl + vl + 32
+    if d.ringOver || s > d.max {
+        evict(mut d, d.max + 1)
+        return
+    }
+    evict(mut d, s)
+    e := ((d.first + d.n) & (entMax - 1)) * 3
+    d.ents[e] = d.wpos | si << 16
+    d.le = e
+    d.ents[e + 1] = nl
+    d.ents[e + 2] = vl
+    d.n += 1
+    d.size += s
+    d.wpos = (d.wpos + nl + vl) & ringMask
+}
+
+// 大きさの和 + room が上限以下になるまで古い項目を外す
+func evict(d mut Dec, room int) {
+    while d.n > 0 && d.size + room > d.max {
+        e := d.first * 3
+        d.size -= d.ents[e + 1] + d.ents[e + 2] + 32
+        d.first = (d.first + 1) & (entMax - 1)
+        d.n -= 1
+    }
+}
+
+// 直前のNextが表に足した項目に、検査済みの印ck（CkName | CkValue の組み合わせ）を付ける。呼び手は、Nextが書いた欄の名前と値の
+// その側を検査して通したときだけ付ける。項目のバイト列は足してから追い出されるまで変わらないので、同じ項目から来た欄の同じ検査は同じ結果になる。
+// 足していなければ何もしない
+func Mark(d mut Dec, ck int) {
+    if d.le >= 0 {
+        d.ents[d.le] = d.ents[d.le] | ck << ckShift
+    }
+}
+
+// 静的表の添字iの名前の印: 疑似ヘッダの名前（1〜14 — ':' で始まる）の他は、小文字のtcharだけ（TestStaticCkが確かめる）。
+// 静的表の値は全部CkValueを満たす（同じテスト）
+func staticCk(i int) int {
+    return if i >= 15 { CkName } else { 0 }
+}
+
+// 静的表（RFC 7541 付録A）の名前。i = 1〜61
+func staticName(i int) string {
+    return switch i {
+    case 1: ":authority"
+    case 2: ":method"
+    case 3: ":method"
+    case 4: ":path"
+    case 5: ":path"
+    case 6: ":scheme"
+    case 7: ":scheme"
+    case 8: ":status"
+    case 9: ":status"
+    case 10: ":status"
+    case 11: ":status"
+    case 12: ":status"
+    case 13: ":status"
+    case 14: ":status"
+    case 15: "accept-charset"
+    case 16: "accept-encoding"
+    case 17: "accept-language"
+    case 18: "accept-ranges"
+    case 19: "accept"
+    case 20: "access-control-allow-origin"
+    case 21: "age"
+    case 22: "allow"
+    case 23: "authorization"
+    case 24: "cache-control"
+    case 25: "content-disposition"
+    case 26: "content-encoding"
+    case 27: "content-language"
+    case 28: "content-length"
+    case 29: "content-location"
+    case 30: "content-range"
+    case 31: "content-type"
+    case 32: "cookie"
+    case 33: "date"
+    case 34: "etag"
+    case 35: "expect"
+    case 36: "expires"
+    case 37: "from"
+    case 38: "host"
+    case 39: "if-match"
+    case 40: "if-modified-since"
+    case 41: "if-none-match"
+    case 42: "if-range"
+    case 43: "if-unmodified-since"
+    case 44: "last-modified"
+    case 45: "link"
+    case 46: "location"
+    case 47: "max-forwards"
+    case 48: "proxy-authenticate"
+    case 49: "proxy-authorization"
+    case 50: "range"
+    case 51: "referer"
+    case 52: "refresh"
+    case 53: "retry-after"
+    case 54: "server"
+    case 55: "set-cookie"
+    case 56: "strict-transport-security"
+    case 57: "transfer-encoding"
+    case 58: "user-agent"
+    case 59: "vary"
+    case 60: "via"
+    case 61: "www-authenticate"
+    default: ""
+    }
+}
+
+// 静的表の値
+func staticValue(i int) string {
+    return switch i {
+    case 1: ""
+    case 2: "GET"
+    case 3: "POST"
+    case 4: "/"
+    case 5: "/index.html"
+    case 6: "http"
+    case 7: "https"
+    case 8: "200"
+    case 9: "204"
+    case 10: "206"
+    case 11: "304"
+    case 12: "400"
+    case 13: "404"
+    case 14: "500"
+    case 15: ""
+    case 16: "gzip, deflate"
+    case 17: ""
+    case 18: ""
+    case 19: ""
+    case 20: ""
+    case 21: ""
+    case 22: ""
+    case 23: ""
+    case 24: ""
+    case 25: ""
+    case 26: ""
+    case 27: ""
+    case 28: ""
+    case 29: ""
+    case 30: ""
+    case 31: ""
+    case 32: ""
+    case 33: ""
+    case 34: ""
+    case 35: ""
+    case 36: ""
+    case 37: ""
+    case 38: ""
+    case 39: ""
+    case 40: ""
+    case 41: ""
+    case 42: ""
+    case 43: ""
+    case 44: ""
+    case 45: ""
+    case 46: ""
+    case 47: ""
+    case 48: ""
+    case 49: ""
+    case 50: ""
+    case 51: ""
+    case 52: ""
+    case 53: ""
+    case 54: ""
+    case 55: ""
+    case 56: ""
+    case 57: ""
+    case 58: ""
+    case 59: ""
+    case 60: ""
+    case 61: ""
+    default: ""
+    }
+}
+
+// 整数vを、前置きのビットを除いた上位のビットhiと、下位nビットの前置きで書く（RFC 7541 5.1）
+func putInt(out mut []byte, hi int, n int, v int) {
+    mask := (1 << n) - 1
+    if v < mask {
+        out = append(out, byte(hi | v))
+        return
+    }
+    out = append(out, byte(hi | mask))
+    mut x := v - mask
+    while x >= 0x80 {
+        out = append(out, byte((x & 0x7f) | 0x80))
+        x = x >> 7
+    }
+    out = append(out, byte(x))
+}
+
+// :statusのヘッダを積む。静的表にある値（200・204・206・304・400・404・500）は添字1バイト
+func Status(out mut []byte, code int) {
+    idx := switch code {
+    case 200: 8
+    case 204: 9
+    case 206: 10
+    case 304: 11
+    case 400: 12
+    case 404: 13
+    case 500: 14
+    default: 0
+    }
+    if idx != 0 {
+        out = append(out, byte(0x80 | idx))
+        return
+    }
+    // 表に足さない字句（名前は静的表の8番）・値は3桁
+    putInt(mut out, 0, 4, 8)
+    out = append(out, byte(3))
+    out = append(out, byte(0x30 + (code / 100) % 10))
+    out = append(out, byte(0x30 + (code / 10) % 10))
+    out = append(out, byte(0x30 + code % 10))
+}
+
+// ヘッダ1つを、表に足さない字句（RFC 7541 6.2.2）で積む。名前は小文字にして書く（HTTP/2の名前は小文字）。名前が静的表にあれば添字で書く。
+// huff = 値をHuffmanで符号化する（短くならなければ字句のまま）
+func Field(out mut []byte, name []byte, value []byte, huff bool) {
+    idx := nameIndex(name)
+    if idx != 0 {
+        putInt(mut out, 0, 4, idx)
+    } else {
+        out = append(out, byte(0))
+        putInt(mut out, 0, 7, len(name))
+        for i <- iter.Range(0, len(name)) {
+            out = append(out, lower(name[i]))
+        }
+    }
+    putStr(mut out, value, huff)
+}
+
+// 文字列を字句のまま積む（長さの前置き + バイト列）
+func Str(out mut []byte, s []byte) {
+    putInt(mut out, 0, 7, len(s))
+    appendAll(mut out, s)
+}
+
+// 文字列を積む。huffで、Huffmanの方が短ければHuffmanで
+func putStr(out mut []byte, s []byte, huff bool) {
+    if huff {
+        n := huffLen(s)
+        if n < len(s) {
+            putInt(mut out, 0x80, 7, n)
+            huffEncode(mut out, s)
+            return
+        }
+    }
+    putInt(mut out, 0, 7, len(s))
+    appendAll(mut out, s)
+}
+
+func lower(c byte) byte {
+    x := int(c)
+    return if x >= 0x41 && x <= 0x5a { byte(x + 0x20) } else { c }
+}
+
+// 静的表の名前の長さ（添字1〜61の順。各バイト = 長さ + 64）。nameIndexが長さの合う添字だけstaticNameを引くため
+const staticLens = "JGGEEGGGGGGGGGNOOMF[CEMMSPPNPMLFDDFGDDHQMHSMDHLRSEGGKFJYQJDCP"
+
+// 名前（大小を無視）の静的表の最初の添字（無ければ0）
+func nameIndex(name []byte) int {
+    ls := bytes(staticLens)
+    n := len(name) + 64
+    for i <- iter.Range(1, 62) {
+        if int(ls[i - 1]) == n {
+            s := bytes(staticName(i))
+            mut j := 0
+            while j < len(s) && s[j] == lower(name[j]) {
+                j += 1
+            }
+            if j == len(s) {
+                return i
+            }
+        }
+    }
+    return 0
+}
+
+// 記号ごとの符号（8桁の16進）と長さ（2桁の16進）。記号0〜255
+const huffCodes = "00001ff80d007fffd8170fffffe21c0fffffe31c0fffffe41c0fffffe51c0fffffe61c0fffffe71c0fffffe81c00ffffea183ffffffc1e0fffffe91c0fffffea1c3ffffffd1e0fffffeb1c0fffffec1c0fffffed1c0fffffee1c0fffffef1c0ffffff01c0ffffff11c0ffffff21c3ffffffe1e0ffffff31c0ffffff41c0ffffff51c0ffffff61c0ffffff71c0ffffff81c0ffffff91c0ffffffa1c0ffffffb1c0000001406000003f80a000003f90a00000ffa0c00001ff90d0000001506000000f808000007fa0b000003fa0a000003fb0a000000f908000007fb0b000000fa0800000016060000001706000000180600000000050000000105000000020500000019060000001a060000001b060000001c060000001d060000001e060000001f060000005c07000000fb0800007ffc0f000000200600000ffb0c000003fc0a00001ffa0d00000021060000005d070000005e070000005f0700000060070000006107000000620700000063070000006407000000650700000066070000006707000000680700000069070000006a070000006b070000006c070000006d070000006e070000006f07000000700700000071070000007207000000fc080000007307000000fd0800001ffb0d0007fff01300001ffc0d00003ffc0e000000220600007ffd0f00000003050000002306000000040500000024060000000505000000250600000026060000002706000000060500000074070000007507000000280600000029060000002a0600000007050000002b0600000076070000002c06000000080500000009050000002d060000007707000000780700000079070000007a070000007b0700007ffe0f000007fc0b00003ffd0e00001ffd0d0ffffffc1c000fffe614003fffd216000fffe714000fffe814003fffd316003fffd416003fffd516007fffd917003fffd616007fffda17007fffdb17007fffdc17007fffdd17007fffde1700ffffeb18007fffdf1700ffffec1800ffffed18003fffd716007fffe01700ffffee18007fffe117007fffe217007fffe317007fffe417001fffdc15003fffd816007fffe517003fffd916007fffe617007fffe71700ffffef18003fffda16001fffdd15000fffe914003fffdb16003fffdc16007fffe817007fffe917001fffde15007fffea17003fffdd16003fffde1600fffff018001fffdf15003fffdf16007fffeb17007fffec17001fffe015001fffe115003fffe016001fffe215007fffed17003fffe116007fffee17007fffef17000fffea14003fffe216003fffe316003fffe416007ffff017003fffe516003fffe616007ffff11703ffffe01a03ffffe11a000fffeb140007fff113003fffe716007ffff217003fffe81601ffffec1903ffffe21a03ffffe31a03ffffe41a07ffffde1b07ffffdf1b03ffffe51a00fffff11801ffffed190007fff213001fffe31503ffffe61a07ffffe01b07ffffe11b03ffffe71a07ffffe21b00fffff218001fffe415001fffe51503ffffe81a03ffffe91a0ffffffd1c07ffffe31b07ffffe41b07ffffe51b000fffec1400fffff318000fffed14001fffe615003fffe916001fffe715001fffe815007ffff317003fffea16003fffeb1601ffffee1901ffffef1900fffff41800fffff51803ffffea1a007ffff41703ffffeb1a07ffffe61b03ffffec1a03ffffed1a07ffffe71b07ffffe81b07ffffe91b07ffffea1b07ffffeb1b0ffffffe1c07ffffec1b07ffffed1b07ffffee1b07ffffef1b07fffff01b03ffffee1a"
+
+func huffCode(cs []byte, c byte) (int, int) {
+    at := int(c) * 10
+    mut v := 0
+    for i <- iter.Range(0, 8) {
+        v = (v << 4) | hexv(cs[at + i])
+    }
+    return v, hex2(cs, at + 8)
+}
+
+// sのHuffmanの符号のバイト数
+func huffLen(s []byte) int {
+    cs := bytes(huffCodes)
+    mut bits := 0
+    for i <- iter.Range(0, len(s)) {
+        _, l := huffCode(cs, s[i])
+        bits += l
+    }
+    return (bits + 7) >> 3
+}
+
+// sをHuffmanで符号化して積む。最後のバイトの余りはEOSの頭（1のビット）で埋める
+func huffEncode(out mut []byte, s []byte) {
+    cs := bytes(huffCodes)
+    mut acc := 0
+    mut n := 0
+    for i <- iter.Range(0, len(s)) {
+        v, l := huffCode(cs, s[i])
+        acc = (acc << l) | v
+        n += l
+        while n >= 8 {
+            n -= 8
+            out = append(out, byte((acc >> n) & 0xff))
+        }
+        acc = acc & ((1 << n) - 1)
+    }
+    if n > 0 {
+        out = append(out, byte(((acc << (8 - n)) | ((1 << (8 - n)) - 1)) & 0xff))
+    }
+}

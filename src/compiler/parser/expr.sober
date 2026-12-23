@@ -106,7 +106,7 @@ func pipeRest(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx 
     return l, p
 }
 
-// pipe_stage: 裸の名前 `f`・修飾名 `pkg.F`・呼び出し `f(a, _, b)`（直下の引数の `_` が穴）。at は '|>' の位置
+// pipe_stage: 裸の名前 `f`・修飾名 `pkg.F`・明示の型引数 `f[T]`・`pkg.F[T]`・呼び出し `f(a, _, b)`（直下の引数の `_` が穴）。段の後の `?` は段の結果に掛かる（`x |> f(a)?` = `f(x, a)?`）。at は '|>' の位置
 func pipeStage(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, lhs int, at int, c bool) (int, int) {
     callee0, q0 := primary(mut nb, mut db, cx, at + 1, c)
     if callee0 < 0 {
@@ -118,6 +118,14 @@ func pipeStage(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
         callee = node(mut nb, ast.ESelector, tk(cx, p + 1), callee, name(mut db, cx, p + 1), 0, 0, 0, 0)
         p += 2
     }
+    if tg(cx, p) == lexer.LBracket {
+        ix, q := bracket(mut nb, mut db, cx, p, callee)
+        if ix < 0 {
+            return -1, at
+        }
+        callee = ix
+        p = q
+    }
     mut args := ast.PutList(mut db, []int{})
     if tg(cx, p) == lexer.LParen {
         l, q := arguments(mut nb, mut db, cx, p, true)
@@ -128,10 +136,42 @@ func pipeStage(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
         p = q
     }
     t := tg(cx, p)
-    if t == lexer.LParen || t == lexer.LBracket || t == lexer.Question || t == lexer.Dot {
+    if t == lexer.LParen || t == lexer.LBracket || t == lexer.Dot {
         return -1, at
     }
-    return node(mut nb, ast.EPipe, tk(cx, at), lhs, callee, args, 0, 0, 0), p
+    e := node(mut nb, ast.EPipe, tk(cx, at), lhs, callee, args, 0, 0, 0)
+    if t != lexer.Question {
+        return e, p
+    }
+    w, q := tryWrap(mut nb, mut db, cx, p, c)
+    return if w < -1 { -1 } else { node(mut nb, ast.ETry, tk(cx, p), e, w, 0, 0, 0, 0) }, if w < -1 { at } else { q }
+}
+
+// `?` の後の包み替え（pは '?'）→ （包み替えの節 — 無ければ -1・読めなければ -2, 次の位置）。条件の位置（c）では読まない
+func tryWrap(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, p int, c bool) (int, int) {
+    if c || !compositeAhead(mut nb, mut db, cx, p + 1) {
+        return -1, p + 1
+    }
+    w, r := composite(mut nb, mut db, cx, p + 1)
+    return if w < 0 { -2 } else { w }, r
+}
+
+// 基eの後の `[ 式 ]` か `[ 型の並び ]`（pは '['）→ EIndex（読めなければ負）。範囲 `[a:b]` は読まない
+func bracket(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, p int, e int) (int, int) {
+    i, q := parseExpr(mut nb, mut db, cx, p + 1, false)
+    if i >= 0 && tg(cx, q) == lexer.RBracket {
+        return node(mut nb, ast.EIndex, tk(cx, p), e, i, 0, 0, 0, 0), q + 1
+    }
+    if i >= 0 && tg(cx, q) == lexer.Colon {
+        return -1, p
+    }
+    // 式として読めない添字は型の並び（`f[[]T](…)`・`f[A, B](…)` — syntax.mdのIndexの2つ目の選択）
+    l, r := typeArgs(mut nb, mut db, cx, p)
+    if l < 0 {
+        return -1, p
+    }
+    tl := node(mut nb, ast.ETypeList, tk(cx, p + 1), l, 0, 0, 0, 0, 0)
+    return node(mut nb, ast.EIndex, tk(cx, p), e, tl, 0, 0, 0, 0), r
 }
 
 // 階層 lv の二項式（operand (op operand)* を左結合で畳む。tok は演算子）
@@ -271,10 +311,16 @@ func postfix(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx C
             p += 2
         } else if t == lexer.LBracket {
             i, q := parseExpr(mut nb, mut db, cx, p + 1, false)
-            if i < 0 {
-                return -1, p0
-            }
-            if tg(cx, q) == lexer.Colon {
+            if i < 0 || tg(cx, q) != lexer.Colon && tg(cx, q) != lexer.RBracket {
+                // 式として読めない添字は型の並び（`f[[]T](…)`・`f[A, B](…)` — syntax.mdのIndexの2つ目の選択）
+                l, r := typeArgs(mut nb, mut db, cx, p)
+                if l < 0 {
+                    return -1, p0
+                }
+                tl := node(mut nb, ast.ETypeList, tk(cx, p + 1), l, 0, 0, 0, 0, 0)
+                e = node(mut nb, ast.EIndex, tk(cx, p), e, tl, 0, 0, 0, 0)
+                p = r
+            } else if tg(cx, q) == lexer.Colon {
                 h, r := parseExpr(mut nb, mut db, cx, q + 1, false)
                 if h < 0 || tg(cx, r) != lexer.RBracket {
                     return -1, p0
@@ -282,23 +328,14 @@ func postfix(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx C
                 e = node(mut nb, ast.ESlice3, tk(cx, p), e, i, h, 0, 0, 0)
                 p = r + 1
             } else {
-                if tg(cx, q) != lexer.RBracket {
-                    return -1, p0
-                }
                 e = node(mut nb, ast.EIndex, tk(cx, p), e, i, 0, 0, 0, 0)
                 p = q + 1
             }
         } else if t == lexer.Question {
             // '?' composite_lit?（包み替え — 条件位置の c_try は読まない）
-            mut wrap := -1
-            mut q := p + 1
-            if !c && compositeAhead(mut nb, mut db, cx, q) {
-                w, r := composite(mut nb, mut db, cx, q)
-                if w < 0 {
-                    return -1, p0
-                }
-                wrap = w
-                q = r
+            wrap, q := tryWrap(mut nb, mut db, cx, p, c)
+            if wrap < -1 {
+                return -1, p0
             }
             e = node(mut nb, ast.ETry, tk(cx, p), e, wrap, 0, 0, 0, 0)
             p = q
@@ -357,8 +394,9 @@ type Elem struct {
 }
 
 // literalValue: '{' (element_list ','?)? '}'（keyed_element <- (key ':')? element）。結果は（要素の列, 次の位置）。
-// 失敗は次の位置 -1。入れ子の `{…}`（型なしの literal）は拒否
-func literalValue(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, p0 int) ([]Elem, int) {
+// 失敗は次の位置 -1。型の無い `{…}` は、外側のリテラルに書いた型（kt = キーの型・vt = 要素か値の型の節・-1 = 無し）の
+// リテラルとして読む（Go と同じ位置: スライスの要素・map のキーと値）。struct のリテラルの中では型が無いので拒否
+func literalValue(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, p0 int, kt int, vt int) ([]Elem, int) {
     mut es := mut []Elem{}
     if tg(cx, p0) != lexer.LBrace {
         return freeze(es), -1
@@ -366,23 +404,17 @@ func literalValue(nb mut builder.Builder[ast.Node], db mut builder.Builder[int],
     mut p := p0 + 1
     mut going := tg(cx, p) != lexer.RBrace
     while going {
-        if tg(cx, p) == lexer.LBrace {
-            return freeze(es), -1
-        }
-        e, q := parseExpr(mut nb, mut db, cx, p, false)
+        e, q := element(mut nb, mut db, cx, p, if kt >= 0 { kt } else { vt })
         if e < 0 {
             return freeze(es), -1
         }
         if tg(cx, q) == lexer.Colon {
-            if tg(cx, q + 1) == lexer.LBrace {
-                return freeze(es), -1
-            }
-            v, r := parseExpr(mut nb, mut db, cx, q + 1, false)
+            v, r := element(mut nb, mut db, cx, q + 1, vt)
             if v < 0 {
                 return freeze(es), -1
             }
-            kt := if q == p + 1 && tg(cx, p) == lexer.Identifier && !textIs(cx, p, "nil") { p } else { -2 }
-            es = append(es, Elem{key: e, ktok: kt, val: v})
+            ktk := if q == p + 1 && tg(cx, p) == lexer.Identifier && !textIs(cx, p, "nil") { p } else { -2 }
+            es = append(es, Elem{key: e, ktok: ktk, val: v})
             p = r
         } else {
             es = append(es, Elem{key: -1, ktok: -1, val: e})
@@ -417,18 +449,12 @@ func composite(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
         if el < 0 {
             return -1, p0
         }
-        els, r := literalValue(mut nb, mut db, cx, q)
-        if r < 0 {
+        els, r := literalValue(mut nb, mut db, cx, q, -1, el)
+        vals := sliceVals(mut db, els)
+        if r < 0 || vals < 0 {
             return -1, p0
         }
-        mut vals := mut []int{}
-        for x <- els {
-            if x.key >= 0 {
-                return -1, p0
-            }
-            vals = append(vals, x.val)
-        }
-        return node(mut nb, ast.ESlicelit, tk(cx, lt), el, ast.PutList(mut db, freeze(vals)), mv, 0, 0, 0), r
+        return node(mut nb, ast.ESlicelit, tk(cx, lt), el, vals, mv, 0, 0, 0), r
     }
     if t == lexer.KwMap {
         // map リテラル `map[K]V{k: v, ...}`（全要素にキーが要る）
@@ -443,18 +469,12 @@ func composite(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
         if v < 0 {
             return -1, p0
         }
-        els, r := literalValue(mut nb, mut db, cx, q2)
-        if r < 0 {
+        els, r := literalValue(mut nb, mut db, cx, q2, k, v)
+        es := mapEntries(mut nb, mut db, els)
+        if r < 0 || es < 0 {
             return -1, p0
         }
-        mut es := mut []int{}
-        for x <- els {
-            if x.key < 0 {
-                return -1, p0
-            }
-            es = append(es, node(mut nb, ast.KEntry, 0, x.key, x.val, 0, 0, 0, 0))
-        }
-        return node(mut nb, ast.EMaplit, tk(cx, lt), k, v, ast.PutList(mut db, freeze(es)), mv, 0, 0), r
+        return node(mut nb, ast.EMaplit, tk(cx, lt), k, v, es, mv, 0, 0), r
     }
     // struct リテラル `T{a, b}` / `T{x: a}` / `Ord[int]{…}`（キーは裸の識別子）
     if m {
@@ -474,19 +494,96 @@ func composite(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
         targs = l
         q2 = r
     }
-    els, r := literalValue(mut nb, mut db, cx, q2)
-    if r < 0 {
+    els, r := literalValue(mut nb, mut db, cx, q2, -1, -1)
+    es := structElems(mut nb, mut db, cx, els)
+    if r < 0 || es < 0 {
         return -1, p0
     }
+    return node(mut nb, ast.EComposite, tk(cx, p0), tn, es, targs, 0, 0, 0), r
+}
+
+// literal の要素かキーの位置 p の式: 型の無い `{…}` なら型の節 ty のリテラル（ty = -1 なら失敗）・ほかは式
+func element(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, p int, ty int) (int, int) {
+    if tg(cx, p) == lexer.LBrace {
+        return elided(mut nb, mut db, cx, ty, p)
+    }
+    return parseExpr(mut nb, mut db, cx, p, false)
+}
+
+// スライスのリテラルの要素の列（キーつきの要素があれば -1）
+func sliceVals(db mut builder.Builder[int], els []Elem) int {
+    mut vals := mut []int{}
+    for x <- els {
+        if x.key >= 0 {
+            return -1
+        }
+        vals = append(vals, x.val)
+    }
+    return ast.PutList(mut db, freeze(vals))
+}
+
+// map のリテラルの KEntry の列（キーの無い要素があれば -1）
+func mapEntries(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], els []Elem) int {
+    mut es := mut []int{}
+    for x <- els {
+        if x.key < 0 {
+            return -1
+        }
+        es = append(es, node(mut nb, ast.KEntry, 0, x.key, x.val, 0, 0, 0, 0))
+    }
+    return ast.PutList(mut db, freeze(es))
+}
+
+// struct のリテラルの KElem の列（キーが裸の識別子でなければ -1）
+func structElems(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, els []Elem) int {
     mut es := mut []int{}
     for x <- els {
         if x.ktok == -2 {
-            return -1, p0
+            return -1
         }
         kname := if x.ktok >= 0 { name(mut db, cx, x.ktok) } else { -1 }
         es = append(es, node(mut nb, ast.KElem, 0, kname, x.val, 0, 0, 0, 0))
     }
-    return node(mut nb, ast.EComposite, tk(cx, p0), tn, ast.PutList(mut db, freeze(es)), targs, 0, 0, 0), r
+    return ast.PutList(mut db, freeze(es))
+}
+
+// 型を省いた `{…}`（位置 p）を、型の節 ty のリテラルとして読む。節に印（EComposite・ESlicelit の d・EMaplit の e = 1）を残し、
+// printer は印を見て型を書かない。ty が名前の型なら struct のリテラルとして組む（struct でない型は脱糖が理由の文で断る）。
+// T? は T として読む。関数の型などは -1
+func elided(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, ty int, p int) (int, int) {
+    if ty < 0 {
+        return -1, p
+    }
+    n := nodeAt(mut nb, ty)
+    if n.kind == ast.TOpt {
+        return elided(mut nb, mut db, cx, n.a, p)
+    }
+    if n.kind == ast.TName || n.kind == ast.TGeneric {
+        els, r := literalValue(mut nb, mut db, cx, p, -1, -1)
+        es := structElems(mut nb, mut db, cx, els)
+        if r < 0 || es < 0 {
+            return -1, p
+        }
+        targs := if n.kind == ast.TGeneric { n.b } else { ast.PutList(mut db, []int{}) }
+        return node(mut nb, ast.EComposite, tk(cx, p), n.a, es, targs, 1, 0, 0), r
+    }
+    if n.kind == ast.TSlice {
+        els, r := literalValue(mut nb, mut db, cx, p, -1, n.a)
+        vals := sliceVals(mut db, els)
+        if r < 0 || vals < 0 {
+            return -1, p
+        }
+        return node(mut nb, ast.ESlicelit, tk(cx, p), n.a, vals, n.b, 1, 0, 0), r
+    }
+    if n.kind == ast.TMap {
+        els, r := literalValue(mut nb, mut db, cx, p, n.a, n.b)
+        es := mapEntries(mut nb, mut db, els)
+        if r < 0 || es < 0 {
+            return -1, p
+        }
+        return node(mut nb, ast.EMaplit, tk(cx, p), n.a, n.b, es, n.c, 1, 0), r
+    }
+    return -1, p
 }
 
 // primary_expr <- if / switch / for / scope / spawn / shield / block / composite_lit（条件位置以外）/ operand

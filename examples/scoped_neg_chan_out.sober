@@ -1,0 +1,31 @@
+package main
+
+// A value that captures a domain of an inner scope cannot be sent to a channel made outside that scope (diag.Par kind 44)
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        tx, rx := task.NewChannel[Handler](1)
+        v, _ := task.Run((t) => {
+            d := task.NewDomain(t, C{n: 7})
+            task.Send(tx, Handler((k) => k + task.Read(d, (st C) => st.n)))
+            0
+        })
+        g := task.Recv(rx)
+        v + if g == nil { -1 } else { g(3) }
+    })
+    println("${r} ${e == nil}")
+}

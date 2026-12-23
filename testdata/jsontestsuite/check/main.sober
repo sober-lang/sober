@@ -12,13 +12,15 @@ func main() {
         println("read-error")
         return
     }
-    d, err := json.Parse(b)
-    switch err {
-    case json.BadJson{pos, kind}: println("reject", pos, kind)
-    case nil: {
+    switch json.Parse(b) {
+    case _, json.Malformed{pos}: println("reject", pos, 1)
+    case _, json.MalformedUtf8{pos}: println("reject", pos, 2)
+    case _, json.TooDeep{pos}: println("reject", pos, 3)
+    case _, json.DuplicateKey{pos}: println("reject", pos, 4)
+    case d, nil: {
         s := json.Format(d, json.Root(d))
-        d2, err2 := json.Parse(bytes(s))
-        if err2 != nil {
+        d2, _ := json.Parse(bytes(s))
+        if d2 == nil {
             println("roundtrip-reject")
         } else if json.Format(d2, json.Root(d2)) != s {
             println("roundtrip-differs")
@@ -36,8 +38,8 @@ func tree(d json.Doc, s string) {
         println("roundtrip-tree-differs")
         return
     }
-    d3, err3 := json.Parse(bytes(w))
-    if err3 != nil {
+    d3, _ := json.Parse(bytes(w))
+    if d3 == nil {
         println("roundtrip-tree-reject")
     } else if json.Format(d3, json.Root(d3)) != s {
         println("roundtrip-tree-format")

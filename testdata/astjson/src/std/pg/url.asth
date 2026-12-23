@@ -1,8 +1,9 @@
-@@full	5ff25b69db47582a	2733	83109
-@head	44f6c22dbb83feeb	0	284
+@@full	13fa97900c12a7db	3386	104235
+@head	3572a799ac919be4	0	327
+func SplitUrl	42d0bc5de2d90103	98	3634
 func dialAddr	55ce44a8ae1ba47a	19	768
 func noTarget	846b636725598a34	7	402
-func parseUrl	d3171d6ce19070ed	233	7942
+func parseUrl	eca880fdc80815b3	239	8515
 func portOf	8706ba1a160d9bd4	55	1780
 func resolve	c0776f2e2e4bdf10	127	4860
 type target	48081cee4b41bc47	5	270

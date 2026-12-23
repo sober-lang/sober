@@ -23,7 +23,7 @@ s := json.Format(d, json.Root(d))        // 決定的（空白なし・フィー
 func Decode[T](d Doc, n int) (T, error?)
 ```
 
-ノードnを struct T に読む。フィールドの名前 = JSONのキー。Tのフィールドに書ける型はint・float・bool・string・struct・`[]U`・`U?`（U は前のどれか か json.Value — 裸のjson.Valueのフィールドは拒否: unionはゼロ値を持たない）。T = json.ValueはTreeと同じ（値の木）。欠けたフィールドはMissing（`U?` のフィールドだけ欠けとnullをnilで受ける）・種類の合わないノードはWrongType・intのフィールドの範囲外はIntOutOfRange。余ったフィールドは無視する
+ノードnをTに読む。Tはstruct・`[]U`（配列の根。例: examples/json\_slice\_root.sober）・json.Value。フィールドの名前 = JSONのキー。Tのフィールドに書ける型はint・float・bool・string・struct・`[]U`・`U?`（U は前のどれか か json.Value — 裸のjson.Valueのフィールドは拒否: unionはゼロ値を持たない）。T = json.ValueはTreeと同じ（値の木）。欠けたフィールドはMissing（`U?` のフィールドだけ欠けとnullをnilで受ける）・種類の合わないノードはWrongType・intのフィールドの範囲外はIntOutOfRange。余ったフィールドは無視する
 
 例:
 
@@ -79,8 +79,7 @@ func main() {
     if rerr != nil {
         return
     }
-    d, err := json.Parse(b)
-    if err != nil {
+    d := json.Parse(b) catch {
         println("parse error")
         return
     }
@@ -251,7 +250,7 @@ func ParseFloat(d Doc, n int) (float, error?)
 func Encode[T](v T) string
 ```
 
-vのJSON（空白なし・フィールドは宣言の順・`U?` のnilはnull）。Tの範囲はDecodeと同じ + 裸のjson.Valueのフィールド・T = json.Value（値の木 — 印字はFormatと同じ規則）。float の NaN / ±Inf は panic(NotFinite)。Tはvの型から推論する（json.Encode(v)。明示のjson.Encode[T](v)も同じ）。ジェネリック関数の中で型パラメータの値は渡せない（変換の関数を型ごとに合成するため）
+vのJSON（空白なし・フィールドは宣言の順・`U?` のnilはnull）。Tの範囲はDecodeと同じ（根の `[]U` を含む） + 裸のjson.Valueのフィールド・T = json.Value（値の木 — 印字はFormatと同じ規則）。float の NaN / ±Inf は panic(NotFinite)。Tはvの型から推論する（json.Encode(v)。vが `[]U` でも同じ。明示のjson.Encode[T](v)も同じ）。ジェネリック関数の中で型パラメータの値は渡せない（変換の関数を型ごとに合成するため）
 
 例:
 
@@ -287,8 +286,7 @@ func main() {
     j2 := json.EncodeWith[Shape](s, r)
     println(j2)
     // 往復: 書いたものを読んで戻す（rename も同じ辞書で）
-    d, err := json.Parse(bytes(j2))
-    if err != nil {
+    d := json.Parse(bytes(j2)) catch {
         println("parse error")
         return
     }
@@ -326,7 +324,7 @@ JSON に書けない float（NaN・±Inf）を Encode に渡した
 func KeyOf(rename map[string]string, field string) string
 ```
 
-フィールドfieldのJSONのキー（renameの対応が無ければフィールド名のまま。renameは省略可能な引数〔map[K]V?〕にしない — mapのT? は実引数に map を渡すと build が拒否・絞って使うと check が拒否する言語の穴がある。対応なしは空の map）
+フィールドfieldのJSONのキー（renameの対応が無ければフィールド名のまま）。対応を付けないときは、空の map を渡す
 
 ## Put
 
@@ -400,6 +398,123 @@ func PutValue(o mut builder.Builder[byte], x Value)
 
 値の木vをoに書く（json.Encode[json.Value] の変換と、フィールドの型がjson.Valueのstructの変換が呼ぶ部品）。印字の規則はFormatと同じ（空白なし・フィールドは並びの順・数は字句のまま）。再帰の深さ = 木の深さ（Treeで開いた木ならMaxDepthまで）
 
+## Merged
+
+```sober
+type Merged[A, B] struct {
+    a A
+    b B
+}
+```
+
+2つのstructのフィールドを、1つのオブジェクトに続けて書く値。aのフィールドを宣言の順に書き、続けてbのフィールドを書く。元のstructに欄を足して応答にするとき、全部の欄を持つ型を別に宣言しなくてよい（structのフィールド・[]T・T? の中にも、根の型にも置ける）。3つ以上はMergedを入れ子にする。Decodeは、同じオブジェクトからAとBのフィールドを読む。AとBに同じ名前のフィールドがあれば、Encode・Decodeの呼び出しをコンパイルの時点で断る（diag.JsonShape kind 12）。EncodeWith・DecodeWithの辞書は両方のフィールドに掛かる。辞書の値どうしの重なりは、1つのstructのときと同じく検査しない
+
+例:
+
+```sober
+// examples/json_merged.sober
+package main
+
+// 2つのstructのフィールドを1つのオブジェクトに書く・読む: json.Merged[A, B]（language.md 16節2）。元の型に欄を足した応答を、全部の欄を持つ型を
+// 宣言せずに書く。sliceの要素・単独の値・T?・3つ以上の入れ子・名前の対応つきの形と、往復
+
+import "std/json"
+
+type Rating struct {
+    score int
+    count int
+}
+
+type Item struct {
+    id int
+    name string
+    tags []string
+    rating Rating
+    note string?
+}
+
+type Total struct {
+    total int
+}
+
+type Flag struct {
+    ok bool
+    more []Total
+}
+
+type Empty struct {
+}
+
+type Body struct {
+    items []json.Merged[Item, Total]
+    best json.Merged[Item, Total]?
+    last json.Merged[Rating, Flag]
+    count int
+}
+
+type Tree struct {
+    raw json.Value?
+}
+
+func run() error? {
+    a := Item{id: 1, name: "a", tags: []string{"x", "y"}, rating: Rating{score: 4, count: 2}, note: nil}
+    b := Item{id: 2, name: "b\n", tags: []string{}, rating: Rating{score: -1, count: 0}, note: "n"}
+    // 単独の値（型引数は値から推論する）
+    one := json.Merged[Item, Total]{a: a, b: Total{total: 8}}
+    println(json.Encode(one))
+    // structの中: sliceの要素・T?・フィールド
+    mut xs := mut []json.Merged[Item, Total]{}
+    ds := []Item{a, b}
+    for x <- ds {
+        xs = append(xs, json.Merged[Item, Total]{a: x, b: Total{total: x.rating.score * 10}})
+    }
+    last := json.Merged[Rating, Flag]{a: Rating{score: 3, count: 1}, b: Flag{ok: true, more: []Total{Total{total: 5}}}}
+    body := Body{items: freeze(xs), best: nil, last: last, count: 2}
+    s := json.Encode(body)
+    println(s)
+    // 往復
+    d := json.Parse(bytes(s))?
+    r := json.Decode[Body](d, json.Root(d))?
+    println("${r.items[1].a.name} ${r.items[1].b.total} ${r.last.b.more[0].total} ${json.Encode(r) == s}")
+    // 根のslice
+    println(json.Encode[[]json.Merged[Rating, Total]]([]json.Merged[Rating, Total]{json.Merged[Rating, Total]{a: a.rating, b: Total{total: 1}}}))
+    // 型引数は、Mergedのsliceの値からも推論する
+    println(json.Encode(xs))
+    // 3つ以上は入れ子。フィールドの無いstructは何も足さない
+    n := json.Merged[json.Merged[Rating, Total], json.Merged[Empty, Flag]]{a: json.Merged[Rating, Total]{a: b.rating, b: Total{total: 7}}, b: json.Merged[Empty, Flag]{a: Empty{}, b: Flag{ok: false, more: []Total{}}}}
+    ns := json.Encode(n)
+    println(ns)
+    e := json.Parse(bytes(ns))?
+    m := json.Decode[json.Merged[json.Merged[Rating, Total], json.Merged[Empty, Flag]]](e, json.Root(e))?
+    println("${m.a.b.total} ${m.b.b.ok}")
+    // 名前の対応は両方のstructに掛かる
+    names := map[string]string{"id": "ID", "total": "sum"}
+    w := json.EncodeWith(one, names)
+    println(w)
+    g := json.Parse(bytes(w))?
+    v := json.DecodeWith[json.Merged[Item, Total]](g, json.Root(g), names)?
+    println("${v.a.id} ${v.b.total}")
+    // 値の木のフィールド（書きだけ）
+    println(json.Encode(json.Merged[Tree, Total]{a: Tree{raw: json.Tree(g, json.Root(g))}, b: Total{total: 0}}))
+    // 欠けたフィールドは、どちらのstructのものでも同じ誤り
+    h := json.Parse(bytes("{\"score\":1,\"count\":2}"))?
+    _, herr := json.Decode[json.Merged[Rating, Total]](h, json.Root(h))
+    println(switch herr {
+    case json.Missing{pos, field}: "missing ${field}"
+    case nil: "ok"
+    default: "other"
+    })
+    return nil
+}
+
+func main() {
+    e := run()
+    if e != nil {
+        println("error")
+    }
+}
+```
+
 ## MaxDepth
 
 ```sober
@@ -408,48 +523,45 @@ const MaxDepth = 1000
 
 入れ子の深さの上限（配列とオブジェクトの開き — 防御の上限。読みは明示のスタックで再帰しないので、深さはスタックの長さにだけ効く）
 
-## Syntax
+## Malformed
 
 ```sober
-const Syntax = 1
+type Malformed error {
+    pos int
+}
 ```
 
-BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
+入力が JSON の文法に合わない（後ろに何か残る・値の途中で終わるも）。pos = 読めなかった位置（src 上のバイトオフセット）
 
-## BadUtf8
+## MalformedUtf8
 
 ```sober
-const BadUtf8 = 2
+type MalformedUtf8 error {
+    pos int
+}
 ```
 
-BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
+入力が UTF-8 でない。pos = 最初の不正なシーケンスの先頭
 
 ## TooDeep
 
 ```sober
-const TooDeep = 3
+type TooDeep error {
+    pos int
+}
 ```
 
-BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
+配列とオブジェクトの入れ子が MaxDepth を越えた（防御の上限）。pos = 越えた開きの位置
 
 ## DuplicateKey
 
 ```sober
-const DuplicateKey = 4
-```
-
-BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
-
-## BadJson
-
-```sober
-type BadJson error {
+type DuplicateKey error {
     pos int
-    kind int
 }
 ```
 
-読めなかった位置（src 上のバイトオフセット）と種類（Syntax・BadUtf8・TooDeep・DuplicateKey）
+オブジェクトに同じキーが 2 度ある（防御の既定 — 後勝ちと先勝ちで読み手が食い違う）。pos = 2 度目のキーの位置
 
 ## Doc
 
@@ -532,7 +644,7 @@ func At(d Doc, n int) View
 func Tree(d Doc, n int) Value
 ```
 
-ノード n を根とする部分木を値の木に開く。節は子が親より先に並び、部分木は [最初の子孫, n] の連続した区間なので、区間を前から 1 回歩いて下から組む（再帰しない — 深さ MaxDepth の文書でもスタックと region の深度を使わない）
+ノード n を根とする部分木を値の木に開く。節は子が親より先に並び、部分木は [最初の子孫, n] の連続した区間なので、区間を前から 1 回歩いて下から組む（再帰しない — 深さ MaxDepth の文書でもスタックと region の深度を使わない）。オブジェクトのキーのノードは値にしない（built のその位置は読まれない — 名前は keysOf が作る）
 
 ## Get
 
@@ -555,14 +667,14 @@ Getに手掛かりの位置hintを足したもの: hint番目のフィールド�
 ## Parse
 
 ```sober
-@errors(BadJson)
+@errors(Malformed, MalformedUtf8, TooDeep, DuplicateKey)
 @effects()
 func Parse(b []byte) (Doc, error?)
 ```
 
-b 全体を 1 つの JSON の値として読む（前後の空白は可・後ろに何か残れば Syntax）
+b 全体を 1 つの JSON の値として読む（前後の空白は可・後ろに何か残れば Malformed）
 
-失敗のラベル: [`BadJson`](#badjson)
+失敗のラベル: [`Malformed`](#malformed)・[`MalformedUtf8`](#malformedutf8)・[`TooDeep`](#toodeep)・[`DuplicateKey`](#duplicatekey)
 
 ## Format
 

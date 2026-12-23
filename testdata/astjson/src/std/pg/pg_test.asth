@@ -1,17 +1,20 @@
-@@full	062fceaeeebaf194	6421	180910
-@head	23ff3a59a5992b61	0	264
+@@full	1477b7eda5cfd60a	7610	215952
+@head	0e14c0f8c21ce0bd	0	352
 func TestCountOf	7b5bf372e5dbbaf4	24	814
 func TestDecode	f56941a9c02d66ca	142	4534
 func TestEncode	5173108e9cf678a9	125	4398
 func TestNumericText	8e22c8362250b9b3	137	4111
-func TestParseUrl	786ad71627e663c5	102	3529
+func TestParseUrl	143d70913fcc4b09	132	4617
 func TestRowJsonText	45e8ca8a486202ed	165	5083
 func TestRowUtf8	58e96eedaa2ab2b3	172	5420
 func TestScaled	90ce0d2857cd94f4	109	3747
+func TestSplitUrl	8e7a596b0cced0fe	134	4997
 func badUrls	bbf9ef44465805ac	15	708
 func civilDay	860aee311fb7b4f4	23	896
 func floatIs	182b6cbdebe06343	15	668
 func isInt	ca857c4df0a296da	15	662
 func jsonLen	c5b3f93f43af0225	15	624
+func pw	37baa824a9bcb9d0	16	628
 func timeIs	3e5a85ea0913cc3a	26	1059
+func twoPasswords	a28cdda8a8a9d277	15	628
 func unknownIs	148a41c2573ddf79	13	662

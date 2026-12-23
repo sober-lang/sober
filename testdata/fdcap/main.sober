@@ -70,7 +70,8 @@ func plain() string {
         port := net.Port(l)
         r, _ := task.Run((s task.Scope) => {
             h := task.Spawn(s, () => clients("http://127.0.0.1:${port}", http.client.Policy{}))
-            _, _ = task.Run((s2 task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route), conns: 64), deadline: 2000 * task.MS)
+            t := http.server.NewTable(handler: route)
+            _, _ = task.Run((s2 task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, t), conns: 64), deadline: 2000 * task.MS)
             task.Join(h)
         }, deadline: 20000 * task.MS)
         out = "plain: ${r} / ${N * 3}"
@@ -79,15 +80,13 @@ func plain() string {
 }
 
 func secure(port int, crt string, key string) string {
-    cfg, ce := tls.Parse(crt, key)
-    roots, re := tls.ParseRoots(crt)
-    if ce != nil || re != nil {
-        return "tls: bad cert"
-    }
+    cfg := tls.Parse(crt, key) catch return "tls: bad cert"
+    roots := tls.ParseRoots(crt) catch return "tls: bad cert"
     pol := http.client.Policy{extraRoots: roots}
     r, _ := task.Run((s task.Scope) => {
         h := task.Spawn(s, () => clients("https://127.0.0.1:${port}", pol))
-        _, _ = task.Run((s2 task.Scope) => tls.Serve("127.0.0.1:${port}", cfg, (c net.Conn) => http.server.ServeConn(c, route), conns: 64), deadline: 3000 * task.MS)
+        t := http.server.NewTable(handler: route)
+        _, _ = task.Run((s2 task.Scope) => tls.Serve("127.0.0.1:${port}", cfg, (c net.Conn) => http.server.ServeConn(c, t), conns: 64), deadline: 3000 * task.MS)
         task.Join(h)
     }, deadline: 20000 * task.MS)
     return "tls: ${r} / ${N * 3}"

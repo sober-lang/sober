@@ -192,7 +192,10 @@ const W_MF = 156
 const W_CF = 157
 const W_COV = 158
 const W_KF = 159
-const NW = 160
+// 型の表（脱糖器が大きい型を1回だけ書く — desugar/json.sober の tyTable）: 根の object の "tys" の配列と、型の位置の参照 {"k":"tref","i":n}
+const W_TYS = 160
+const W_TREF = 161
+const NW = 162
 // 注釈つき block（Lean の blockR）の式の kind。綴りは持たない（JSON では "block" + "t"）
 const K_BLOCKR = 160
 
@@ -357,6 +360,8 @@ func wordStr(c int) string {
     case W_CF: "cf"
     case W_COV: "cov"
     case W_KF: "kf"
+    case W_TYS: "tys"
+    case W_TREF: "tref"
     default: "byte" // W_BYTE
     }
 }
@@ -366,7 +371,7 @@ func isExprKind(c int) bool {
 }
 
 func isTyKind(c int) bool {
-    return c >= W_INT && c <= W_FN || c == W_BYTE || c == W_F64 || c == W_OWN || c == W_RVAR || c == W_MUS || c == W_MURS || c == W_DOM
+    return c >= W_INT && c <= W_FN || c == W_BYTE || c == W_F64 || c == W_OWN || c == W_RVAR || c == W_MUS || c == W_MURS || c == W_DOM || c == W_TREF
 }
 
 // 値のtag（parse中のフィールド・配列の要素）
@@ -572,6 +577,10 @@ func buildTy(st mut S, fb int, c int) int {
         return st.tF64
     case W_UNIT:
         return st.tUnit
+    case W_TREF:
+        // 型の表の n 番（前に読んだ要素だけ — 前を指さない参照・範囲の外は組めない）
+        x := fN(mut st, fb, W_I)
+        return if x < 0 || x >= table.Len(mut st.tys) { -1 } else { table.Get(mut st.tys, x) }
     case W_TVAR:
         // 記録は TVar (i, ρ, kind)。kind は旗を詰めた int（fK）
         i := fN(mut st, fb, W_I)
@@ -1169,6 +1178,13 @@ func parseJson(st mut S, src []byte) Parsed {
                     table.Set(mut st.h, s + 3, vg)
                 }
             } else {
+                // 根の object の "tys" の配列の要素は、型の表に順に積む（型でない要素は誤り）
+                if dep == 2 && table.Get(mut st.h, frameAt(mut st, 1) + 2) == W_TYS {
+                    if vt != V_TY {
+                        return bad
+                    }
+                    table.Push(mut st.tys, vv)
+                }
                 cell := rec4(mut st, vt, vv, vg, -1)
                 if table.Get(mut st.h, fb + 4) < 0 {
                     table.Set(mut st.h, fb + 4, cell)

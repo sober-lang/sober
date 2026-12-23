@@ -29,8 +29,9 @@ func fetch(port int) []string {
 }
 
 func serveOne(l net.Listener) error? {
+    t := http.server.NewTable(handler: route)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, route)?
+        http.server.ServeConn(c, t)?
         break
     }
     return nil

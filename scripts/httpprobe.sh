@@ -25,6 +25,7 @@ while [ "$(date +%s)" -lt $end ]; do
     fi
     rm -rf "$W/static" && mkdir -p "$W/static/www"
     rm -f "$W/flight"
+    : > "$W/srv.out"
     env "${CFG[@]}" "${extra[@]}" SOBER_FLIGHT="$W/flight" DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/static/www" "$srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
     port=

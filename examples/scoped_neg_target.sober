@@ -1,0 +1,12 @@
+package main
+
+// @scoped applies only to a named function type (diag.TypeDecl kind 7)
+
+@scoped
+type P struct {
+    n int
+}
+
+func main() {
+    println(P{n: 1}.n)
+}

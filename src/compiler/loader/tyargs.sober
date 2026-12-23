@@ -1,0 +1,209 @@
+package loader
+
+// 明示の型引数（language.md 25節・syntax.mdのIndex）: `f[T](…)` の添字を型の並びの節（ast.ETypeList）にする。
+// 角括弧の中は、文法では式が先に読まれる（型名・`p.T`・`T?`・`G[T]` は式としても読める）。トップレベルの名前はローカルと同名にできない（名前の規則）ので、
+// 基が関数か型の名前なら添字は型、と構文と宣言の表だけで決まる。値の添字に型を書いた形はここで拒否する。
+// 以降の層が見る明示の型引数は ast.ETypeList だけ。
+// 明示の型引数を持つパイプの段 `x |> f[T](a)` と、`?` の掛かる段 `x |> f(a)?` は、穴が1つ以下なら呼び出し `f[T](x, a)` の節にする（後の層の組み方と同じ並び）。
+// `?` の掛かる、左が多値の段（穴が2つ以上）は、段の節のまま残す。型引数を持つ呼び出しを
+// 構文で探す層（json.Decodeの形・配置の検査・チャネルの生成など）は、パイプの形を別に見なくてよい
+
+import "std/builder"
+import "std/iter"
+import "ast"
+import "diag"
+
+// 木の列の明示の型引数を型の並びの節にする（型引数の無いファイルはコピーしない）
+@errors(diag.TypeDecl)
+func tyArgsAll(ts []ast.Tree, fpkg []string) ([]ast.Tree, error?) {
+    // トップレベルの値（const）の名前: 添字は値の添字のまま
+    mut vals := mut map[string]int{}
+    // トップレベルの関数と型の名前
+    mut defs := mut map[string]int{}
+    mut any := false
+    for f <- iter.Range(0, len(ts)) {
+        t := ts[f]
+        for i <- iter.Range(0, len(t.nodes)) {
+            any = any || t.nodes[i].kind == ast.EIndex || t.nodes[i].kind == ast.ETry && t.nodes[tryPipe(t, i)].kind == ast.EPipe
+        }
+    }
+    if !any {
+        return ts, nil
+    }
+    for f <- iter.Range(0, len(ts)) {
+        t := ts[f]
+        root := t.nodes[t.file]
+        for j <- iter.Range(0, ast.ListLen(t, root.e)) {
+            vals[aliasKey(fpkg[f], Name(t, t.nodes[ast.ListAt(t, root.e, j)].a))] = 1
+        }
+        for j <- iter.Range(0, ast.ListLen(t, root.c)) {
+            defs[aliasKey(fpkg[f], Name(t, t.nodes[ast.ListAt(t, root.c, j)].a))] = 1
+        }
+        for j <- iter.Range(0, ast.ListLen(t, root.d)) {
+            defs[aliasKey(fpkg[f], Name(t, t.nodes[ast.ListAt(t, root.d, j)].a))] = 1
+        }
+    }
+    vs := freeze(vals)
+    ds := freeze(defs)
+    mut out := mut []ast.Tree{}
+    for f <- iter.Range(0, len(ts)) {
+        t2, tok := tyArgsFile(ts[f], fpkg[f], vs, ds)
+        if tok >= 0 {
+            return ts, diag.TypeDecl{at: diag.Pos{file: f, tok: tok}, kind: TD_INDEX}
+        }
+        out = append(out, t2)
+    }
+    return freeze(out), nil
+}
+
+// 添字の基 b が型引数を取る名前か: 自分の package の関数か型・import した package の const でない名前（宣言の無い名前は json.Decode などの
+// loaderが合成するAPI — 各APIの検査が受ける）
+func tyArgsBase(t ast.Tree, pkg string, vals map[string]int, defs map[string]int, b ast.Node) bool {
+    if b.kind == ast.EIdent {
+        return defs[aliasKey(pkg, Name(t, b.a))] != nil
+    }
+    if b.kind == ast.ESelector && t.nodes[b.a].kind == ast.EIdent {
+        path := importPath(t, Name(t, t.nodes[b.a].a))
+        return path != "" && vals[aliasKey(path, Name(t, b.b))] == nil
+    }
+    return false
+}
+
+// ファイルtの変換した木と、値の添字に書いた型の字句（無ければ -1）
+func tyArgsFile(t ast.Tree, pkg string, vals map[string]int, defs map[string]int) (ast.Tree, int) {
+    n0 := len(t.nodes)
+    mut hits := mut []int{}
+    mut pipes := mut []int{}
+    // `?` の掛かる、左が多値の段（`?` の節）
+    mut multi := mut []int{}
+    for i <- iter.Range(0, n0) {
+        x := t.nodes[i]
+        // `?` の掛かる段も呼び出しにする（`?` の被演算子は呼び出し）。型引数も持つ段は下で数える
+        if x.kind == ast.ETry {
+            j := tryPipe(t, i)
+            y := t.nodes[j]
+            if y.kind == ast.EPipe && pipeHoleN(t, y.c) <= 1 && !(t.nodes[y.b].kind == ast.EIndex && tyArgsBase(t, pkg, vals, defs, t.nodes[t.nodes[y.b].a])) {
+                pipes = append(pipes, j)
+            } else if y.kind == ast.EPipe && pipeHoleN(t, y.c) > 1 {
+                multi = append(multi, i)
+            }
+        }
+        if x.kind == ast.EPipe && t.nodes[x.b].kind == ast.EIndex && tyArgsBase(t, pkg, vals, defs, t.nodes[t.nodes[x.b].a]) && pipeHoleN(t, x.c) <= 1 {
+            pipes = append(pipes, i)
+        }
+        if x.kind == ast.EIndex {
+            ok := tyArgsBase(t, pkg, vals, defs, t.nodes[x.a])
+            if t.nodes[x.b].kind == ast.ETypeList {
+                if !ok {
+                    return t, t.nodes[x.b].tok
+                }
+            } else if ok {
+                hits = append(hits, i)
+            }
+        }
+    }
+    if len(hits) == 0 && len(pipes) == 0 && len(multi) == 0 {
+        return t, 0 - 1
+    }
+    mut db := builder.Builder[int]{}
+    builder.PushAll(mut db, t.data)
+    mut ns := mut []ast.Node{}
+    for i <- iter.Range(0, n0) {
+        ns = append(ns, t.nodes[i])
+    }
+    for i <- freeze(hits) {
+        x := t.nodes[i]
+        te := exprType(mut ns, mut db, t, x.b)
+        // 型として読めない添字（`f[3]`）は式のまま — 呼び先の検査が拒否する
+        if te >= 0 {
+            ns = append(ns, ast.Node{ast.ETypeList, t.nodes[x.b].tok, ast.PutList(mut db, []int{te}), 0, 0, 0, 0, 0})
+            ns[i] = ast.Node{x.kind, x.tok, x.a, len(ns) - 1, x.c, x.d, x.e, x.f}
+        }
+    }
+    for i <- freeze(pipes) {
+        x := t.nodes[i]
+        // 左の値は穴へ・穴が無ければ第1引数へ
+        mut args := mut []int{}
+        if pipeHoleN(t, x.c) == 0 {
+            args = append(args, x.a)
+        }
+        for k <- iter.Range(0, ast.ListLen(t, x.c)) {
+            a := ast.ListAt(t, x.c, k)
+            args = append(args, if a < 0 { x.a } else { a })
+        }
+        ns[i] = ast.Node{ast.ECall, x.tok, x.b, ast.PutList(mut db, freeze(args)), 0, 0, 0, 0}
+    }
+    for i <- freeze(multi) {
+        // 左が多値の段は、`?` の節の直下に置くだけ（括弧を外す。desugarとlowerが、`?` の無い多値の段と同じ組み方をする）
+        x := t.nodes[i]
+        ns[i] = ast.Node{x.kind, x.tok, tryPipe(t, i), x.b, x.c, x.d, x.e, x.f}
+    }
+    return ast.Tree{nodes: freeze(ns), data: builder.Build(mut db), file: t.file}, 0 - 1
+}
+
+// `?` の節iの被演算子（括弧を剥がす）
+func tryPipe(t ast.Tree, i int) int {
+    mut e := t.nodes[i].a
+    while t.nodes[e].kind == ast.EParen {
+        e = t.nodes[e].a
+    }
+    return e
+}
+
+// パイプの段の実引数の列lの穴（-1）の数
+func pipeHoleN(t ast.Tree, l int) int {
+    mut h := 0
+    for k <- iter.Range(0, ast.ListLen(t, l)) {
+        if ast.ListAt(t, l, k) < 0 {
+            h += 1
+        }
+    }
+    return h
+}
+
+// 式として読まれた型 e（`T`・`p.T`・`G[T]`・`T?`・括弧）の型の節（型の形でなければ -1）。入れ子の総称の型引数も型の節にする
+func exprType(ns mut []ast.Node, db mut builder.Builder[int], t ast.Tree, e int) int {
+    x := t.nodes[e]
+    if x.kind == ast.EParen {
+        return exprType(mut ns, mut db, t, x.a)
+    }
+    if x.kind == ast.ETry {
+        c := if x.b < 0 { exprType(mut ns, mut db, t, x.a) } else { 0 - 1 }
+        return if c < 0 { c } else { tyNode(mut ns, ast.Node{ast.TOpt, x.tok, c, 0, 0, 0, 0, 0}) }
+    }
+    if x.kind == ast.EIndex {
+        nm := exprTypeName(mut db, t, t.nodes[x.a])
+        if nm < 0 {
+            return 0 - 1
+        }
+        if t.nodes[x.b].kind == ast.ETypeList {
+            return tyNode(mut ns, ast.Node{ast.TGeneric, t.nodes[x.a].tok, nm, t.nodes[x.b].a, 0, 0, 0, 0})
+        }
+        c := exprType(mut ns, mut db, t, x.b)
+        return if c < 0 { c } else { tyNode(mut ns, ast.Node{ast.TGeneric, t.nodes[x.a].tok, nm, ast.PutList(mut db, []int{c}), 0, 0, 0, 0}) }
+    }
+    nm := exprTypeName(mut db, t, x)
+    return if nm < 0 { nm } else { tyNode(mut ns, ast.Node{ast.TName, x.tok, nm, 0, 0, 0, 0, 0}) }
+}
+
+func tyNode(ns mut []ast.Node, n ast.Node) int {
+    ns = append(ns, n)
+    return len(ns) - 1
+}
+
+// 式の節 x が型の名前の形（`T`・`p.T`）ならその綴り（データの位置 — でなければ -1）
+func exprTypeName(db mut builder.Builder[int], t ast.Tree, x ast.Node) int {
+    if x.kind == ast.EIdent {
+        return x.a
+    }
+    if x.kind == ast.ESelector && t.nodes[x.a].kind == ast.EIdent {
+        return ast.PutLit(mut db, "${Name(t, t.nodes[x.a].a)}.${Name(t, x.b)}")
+    }
+    return 0 - 1
+}
+
+// 明示の型引数の節 e（ast.ETypeList）がちょうど1つの型ならその型の節（でなければ -1）
+func oneTypeArg(t ast.Tree, e int) int {
+    x := t.nodes[e]
+    return if x.kind == ast.ETypeList && ast.ListLen(t, x.a) == 1 { ast.ListAt(t, x.a, 0) } else { 0 - 1 }
+}

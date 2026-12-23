@@ -8,10 +8,10 @@ import "std/net"
 func run() error? {
     mut n := 0
     for l <- net.Listen("127.0.0.1:0")? {
-        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => {
+        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, http.server.NewTable(handler: (r http.server.Request) => {
             n = n + 1
             http.server.Text("x")
-        }))?
+        })))?
     }
     return nil
 }

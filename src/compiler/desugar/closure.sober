@@ -69,13 +69,25 @@ func closCoreOfKey(st mut S, pk int, sig NodeRef, key NodeRef, at NodeRef, fuel 
     return tFn(mut st, p, resTy(mut st, rs)), nil
 }
 
-// 型tが関数型のmut仮引数の型か（mutのrefか、割ったstructのフィールドごとのmutのrefの木 — mutParamTyの形。値の仮引数の型にrefは現れない）
+// 型tが関数型のmut仮引数の型か（mutのrefか、割ったstructのフィールドごとのmutのrefの木。mutParamTyの形）。
+// 値の仮引数の型にrefは現れないので、木のどこかにmutのrefがあればmut仮引数。欄の無いstructの欄（封の型など）は割るとunitになり、refを持たない
 func mutSeatTy(st mut S, t TyRef) bool {
     k := tg(mut st, t)
     if k == TRef {
         return tyAt(mut st, t).a == 1
     }
-    return k == TPr && mutSeatTy(mut st, tLeft(mut st, t)) && mutSeatTy(mut st, tRight(mut st, t))
+    return k == TPr && (mutSeatTy(mut st, tLeft(mut st, t)) || mutSeatTy(mut st, tRight(mut st, t)))
+}
+
+// 型tの仮引数に実引数argを渡すとき、mut仮引数か。値を持たない型（欄の無いstructと、それだけを欄に持つstruct）はmutでも値でも同じunitの木になり、
+// 型からは決まらない。渡すものが無くどちらの形でも意味は同じなので、実引数の綴り（`mut x`）に従う
+func mutSeatOf(st mut S, t TyRef, arg NodeRef) bool {
+    return mutSeatTy(mut st, t) || unitTree(mut st, t) && kindN(mut st, arg) == ast.EMutArg
+}
+
+func unitTree(st mut S, t TyRef) bool {
+    k := tg(mut st, t)
+    return k == TUnit || k == TPr && unitTree(mut st, tLeft(mut st, t)) && unitTree(mut st, tRight(mut st, t))
 }
 
 // 関数型のmut仮引数（型式te — TMutPの中身）の型: func宣言のmut仮引数と同じ（割るstructはフィールドごとのセルの木・他は呼び手空間のref）
@@ -116,13 +128,24 @@ func brwKey(st mut S, pk int, te NodeRef, at NodeRef, fuel int, af bool) (NodeRe
 
 // ── env の形（工程 4 B1）──
 
-// 前走りが集めた F（宣言 decl）の形の列（出現順）
+// 前走りが集めた F（宣言 decl）の形の列（出現順）。`@scoped` の型は、捕捉の有無によらずdomainを持つ形をいつも1つ含む: 型引数・チャネルのペイロードに
+// 置けるかが、プログラムのほかの場所にdomainの捕捉があるかでなく、宣言だけで決まる（捕捉の無い形のintも、前走りをしないプログラムのために足す）
 func shapeList(st mut S, decl NodeRef) []int {
     mut out := mut []int{}
     for i <- iter.Range(0, table.Len(mut st.shDecl)) {
         if table.Get(mut st.shDecl, i) == int(decl) {
             out = append(out, table.Get(mut st.shTy, i))
         }
+    }
+    if isTreeNode(int(decl)) && ScopedFn(mut st, decl) {
+        mut plain := false
+        for x <- out {
+            plain = plain || x == int(st.tInt)
+        }
+        if !plain {
+            out = append(out, int(st.tInt))
+        }
+        out = append(out, int(tOwnDom(mut st, 0, st.tUnit)))
     }
     return freeze(out)
 }
@@ -214,6 +237,15 @@ func tyEnc(st mut S, t TyRef) {
         table.Push(mut st.shBuf, x.a)
         table.Push(mut st.shBuf, x.b)
         tyEnc(mut st, TyRef(x.c))
+    case TOwn:
+        // domain: dは状態の型（mutの器を残した形）の番号 + 1。番号はSごとに違うので、型そのものを書く（0 = 無し）
+        table.Push(mut st.shBuf, x.a)
+        table.Push(mut st.shBuf, x.b)
+        tyEnc(mut st, TyRef(x.c))
+        table.Push(mut st.shBuf, if x.d > 0 { 1 } else { 0 })
+        if x.d > 0 {
+            tyEnc(mut st, TyRef(x.d - 1))
+        }
     case TFn:
         st.shHasFn = true
         tyEnc(mut st, TyRef(x.a))
@@ -246,6 +278,13 @@ func tyDec(st mut S, xs []int, at int) (TyRef, int) {
     case TRef:
         c, p := tyDec(mut st, xs, at + 3)
         return mkTy(mut st, TRef, xs[at + 1], xs[at + 2], int(c), 0), p
+    case TOwn:
+        c, p := tyDec(mut st, xs, at + 3)
+        if xs[p] == 0 {
+            return mkTy(mut st, TOwn, xs[at + 1], xs[at + 2], int(c), 0), p + 1
+        }
+        full, q := tyDec(mut st, xs, p + 1)
+        return mkTy(mut st, TOwn, xs[at + 1], xs[at + 2], int(c), int(full) + 1), q
     case TFn:
         a, p := tyDec(mut st, xs, at + 1)
         b, q := tyDec(mut st, xs, p)
@@ -496,6 +535,11 @@ func fnConvTy(st mut S, dr int, at NodeRef) TyRef {
     return closTyOf(mut st, hget(mut st, dr + 1), decl, at, TYFUEL) catch TyRef(-1)
 }
 
+// 変換 `W(arg)` の値の型: domainを捕捉できる型なら、捕捉した値の家と点の座標で読む（fnConvExprが値に付けるannと同じ）
+func fnConvAt(st mut S, t TyRef, arg NodeRef, eb int, ef int) TyRef {
+    return if t != -1 && st.domOn && tyHasDom(mut st, t) { domWant(mut st, pointTy(mut st, t), arg, eb, ef) } else { t }
+}
+
 // 変換 `W(e)`（language.md 25 節 — eをWの値の位置に置いたもの）: 値の位置のクロージャの値の脱糖（closureValue）そのもの
 func fnConvExpr(st mut S, dr int, args ListRef, at NodeRef, eb int, ef int, depth int) (CoreRef, error?) {
     if lenL(mut st, args) != 1 {
@@ -507,7 +551,8 @@ func fnConvExpr(st mut S, dr int, args ListRef, at NodeRef, eb int, ef int, dept
     }
     want := closTyOf(mut st, hget(mut st, dr + 1), decl, at, TYFUEL)?
     vp := rec5(mut st, hget(mut st, dr), hget(mut st, dr + 1), hget(mut st, dr + 2), int(nC(nodeOf(mut st, decl))), 0)
-    return closureValue(mut st, latN(mut st, args, 0), want, vp, eb, ef, depth, at)
+    v := closureValue(mut st, latN(mut st, args, 0), want, vp, eb, ef, depth, at)?
+    return if st.domOn && tyHasDom(mut st, want) { cAnn(mut st, v, fnConvAt(mut st, want, latN(mut st, args, 0), eb, ef)) } else { v }, nil
 }
 
 // 値の位置（期待型want = クロージャの型かそのoption・値の位置の記録vp — fieldFnValDecl）の値eの脱糖: ラムダは持ち上げてクロージャの組に、nilはnil、
@@ -523,24 +568,27 @@ func closureValue(st mut S, e NodeRef, want TyRef, dr int, eb int, ef int, depth
     }
     if k == ast.EIf && nC(nodeOf(mut st, e)) != -1 {
         cond0 := nA(nodeOf(mut st, e))
-        nt, _ := nilTest(mut st, cond0, eb)
-        if nt == -1 {
-            notNamed(mut st, cond0, eb, ef)?
-            notByte(mut st, cond0, eb, ef)?
-            cond := expr(mut st, cond0, eb, ef, depth)?
-            st.tailVal = dr + 1
-            t := scoped(mut st, lA(nodeOf(mut st, nB(nodeOf(mut st, e)))), eb, ef, depth, false, false, want)?
-            els := nC(nodeOf(mut st, e))
-            mut o := CoreRef(-1)
-            if kindN(mut st, els) == ast.EBlock {
-                st.tailVal = dr + 1
-                o = scoped(mut st, lA(nodeOf(mut st, els)), eb, ef, depth, false, false, want)?
-            } else {
-                o = closureValue(mut st, els, want, dr, eb, ef, depth, at)?
-            }
-            // 分岐の型はregionだけ違うことがある（捕捉のstringと呼び出しの結果）: 両方を期待型へ寄せる
-            return cIte(mut st, cond, cAnn(mut st, t, want), cAnn(mut st, o, want)), nil
+        notNamed(mut st, cond0, eb, ef)?
+        notByte(mut st, cond0, eb, ef)?
+        // nil判定の条件（flow typing）は ifnil へ。分岐の末尾は同じ値の位置
+        nt, some_then := nilTest(mut st, cond0, eb)
+        if nt != -1 {
+            return ifnilExpr(mut st, nt, some_then, e, eb, ef, depth, want, false, dr)
         }
+        cond := expr(mut st, cond0, eb, ef, depth)?
+        jw := domJoin(mut st, want)
+        st.tailVal = dr + 1
+        t := scoped(mut st, lA(nodeOf(mut st, nB(nodeOf(mut st, e)))), eb, ef, depth, false, false, want)?
+        els := nC(nodeOf(mut st, e))
+        mut o := CoreRef(-1)
+        if kindN(mut st, els) == ast.EBlock {
+            st.tailVal = dr + 1
+            o = scoped(mut st, lA(nodeOf(mut st, els)), eb, ef, depth, false, false, want)?
+        } else {
+            o = closureValue(mut st, els, want, dr, eb, ef, depth, at)?
+        }
+        // 分岐の型はregionだけ違うことがある（捕捉のstringと呼び出しの結果）: 両方を期待型へ寄せる
+        return cIte(mut st, cond, cAnn(mut st, t, jw), cAnn(mut st, o, jw)), nil
     }
     if tg(mut st, want) == TOpt {
         if k == ast.ENil {
@@ -639,6 +687,19 @@ func capTyOk(st mut S, t TyRef) bool {
     }
 }
 
+// capTyOkにdomainを足した判定（宣言に `@scoped` を付けた関数型の値の捕捉）
+func capDomTyOk(st mut S, t TyRef) bool {
+    k := tg(mut st, t)
+    switch k {
+    case TPr | TUn: return capDomTyOk(mut st, tLeft(mut st, t)) && capDomTyOk(mut st, tRight(mut st, t))
+    case TOpt: return capDomTyOk(mut st, tInner(mut st, t))
+    case TSl: return tMutBit(mut st, t) == 0 && capDomTyOk(mut st, tElem(mut st, t))
+    case TMp: return tMutBit(mut st, t) == 0 && capDomTyOk(mut st, tKey(mut st, t)) && capDomTyOk(mut st, tVal(mut st, t))
+    case TOwn: return tyAt(mut st, t).a == OWN_DOM
+    default: return capTyOk(mut st, t)
+    }
+}
+
 // 借りのクロージャが捕捉できる核の型か: capTyOkに関数値（クロージャの値 — fnrefとenvの組）を足したもの（寿命は借りの呼び出しの内側。
 // 匿名のフィールドのクロージャの値を借りの位置へ渡す η `(…) => x.f(…)` がフィールドを持つ値xを捕捉する）
 func capBrwTyOk(st mut S, t TyRef) bool {
@@ -649,6 +710,8 @@ func capBrwTyOk(st mut S, t TyRef) bool {
     case TOpt: return capBrwTyOk(mut st, tInner(mut st, t))
     case TSl: return tMutBit(mut st, t) == 0 && capBrwTyOk(mut st, tElem(mut st, t))
     case TMp: return tMutBit(mut st, t) == 0 && capBrwTyOk(mut st, tKey(mut st, t)) && capBrwTyOk(mut st, tVal(mut st, t))
+    // domain（寿命は借りの呼び出しの内側なので、`@scoped` の型の値も、domainそのものも捕捉してよい）
+    case TOwn: return tyAt(mut st, t).a == OWN_DOM
     default: return false
     }
 }
@@ -703,7 +766,8 @@ func liftLambdaCap(st mut S, lam NodeRef, ct TyRef, fdecl NodeRef, outer_b int, 
         return 0, diag.CoreFragment{at: posOf(mut st, at)}
     }
     // 捕捉は平たく数える（展開待ちの捕捉は束縛のクロージャの実引数のラムダの捕捉に置き換わる — capFlat）
-    ncap := capFlatN(mut st, cr, outer_b, outer_f, brwLift, lam, 8)?
+    dom := brwLift || isTreeNode(int(fdecl)) && ScopedFn(mut st, fdecl)
+    ncap := capFlatN(mut st, cr, outer_b, outer_f, brwLift, dom, lam, 8)?
     // 捕捉の束縛・作成点の値・Def の中の型（region を Def の仮引数の region 0 へ締める）
     cbs := ListRef(listN(mut st, ncap))
     cvals := ListRef(listN(mut st, ncap))
@@ -746,9 +810,15 @@ func liftLambdaCap(st mut S, lam NodeRef, ct TyRef, fdecl NodeRef, outer_b int, 
     st.taskFloor = 0
     saved_ps := st.parScope1
     st.parScope1 = 0
+    saved_dh := st.domHome
+    st.domHome = 0
+    saved_idf := st.inlDomFloor
+    st.inlDomFloor = 0
     defer {
         st.taskFloor = saved_tf
         st.parScope1 = saved_ps
+        st.domHome = saved_dh
+        st.inlDomFloor = saved_idf
     }
     lps := lA(nodeOf(mut st, lam))
     n := lenL(mut st, lps)
@@ -828,7 +898,7 @@ func liftLambdaCap(st mut S, lam NodeRef, ct TyRef, fdecl NodeRef, outer_b int, 
     exs := ListRef(listN(mut st, ncap + n))
     for j <- iter.Range(0, ncap) {
         ev := c1(mut st, CFst, cVar(mut st, j))
-        hsetCore(mut st, int(exs) + 1 + j, treeProj(mut st, if len(sh) == 0 { ev } else { extractFrom(mut st, sh, kk, 0, ev) }, j, ncap))
+        hsetCore(mut st, int(exs) + 1 + j, treeProj(mut st, if len(sh) == 0 || kk < 0 { ev } else { extractFrom(mut st, sh, kk, 0, ev) }, j, ncap))
     }
     // 捕捉の束縛: 自分の捕捉は本体のチェーンへ、展開待ちの捕捉は実引数のラムダの捕捉だけを見るチェーンでクロージャにまとめ直す（本体の `send(p)` は今どおり展開）
     cb := capFlatBind(mut st, cr, outer_f, cbs, ctys, 0)
@@ -871,9 +941,9 @@ func liftLambdaCap(st mut S, lam NodeRef, ct TyRef, fdecl NodeRef, outer_b int, 
     } else {
         body = coerceExpr(mut st, lbody, rT, benv, fenv, d, at)?
     }
-    // 結果の値の位置の値は、宣言した関数のreturn（retValue）と同じく結果の型へ寄せる（作成点のUの注釈は本体の座標のregionで組まれる）
-    rk := tg(mut st, rT)
-    if vr >= 0 && (rk == TOpt || rk == TUn || rk == TPr) && (wrapsContainer(mut st, rT) || wrapsVar(mut st, rT)) {
+    // 本体の値は、宣言した関数のreturn（retValue）と同じく結果の型へ寄せる。捕捉と仮引数の値は呼び手の空間の型のままなので、そのまま返すか
+    // structやunionに直に入れると、中の型のregionが結果の型と違う（関数値の結果では、作成点のUの注釈が本体の座標のregionで組まれる）
+    if wrapsContainer(mut st, rT) || wrapsVar(mut st, rT) {
         body = retAnn(mut st, body, rT)
     }
     setFnCtx(mut st, saved)
@@ -915,7 +985,7 @@ func liftLambdaCap(st mut S, lam NodeRef, ct TyRef, fdecl NodeRef, outer_b int, 
 // 資格の検査は L の捕捉に今の文面で掛かる（展開の後に今の捕捉の検査 — 8 節「生成方式は意味に触れない」）
 
 // 行rowの平たい捕捉の数（束縛のチェーンeb / efで引く。値になれない形は FnCap kind 5）
-func capFlatN(st mut S, row int, eb int, ef int, brw bool, lam NodeRef, fuel int) (int, error?) {
+func capFlatN(st mut S, row int, eb int, ef int, brw bool, dom bool, lam NodeRef, fuel int) (int, error?) {
     if fuel == 0 {
         return 0, diag.FnCap{at: posOf(mut st, lam), kind: 5}
     }
@@ -929,7 +999,7 @@ func capFlatN(st mut S, row int, eb int, ef int, brw bool, lam NodeRef, fuel int
             if lr < 0 || !capFlowAt(mut st, lr) {
                 return 0, diag.FnCap{at: posOf(mut st, lam), kind: 5}
             }
-            n += capFlatN(mut st, lr, clo(mut st, cl).envB, clo(mut st, cl).envF, brw, lam, fuel - 1)?
+            n += capFlatN(mut st, lr, clo(mut st, cl).envB, clo(mut st, cl).envF, brw, dom, lam, fuel - 1)?
         } else {
             b := lookup(mut st, eb, nm)
             if b < 0 {
@@ -938,7 +1008,10 @@ func capFlatN(st mut S, row int, eb int, ef int, brw bool, lam NodeRef, fuel int
             x := bnd(mut st, b)
             // 借りのクロージャ（(α-L0)）は同一性の型を捕捉してよい（寿命は借りの呼び出しの内側 — 使い方はfilecheck）。mutの束縛は捕捉しない
             // （loaderのFnCap 1 — 状態は関数型のmut仮引数で渡す）
-            if x.mutable || x.split || x.ty == -1 || !(capTyOk(mut st, x.ty) || brw && capBrwTyOk(mut st, x.ty)) || !brw && (idDecl(mut st, x.decl, 8) || idDecl(mut st, x.elem, 8)) {
+            if !dom && !x.mutable && x.ty != -1 && !capTyOk(mut st, x.ty) && capDomTyOk(mut st, x.ty) {
+                return 0, diag.Par{at: posOf(mut st, lam), kind: 42}
+            }
+            if x.mutable || x.split || x.ty == -1 || !(capTyOk(mut st, x.ty) || dom && capDomTyOk(mut st, x.ty) || brw && capBrwTyOk(mut st, x.ty)) || !brw && (idDecl(mut st, bindDecl(mut st, b), 8) || idDecl(mut st, bindElem(mut st, b), 8)) {
                 return 0, diag.FnCap{at: posOf(mut st, lam), kind: 5}
             }
             n += 1
@@ -977,7 +1050,7 @@ func capFlatFill(st mut S, row int, eb int, ef int, k0 int, cbs ListRef, cvals L
                 }
             }
             hsetCore(mut st, int(cvals) + 1 + k, cv)
-            hsetTy(mut st, int(ctys) + 1 + k, tyClamp(mut st, x.ty, 0))
+            hsetTy(mut st, int(ctys) + 1 + k, domSet(mut st, tyRelocAll(mut st, tyClamp(mut st, x.ty, 0), 0), 0))
             k += 1
         }
     }
@@ -1051,8 +1124,10 @@ func capFlatBind(st mut S, row int, src int, cbs ListRef, ctys ListRef, k0 int) 
             ef = bindF(mut st, ef, int(nm), table.Len(mut st.closures) - 1, SUNK)
             k = sub.k
         } else {
-            x := bnd(mut st, latI(mut st, cbs, k))
-            eb = bind(mut st, eb, x.name, k + 1, false, x.decl, latTy(mut st, ctys, k), x.elem, 0, -1, false, x.sty)
+            xb := latI(mut st, cbs, k)
+            x := bnd(mut st, xb)
+            eb = bind(mut st, eb, x.name, k + 1, false, bindDecl(mut st, xb), latTy(mut st, ctys, k), bindElem(mut st, xb), 0, -1, false, x.sty)
+            setBindTe(mut st, eb, bindTe(mut st, xb))
             k += 1
         }
     }
@@ -1068,8 +1143,9 @@ func closureCallee(st mut S, callee NodeRef, eb int, ef int) TyRef {
             return -1
         }
         x := bnd(mut st, b)
+        xd := bindDecl(mut st, b)
         // 匿名の関数型のフィールドの値の束縛は宣言を持たない（クロージャの型の形で見分ける — structの値の束縛は宣言を持つ）
-        return if (fnValDr(mut st, x.decl) || x.brw != 0 || x.decl < 0) && isClosTy(mut st, x.ty) { x.ty } else { TyRef(-1) }
+        return if (fnValDr(mut st, xd) || x.brw != 0 || xd < 0) && isClosTy(mut st, x.ty) { x.ty } else { TyRef(-1) }
     }
     if k == ast.ESelector {
         base := nA(nodeOf(mut st, callee))
@@ -1138,7 +1214,14 @@ func callClosure(st mut S, callee NodeRef, ct TyRef, args ListRef, at NodeRef, e
     p := closParam(mut st, ct)
     // 実引数の組 prod U P（U = 呼び先のenv・P = 元の引数チェーン）がmutを持つ（関数型のmut仮引数）ならanchorつきのcallMv
     // （callv は Def の region 0 を呼び手の最内へ固定し、mut の正確一致で落ちる）
-    anchor := if tyMutFreeD(mut st, tRight(mut st, ct)) && tyMutFreeD(mut st, p) { -1 } else { closAnchor(mut st, ct, args, eb, ef) }
+    mut anchor := if tyMutFreeD(mut st, tRight(mut st, ct)) && tyMutFreeD(mut st, p) { -1 } else { closAnchor(mut st, ct, args, eb, ef) }
+    // 結果がdomainを運ぶなら、その家で呼ぶ（宣言した関数の呼び出しと同じ — call.sober）
+    if anchor < 0 && st.domOn && tyHasDom(mut st, closRet(mut st, ct)) && maxI(domAnnR(mut st, st.rdepth - 1), st.taskFloor) < st.rdepth - 1 {
+        anchor = maxI(domAnnR(mut st, st.rdepth - 1), st.taskFloor)
+    }
+    if anchor < 0 && st.tvOn && tvR(mut st, st.rdepth - 1) < st.rdepth - 1 && tyHasVar(mut st, closRet(mut st, ct)) {
+        anchor = tvR(mut st, st.rdepth - 1)
+    }
     mm := calleeMutMask(mut st, callee, sig, eb, ef)
     for i <- iter.Range(0, n) {
         want := treeAt(mut st, p, i, n)
@@ -1147,7 +1230,7 @@ func callClosure(st mut S, callee NodeRef, ct TyRef, args ListRef, at NodeRef, e
         }
         a := latN(mut st, args, i)
         bte := if sig != -1 && i < lenL(mut st, lA(nodeOf(mut st, sig))) { latN(mut st, lA(nodeOf(mut st, sig)), i) } else { NodeRef(-1) }
-        pmut := if mm >= 0 { (mm >> i) & 1 != 0 } else { mutSeatTy(mut st, want) }
+        pmut := if mm >= 0 { (mm >> i) & 1 != 0 } else { mutSeatOf(mut st, want, a) }
         if pmut != (kindN(mut st, a) == ast.EMutArg) {
             return 0, diag.FnArg{at: posOf(mut st, a), kind: 5}
         }
@@ -1219,7 +1302,7 @@ func closureCalleeDr(st mut S, callee NodeRef, eb int, ef int) int {
         if b < 0 {
             return -1
         }
-        d := bnd(mut st, b).decl
+        d := bindDecl(mut st, b)
         return if fnValDr(mut st, d) { d } else { -1 }
     }
     if k == ast.ESelector || k == ast.ECall || k == ast.EIndex || k == ast.EParen {

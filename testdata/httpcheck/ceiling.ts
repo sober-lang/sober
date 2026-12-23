@@ -13,6 +13,8 @@ import { readFileSync } from "node:fs";
 const [port, pid, slope = ""] = process.argv.slice(2);
 const fail = (m: string) => { console.log(`FAIL ceiling: ${m}`); process.exit(1); };
 const rss = () => +(readFileSync(`/proc/${pid}/status`, "utf8").match(/VmRSS:\s+(\d+)/)![1]) * 1024;
+// 傾きが線を外れたときに、どの点のどの種類のページが動いたかを見る内訳（smaps_rollup・kB）
+const pages = () => [...readFileSync(`/proc/${pid}/smaps_rollup`, "utf8").matchAll(/^(Rss|Anonymous|AnonHugePages|LazyFree):\s+(\d+)/gm)].map((m) => `${m[1]}=${m[2]}`).join(" ");
 // 1回のリクエストを送り、応答（ヘッダと本文）を1つ受けるか、閉じられるまで待つ
 function ask(s: net.Socket, req: string): Promise<string> {
   return new Promise((res) => {
@@ -60,12 +62,13 @@ for (const upto of [8, 40]) {
   }
   await new Promise((r) => setTimeout(r, 200));
   const v = await ledger();
-  points.push({ n: upto, rss: rss(), led: v.used + v.borrowed });
+  // 全体の上限（根）の計上: epollの経路の接続の受信の上界は根にだけ数える（Serveの節には数えない）ので、節でなく根で比べる
+  points.push({ n: upto, rss: rss(), led: v.root });
 }
 const per = (k: "rss" | "led") => (points[1][k] - points[0][k]) / (points[1].n - points[0].n);
 const pr = per("rss"), pl = per("led");
 // 上の側の幅に64 KiBを足す: 予約を越えた確保は64 KiB単位で借りるので、1本あたりの量が小さいと単位への切り上げが比に効く（大きい本文の比は下の⑥が幅なしで見る）
-if (slope !== "" && !(pr <= pl && pl <= 1.5 * pr + 65536)) fail(`per idle connection: RSS ${pr.toFixed(0)} B, ledger (reserve + borrowed) ${pl.toFixed(0)} B — want RSS ≤ ledger ≤ 1.5 × RSS + 64 KiB`);
+if (slope !== "" && !(pr <= pl && pl <= 1.5 * pr + 65536)) fail(`per idle connection: RSS ${pr.toFixed(0)} B, ledger (root: reserve + borrowed + receive bounds) ${pl.toFixed(0)} B — want RSS ≤ ledger ≤ 1.5 × RSS + 64 KiB`);
 const fresh = await Promise.all(Array.from({ length: 16 }, async () => { const s = await open(); const r = await ask(s, get("/")); s.destroy(); return r; }));
 const bad = fresh.filter((r) => r !== "HTTP/1.1 200 0");
 if (bad.length > 0) fail(`${bad.length} of 16 new connections with ${idle.length} idle: [${bad[0].slice(0, 60)}]`);
@@ -81,7 +84,7 @@ let big = "";
 if (slope !== "") {
   const mb = "a".repeat(1048576);
   const idle2: net.Socket[] = [];
-  const pts: { n: number; rss: number; led: number }[] = [];
+  const pts: { n: number; rss: number; led: number; pages: string }[] = [];
   for (const upto of [2, 8]) {
     while (idle2.length < upto) {
       const s = await open();
@@ -92,11 +95,11 @@ if (slope !== "") {
     }
     await new Promise((r) => setTimeout(r, 200));
     const v2 = await ledger();
-    pts.push({ n: upto, rss: rss(), led: v2.used + v2.borrowed });
+    pts.push({ n: upto, rss: rss(), led: v2.used + v2.borrowed, pages: pages() });
   }
   for (const s of idle2) s.destroy();
   const r2 = (pts[1].rss - pts[0].rss) / 6, l2 = (pts[1].led - pts[0].led) / 6;
-  if (!(r2 <= l2 && l2 <= 1.5 * r2)) fail(`per idle connection after a 1 MiB body: RSS ${r2.toFixed(0)} B, ledger ${l2.toFixed(0)} B — want RSS ≤ ledger ≤ 1.5 × RSS`);
+  if (!(r2 <= l2 && l2 <= 1.5 * r2)) fail(`per idle connection after a 1 MiB body: RSS ${r2.toFixed(0)} B, ledger ${l2.toFixed(0)} B — want RSS ≤ ledger ≤ 1.5 × RSS (${pts.map((p) => `n=${p.n}: VmRSS ${p.rss} B, ${p.pages} kB`).join("; ")})`);
   big = `, after a 1 MiB body: RSS ${r2.toFixed(0)} B, ledger ${l2.toFixed(0)} B`;
 }
 console.log(`ok ceiling: /grow closed, ${idle.length} idle after a 120000-byte body (per connection: RSS ${pr.toFixed(0)} B, ledger ${pl.toFixed(0)} B), 16 new connections answered, died=1 cut=1, after closing: RSS +${left} B since the warm-up ≤ root ledger ${ve.root} B${big}`);

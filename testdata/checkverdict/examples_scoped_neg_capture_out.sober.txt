@@ -1,0 +1,2 @@
+sober: load error at examples/scoped_neg_capture_out.sober:29:29: this value holds a domain that does not live as long as the channel: the domain belongs to a scope inside the one where the channel was made, so the receiver could use it after it is gone. Rewrite: make the channel inside the scope that made the domain, or make the domain on the outer scope
+exit=1

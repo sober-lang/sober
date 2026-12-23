@@ -1,0 +1,34 @@
+package main
+
+// A domain is used by a lambda that is expanded at the call, by a task of its own scope, and as a field of a struct made in the scope
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type Deps struct {
+    d task.Domain[St]
+    name string
+}
+
+func apply(k int, f func(int) int) int {
+    return f(k)
+}
+
+func get(x Deps) int {
+    return task.Read(x.d, (st St) => st.n)
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        d := task.NewDomain(s, St{n: 5})
+        a := apply(1, (k) => task.Read(d, (st St) => st.n) + k)
+        h := task.Spawn(s, () => task.Read(d, (st St) => st.n) * 10)
+        b := task.Join(h)
+        x := Deps{d: d, name: "x"}
+        a * 1000 + b + get(x)
+    })
+    println(r)
+}

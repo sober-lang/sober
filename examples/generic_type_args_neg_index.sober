@@ -1,0 +1,8 @@
+package main
+
+// 負例（拒否）: 値の添字に型は書けない
+
+func main() {
+    xs := []int{1, 2}
+    println(xs[[]int])
+}

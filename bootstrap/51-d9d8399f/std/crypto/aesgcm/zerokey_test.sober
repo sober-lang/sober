@@ -1,0 +1,31 @@
+package aesgcm
+
+import "std/iter"
+
+// ゼロ値の Key と ctx の短い Key は、範囲の外を読まずに断る（BadSize / SealInto は -1）。Open の側は、範囲の外を読んだ後のタグの不一致（Auth）でなく BadSize であること
+
+func isBadSize(e error?) bool {
+    return switch e {
+    case nil: false
+    case BadSize{}: true
+    default: false
+    }
+}
+
+func TestZeroKey() {
+    nonce := zeros(NonceSize)
+    ks := []Key{Key{}, Key{ctx: []byte{byte(1), byte(2)}}}
+    for k <- ks {
+        _, e1 := SealTo(k, nonce, []byte{}, zeros(32), []byte{}, []byte{})
+        assert(isBadSize(e1))
+        _, e2 := OpenAt(k, nonce, []byte{}, zeros(48), 0, 48)
+        assert(isBadSize(e2))
+        mut d := mut []byte{}
+        for i <- iter.Range(0, 64) {
+            d = append(d, byte(0))
+        }
+        assert(SealInto(k, nonce, []byte{}, zeros(16), []byte{}, []byte{}, mut d, 0) == 0 - 1)
+        _, e3 := OpenAtInto(k, nonce, []byte{}, zeros(48), 0, 48, mut d, 0)
+        assert(isBadSize(e3))
+    }
+}

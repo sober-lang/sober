@@ -561,6 +561,52 @@ def Ty.chanFree : Ty → Bool
   | .own _ _ _ => false
   | .muRs _ _ _ b => b.chanFree
 
+/-- チャネルのペイロード・domain の状態に置ける形: 端点・handle・旧チャネルを持たない。domain は持ってよい（家の条件は homesBelow）。
+再帰型の中の domain と、cf の旗の無い型変数は置けない -/
+def Ty.payFree : Ty → Bool
+  | .int => true
+  | .tvar _ _ k => k.rf || k.cf
+  | .bool => true
+  | .byte => true
+  | .f64 => true
+  | .unit => true
+  | .opt t => t.payFree
+  | .union l r => l.payFree && r.payFree
+  | .prod l r => l.payFree && r.payFree
+  | .ref _ _ t => t.payFree
+  | .slice _ _ t => t.payFree
+  | .map _ _ t => t.payFree
+  | .chan _ _ => false
+  | .dom _ t => t.payFree
+  | .fn _ _ => true
+  | .mus _ _ _ => true
+  | .rvar _ => true
+  | .own _ _ _ => false
+  | .muRs _ _ _ b => b.chanFree
+
+/-- 受けの写し（チャネルの受信・domain に入る）: データの region は全部 ρ（受け手の最内）へ、domain の家は動かさない
+（domain は写さず共有する）。chanFree の型では relocR ρ と同じ（Ty.relocD_chanFree） -/
+def Ty.relocD (ρ : Nat) : Ty → Ty
+  | .opt t => .opt (t.relocD ρ)
+  | .union l r => .union (l.relocD ρ) (r.relocD ρ)
+  | .prod l r => .prod (l.relocD ρ) (r.relocD ρ)
+  | .ref false _ t => .ref false ρ (t.relocD ρ)
+  | .slice false _ t => .slice false ρ (t.relocD ρ)
+  | .map false _ t => .map false ρ (t.relocD ρ)
+  | .dom rc t => .dom rc t
+  | t => t.relocR ρ
+
+/-- 中に持つ domain の家が全部 region d より下（外のデータの region は見ない — 梱包で置き直す。domain の状態の型の region は置き直さないので見る） -/
+def Ty.homesBelow (d : Nat) : Ty → Bool
+  | .opt t => t.homesBelow d
+  | .union l r => l.homesBelow d && r.homesBelow d
+  | .prod l r => l.homesBelow d && r.homesBelow d
+  | .ref _ _ t => t.homesBelow d
+  | .slice _ _ t => t.homesBelow d
+  | .map _ _ t => t.homesBelow d
+  | .dom r t => decide (r < d) && t.regionsBelow d
+  | _ => true
+
 /-- 締めの写しの条件（位置ごと）: k より深い imm の位置は、写す先 k が共有 region でなく（b ≤ k）、
 写すセルの中身がチャネルを持たない。写さない位置（k 以下・mut・チャネル・domain・own）は条件なし。
 imm の型変数は cf を含むので、型変数の位置の条件は b ≤ k だけ -/
@@ -569,9 +615,9 @@ def Ty.clampOk (b k : Nat) : Ty → Bool
   | .opt t => t.clampOk b k
   | .union l r => l.clampOk b k && r.clampOk b k
   | .prod l r => l.clampOk b k && r.clampOk b k
-  | .ref false r t => decide (r ≤ k) || (decide (b ≤ k) && t.chanFree)
-  | .slice false r t => decide (r ≤ k) || (decide (b ≤ k) && t.chanFree)
-  | .map false r t => decide (r ≤ k) || (decide (b ≤ k) && t.chanFree)
+  | .ref false r t => decide (r ≤ k) || (decide (b ≤ k) && t.clampOk b k)
+  | .slice false r t => decide (r ≤ k) || (decide (b ≤ k) && t.clampOk b k)
+  | .map false r t => decide (r ≤ k) || (decide (b ≤ k) && t.clampOk b k)
   | .muRs r _ _ bd => decide (r ≤ k) || (decide (b ≤ k) && bd.chanFree)
   | _ => true
 
@@ -616,6 +662,8 @@ def Ty.covOk : Ty → Bool
   | .mus _ _ _ => true
   | .rvar _ => true
   | .muRs _ _ _ b => b.covOk
+  -- domain の家は上界なので、状態の型が深く共変で端点を持たなければ内側へ緩められる
+  | .dom _ t => t.covOk && t.chanFree && t.rfree 0
   | _ => false
 
 /-- 部分型（round4、V1 = 浅い imm 共変）: imm コンテナ / 参照の region 上界は
@@ -851,9 +899,9 @@ theorem Ty.clampOk_lower {b b' k : Nat} (hb : b' ≤ b) : ∀ t : Ty, t.clampOk 
   have hd : decide (b ≤ k) = true → decide (b' ≤ k) = true := by simp; omega
   intro t; induction t with
   | tvar _ r kd => simp only [Ty.clampOk, Bool.or_eq_true]; intro h; exact h.imp_right hd
-  | ref m r t _ => cases m <;> simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true] <;> intro h <;> (try exact h.imp_right (fun h => ⟨hd h.1, h.2⟩)) <;> trivial
-  | slice m r t _ => cases m <;> simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true] <;> intro h <;> (try exact h.imp_right (fun h => ⟨hd h.1, h.2⟩)) <;> trivial
-  | map m r t _ => cases m <;> simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true] <;> intro h <;> (try exact h.imp_right (fun h => ⟨hd h.1, h.2⟩)) <;> trivial
+  | ref m r t ih => cases m <;> simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true] <;> intro h <;> (try exact h.imp_right (fun h => ⟨hd h.1, ih h.2⟩)) <;> trivial
+  | slice m r t ih => cases m <;> simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true] <;> intro h <;> (try exact h.imp_right (fun h => ⟨hd h.1, ih h.2⟩)) <;> trivial
+  | map m r t ih => cases m <;> simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true] <;> intro h <;> (try exact h.imp_right (fun h => ⟨hd h.1, ih h.2⟩)) <;> trivial
   | muRs r _ _ bd _ => simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true]; intro h; exact h.imp_right (fun h => ⟨hd h.1, h.2⟩)
   | opt t ih => simpa [Ty.clampOk] using ih
   | union l r ihl ihr => simp only [Ty.clampOk, Bool.and_eq_true]; intro h; exact ⟨ihl h.1, ihr h.2⟩
@@ -1295,10 +1343,33 @@ def Ty.substG : Ty → Bool → Nat → Ty → Nat → Nat → Ty
   | t, _, _, _, _, 0 => t
   | t, d, n, bs, j, m + 1 => (t.rsubst j (Ty.grp d n j bs)).substG d n bs (j + 1) m
 
+/-- 関数の実引数に置ける（チャネル・handle を含まない — domain は置ける。状態の型も端点を含まない）。
+domain の値は家の region に縛られるが、実引数は呼び出しの間だけ生きる（戻り値は retOk が今どおり禁じる） -/
+def Ty.argFree : Ty → Bool
+  | .int => true
+  | .tvar _ _ _ => true
+  | .bool => true
+  | .byte => true
+  | .f64 => true
+  | .unit => true
+  | .opt t => t.argFree
+  | .union l r => l.argFree && r.argFree
+  | .prod l r => l.argFree && r.argFree
+  | .ref _ _ t => t.argFree
+  | .slice _ _ t => t.argFree
+  | .map _ _ t => t.argFree
+  | .chan _ _ => false
+  | .dom _ t => t.argFree
+  | .fn _ _ => true
+  | .mus _ _ _ => true
+  | .rvar _ => true
+  | .own _ _ _ => false
+  | .muRs _ _ _ b => b.argFree
+
 /-- 関数型の外の region が全部 0（D の μ の本体は局所座標 — 木は 1 region）。関数型・S の μ は座標の境なので見ない -/
 def Ty.localOnly : Ty → Bool
   | .int => true
-  | .tvar _ ρ k => k.rf || (decide (ρ = 0) && k.cf)
+  | .tvar _ ρ k => k.rf || decide (ρ = 0)
   | .bool => true
   | .byte => true
   | .f64 => true
@@ -1310,7 +1381,7 @@ def Ty.localOnly : Ty → Bool
   | .slice _ r t => decide (r = 0) && t.localOnly
   | .map _ r t => decide (r = 0) && t.localOnly
   | .chan rc t => decide (rc = 0) && t.regionsBelow 0 && t.chanFree && t.rfree 0
-  | .dom rc t => decide (rc = 0) && t.regionsBelow 0 && t.chanFree && t.rfree 0
+  | .dom rc t => decide (rc = 0) && t.localOnly && t.argFree && t.rfree 0
   | .own _ r t => decide (r = 0) && t.regionsBelow 0 && t.chanFree && t.rfree 0
   | .fn _ _ => true
   | .mus _ _ _ => true
@@ -1338,29 +1409,6 @@ def Ty.recOk : Ty → Bool
   | .mus n i bs => bs.chainFn n && decide (i < n) && bs.recOk
   | .rvar _ => true
   | .muRs _ n i bs => bs.isChain n && decide (i < n) && bs.localOnly && bs.groupOk n && bs.recOk
-
-/-- 関数の実引数に置ける（チャネル・handle を含まない — domain は置ける。状態の型はチャネルを含まない）。
-domain の値は家の region に縛られるが、実引数は呼び出しの間だけ生きる（戻り値は retOk が今どおり禁じる） -/
-def Ty.argFree : Ty → Bool
-  | .int => true
-  | .tvar _ _ _ => true
-  | .bool => true
-  | .byte => true
-  | .f64 => true
-  | .unit => true
-  | .opt t => t.argFree
-  | .union l r => l.argFree && r.argFree
-  | .prod l r => l.argFree && r.argFree
-  | .ref _ _ t => t.argFree
-  | .slice _ _ t => t.argFree
-  | .map _ _ t => t.argFree
-  | .chan _ _ => false
-  | .dom _ t => t.chanFree
-  | .fn _ _ => true
-  | .mus _ _ _ => true
-  | .rvar _ => true
-  | .own _ _ _ => false
-  | .muRs _ _ _ b => b.argFree
 
 theorem Ty.argFree_of_chanFree : ∀ {t : Ty}, t.chanFree = true → t.argFree = true
   | .int, _ => rfl
@@ -1412,10 +1460,11 @@ def Ty.atR (k : Nat) : Ty → Ty
 
 /-- 戻り値の条件（round4 V1、R4a で深く）: imm のコンテナ / 参照は、どの深さでも自フレーム（region < 2）まで
 （中身も自フレーム可 — fretK の境界コピーが中身まで再帰して写す = 深い relocate）。mut は正確 region が relocation で壊れ、chan は rc が正確なので
-どちらも境界を渡れない。型変数は imm の旗（rf か、mf かつ cf）で、rf でなければ置き直し先が自フレームまで -/
+どちらも境界を渡れない。domain の家の region は上界（`Ty.sub`）なので、呼び手の空間に家があれば渡れる。型変数は、呼び手の空間（ρ = 0）なら mf だけ（中身が domain でも、家は呼び手の空間にある）。
+自フレーム（ρ = 1）なら cf も要る（写せない中身の家は出口で消える）。再帰型（muRs）も同じ -/
 def Ty.retOk : Ty → Bool
   | .int => true
-  | .tvar _ ρ k => k.rf || (k.mf && k.cf && decide (ρ < 2))
+  | .tvar _ ρ k => k.rf || (k.mf && (decide (ρ = 0) || (k.cf && decide (ρ < 2))))
   | .bool => true
   | .byte => true
   | .f64 => true
@@ -1430,13 +1479,14 @@ def Ty.retOk : Ty → Bool
   | .slice true _ _ => false
   | .map true _ _ => false
   | .chan _ _ => false
-  | .dom _ _ => false
+  -- domain は、家が呼び手の空間（region 0）にあるものだけ返せる（実引数で受けた domain）。自フレームで作った domain は、家が出口で消える
+  | .dom r t => decide (r = 0) && t.regionsBelow 1
   -- 関数値は loc-free・閉じているので境界を渡れる
   | .fn _ _ => true
   | .mus _ _ _ => true
   | .rvar _ => true
   -- D の μ は imm のコンテナと同じ（中身の局所 region は自分の座標）
-  | .muRs r _ _ b => b.mutFree && decide (r < 2) && b.retOk
+  | .muRs r _ _ b => b.mutFree && ((decide (r = 0) && b.argFree) || (decide (r < 2) && (b.retOk && b.chanFree)))
   | .own _ _ _ => false
 
 /-- 型引数 s が kind k を満たす: 端点を持たない（argFree）・閉じていて整形（rfree 0・recOk）・旗の性質を持つ -/
@@ -1745,28 +1795,72 @@ theorem Ty.tsubst_chanFree {ts : List Ty} : ∀ t : Ty, t.chanFree = true → t.
       · exact hcf h
   | _ => simp_all [Ty.tsubst, Ty.chanFree, Ty.kindsOk]
 
+/-- 呼び手の空間へ置き直した型の戻りの写しは、ρ への置き直し（domain を含んでよい） -/
+theorem Ty.relocR_atR0 (ρ : Nat) : ∀ t : Ty, t.mutFree = true → t.argFree = true → (t.atR 0).relocR ρ = t.atR ρ := by
+  intro t; induction t with
+  | tvar i r kd =>
+    intro hm _; simp [Ty.atR, Ty.relocR]
+    rcases kd with ⟨rf, mf, cf, cov⟩; cases rf <;> cases mf <;> cases cf <;> simp_all [Kind.imm]
+  | ref m r t ih => cases m <;> simp_all [Ty.atR, Ty.relocR, Ty.mutFree, Ty.argFree]
+  | slice m r t ih => cases m <;> simp_all [Ty.atR, Ty.relocR, Ty.mutFree, Ty.argFree]
+  | map m r t ih => cases m <;> simp_all [Ty.atR, Ty.relocR, Ty.mutFree, Ty.argFree]
+  | dom r t _ => intro _ _; simp [Ty.atR, Ty.relocR, Ty.shiftR_atR]
+  | muRs r n i b _ => intro hm _; simp_all [Ty.atR, Ty.relocR, Ty.mutFree]
+  | _ => simp_all [Ty.atR, Ty.relocR, Ty.mutFree, Ty.argFree]
+
+theorem Ty.renR_atR0 (a d : Nat) : ∀ t : Ty, (t.atR 0).renR a d = t.atR a := by
+  intro t; induction t with
+  | tvar i r kd => cases h : kd.rf <;> simp [Ty.atR, Ty.renR, h, rmap]
+  | _ => simp_all [Ty.atR, Ty.renR, rmap]
+
+theorem Ty.relocA_atR0 (a d : Nat) : ∀ t : Ty, t.mutFree = true → t.argFree = true → (t.atR 0).relocA a d = t.atR a := by
+  intro t; induction t with
+  | tvar i r kd =>
+    intro hm _; simp [Ty.atR, Ty.relocA]
+    rcases kd with ⟨rf, mf, cf, cov⟩; cases rf <;> cases mf <;> cases cf <;> simp_all [Kind.imm, rmap]
+  | ref m r t ih => cases m <;> simp_all [Ty.atR, Ty.relocA, Ty.mutFree, Ty.argFree]
+  | slice m r t ih => cases m <;> simp_all [Ty.atR, Ty.relocA, Ty.mutFree, Ty.argFree]
+  | map m r t ih => cases m <;> simp_all [Ty.atR, Ty.relocA, Ty.mutFree, Ty.argFree]
+  | dom r t _ => intro _ _; simp [Ty.atR, Ty.relocA, Ty.renR_atR0, rmap]
+  | muRs r n i b _ => intro hm _; simp_all [Ty.atR, Ty.relocA, Ty.mutFree]
+  | _ => simp_all [Ty.atR, Ty.relocA, Ty.mutFree, Ty.argFree]
+
 /-- 戻りの写しと代入の可換性（戻り値の条件 retOk の下 — 戻り値の型変数は imm の旗を持つ） -/
 theorem Ty.tsubst_relocR {ts : List Ty} {ρ : Nat} : ∀ t : Ty, t.retOk = true → t.kindsOk ts = true →
     (t.tsubst ts).relocR ρ = (t.relocR ρ).tsubst ts := by
   intro t; induction t with
   | tvar i r kd =>
     intro hr hk
-    have hi' : kd.imm = true := by
-      simp [Ty.retOk] at hr; simp only [Kind.imm]; rcases hr with h | ⟨⟨h1, h2⟩, -⟩ <;> simp [*]
-    cases hi : ts[i]? with
-    | none => cases hrf : kd.rf <;> simp [Ty.tsubst, Ty.relocR, hi, hrf, hi']
-    | some s =>
-      simp only [Ty.kindsOk, hi] at hk
-      obtain ⟨hm, hc⟩ := kindOk_imm hk hi'
-      cases hrf : kd.rf
-      · simp [Ty.tsubst, Ty.relocR, hi, hrf, hi', Ty.relocR_atR _ _ _ hm hc]
-      · simp only [Ty.tsubst, Ty.relocR, hi, hrf, if_true]; rw [Ty.relocR_atR _ _ _ hm hc]; exact kindOk_rf_atR hk hrf _ _
+    by_cases hi0 : kd.imm = true
+    · have hi' : kd.imm = true := by
+        exact hi0
+      cases hi : ts[i]? with
+      | none => cases hrf : kd.rf <;> simp [Ty.tsubst, Ty.relocR, hi, hrf, hi']
+      | some s =>
+        simp only [Ty.kindsOk, hi] at hk
+        obtain ⟨hm, hc⟩ := kindOk_imm hk hi'
+        cases hrf : kd.rf
+        · simp [Ty.tsubst, Ty.relocR, hi, hrf, hi', Ty.relocR_atR _ _ _ hm hc]
+        · simp only [Ty.tsubst, Ty.relocR, hi, hrf, if_true]; rw [Ty.relocR_atR _ _ _ hm hc]; exact kindOk_rf_atR hk hrf _ _
+    · simp [Ty.retOk] at hr
+      have hrf : kd.rf = false := by cases h : kd.rf <;> simp_all [Kind.imm]
+      have hmf : kd.mf = true := by simp_all
+      have hr0 : r = 0 := by
+        simp only [Kind.imm, hrf, hmf] at hi0 hr; rcases hr with h | h <;> simp_all
+      subst hr0
+      cases hi : ts[i]? with
+      | none => simp [Ty.tsubst, Ty.relocR, hi, hrf, hi0, rmap]
+      | some s =>
+        simp only [Ty.kindsOk, hi] at hk
+        obtain ⟨ha, -, -, -, hm, -⟩ := kindOk_parts hk
+        simp [Ty.tsubst, Ty.relocR, hi, hrf, hi0, rmap, Ty.relocR_atR0 _ s (hm hmf) ha]
   | ref m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.retOk, Ty.kindsOk, Ty.tsubst_shiftR]
   | slice m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.retOk, Ty.kindsOk]
   | map m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.retOk, Ty.kindsOk]
   | muRs r n i b _ =>
-    intro hr hk; simp [Ty.retOk] at hr; simp [Ty.kindsOk] at hk
-    simp [Ty.tsubst, Ty.relocR, hr.1.1, Ty.tsubst_mutFree b hr.1.1 hk]
+    intro hr hk; simp only [Ty.retOk, Bool.and_eq_true] at hr; simp [Ty.kindsOk] at hk
+    simp [Ty.tsubst, Ty.relocR, hr.1, Ty.tsubst_mutFree b hr.1 hk]
+  | dom r t _ => intro _ hk; simp only [Ty.kindsOk] at hk; simp only [Ty.tsubst, Ty.relocR]; rw [Ty.tsubst_shiftR t hk]
   | _ => simp_all [Ty.tsubst, Ty.relocR, Ty.retOk, Ty.kindsOk]
 
 theorem Ty.tsubst_relocA {ts : List Ty} {a d : Nat} : ∀ t : Ty, t.retOk = true → t.kindsOk ts = true →
@@ -1774,22 +1868,36 @@ theorem Ty.tsubst_relocA {ts : List Ty} {a d : Nat} : ∀ t : Ty, t.retOk = true
   intro t; induction t with
   | tvar i r kd =>
     intro hr hk
-    have hi' : kd.imm = true := by
-      simp [Ty.retOk] at hr; simp only [Kind.imm]; rcases hr with h | ⟨⟨h1, h2⟩, -⟩ <;> simp [*]
-    cases hi : ts[i]? with
-    | none => cases hrf : kd.rf <;> simp [Ty.tsubst, Ty.relocA, hi, hrf, hi']
-    | some s =>
-      simp only [Ty.kindsOk, hi] at hk
-      obtain ⟨hm, hc⟩ := kindOk_imm hk hi'
-      cases hrf : kd.rf
-      · simp [Ty.tsubst, Ty.relocA, hi, hrf, hi', Ty.relocA_atR _ _ _ _ hm hc]
-      · simp only [Ty.tsubst, Ty.relocA, hi, hrf, if_true]; rw [Ty.relocA_atR _ _ _ _ hm hc]; exact kindOk_rf_atR hk hrf _ _
+    by_cases hi0 : kd.imm = true
+    · have hi' : kd.imm = true := by
+        exact hi0
+      cases hi : ts[i]? with
+      | none => cases hrf : kd.rf <;> simp [Ty.tsubst, Ty.relocA, hi, hrf, hi']
+      | some s =>
+        simp only [Ty.kindsOk, hi] at hk
+        obtain ⟨hm, hc⟩ := kindOk_imm hk hi'
+        cases hrf : kd.rf
+        · simp [Ty.tsubst, Ty.relocA, hi, hrf, hi', Ty.relocA_atR _ _ _ _ hm hc]
+        · simp only [Ty.tsubst, Ty.relocA, hi, hrf, if_true]; rw [Ty.relocA_atR _ _ _ _ hm hc]; exact kindOk_rf_atR hk hrf _ _
+    · simp [Ty.retOk] at hr
+      have hrf : kd.rf = false := by cases h : kd.rf <;> simp_all [Kind.imm]
+      have hmf : kd.mf = true := by simp_all
+      have hr0 : r = 0 := by
+        simp only [Kind.imm, hrf, hmf] at hi0 hr; rcases hr with h | h <;> simp_all
+      subst hr0
+      cases hi : ts[i]? with
+      | none => simp [Ty.tsubst, Ty.relocA, hi, hrf, hi0, rmap]
+      | some s =>
+        simp only [Ty.kindsOk, hi] at hk
+        obtain ⟨ha, -, -, -, hm, -⟩ := kindOk_parts hk
+        simp [Ty.tsubst, Ty.relocA, hi, hrf, hi0, rmap, Ty.relocA_atR0 _ _ s (hm hmf) ha]
   | ref m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocA, Ty.retOk, Ty.kindsOk]
   | slice m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocA, Ty.retOk, Ty.kindsOk]
   | map m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocA, Ty.retOk, Ty.kindsOk]
   | muRs r n i b _ =>
-    intro hr hk; simp [Ty.retOk] at hr; simp [Ty.kindsOk] at hk
-    simp [Ty.tsubst, Ty.relocA, hr.1.1, Ty.tsubst_mutFree b hr.1.1 hk]
+    intro hr hk; simp only [Ty.retOk, Bool.and_eq_true] at hr; simp [Ty.kindsOk] at hk
+    simp [Ty.tsubst, Ty.relocA, hr.1, Ty.tsubst_mutFree b hr.1 hk]
+  | dom r t _ => intro _ hk; simp only [Ty.kindsOk] at hk; simp only [Ty.tsubst, Ty.relocA]; rw [Ty.tsubst_renR t hk]
   | _ => simp_all [Ty.tsubst, Ty.relocA, Ty.retOk, Ty.kindsOk]
 
 /-- 締めの対象の深さ: imm でない型変数は締めの先より浅い（jumpRel・regionsBelow が保証する形） -/
@@ -1852,14 +1960,14 @@ theorem Ty.tsubst_argFree {ts : List Ty} : ∀ t : Ty, t.argFree = true → t.ki
     cases hi : ts[i]? with
     | none => simpa [Ty.tsubst, hi] using h
     | some s => simp only [Ty.kindsOk, hi] at hk; simp only [Ty.tsubst, hi, Ty.argFree_atR]; exact (kindOk_parts hk).1
-  | dom r t ih => intro h hk; simp [Ty.argFree, Ty.kindsOk] at h hk; simp [Ty.tsubst, Ty.argFree, Ty.tsubst_chanFree t h hk]
+  | dom r t ih => intro h hk; simp [Ty.argFree, Ty.kindsOk] at h hk; simp [Ty.tsubst, Ty.argFree, ih h hk]
   | _ => simp_all [Ty.tsubst, Ty.argFree, Ty.kindsOk]
 
 /-- 端点を持たない（argFree）型の置き直しの上界 -/
 theorem Ty.regionsBelow_atR_arg {k d : Nat} (hk : k < d) : ∀ t : Ty, t.argFree = true → (t.atR k).regionsBelow d = true := by
   intro t; induction t with
   | tvar i r kd => simp [Ty.atR, Ty.regionsBelow]; rcases kd with ⟨rf, mf, cf, cov⟩; cases rf <;> simp_all
-  | dom r t ih => intro h; simp [Ty.argFree] at h; simp [Ty.atR, Ty.regionsBelow, hk, Ty.regionsBelow_atR hk t h]
+  | dom r t ih => intro h; simp [Ty.argFree] at h; simp [Ty.atR, Ty.regionsBelow, hk, ih h]
   | _ => simp_all [Ty.atR, Ty.regionsBelow, Ty.argFree]
 
 theorem Ty.tsubst_regionsBelow {ts : List Ty} : ∀ (t : Ty) {d : Nat}, t.regionsBelow d = true → t.kindsOk ts = true →
@@ -1937,7 +2045,7 @@ theorem Ty.mutFree_of_covOk : ∀ {t : Ty}, t.covOk = true → t.mutFree = true
     · simp only [Ty.covOk] at h; simp [Ty.mutFree, Ty.mutFree_of_covOk h]
     · simp [Ty.covOk] at h
   | .chan _ _, h => by simp [Ty.covOk] at h
-  | .dom _ _, h => by simp [Ty.covOk] at h
+  | .dom _ _, _ => rfl
   | .own _ _ _, h => by simp [Ty.covOk] at h
   | .fn _ _, _ => rfl
   | .mus _ _ _, _ => rfl
@@ -1977,6 +2085,7 @@ theorem Ty.covOk_atR (k : Nat) : ∀ t : Ty, t.covOk = true → (t.atR k).covOk 
   | ref m r t ih => cases m <;> simp_all [Ty.atR, Ty.covOk, Ty.atR_rf]
   | slice m r t ih => cases m <;> simp_all [Ty.atR, Ty.covOk]
   | map m r t ih => cases m <;> simp_all [Ty.atR, Ty.covOk]
+  | dom r t ih => intro h; simp only [Ty.covOk, Bool.and_eq_true] at h; simp [Ty.atR, Ty.covOk, ih h.1.1, Ty.chanFree_atR, Ty.rfree_atR, h.1.2, h.2]
   | _ => simp_all [Ty.atR, Ty.covOk]
 
 theorem Ty.covOk_tsubst {ts : List Ty} : ∀ {t : Ty}, t.covOk = true → t.kindsOk ts = true → (t.tsubst ts).covOk = true := by
@@ -1999,6 +2108,9 @@ theorem Ty.covOk_tsubst {ts : List Ty} : ∀ {t : Ty}, t.covOk = true → t.kind
     · intro h; simp [Ty.covOk] at h
   | slice m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.covOk, Ty.kindsOk]
   | map m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.covOk, Ty.kindsOk]
+  | dom r t ih =>
+    intro h hk; simp only [Ty.covOk, Ty.kindsOk, Bool.and_eq_true] at h hk
+    simp [Ty.tsubst, Ty.covOk, ih h.1.1 hk, Ty.tsubst_chanFree t h.1.2 hk, Ty.rfree_tsubst h.2 hk]
   | _ => simp_all [Ty.tsubst, Ty.covOk, Ty.kindsOk]
 
 /-- sub は代入で保たれる（sub が見るのは region 上界と構造の一致だけ） -/
@@ -2147,6 +2259,15 @@ theorem Ty.localOnly_atR0 : ∀ t : Ty, t.chanFree = true → (t.atR 0).localOnl
   | tvar i r kd => simp [Ty.atR, Ty.localOnly, Ty.chanFree]; rcases kd with ⟨rf, mf, cf, cov⟩; cases rf <;> simp_all
   | _ => simp_all [Ty.atR, Ty.localOnly, Ty.chanFree]
 
+/-- 端点を持たない閉じた型を region 0 へ置き直すと局所座標（domain を含んでよい） -/
+theorem Ty.localOnly_atR0_arg : ∀ t : Ty, t.argFree = true → t.rfree 0 = true → (t.atR 0).localOnly = true := by
+  intro t; induction t with
+  | tvar i r kd => intro _ _; cases h : kd.rf <;> simp [Ty.atR, Ty.localOnly, h]
+  | dom r t ih =>
+    intro ha hf; simp only [Ty.argFree] at ha; simp only [Ty.rfree] at hf
+    simp [Ty.atR, Ty.localOnly, ih ha hf, Ty.argFree_atR, Ty.rfree_atR, ha, hf]
+  | _ => simp_all [Ty.atR, Ty.localOnly, Ty.argFree, Ty.rfree]
+
 theorem Ty.localOnly_tsubst {ts : List Ty} : ∀ {t : Ty}, t.localOnly = true → t.kindsOk ts = true → (t.tsubst ts).localOnly = true := by
   intro t; induction t with
   | tvar i r kd =>
@@ -2155,17 +2276,17 @@ theorem Ty.localOnly_tsubst {ts : List Ty} : ∀ {t : Ty}, t.localOnly = true �
     | none => simpa [Ty.tsubst, hi] using h
     | some s =>
       simp only [Ty.kindsOk, hi] at hk; simp [Ty.localOnly] at h
-      obtain ⟨-, -, -, hrf, -, hcf, -⟩ := kindOk_parts hk
+      obtain ⟨harg, hfr, -, hrf, -, hcf, -⟩ := kindOk_parts hk
       simp only [Ty.tsubst, hi]
-      rcases h with h | ⟨rfl, h⟩
+      rcases h with h | rfl
       · rw [Ty.atR_rf _ _ (hrf h).1 (hrf h).2]; exact Ty.localOnly_of_lf (hrf h).1 (hrf h).2
-      · exact Ty.localOnly_atR0 _ (hcf h)
+      · exact Ty.localOnly_atR0_arg _ harg hfr
   | chan rc t ih =>
     intro h hk; simp only [Ty.localOnly, Ty.kindsOk, Bool.and_eq_true] at h hk
     simp [Ty.tsubst, Ty.localOnly, h.1.1.1, Ty.tsubst_regionsBelow t h.1.1.2 hk, Ty.tsubst_chanFree t h.1.2 hk, Ty.rfree_tsubst h.2 hk]
   | dom rc t ih =>
     intro h hk; simp only [Ty.localOnly, Ty.kindsOk, Bool.and_eq_true] at h hk
-    simp [Ty.tsubst, Ty.localOnly, h.1.1.1, Ty.tsubst_regionsBelow t h.1.1.2 hk, Ty.tsubst_chanFree t h.1.2 hk, Ty.rfree_tsubst h.2 hk]
+    simp [Ty.tsubst, Ty.localOnly, h.1.1.1, ih h.1.1.2 hk, Ty.tsubst_argFree t h.1.2 hk, Ty.rfree_tsubst h.2 hk]
   | own o rc t ih =>
     intro h hk; simp only [Ty.localOnly, Ty.kindsOk, Bool.and_eq_true] at h hk
     simp [Ty.tsubst, Ty.localOnly, h.1.1.1, Ty.tsubst_regionsBelow t h.1.1.2 hk, Ty.tsubst_chanFree t h.1.2 hk, Ty.rfree_tsubst h.2 hk]
@@ -2630,8 +2751,20 @@ theorem Ty.retOk_atR {k : Nat} (hk : k < 2) : ∀ t : Ty, t.recOk = true → t.m
   | map m r t ih => cases m <;> simp_all [Ty.atR, Ty.retOk, Ty.recOk, Ty.mutFree, Ty.chanFree]
   | muRs r n i b _ =>
     intro hw hm hc; simp only [Ty.recOk, Ty.mutFree, Ty.chanFree, Bool.and_eq_true] at hw hm hc
-    simp [Ty.atR, Ty.retOk, hm, hk, Ty.retOk_local b hw.1.1.2 hw.2 hm hc]
+    simp [Ty.atR, Ty.retOk, hm, hc, hk, Ty.retOk_local b hw.1.1.2 hw.2 hm hc]
   | _ => simp_all [Ty.atR, Ty.retOk, Ty.recOk, Ty.mutFree, Ty.chanFree]
+
+/-- 呼び手の空間へ置き直した mut の無い型引数は、domain を含んでいても戻りの条件を満たす -/
+theorem Ty.retOk_atR0 : ∀ t : Ty, t.mutFree = true → t.argFree = true → (t.atR 0).retOk = true := by
+  intro t; induction t with
+  | tvar i r kd =>
+    intro hm _; simp [Ty.mutFree] at hm; simp [Ty.atR, Ty.retOk]
+    rcases kd with ⟨rf, mf, cf, cov⟩; cases rf <;> simp_all
+  | ref m r t ih => cases m <;> simp_all [Ty.atR, Ty.retOk, Ty.mutFree, Ty.argFree]
+  | slice m r t ih => cases m <;> simp_all [Ty.atR, Ty.retOk, Ty.mutFree, Ty.argFree]
+  | map m r t ih => cases m <;> simp_all [Ty.atR, Ty.retOk, Ty.mutFree, Ty.argFree]
+  | dom r t _ => intro _ hc; simp only [Ty.argFree] at hc; simp [Ty.atR, Ty.retOk, Ty.regionsBelow_atR_arg (k := 0) (d := 1) (by omega) t hc]
+  | _ => simp_all [Ty.atR, Ty.retOk, Ty.mutFree, Ty.argFree]
 
 theorem Ty.retOk_tsubst {ts : List Ty} : ∀ t : Ty, t.retOk = true → t.kindsOk ts = true → (t.tsubst ts).retOk = true := by
   intro t; induction t with
@@ -2641,18 +2774,27 @@ theorem Ty.retOk_tsubst {ts : List Ty} : ∀ t : Ty, t.retOk = true → t.kindsO
     | none => simpa [Ty.tsubst, hi] using h
     | some s =>
       simp only [Ty.kindsOk, hi] at hk; simp [Ty.retOk] at h
-      obtain ⟨-, -, hrec, hrf, hmf, hcf, -⟩ := kindOk_parts hk
+      obtain ⟨harg, -, hrec, hrf, hmf, hcf, -⟩ := kindOk_parts hk
       simp only [Ty.tsubst, hi]
-      rcases h with h | ⟨⟨h1, h2⟩, h3⟩
+      rcases h with h | ⟨h1, h3 | ⟨h2, h3⟩⟩
       · have := Ty.retOk_atR (k := 0) (by omega) _ hrec (Ty.rf_mf (hrf h).1) (hrf h).2
         rw [Ty.atR_rf _ _ (hrf h).1 (hrf h).2] at this ⊢; exact this
+      · subst h3; exact Ty.retOk_atR0 _ (hmf h1) harg
       · exact Ty.retOk_atR h3 _ hrec (hmf h1) (hcf h2)
   | ref m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.retOk, Ty.kindsOk]
   | slice m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.retOk, Ty.kindsOk]
   | map m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.retOk, Ty.kindsOk]
   | muRs r n i b ih =>
+    intro h hk; simp only [Ty.retOk, Ty.kindsOk, Bool.and_eq_true, Bool.or_eq_true] at h hk
+    simp only [Ty.tsubst, Ty.retOk, Bool.and_eq_true, Bool.or_eq_true]
+    refine ⟨Ty.tsubst_mutFree b h.1 hk, ?_⟩
+    rcases h.2 with h2 | h2
+    · exact .inl ⟨h2.1, Ty.tsubst_argFree b h2.2 hk⟩
+    · exact .inr ⟨h2.1, ih h2.2.1 hk, Ty.tsubst_chanFree b h2.2.2 hk⟩
+  | dom r t _ =>
     intro h hk; simp only [Ty.retOk, Ty.kindsOk, Bool.and_eq_true] at h hk
-    simp [Ty.tsubst, Ty.retOk, h.1.2, Ty.tsubst_mutFree b h.1.1 hk, ih h.2 hk]
+    simp only [Ty.tsubst, Ty.retOk, Bool.and_eq_true]
+    exact ⟨h.1, Ty.tsubst_regionsBelow t h.2 hk⟩
   | _ => simp_all [Ty.tsubst, Ty.retOk, Ty.kindsOk]
 
 /-- loc-free・chan-free の型はシフトで不動 -/
@@ -2774,8 +2916,7 @@ theorem Ty.rb_shift_local {r d : Nat} (hr : r < d) : ∀ {t : Ty}, t.localOnly =
     simp [Ty.shiftR, Ty.regionsBelow, Ty.shiftR_of_lf hb hc, Ty.regionsBelow_mono (Nat.zero_le r) hb, Nat.le_of_lt hr]
   | .dom r' t, h => by
     simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨⟨rfl, hb⟩, hc⟩, _⟩ := h
-    simp [Ty.shiftR, Ty.regionsBelow, Ty.shiftR_of_lf hb hc, Ty.regionsBelow_mono (Nat.zero_le d) hb, hr]
+    simp [Ty.shiftR, Ty.regionsBelow, h.1.1.1, hr, Ty.rb_shift_local hr h.1.1.2]
   | .own o r' t, h => by
     simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨rfl, hb⟩, hc⟩, _⟩ := h
@@ -2815,8 +2956,7 @@ theorem Ty.renR_shift_local {ρ0 δ r : Nat} : ∀ {t : Ty}, t.localOnly = true 
     simp [Ty.shiftR, Ty.renR, Ty.shiftR_of_lf hb hc, Ty.renR_of_lf hb hc]
   | .dom r' t, h => by
     simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨⟨rfl, hb⟩, hc⟩, _⟩ := h
-    simp [Ty.shiftR, Ty.renR, Ty.shiftR_of_lf hb hc, Ty.renR_of_lf hb hc]
+    obtain ⟨⟨⟨rfl, h2⟩, _⟩, _⟩ := h; simp [Ty.shiftR, Ty.renR, Ty.renR_shift_local h2]
   | .own o r' t, h => by
     simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨rfl, hb⟩, hc⟩, _⟩ := h
@@ -2857,12 +2997,60 @@ theorem Ty.covOk_rsubst {s : Ty} (hs : s.covOk = true) :
     · simp only [Ty.covOk] at h; simp [Ty.rsubst, Ty.covOk, Ty.covOk_rsubst hs h]
     · simp [Ty.covOk] at h
   | _, .chan _ _, h => by simp [Ty.covOk] at h
-  | _, .dom _ _, h => by simp [Ty.covOk] at h
+  | k, .dom r t, h => by
+    simp only [Ty.covOk, Bool.and_eq_true] at h
+    have : t.rsubst k s = t := Ty.rsubst_of_rfree (n := 0) h.2 (Nat.zero_le _)
+    simp [Ty.rsubst, Ty.covOk, this, h]
   | _, .own _ _ _, h => by simp [Ty.covOk] at h
   | _, .fn p r, _ => rfl
   | _, .mus _ _ b, _ => rfl
   | k, .rvar i, _ => by simp only [Ty.rsubst]; split <;> simp_all [Ty.covOk]
   | _, .muRs r _ _ b, h => by simp only [Ty.covOk] at h; simp [Ty.rsubst, Ty.covOk, Ty.covOk_rsubst hs h]
+
+/-- 局所座標で imm・chan なしの型を r へ置いてから全部を ρ へ写すのは、ρ へ置くのと同じ -/
+theorem Ty.relocR_shift_local {r ρ : Nat} : ∀ {t : Ty}, t.localOnly = true → t.mutFree = true → t.chanFree = true →
+    (t.shiftR r).relocR ρ = t.shiftR ρ
+  | .int, _, _, _ => rfl
+  | .tvar _ _ kd, h, m, c => by cases h' : kd.rf <;> simp_all [Ty.localOnly, Ty.mutFree, Ty.chanFree, Ty.shiftR, Ty.relocR, Kind.imm]
+  | .bool, _, _, _ => rfl
+  | .byte, _, _, _ => rfl
+  | .f64, _, _, _ => rfl
+  | .unit, _, _, _ => rfl
+  | .opt t, h, m, c => by
+    simp only [Ty.localOnly] at h; simp only [Ty.mutFree] at m; simp only [Ty.chanFree] at c
+    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h m c]
+  | .union l r, h, m, c => by
+    simp only [Ty.localOnly, Bool.and_eq_true] at h; simp only [Ty.mutFree, Bool.and_eq_true] at m
+    simp only [Ty.chanFree, Bool.and_eq_true] at c
+    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h.1 m.1 c.1, Ty.relocR_shift_local h.2 m.2 c.2]
+  | .prod l r, h, m, c => by
+    simp only [Ty.localOnly, Bool.and_eq_true] at h; simp only [Ty.mutFree, Bool.and_eq_true] at m
+    simp only [Ty.chanFree, Bool.and_eq_true] at c
+    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h.1 m.1 c.1, Ty.relocR_shift_local h.2 m.2 c.2]
+  | .ref mm r0 t, h, m, c => by
+    simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [Ty.mutFree, Bool.and_eq_true, Bool.not_eq_true'] at m; simp only [Ty.chanFree] at c
+    obtain ⟨rfl, h2⟩ := h; obtain ⟨rfl, m2⟩ := m
+    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h2 m2 c]
+  | .slice mm r0 t, h, m, c => by
+    simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [Ty.mutFree, Bool.and_eq_true, Bool.not_eq_true'] at m; simp only [Ty.chanFree] at c
+    obtain ⟨rfl, h2⟩ := h; obtain ⟨rfl, m2⟩ := m
+    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h2 m2 c]
+  | .map mm r0 t, h, m, c => by
+    simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [Ty.mutFree, Bool.and_eq_true, Bool.not_eq_true'] at m; simp only [Ty.chanFree] at c
+    obtain ⟨rfl, h2⟩ := h; obtain ⟨rfl, m2⟩ := m
+    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h2 m2 c]
+  | .chan _ _, _, _, c => by simp [Ty.chanFree] at c
+  | .dom _ _, _, _, c => by simp [Ty.chanFree] at c
+  | .fn _ _, _, _, _ => rfl
+  | .mus _ _ _, _, _, _ => rfl
+  | .rvar _, _, _, _ => rfl
+  | .own _ _ _, _, m, _ => by simp [Ty.mutFree] at m
+  | .muRs r0 _ _ b, h, m, _ => by
+    simp only [Ty.localOnly, decide_eq_true_eq] at h; simp only [Ty.mutFree] at m
+    subst h; simp [Ty.shiftR, Ty.relocR, m]
 
 /-- 局所座標で深く共変な型は、置く座標を上げると部分型（slice の深い共変の持ち上げ） -/
 theorem Ty.sub_shift_local {r r' : Nat} (hrr : r ≤ r') :
@@ -2906,7 +3094,12 @@ theorem Ty.sub_shift_local {r r' : Nat} (hrr : r ≤ r') :
       simp [Ty.shiftR, Ty.sub, hrr, Ty.sub_shift_local hrr h2 c]
     · simp [Ty.covOk] at c
   | .chan _ _, _, c => by simp [Ty.covOk] at c
-  | .dom _ _, _, c => by simp [Ty.covOk] at c
+  | .dom r0 t, h, c => by
+    simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [Ty.covOk, Bool.and_eq_true] at c
+    obtain ⟨⟨⟨rfl, h2⟩, _⟩, _⟩ := h
+    have hm := Ty.mutFree_of_covOk c.1.1
+    simp [Ty.shiftR, Ty.sub, hrr, Ty.sub_shift_local hrr h2 c.1.1, Ty.relocR_shift_local h2 hm c.1.2]
   | .own _ _ _, _, c => by simp [Ty.covOk] at c
   | .fn _ _, _, _ => Ty.sub_refl _
   | .mus _ _ _, _, _ => Ty.sub_refl _
@@ -3038,51 +3231,6 @@ theorem Ty.clampR_shift_local {r k : Nat} : ∀ {t : Ty}, t.localOnly = true →
   | .muRs r0 _ _ b, h, m, _ => by
     simp only [Ty.localOnly, decide_eq_true_eq] at h; simp only [Ty.mutFree] at m
     subst h; simp [Ty.shiftR, Ty.clampR, m]
-
-/-- 局所座標で imm・chan なしの型を r へ置いてから全部を ρ へ写すのは、ρ へ置くのと同じ -/
-theorem Ty.relocR_shift_local {r ρ : Nat} : ∀ {t : Ty}, t.localOnly = true → t.mutFree = true → t.chanFree = true →
-    (t.shiftR r).relocR ρ = t.shiftR ρ
-  | .int, _, _, _ => rfl
-  | .tvar _ _ kd, h, m, c => by cases h' : kd.rf <;> simp_all [Ty.localOnly, Ty.mutFree, Ty.chanFree, Ty.shiftR, Ty.relocR, Kind.imm]
-  | .bool, _, _, _ => rfl
-  | .byte, _, _, _ => rfl
-  | .f64, _, _, _ => rfl
-  | .unit, _, _, _ => rfl
-  | .opt t, h, m, c => by
-    simp only [Ty.localOnly] at h; simp only [Ty.mutFree] at m; simp only [Ty.chanFree] at c
-    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h m c]
-  | .union l r, h, m, c => by
-    simp only [Ty.localOnly, Bool.and_eq_true] at h; simp only [Ty.mutFree, Bool.and_eq_true] at m
-    simp only [Ty.chanFree, Bool.and_eq_true] at c
-    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h.1 m.1 c.1, Ty.relocR_shift_local h.2 m.2 c.2]
-  | .prod l r, h, m, c => by
-    simp only [Ty.localOnly, Bool.and_eq_true] at h; simp only [Ty.mutFree, Bool.and_eq_true] at m
-    simp only [Ty.chanFree, Bool.and_eq_true] at c
-    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h.1 m.1 c.1, Ty.relocR_shift_local h.2 m.2 c.2]
-  | .ref mm r0 t, h, m, c => by
-    simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
-    simp only [Ty.mutFree, Bool.and_eq_true, Bool.not_eq_true'] at m; simp only [Ty.chanFree] at c
-    obtain ⟨rfl, h2⟩ := h; obtain ⟨rfl, m2⟩ := m
-    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h2 m2 c]
-  | .slice mm r0 t, h, m, c => by
-    simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
-    simp only [Ty.mutFree, Bool.and_eq_true, Bool.not_eq_true'] at m; simp only [Ty.chanFree] at c
-    obtain ⟨rfl, h2⟩ := h; obtain ⟨rfl, m2⟩ := m
-    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h2 m2 c]
-  | .map mm r0 t, h, m, c => by
-    simp only [Ty.localOnly, Bool.and_eq_true, decide_eq_true_eq] at h
-    simp only [Ty.mutFree, Bool.and_eq_true, Bool.not_eq_true'] at m; simp only [Ty.chanFree] at c
-    obtain ⟨rfl, h2⟩ := h; obtain ⟨rfl, m2⟩ := m
-    simp [Ty.shiftR, Ty.relocR, Ty.relocR_shift_local h2 m2 c]
-  | .chan _ _, _, _, c => by simp [Ty.chanFree] at c
-  | .dom _ _, _, _, c => by simp [Ty.chanFree] at c
-  | .fn _ _, _, _, _ => rfl
-  | .mus _ _ _, _, _, _ => rfl
-  | .rvar _, _, _, _ => rfl
-  | .own _ _ _, _, m, _ => by simp [Ty.mutFree] at m
-  | .muRs r0 _ _ b, h, m, _ => by
-    simp only [Ty.localOnly, decide_eq_true_eq] at h; simp only [Ty.mutFree] at m
-    subst h; simp [Ty.shiftR, Ty.relocR, m]
 
 /-- 局所座標の型を k 以下の r へ置くと締め不要 -/
 theorem Ty.noClamp_shift_local {r k : Nat} (hrk : r ≤ k) : ∀ {t : Ty}, t.localOnly = true → (t.shiftR r).noClamp k = true
@@ -3349,17 +3497,18 @@ theorem Ty.musOk_tsubst {ts : List Ty} {t : Ty} (hm : t.musOk = true) (hk : t.ki
 
 /-- 送る値の型 te がチャネルのペイロード型 t と region を除いて一致する（P3b-4b — 送りで梱包するので region はどこでもよい）:
 どちらも imm で chan を持たず、region を全部 0 へ締めると同じ -/
-def Ty.payOk (te t : Ty) : Bool := te.mutFree && te.chanFree && t.mutFree && t.chanFree && decide (te.relocR 0 = t.relocR 0)
+def Ty.payOk (te t : Ty) : Bool := te.mutFree && te.payFree && t.mutFree && t.payFree && decide (te.relocR 0 = t.relocR 0)
 
 /-- spawn で子へ渡せる型（段 6 P1 — give: の口）: 端点（送り端 / 受け端 — 移す。ペイロードは imm で chan なし — P3b-4b）か、domain（共有する —
-家の region が scope の region rs 以下で、子が走る間は生きている）か、写せるデータ（mutFree・旧 chan なし・scope の region rs 以下 — 写す）、その組 -/
+家の region が scope の region rs 以下で、子が走る間は生きている）か、写せるデータ（mutFree・チャネルの端と handle なし・scope の region rs 以下 — 写す。
+中に domain を持ってよい: regionsBelow が家を rs 以下に限る）、その組 -/
 def Ty.givable (rs : Nat) : Ty → Bool
   | .tvar i ρ k => (Ty.tvar i ρ k).mutFree && (Ty.tvar i ρ k).chanFree && (Ty.tvar i ρ k).regionsBelow (rs + 1)
-  | .own .tx _ t => t.mutFree && t.chanFree
-  | .own .rx _ t => t.mutFree && t.chanFree
-  | .dom r t => decide (r ≤ rs) && t.mutFree && t.chanFree
+  | .own .tx _ t => t.mutFree && t.payFree && t.homesBelow (rs + 1)
+  | .own .rx _ t => t.mutFree && t.payFree && t.homesBelow (rs + 1)
+  | .dom r t => decide (r ≤ rs) && t.mutFree && t.payFree && t.homesBelow (rs + 1)
   | .prod l r => Ty.givable rs l && Ty.givable rs r
-  | t => t.mutFree && t.chanFree && t.regionsBelow (rs + 1)
+  | t => t.mutFree && t.argFree && t.regionsBelow (rs + 1)
 
 /-- 引き渡しの後の型: 端点の家の region を子の region d へ（データはそのまま） -/
 def Ty.rehome (d : Nat) : Ty → Ty
@@ -3371,9 +3520,10 @@ def Ty.rehome (d : Nat) : Ty → Ty
 
 /-- 組でも端点でもない型の givable はデータの条件そのもの -/
 theorem Ty.givable_eq_data {rs : Nat} {t : Ty} (hp : ∀ l r, t ≠ .prod l r) (ho : ∀ k r u, t ≠ .own k r u)
-    (hd : ∀ rc u, t ≠ .dom rc u) :
-    t.givable rs = (t.mutFree && t.chanFree && t.regionsBelow (rs + 1)) := by
+    (hd : ∀ rc u, t ≠ .dom rc u) (hv : ∀ i r k, t ≠ .tvar i r k) :
+    t.givable rs = (t.mutFree && t.argFree && t.regionsBelow (rs + 1)) := by
   cases t with
+  | tvar i r k => exact absurd rfl (hv i r k)
   | prod l r => exact absurd rfl (hp l r)
   | own k r u => exact absurd rfl (ho k r u)
   | dom rc u => exact absurd rfl (hd rc u)
@@ -4382,5 +4532,110 @@ theorem Value.shift_eq {v : Expr} (hv : Value v) (c : Nat) : v.shift c = v := by
   | epV _ _ _ _ => rfl
   | domV _ _ _ => rfl
   | fold t _ ih => simp [Expr.shift, ih]
+
+/-! ### チャネルのペイロード・domain の状態に置く domain（家の番号を動かさない写し） -/
+
+theorem Ty.payFree_of_chanFree : ∀ {t : Ty}, t.chanFree = true → t.payFree = true := by
+  intro t; induction t <;> simp_all [Ty.chanFree, Ty.payFree]
+
+theorem Ty.homesBelow_of_chanFree {d : Nat} : ∀ {t : Ty}, t.chanFree = true → t.homesBelow d = true := by
+  intro t; induction t <;> simp_all [Ty.chanFree, Ty.homesBelow]
+
+theorem Ty.homesBelow_of_rb {d : Nat} : ∀ {t : Ty}, t.payFree = true → t.regionsBelow d = true → t.homesBelow d = true := by
+  intro t; induction t <;> simp_all [Ty.payFree, Ty.homesBelow, Ty.regionsBelow]
+
+theorem Ty.homesBelow_mono {m n : Nat} (hmn : m ≤ n) : ∀ {t : Ty}, t.homesBelow m = true → t.homesBelow n = true := by
+  intro t; induction t with
+  | dom r t _ =>
+    intro h; simp only [Ty.homesBelow, Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+    exact ⟨by omega, Ty.regionsBelow_mono hmn h.2⟩
+  | _ => simp_all [Ty.homesBelow]
+
+theorem Ty.homesBelow_relocR0 {d : Nat} : ∀ t : Ty, (t.relocR 0).homesBelow d = t.homesBelow d := by
+  intro t; induction t with
+  | tvar i r k => cases h1 : k.rf <;> cases h2 : k.imm <;> simp [Ty.relocR, Ty.homesBelow, h1, h2]
+  | ref m r t ih => cases m <;> simp_all [Ty.relocR, Ty.homesBelow, Ty.shiftR_zero]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocR, Ty.homesBelow, Ty.shiftR_zero]
+  | map m r t ih => cases m <;> simp_all [Ty.relocR, Ty.homesBelow, Ty.shiftR_zero]
+  | muRs r n i b _ => cases h : b.mutFree <;> simp [Ty.relocR, Ty.homesBelow, h]
+  | _ => simp_all [Ty.relocR, Ty.homesBelow, Ty.shiftR_zero]
+
+/-- 状態の型が形で一致すれば（domain の部分型の腕）、家の条件も一致する -/
+theorem Ty.homesBelow_congr {d : Nat} {a b : Ty} (h : a.relocR 0 = b.relocR 0) : a.homesBelow d = b.homesBelow d := by
+  rw [← Ty.homesBelow_relocR0 a, ← Ty.homesBelow_relocR0 b, h]
+
+theorem Ty.relocD_chanFree {k : Nat} : ∀ {t : Ty}, t.chanFree = true → t.relocD k = t.relocR k := by
+  intro t; induction t with
+  | ref m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.chanFree]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.chanFree]
+  | map m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.chanFree]
+  | _ => simp_all [Ty.relocD, Ty.relocR, Ty.chanFree]
+
+theorem Ty.relocD_mutFree {k : Nat} : ∀ {t : Ty}, t.mutFree = true → (t.relocD k).mutFree = true := by
+  intro t; induction t with
+  | tvar i r kd => intro h; cases h1 : kd.rf <;> cases h2 : kd.imm <;> simp_all [Ty.relocD, Ty.relocR, Ty.mutFree]
+  | ref m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree]
+  | map m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree]
+  | muRs r n i b _ => intro h; simp_all [Ty.relocD, Ty.relocR, Ty.mutFree]
+  | _ => simp_all [Ty.relocD, Ty.relocR, Ty.mutFree]
+
+theorem Ty.relocD_regionsBelow {k : Nat} : ∀ {t : Ty}, t.mutFree = true → t.payFree = true → t.homesBelow (k + 1) = true →
+    (t.relocD k).regionsBelow (k + 1) = true := by
+  intro t; induction t with
+  | tvar i r kd =>
+    intro hm hc _; rcases kd with ⟨rf, mf, cf, cov⟩
+    cases rf <;> cases mf <;> cases cf <;> simp_all [Ty.relocD, Ty.relocR, Ty.mutFree, Ty.payFree, Ty.regionsBelow, Kind.imm]
+  | ref m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree, Ty.payFree, Ty.homesBelow, Ty.regionsBelow]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree, Ty.payFree, Ty.homesBelow, Ty.regionsBelow]
+  | map m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree, Ty.payFree, Ty.homesBelow, Ty.regionsBelow]
+  | muRs r n i b _ => intro h _ _; simp_all [Ty.relocD, Ty.relocR, Ty.mutFree, Ty.regionsBelow]
+  | _ => simp_all [Ty.relocD, Ty.relocR, Ty.mutFree, Ty.payFree, Ty.homesBelow, Ty.regionsBelow]
+
+/-- 梱包（どの深さ a で行っても）してから受けた型は、受け手の深さ k だけで決まる -/
+theorem Ty.relocD_relocD {a k : Nat} : ∀ {t : Ty}, t.mutFree = true → t.payFree = true →
+    (t.relocD a).relocD k = t.relocD k := by
+  intro t; induction t with
+  | tvar i r kd =>
+    intro hm hc; rcases kd with ⟨rf, mf, cf, cov⟩
+    cases rf <;> cases mf <;> cases cf <;> simp_all [Ty.relocD, Ty.relocR, Ty.mutFree, Ty.payFree, Kind.imm]
+  | ref m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree, Ty.payFree]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree, Ty.payFree]
+  | map m r t ih => cases m <;> simp_all [Ty.relocD, Ty.mutFree, Ty.payFree]
+  | muRs r n i b _ => intro h _; simp_all [Ty.relocD, Ty.relocR, Ty.mutFree]
+  | _ => simp_all [Ty.relocD, Ty.relocR, Ty.mutFree, Ty.payFree]
+
+theorem Ty.relocR0_eq_relocD : ∀ t : Ty, t.relocR 0 = t.relocD 0 := by
+  intro t; induction t with
+  | ref m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR]
+  | map m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR]
+  | dom r t _ => simp [Ty.relocD, Ty.relocR, Ty.shiftR_zero]
+  | _ => simp_all [Ty.relocD, Ty.relocR]
+
+theorem Ty.relocR0_relocD {k : Nat} {t : Ty} (hm : t.mutFree = true) (hc : t.payFree = true) :
+    (t.relocR 0).relocD k = t.relocD k := by
+  rw [Ty.relocR0_eq_relocD]; exact Ty.relocD_relocD hm hc
+
+theorem Ty.payFree_relocR0 : ∀ t : Ty, (t.relocR 0).payFree = t.payFree := by
+  intro t; induction t with
+  | tvar i r k => cases h1 : k.rf <;> cases h2 : k.imm <;> simp [Ty.relocR, Ty.payFree, h1, h2]
+  | ref m r t ih => cases m <;> simp_all [Ty.relocR, Ty.payFree, Ty.shiftR_zero]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocR, Ty.payFree, Ty.shiftR_zero]
+  | map m r t ih => cases m <;> simp_all [Ty.relocR, Ty.payFree, Ty.shiftR_zero]
+  | muRs r n i b _ => cases h : b.mutFree <;> simp [Ty.relocR, Ty.payFree, h]
+  | _ => simp_all [Ty.relocR, Ty.payFree, Ty.shiftR_zero]
+
+theorem Ty.payFree_shiftR {ρ : Nat} : ∀ t : Ty, (t.shiftR ρ).payFree = t.payFree := by
+  intro t; induction t <;> simp_all [Ty.shiftR, Ty.payFree]
+
+theorem Ty.payFree_relocD {k : Nat} : ∀ {t : Ty}, (t.relocD k).payFree = t.payFree := by
+  intro t; induction t with
+  | tvar i r kd => cases h1 : kd.rf <;> cases h2 : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.payFree, h1, h2]
+  | ref m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.payFree, Ty.payFree_shiftR]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.payFree, Ty.payFree_shiftR]
+  | map m r t ih => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.payFree, Ty.payFree_shiftR]
+  | muRs r n i b _ => cases h : b.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.payFree, h]
+  | _ => simp_all [Ty.relocD, Ty.relocR, Ty.payFree]
 
 end FS

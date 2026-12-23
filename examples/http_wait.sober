@@ -25,8 +25,8 @@ func route(r http.server.Request) http.server.Response {
     return http.server.Text("ok\n")
 }
 
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route, headWait: 500 * task.MS)
+func app(c net.Conn, t http.server.Table) error? {
+    return http.server.ServeConn(c, t, headWait: 500 * task.MS)
 }
 
 func main() {
@@ -45,7 +45,8 @@ func run() (string, error?) {
         r, _ := task.Run((s task.Scope) => {
             x := task.Spawn(s, () => keepAlive(port) catch "keep-alive: failed")
             y := task.Spawn(s, () => idle(port) catch "idle: failed")
-            sv, _ := task.Run((s2 task.Scope) => show(net.Serve(l, app)), deadline: 4000 * task.MS)
+            t := http.server.NewTable(handler: route)
+            sv, _ := task.Run((s2 task.Scope) => show(net.Serve(l, (c) => app(c, t))), deadline: 4000 * task.MS)
             "serve: ${sv}\n${task.Join(x)}\n${task.Join(y)}"
         }, deadline: 20000 * task.MS)
         out = r

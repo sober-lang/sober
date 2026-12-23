@@ -43,10 +43,15 @@ type State struct {
     h []int
     tail []byte
     n int
+    seal stateSeal
 }
 ```
 
 途中の状態（h = 8ワードの連鎖値・tail = まだ畳んでいない64バイト未満の端・n = これまでに書いた長さ）
+
+フィールド:
+
+- `seal` — 封（外では欄つきのリテラルを書けない — tail が 64 バイト以上の偽物は、Write の専用命令が data の前を読む）
 
 ## New
 

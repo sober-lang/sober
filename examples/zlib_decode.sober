@@ -1,0 +1,78 @@
+package main
+
+// std/compress/zlib の実物: Content-Encoding: deflate の本文（zlib・RFC 1950）の往復・ほかの実装が作った列の復号・
+// 壊れた列のラベル（ヘッダの誤り = compress.zlib.MalformedHeader・末尾の切り詰め = compress.zlib.Truncated・Adler-32 の不一致 = compress.zlib.ChecksumMismatch・
+// 中身の誤り = compress.flate.Malformed・上限超え = compress.flate.TooLarge）
+
+import "std/compress/flate"
+import "std/compress/zlib"
+import "std/hex"
+import "std/iter"
+
+func label(e error?) string {
+    return switch e {
+    case nil: "ok"
+    case compress.zlib.MalformedHeader{}: "zlib.MalformedHeader"
+    case compress.zlib.Truncated{}: "zlib.Truncated"
+    case compress.zlib.ChecksumMismatch{}: "zlib.ChecksumMismatch"
+    case compress.flate.Malformed{}: "flate.Malformed"
+    case compress.flate.Truncated{}: "flate.Truncated"
+    case compress.flate.TooLarge{}: "flate.TooLarge"
+    }
+}
+
+func same(a []byte, b []byte) bool {
+    if len(a) != len(b) {
+        return false
+    }
+    for i <- iter.Range(0, len(a)) {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    return true
+}
+
+func main() {
+    body := bytes("{\"items\": [1, 2, 3], \"note\": \"compress me, compress me, compress me\"}")
+    levels := []int{0, 1, 6, 9}
+    for lv <- levels {
+        z := compress.zlib.Encode(body, lv)
+        back := compress.zlib.Decode(z, maxSize: 1 << 20) catch bytes("?")
+        println("level ${lv}: ${len(body)} -> ${len(z)} (head ${hex.Format(z[0:2])}) -> ${if same(back, body) { "same" } else { "DIFF" }}")
+    }
+
+    // Go の compress/zlib（level 6）が "hello" から作る列
+    hello := []byte{0x78, 0x9c, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00, 0x06, 0x2c, 0x02, 0x15}
+    h, e0 := compress.zlib.Decode(hello)
+    println("${label(e0)} ${string(h) catch "?"}")
+
+    mut zs := mut []byte{}
+    for i <- iter.Range(0, 1 << 20) {
+        zs = append(zs, byte(0))
+    }
+    bomb := compress.zlib.Encode(freeze(zs), 9)
+    _, e1 := compress.zlib.Decode(bomb, maxSize: 64 * 1024)
+    println(label(e1))
+
+    mut bad := mut []byte{}
+    for i <- iter.Range(0, len(hello)) {
+        bad = append(bad, hello[i])
+    }
+    bad[len(bad) - 1] = byte(0x16)
+    _, e2 := compress.zlib.Decode(freeze(bad))
+    println("checksum: ${label(e2)}")
+    _, e3 := compress.zlib.Decode(hello[0:len(hello) - 1])
+    println("short: ${label(e3)}")
+    mut more := mut []byte{}
+    for i <- iter.Range(0, len(hello)) {
+        more = append(more, hello[i])
+    }
+    more = append(more, byte(0))
+    _, e4 := compress.zlib.Decode(freeze(more))
+    println("trailing: ${label(e4)}")
+    _, e5 := compress.zlib.Decode([]byte{0x78, 0xbb, 0x00})
+    println("dictionary: ${label(e5)}")
+    _, e6 := compress.zlib.Decode([]byte{0x78, 0x9c, 0x07})
+    println("deflate: ${label(e6)}")
+}

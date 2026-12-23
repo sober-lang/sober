@@ -1,0 +1,31 @@
+package main
+
+// A child task receives a @scoped value that captures a domain of its own scope
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        d := task.NewDomain(s, C{n: 7})
+        tx, rx := task.NewChannel[Handler](1)
+        kid := task.Spawn(s, (q) => {
+            g := task.Recv(q)
+            if g == nil { -1 } else { g(3) }
+        }, give: rx)
+        task.Send(tx, Handler((k) => k + task.Read(d, (st C) => st.n)))
+        task.Join(kid)
+    })
+    println("${r} ${e == nil}")
+}

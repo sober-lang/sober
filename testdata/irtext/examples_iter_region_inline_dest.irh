@@ -1,5 +1,5 @@
-@@full	80f162dcfbf37215	5417	101017
-@globals	d8000fe280951c49	56	723
+@@full	803a9814b5b94f11	5412	100895
+@globals	605ba47761991f9d	56	723
 main.count	8a14d3b4ecacaee6	166	2967
 main.loopFor	4040056cf406760b	256	4828
 main.loopWhile	d97560b0e4896fa5	164	3091
@@ -43,7 +43,7 @@ sober_entry	b4a2d4462970f03c	976	19097
 std/convert.FormatInt	151aa2fbcfb409ff	68	1306
 std/convert.decWord	976a0481e914d2ba	119	2161
 std/convert.formatUint	03b275590cce180d	375	7383
-std/internal/utf8.Parse	83f078de6d7b5997	227	4323
+std/internal/utf8.Parse	bada13efd751c522	222	4201
 std/os.Args	2c2286a7285f8171	337	6586
 std/strings.IndexInvalid	e9b3178b203570fa	260	4632
 std/strings.cont	95fdb007c8799239	48	845

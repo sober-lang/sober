@@ -1,0 +1,2 @@
+sober: desugar error at examples/sealed_neg_try.sober:18:28 (TypeMismatch): this value is a `T?` here: it was received next to the error (`v, e := f()`), and when f fails it is nil — its type has no zero value outside its package (or is a type parameter). Narrow it first (`if v != nil { … }`), or receive it with `?`, catch, or `switch f() { case v, nil: … }`
+exit=1

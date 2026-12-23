@@ -1,4 +1,4 @@
-@@full	61d16330dcb4e579	23371	732791
+@@full	8aa03993e0183727	23410	734379
 @head	50010b540fa9ea93	0	583
 const aCloseNotify	4762032002f7b0a4	1	52
 const aDecodeError	d2ddff6ad3c95d3f	1	53
@@ -33,15 +33,15 @@ const xSupportedGroups	f42935ce6b344d6a	1	57
 const xSupportedVersions	bcb736c2d4f0de29	1	59
 func AlertRecord	a55ef0ad2e577f1d	47	1710
 func Alpn	c0b18cc824bf86ae	5	268
-func Bare	b6537e7a00bfc356	21	842
+func Bare	7913872efbbd20cd	14	553
 func CloseNotify	053c16d7e1b7637c	8	373
-func ConfigParams	7d763346381e5684	22	1221
+func ConfigParams	4752ce620c97c495	23	1240
 func Dirs	693774e45d87608a	8	383
 func Feed	4f46093c7a006296	24	955
 func IsConnected	4a6bc873a14774ee	11	521
 func Keyed	1bca53e903f8f809	5	268
 func New	15fa659422242c54	47	2333
-func NewParams	350c4031885ced82	21	1151
+func NewParams	2573bcd6c06d1201	22	1170
 func Probe	936025212e8ecbcd	56	2256
 func RecvState	6db24c69dd358e82	9	411
 func Resume	94315a1b1a3b893d	15	669
@@ -54,7 +54,7 @@ func WithEcdsa	4ff558228488322c	19	954
 func alert	df6a2d38cfe2f90d	6	351
 func ccsOnce	6c69fda67a218214	36	1227
 func certificate	5ffde24e4afabca0	58	1858
-func certificateVerify	8631bf94798450c7	139	4472
+func certificateVerify	dc0a2aec3c69ea20	152	4884
 func deriveSecret	2dcd5d1573b7e68e	16	716
 func emptyDir	430c620dad2a80e7	11	485
 func emptyHello	8f19700867bbf7b1	37	1996
@@ -79,6 +79,6 @@ func serverHello	0e9e7c5a3a370199	67	2205
 func zeros	04465eb24cf94f8e	26	943
 type Hs	1d345c0142fe52c9	40	1900
 type Out	96c788737a37536c	9	435
-type Params	961e863a074c3dae	14	654
+type Params	a3df78cc24d4419e	15	673
 type Phase	1ed3004274f26233	1	320
 type hello	291bbabbf1fa2f31	35	1739

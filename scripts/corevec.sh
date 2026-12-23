@@ -21,7 +21,7 @@ GOLDEN=testdata/corevec.jsonl
 SEED=42
 COUNT=1000
 
-[ -x "$GEN" ] || { echo "error: $GEN not found (cd lean && lake build sober-gen)"; exit 1; }
+[ -x "$GEN" ] || { echo "error: $GEN not found (run scripts/leanbin.sh)"; exit 1; }
 
 if [ "${1:-}" = "--regen" ]; then
     "$GEN" "$SEED" "$COUNT" > "$GOLDEN"
@@ -38,7 +38,7 @@ echo "OK: $COUNT vectors match $GOLDEN"
 node scripts/corevec_cov.ts "$GOLDEN"
 
 if [ "${1:-}" = "--binary" ]; then
-    [ -x "$CHECK" ] || { echo "error: $CHECK not found (cd lean && lake build)"; exit 1; }
+    [ -x "$CHECK" ] || { echo "error: $CHECK not found (run scripts/leanbin.sh)"; exit 1; }
     source scripts/gatelib.sh
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT

@@ -16,7 +16,7 @@ The defaults lean to the safe side.
 
 - TLS 1.3 (after SSLRequest, with the certificate chain verified — there is no field that turns verification off)
 - SCRAM-SHA-256-PLUS authentication (channel binding tied to the TLS keys — a party that re-terminates TLS in the middle never gets the password proof). MD5 and plaintext password authentication are refused
-- The password cannot go in the URL; it goes in the `@secret` field of `Policy` (it does not leak into logs or string interpolation)
+- The password cannot go in the URL; it goes in the `@secret` field of `Policy` (it does not leak into logs or string interpolation). A URL that carries a password (such as `DATABASE_URL`) is split by `pg.SplitUrl(u, policy:)` into the URL without it and the given `Policy` with the password filled into that field
 
 The only fields that relax the defaults are spelled with `dangerously` (`dangerouslyPlaintext` and others). Every place that relaxes them can be found with grep, and `sober check` warns about each one. The deadline (`timeout` — per call, 30 seconds by default) and the limit on one row (`maxRow` — 16 MiB by default) are also fields of `Policy`.
 
@@ -31,13 +31,26 @@ Each statement text is prepared once per connection; from the second use on, the
 
 ## 3. Reading rows — `pg.Query`
 
-`for r <- pg.Query(c, sql, args: …)? { … }` receives one row at a time. Columns are picked by number and read either typed (`pg.ColInt`, `pg.ColString` and others) or as a value with `pg.Col(r, i)` (the `pg.Value` union — NULL is `pg.Null{}`). A typed read returns `WrongType` if the type differs and `NullColumn` on NULL. For a json / jsonb column, `pg.ColJsonText(r, i)` returns the JSON text as a string, so `json.Put` can copy it into a response as is (`pg.ColJson` returns the same text as `[]byte`). The UTF-8 of text and json columns is checked when the row arrives; broken UTF-8 is `Protocol`.
+`for r <- pg.Query(c, sql, args: …)? { … }` receives one row at a time. Columns are picked by number and read either typed (`pg.ColInt`, `pg.ColString` and others) or as a value with `pg.Col(r, i)` (the `pg.Value` union — NULL is `pg.Null{}`). A typed read returns `WrongType` if the type differs and `NullColumn` on NULL. For a json / jsonb column, `pg.ColJsonText(r, i)` returns the JSON text as a string, so `json.Put` can copy it into a response as is (`pg.ColJson` returns the same text as `[]byte`). The UTF-8 of text and json columns is checked when the row arrives; broken UTF-8 is `ProtocolViolation`.
 
 Leaving the body early with `break` or `?` discards the remaining rows and keeps the connection usable. Sending another statement on the same connection while its rows are still streaming is a panic (`Reentered`). Read the rows to the end first, or use another connection.
 
 ## 4. Telling failures apart
 
-`pg.Server` is the server's ErrorResponse, and `code` is the SQLSTATE (unique violation 23505, check violation 23514, serialization failure 40001 and so on). `message` / `detail` / `hint` are text for people, and `constraint` is the name of the violated constraint. After a server error the connection stays usable. After any other failure (`Closed`, `Protocol`, `io.Expired`) the connection is dropped and the next call returns `Closed`.
+`pg.ErrorResponse` is the server's ErrorResponse, and `code` is the SQLSTATE (unique violation 23505, check violation 23514, serialization failure 40001 and so on). `message` / `detail` / `hint` are text for people, and `constraint` is the name of the violated constraint. After a server error the connection stays usable. After any other failure (`Closed`, `ProtocolViolation`, `io.Timeout`, `io.Expired`) the connection is dropped and the next call returns `Closed`.
+
+Connecting (`pg.Open` and `pg.With`) fails with a label that names the cause. A wrong password is not a label of its own: the server answers with `pg.ErrorResponse` and the code 28P01.
+
+| Label | Cause | What to do |
+|---|---|---|
+| `pg.NoHost` | the host name does not resolve | fix the URL or DNS |
+| `pg.TlsNotOffered` | the server refused TLS (SSLRequest) | turn on TLS on the server, or connect in plaintext with `dangerouslyPlaintext` |
+| `pg.HandshakeFailed` | the TLS handshake failed (certificate verification, an alert from the peer) | fix the roots, the host name or the certificate |
+| `pg.UnsupportedAuthMethod{code}` | the server offers only methods std/pg does not accept (`code` 3 = cleartext password, 5 = MD5, 10 = SASL without SCRAM-SHA-256) | set the server's authentication to SCRAM-SHA-256 |
+| `pg.ChannelBindingMissing` | over TLS, the server does not offer SCRAM-SHA-256-PLUS | a TLS-terminating man in the middle is suspected. Relax it with `dangerouslyAllowNoChannelBinding` only behind a pooler that cannot do PLUS |
+| `pg.ServerSignatureMismatch` | the server's SCRAM signature does not match | the peer does not know the password: a fake server or a man in the middle is suspected. Do not retry |
+| `pg.ProtocolViolation` | the server's messages break the wire protocol or SCRAM | look at the server or anything in between |
+
 
 Here is all of the above in one example.
 
@@ -95,12 +108,12 @@ func list(c pg.Conn, limit int) error? {
     return nil
 }
 
-// サーバの誤りは Server（code = SQLSTATE）— 接続はそのまま使える
+// サーバの誤りは ErrorResponse（code = SQLSTATE）— 接続はそのまま使える
 func duplicate(c pg.Conn) {
     _, e := pg.Exec(c, "insert into item (id, name, price) values (3, 'dup', 1)")
     switch e {
     case nil: println("inserted?")
-    case pg.Server{code, message, detail, constraint, hint}: println("server error ${code} on ${constraint}")
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: println("server error ${code} on ${constraint}")
     default: println("other error")
     }
     n := pg.Exec(c, "select 1") catch -1
@@ -121,10 +134,12 @@ func shop(c pg.Conn) {
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     oe := pg.Open(env.Str(e, Url), shop, policy: policyOf(e))
     if oe != nil {
@@ -154,7 +169,7 @@ To commit a success that ends early, let k run to its end. If k swallows a state
 
 - A nested `pg.Tx` is a SAVEPOINT. A failure inside rolls back only the inside, and the outer transaction can go on
 - The isolation level (`pg.ReadCommitted` / `pg.RepeatableRead` / `pg.Serializable`) and `readOnly` take effect only on the outermost Tx; nested ones inherit them
-- Nothing is retried automatically. A serialization failure (40001) under `Serializable` comes back as `pg.Server`, and the caller decides how many times to try again
+- Nothing is retried automatically. A serialization failure (40001) under `Serializable` comes back as `pg.ErrorResponse`, and the caller decides how many times to try again
 
 ```sober
 // examples/pg_transfer.sober
@@ -210,7 +225,7 @@ func transferRetry(c pg.Conn, from int, to int, amount int) error? {
 func serialization(e error?) bool {
     return switch e {
     case nil: false
-    case pg.Server{code, message, detail, constraint, hint}: code == "40001"
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: code == "40001"
     default: false
     }
 }
@@ -239,17 +254,19 @@ func bank(c pg.Conn) {
 func describe(e error?) string {
     switch e {
     case nil: return "ok"
-    case pg.Server{code, message, detail, constraint, hint}: return "server error ${code}"
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: return "server error ${code}"
     default: {}
     }
     return "other error"
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     oe := pg.Open(env.Str(e, Url), bank, policy: policyOf(e))
     if oe != nil {
@@ -278,7 +295,7 @@ The transfer of 500 makes the first balance negative, and the check constraint (
 Calling `pg.Open` for every request pays a TLS handshake and a SCRAM round trip for every request. When many tasks use the same database, as a server does, use a pool that reuses the connections it has opened.
 
 - `pg.OpenPool(url, k, size: …, wait: …, policy: …)` — passes k a pool `pg.Pool` that opens and shares up to `size` connections (default 10), and closes them all when k returns. Connections are opened on first borrow
-- `pg.With(p, k)` — borrows one connection, passes it to k, and puts it back when k returns. When none is free, callers wait in arrival order; past `wait` (default 30 seconds) it returns `io.Expired`
+- `pg.With(p, k)` — borrows one connection, passes it to k, and puts it back when k returns. When none is free, callers wait in arrival order; past `wait` (default 30 seconds) it returns `io.Timeout` (`io.Expired` once the deadline of the enclosing `task.Run` has passed)
 
 The pool value `p` can be captured and passed to functions, so a handler can stay a named function that takes `p`. The connection value `pg.Conn` is still born only as k's parameter, so forgetting to return it cannot be written.
 
@@ -298,7 +315,7 @@ package main
 
 // PostgreSQL のガイド 6 節（docs/guide/postgres）: 接続のプール。pg.OpenPool の k の中で受けるリクエストごとに pg.With で 1 本借りる —
 // プールの値 p は関数の実引数にできるので、ハンドラは名前つきの関数のまま p を受ける。ここではリクエストをネットの代わりに決まった列で流す
-// （net.Pair — サーバーの側は `net.Serve(l, (c) => http.server.ServeConn(c, (r) => route(p, r)))` の接続と同じ形）。
+// （net.Pair。サーバーの側は、net.Serve で受けた接続と同じ形）。
 // 繋ぎ先は環境変数（PG_URL・PG_PASSWORD・PG_CA — examples/pg_shop と同じ）。scripts/pgoracle.sh が PostgreSQL 17 / 18 で走らせて出力を照合する
 
 import "std/convert"
@@ -365,10 +382,12 @@ func show(b []byte) error? {
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     reqs := "GET /item?id=1 HTTP/1.1\r\nHost: x\r\n\r\nGET /item?id=3 HTTP/1.1\r\nHost: x\r\n\r\nGET /item?id=9 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
     oe := pg.OpenPool(env.Str(e, Url), (p) => {
@@ -380,7 +399,8 @@ func main() int {
         if se != nil {
             println("with failed")
         } else {
-            ve := net.Pair((c) => http.server.ServeConn(c, (r) => route(p, r)), (c) => {
+            t := http.server.NewTable(handler: (r) => route(p, r))
+            ve := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })

@@ -38,8 +38,17 @@ const stSize = 40
 // この機械で AES の専用命令の実装を使えない（AES-NI が無い・SOBER_NOAES=1・x86 の最適化のバックエンド以外の出力）
 type NoHardware error
 
-// 鍵・IV の長さが違う・本文の長さが 16 の倍数でない・切片の外を指す
-type BadSize error
+// 鍵の長さが KeySize でない
+type WrongKeyLength error
+
+// IV の長さが BlockSize でない
+type WrongIvLength error
+
+// 本文の長さが BlockSize（16）の倍数でない
+type NotBlockAligned error
+
+// [off, off + n) が切片の外
+type SliceOutOfRange error
 
 // この機械で CBC が使えるか
 @effects(!io, !block, !nondet)
@@ -50,30 +59,38 @@ func Available() bool {
 // 展開した鍵（暗号化の鍵 11 ラウンドと復号の鍵 11 ラウンド。Prepare の後は書かない — 状態が番地で指す）
 type Key struct {
     tbl []byte @secret
+    seal keySeal
+}
+
+// Keyの封（外ではPrepareだけが作る）
+type keySeal struct {
 }
 
 // key を展開した Key（専用命令の有無と鍵の長さはここで見る）
-@errors(NoHardware, BadSize)
+@errors(NoHardware, WrongKeyLength)
 @secret(key)
 @effects(!io, !block, !nondet)
 func Prepare(key []byte) (Key, error?) {
     if sysCpuAes() != 1 {
-        return Key{tbl: []byte{}}, NoHardware{}
+        return Key{tbl: []byte{}, seal: keySeal{}}, NoHardware{}
     }
     if len(key) != KeySize {
-        return Key{tbl: []byte{}}, BadSize{}
+        return Key{tbl: []byte{}, seal: keySeal{}}, WrongKeyLength{}
     }
     tbl := zeros(tblSize)
     _ = sysCbcKey(sysAddr(key), sysAddr(tbl))
-    return Key{tbl: tbl}, nil
+    return Key{tbl: tbl, seal: keySeal{}}, nil
 }
 
 // pt（16 の倍数）を iv から連鎖して暗号化したもの（pt と同じ長さ）
-@errors(BadSize)
+@errors(WrongIvLength, NotBlockAligned)
 @effects(!io, !block, !nondet)
 func Encrypt(k Key, iv []byte, pt []byte) ([]byte, error?) {
-    if len(iv) != BlockSize || len(pt) % BlockSize != 0 || len(k.tbl) != tblSize {
-        return []byte{}, BadSize{}
+    if len(iv) != BlockSize {
+        return []byte{}, WrongIvLength{}
+    }
+    if len(pt) % BlockSize != 0 {
+        return []byte{}, NotBlockAligned{}
     }
     out := zeros(len(pt))
     if len(pt) > 0 {
@@ -84,18 +101,25 @@ func Encrypt(k Key, iv []byte, pt []byte) ([]byte, error?) {
 }
 
 // Encrypt の逆（ct と同じ長さの平文 — 埋め草はそのまま返す）
-@errors(BadSize)
+@errors(WrongIvLength, NotBlockAligned, SliceOutOfRange)
 @effects(!io, !block, !nondet)
 func Decrypt(k Key, iv []byte, ct []byte) ([]byte, error?) {
     return DecryptAt(k, iv, ct, 0, len(ct))
 }
 
 // b[off, off + n) を iv から連鎖して復号したもの（record の受けの列から写さずに読む形）
-@errors(BadSize)
+@errors(WrongIvLength, NotBlockAligned, SliceOutOfRange)
+@secret(k)
 @effects(!io, !block, !nondet)
 func DecryptAt(k Key, iv []byte, b []byte, off int, n int) ([]byte, error?) {
-    if len(iv) != BlockSize || n % BlockSize != 0 || off < 0 || n < 0 || off + n > len(b) || len(k.tbl) != tblSize {
-        return []byte{}, BadSize{}
+    if len(iv) != BlockSize {
+        return []byte{}, WrongIvLength{}
+    }
+    if off < 0 || n < 0 || off + n > len(b) {
+        return []byte{}, SliceOutOfRange{}
+    }
+    if n % BlockSize != 0 {
+        return []byte{}, NotBlockAligned{}
     }
     out := zeros(n)
     if n > 0 {

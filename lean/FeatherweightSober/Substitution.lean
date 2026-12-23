@@ -169,8 +169,8 @@ theorem store_mono {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ Ψ' : StoreTy} {f b 
   | close c ihc => cases he with
     | closeE h => exact .closeE (ihc h)
   | dnew r i t ihi =>
-    cases he with | dnewE h1 h2 h3 hp => exact .dnewE h1 h2 (ihi h3) hp
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 h2
+    cases he with | dnewE h1 h2 h3 hp hh => exact .dnewE h1 h2 (ihi h3) hp hh
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 h2 h3
   | denter t d ihd =>
     cases he with | denterE h hbd hm hc => exact .denterE (ihd h) hbd hm hc
   | dexit d v ihd ihv =>
@@ -241,11 +241,11 @@ theorem store_mono {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ Ψ' : StoreTy} {f b 
   | tryJ t h ihh => cases he with | tryJ h1 => exact .tryJ (ihh h1)
   | scopeV rs ε => cases he with | scopeV h1 h2 => exact .scopeV h1 h2
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV h1 h2 h3
-  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 => exact .newch h1 h2 h3 h4 h5 h6
+  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 h7 => exact .newch h1 h2 h3 h4 h5 h6 h7
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx h1 h2 h3
-    | epRx h1 h2 h3 => exact .epRx h1 h2 h3
+    | epTx h1 h2 h3 h4 => exact .epTx h1 h2 h3 h4
+    | epRx h1 h2 h3 h4 => exact .epRx h1 h2 h3 h4
 
 /-- チャネル環境の単調性: Ξ が伸びても型付けは保たれる -/
 theorem chan_mono {e : Expr} {Ξ Ξ' : ChanTy} {Ψ : StoreTy} {f b d : Nat} {Γ : Ctx} {t : Ty}
@@ -322,8 +322,8 @@ theorem chan_mono {e : Expr} {Ξ Ξ' : ChanTy} {Ψ : StoreTy} {f b d : Nat} {Γ 
   | close c ihc => cases he with
     | closeE h => exact .closeE (ihc h)
   | dnew r i t ihi =>
-    cases he with | dnewE h1 h2 h3 hp => exact .dnewE h1 h2 (ihi h3) hp
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 (hle.dom _ _ h2)
+    cases he with | dnewE h1 h2 h3 hp hh => exact .dnewE h1 h2 (ihi h3) hp hh
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 (hle.dom _ _ h2) h3
   | denter t d ihd =>
     cases he with | denterE h hbd hm hc => exact .denterE (ihd h) hbd hm hc
   | dexit d v ihd ihv =>
@@ -374,11 +374,11 @@ theorem chan_mono {e : Expr} {Ξ Ξ' : ChanTy} {Ψ : StoreTy} {f b d : Nat} {Γ 
   | tryJ t h ihh => cases he with | tryJ h1 => exact .tryJ (ihh h1)
   | scopeV rs ε => cases he with | scopeV h1 h2 => exact .scopeV h1 h2
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV h1 h2 (hle.tk _ _ h3)
-  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 => exact .newch h1 h2 h3 h4 h5 h6
+  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 h7 => exact .newch h1 h2 h3 h4 h5 h6 h7
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx h1 h2 (hle.ep _ _ h3)
-    | epRx h1 h2 h3 => exact .epRx h1 h2 (hle.ep _ _ h3)
+    | epTx h1 h2 h3 h4 => exact .epTx h1 h2 (hle.ep _ _ h3) h4
+    | epRx h1 h2 h3 h4 => exact .epRx h1 h2 (hle.ep _ _ h3) h4
 
 /-- 床の単調性: f は chanV / newchan の `rc ≤ f` にしか現れないので、上げても保たれる。
 spawn（f を b = d へ引き上げ）と recv（キューの世界 f = rc から受け手の f へ）で使う -/
@@ -457,8 +457,8 @@ theorem f_mono {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f f' b d : N
   | close c ihc => cases he with
     | closeE h => exact .closeE (ihc h)
   | dnew r i t ihi =>
-    cases he with | dnewE h1 h2 h3 hp => exact .dnewE h1 h2 (ihi h3) hp
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 h2
+    cases he with | dnewE h1 h2 h3 hp hh => exact .dnewE h1 h2 (ihi h3) hp hh
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 h2 h3
   | denter t d ihd =>
     cases he with | denterE h hbd hm hc => exact .denterE (ihd h) hbd hm hc
   | dexit d v ihd ihv =>
@@ -509,11 +509,11 @@ theorem f_mono {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f f' b d : N
   | tryJ t h ihh => cases he with | tryJ h1 => exact .tryJ (ihh h1)
   | scopeV rs ε => cases he with | scopeV h1 h2 => exact .scopeV h1 h2
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV h1 h2 h3
-  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 => exact .newch h1 h2 h3 h4 h5 h6
+  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 h7 => exact .newch h1 h2 h3 h4 h5 h6 h7
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx h1 h2 h3
-    | epRx h1 h2 h3 => exact .epRx h1 h2 h3
+    | epTx h1 h2 h3 h4 => exact .epTx h1 h2 h3 h4
+    | epRx h1 h2 h3 h4 => exact .epRx h1 h2 h3 h4
 
 /-- 値の深さ weakening: 値は alloc / block を含まないので深さを上げてよい -/
 theorem value_depth_weaken {v : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b d d' : Nat} {Γ : Ctx}
@@ -551,9 +551,9 @@ theorem value_depth_weaken {v : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV h1 (by omega) h3
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx h1 (by omega) h3
-    | epRx h1 h2 h3 => exact .epRx h1 (by omega) h3
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT (by omega) h1 h2
+    | epTx h1 h2 h3 h4 => exact .epTx h1 (by omega) h3 h4
+    | epRx h1 h2 h3 h4 => exact .epRx h1 (by omega) h3 h4
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT (by omega) h1 h2 h3
 
 /-- 値の strengthening: 型が region < d しか言及しないなら、
 値は任意の元深さから深さ d・先頭 d region のストア型で型付けし直せる
@@ -626,9 +626,9 @@ theorem value_strengthen {v : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f 
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV h1 (by simp [Ty.regionsBelow] at hb; omega) h3
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx h1 (by simp [Ty.regionsBelow] at hb; omega) h3
-    | epRx h1 h2 h3 => exact .epRx h1 (by simp [Ty.regionsBelow] at hb; omega) h3
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT (by simp [Ty.regionsBelow] at hb; omega) h1 h2
+    | epTx h1 h2 h3 h4 => exact .epTx h1 (by simp [Ty.regionsBelow] at hb; omega) h3 h4
+    | epRx h1 h2 h3 h4 => exact .epRx h1 (by simp [Ty.regionsBelow] at hb; omega) h3 h4
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT (by simp [Ty.regionsBelow] at hb; omega) h1 h2 h3
 
 /-- 値の共有境界の付け替え: mutFree 型の値の loc はすべて immutable セルを指すので、
 loc 規則の条件が `m = false` 側で立ち、b を任意に取り替えられる（par の置換の要）。
@@ -686,7 +686,7 @@ theorem value_sb {v : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b b' d :
   | scopeV rs ε => cases he; simp [Ty.mutFree] at hm
   | taskV rs n => cases he; simp [Ty.mutFree] at hm
   | epV p k b r => cases he <;> simp [Ty.mutFree] at hm
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 h2
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 h2 h3
 
 /-- 値の世界の付け替え（段 6 P1）: mutFree な値の型付けは世界ごとの部分（子の表 tk）を引かない — handle（taskV）は
 mutFree でないので現れない。共有の部分（旧 chan の表 ch）が同じなら別の task の世界へ移せる -/
@@ -730,7 +730,7 @@ theorem value_world {v : Expr} {Δ : Defs} {Ξ Ξ' : ChanTy} {Ψ : StoreTy} {f b
   | scopeV rs ε => cases he with | scopeV h1 h2 => exact .scopeV h1 h2
   | taskV rs n => cases he; simp [Ty.mutFree] at hm
   | epV p k b r => cases he <;> simp [Ty.mutFree] at hm
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 (by rw [hdom]; exact h2)
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 (by rw [hdom]; exact h2) h3
 
 /-- 値の型環境の付け替え（段 6 P1 — 端点のペイロード）: mutFree で chan なしの値の型付けは型環境 Ξ をどこも引かない
 （chanV は chan なしで、handle・端点・札は mutFree でないので現れない）。任意の Ξ' へ移せる -/
@@ -830,9 +830,9 @@ theorem value_f_set {v : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f n b d
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV h1 h2 h3
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx h1 h2 h3
-    | epRx h1 h2 h3 => exact .epRx h1 h2 h3
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 h2
+    | epTx h1 h2 h3 h4 => exact .epTx h1 h2 h3 h4
+    | epRx h1 h2 h3 h4 => exact .epRx h1 h2 h3 h4
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 h2 h3
 
 /-- 値は自由変数を含まないので、どの文脈でも型が付く（一般の weakening は par の
 「Γ は全部 mutFree」条件と両立しないため、値に限る。使用箇所は置換補題の値のみ） -/
@@ -864,9 +864,9 @@ theorem value_ctx {v : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b d : N
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV h1 h2 h3
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx h1 h2 h3
-    | epRx h1 h2 h3 => exact .epRx h1 h2 h3
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 h2
+    | epTx h1 h2 h3 h4 => exact .epTx h1 h2 h3 h4
+    | epRx h1 h2 h3 h4 => exact .epRx h1 h2 h3 h4
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 h2 h3
 
 /-- value_ctx の shift 版（置換補題が束縛を潜るときの形） -/
 theorem value_shift_ctx {v : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b d : Nat} {Γ Γ' : Ctx}
@@ -1107,8 +1107,8 @@ theorem subst_preserve {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b 
     cases he with
     | closeE h => exact .closeE (ihc h hvv hv)
   | dnew r i t ihi =>
-    cases he with | dnewE h1 h2 h3 hp => exact .dnewE h1 h2 (ihi h3 hvv hv) hp
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 h2
+    cases he with | dnewE h1 h2 h3 hp hh => exact .dnewE h1 h2 (ihi h3 hvv hv) hp hh
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 h2 h3
   | denter t d ihd =>
     cases he with | denterE h hbd hm hc => exact .denterE (ihd h hvv hv) hbd hm hc
   | dexit d v ihd ihv =>
@@ -1135,11 +1135,11 @@ theorem subst_preserve {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b 
   | tryJ t₀ h ihh => cases he with | tryJ h1 => exact .tryJ (ihh h1 hvv hv)
   | scopeV rs ε => cases he with | scopeV h1 h2 => exact .scopeV h1 h2
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV h1 h2 h3
-  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 => exact .newch h1 h2 h3 h4 h5 h6
+  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 h7 => exact .newch h1 h2 h3 h4 h5 h6 h7
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx h1 h2 h3
-    | epRx h1 h2 h3 => exact .epRx h1 h2 h3
+    | epTx h1 h2 h3 h4 => exact .epTx h1 h2 h3 h4
+    | epRx h1 h2 h3 h4 => exact .epRx h1 h2 h3 h4
 
 /-- 置換補題の使い口: 先頭束縛の消費（機械の letK / ifnilK / caseK / parch の spawn） -/
 theorem subst0 {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b d : Nat} {Γ : Ctx} {body v : Expr} {t t' : Ty}
@@ -1290,8 +1290,8 @@ theorem b_lower {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b b' d : 
   | close c ihc => cases he with
     | closeE h => exact .closeE (ihc hb h)
   | dnew r i t ihi =>
-    cases he with | dnewE h1 h2 h3 hp => exact .dnewE (Nat.le_trans hb h1) h2 (ihi hb h3) hp
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 h2
+    cases he with | dnewE h1 h2 h3 hp hh => exact .dnewE (Nat.le_trans hb h1) h2 (ihi hb h3) hp hh
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 h2 h3
   | denter t d ihd =>
     cases he with | denterE h hbd hm hc => exact .denterE (ihd hb h) (by omega) hm hc
   | dexit d v ihd ihv =>
@@ -1316,11 +1316,11 @@ theorem b_lower {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b b' d : 
   | tryJ t h ihh => cases he with | tryJ h1 => exact .tryJ (ihh hb h1)
   | scopeV rs ε => cases he with | scopeV h1 h2 => exact .scopeV (by omega) h2
   | taskV rs n => cases he with | taskV h1 h2 h3 => exact .taskV (by omega) h2 h3
-  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 => exact .newch (by omega) h2 h3 h4 h5 h6
+  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 h7 => exact .newch (by omega) h2 h3 h4 h5 h6 h7
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 => exact .epTx (by omega) h2 h3
-    | epRx h1 h2 h3 => exact .epRx (by omega) h2 h3
+    | epTx h1 h2 h3 h4 => exact .epTx (by omega) h2 h3 h4
+    | epRx h1 h2 h3 h4 => exact .epRx (by omega) h2 h3 h4
 
 /-- 床の引き下げ: f は newchan / chanV の `rc ≤ f` にしか現れないので、
 これらを含まない項（noNewchan）なら下げられる（round4: 本体の f = フレームを
@@ -1533,8 +1533,8 @@ theorem f_lower {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f f' b d : 
     | closeE h => exact .closeE (ihc hnc h)
   | dnew r i t ihi =>
     simp only [Expr.noNewchan] at hnc
-    cases he with | dnewE h1 h2 h3 hp => exact .dnewE h1 h2 (ihi hnc h3) hp
-  | domV p k r => cases he with | domVT h0 h1 h2 => exact .domVT h0 h1 h2
+    cases he with | dnewE h1 h2 h3 hp hh => exact .dnewE h1 h2 (ihi hnc h3) hp hh
+  | domV p k r => cases he with | domVT h0 h1 h2 h3 => exact .domVT h0 h1 h2 h3
   | denter t d ihd =>
     simp only [Expr.noNewchan] at hnc
     cases he with | denterE h hbd hm hc => exact .denterE (ihd hnc h) hbd hm hc
@@ -1562,7 +1562,7 @@ theorem f_lower {e : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f f' b d : 
     cases he with | tryJ h1 => exact .tryJ (ihh hnc h1)
   | scopeV rs ε => simp [Expr.noNewchan] at hnc
   | taskV rs n => simp [Expr.noNewchan] at hnc
-  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 => exact .newch h1 h2 h3 h4 h5 h6
+  | newch r cap t => cases he with | newch h1 h2 h3 h4 h5 h6 h7 => exact .newch h1 h2 h3 h4 h5 h6 h7
   | epV p k b r => simp [Expr.noNewchan] at hnc
 
 /-- 値の coerce（round4）: sub で緩めた型に、注釈を書き換えた値が型付く。
@@ -1697,17 +1697,17 @@ theorem value_coerce {v : Expr} {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b d 
       exact ⟨.taskV rs n, .taskV h1 h2 h3⟩
   | epV p k b r =>
     cases he with
-    | epTx h1 h2 h3 =>
+    | epTx h1 h2 h3 h4 =>
       obtain rfl := Ty.sub_own_inv hs
-      exact ⟨.epV p k true r, .epTx h1 h2 h3⟩
-    | epRx h1 h2 h3 =>
+      exact ⟨.epV p k true r, .epTx h1 h2 h3 h4⟩
+    | epRx h1 h2 h3 h4 =>
       obtain rfl := Ty.sub_own_inv hs
-      exact ⟨.epV p k false r, .epRx h1 h2 h3⟩
+      exact ⟨.epV p k false r, .epRx h1 h2 h3 h4⟩
   | domV p k r =>
     cases he with
-    | domVT h0 h1 h2 =>
+    | domVT h0 h1 h2 h3 =>
       obtain ⟨r', t', rfl, hle, -, he⟩ := Ty.sub_dom_inv hs
-      exact ⟨.domV p k r, .domVT h0 (Nat.le_trans h1 hle) (by rw [← he]; exact h2)⟩
+      exact ⟨.domV p k r, .domVT h0 (Nat.le_trans h1 hle) (by rw [← he]; exact h2) (by rw [← Ty.homesBelow_congr he]; exact h3)⟩
 
 end HasType
 

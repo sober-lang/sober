@@ -242,6 +242,53 @@ theorem Ty.renR_regionsBelow_succ {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) :
     simp only [Ty.renR, Ty.regionsBelow, decide_eq_true_eq]
     exact Nat.lt_succ_of_le (rmap_le h0 (Nat.le_of_lt_succ h))
 
+/-- 写す先の型が domain を持つ形（copyTo）の escape 検査の保存 -/
+theorem Ty.renR_regionsBelow_succA {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) :
+    ∀ {t : Ty} {k : Nat}, t.argFree = true → t.regionsBelow (k + 1) = true →
+      (t.renR ρ0 δ).regionsBelow (rmap ρ0 δ k + 1) = true
+  | .int, _, _, _ => rfl
+  | .tvar _ r kd, a0, a1, a2 => by rcases kd with ⟨rf, mf, cf, cov⟩; cases rf <;> cases mf <;> cases cf <;> cases r <;> cases a0 <;> simp_all [Ty.renR, Ty.shiftR, Ty.relocR, Ty.relocA, Ty.clampR, Ty.noClamp, Ty.regionsBelow, Ty.mutFree, Ty.chanFree, Ty.argFree, Ty.retOk, Ty.annFree, Kind.imm, rmap] <;> omega
+  | .bool, _, _, _ => rfl
+  | .byte, _, _, _ => rfl
+  | .f64, _, _, _ => rfl
+  | .unit, _, _, _ => rfl
+  | .opt t, _, hc, h => by
+    simp only [Ty.regionsBelow, Ty.argFree] at h hc
+    simp only [Ty.renR, Ty.regionsBelow]
+    exact Ty.renR_regionsBelow_succA h0 hc h
+  | .union l r, _, hc, h => by
+    simp only [Ty.regionsBelow, Ty.argFree, Bool.and_eq_true] at h hc
+    simp only [Ty.renR, Ty.regionsBelow, Bool.and_eq_true]
+    exact ⟨Ty.renR_regionsBelow_succA h0 hc.1 h.1, Ty.renR_regionsBelow_succA h0 hc.2 h.2⟩
+  | .prod l r, _, hc, h => by
+    simp only [Ty.regionsBelow, Ty.argFree, Bool.and_eq_true] at h hc
+    simp only [Ty.renR, Ty.regionsBelow, Bool.and_eq_true]
+    exact ⟨Ty.renR_regionsBelow_succA h0 hc.1 h.1, Ty.renR_regionsBelow_succA h0 hc.2 h.2⟩
+  | .ref m r t, k, hc, h => by
+    simp only [Ty.regionsBelow, Ty.argFree, Bool.and_eq_true, decide_eq_true_eq] at h hc
+    simp only [Ty.renR, Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨Nat.lt_succ_of_le (rmap_le h0 (Nat.le_of_lt_succ h.1)), Ty.renR_regionsBelow_succA h0 hc h.2⟩
+  | .slice m r t, k, hc, h => by
+    simp only [Ty.regionsBelow, Ty.argFree, Bool.and_eq_true, decide_eq_true_eq] at h hc
+    simp only [Ty.renR, Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨Nat.lt_succ_of_le (rmap_le h0 (Nat.le_of_lt_succ h.1)), Ty.renR_regionsBelow_succA h0 hc h.2⟩
+  | .map m r t, k, hc, h => by
+    simp only [Ty.regionsBelow, Ty.argFree, Bool.and_eq_true, decide_eq_true_eq] at h hc
+    simp only [Ty.renR, Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨Nat.lt_succ_of_le (rmap_le h0 (Nat.le_of_lt_succ h.1)), Ty.renR_regionsBelow_succA h0 hc h.2⟩
+  | .chan _ _, _, hc, _ => by simp [Ty.argFree] at hc
+  | .dom r t, k, hc, h => by
+    simp only [Ty.regionsBelow, Ty.argFree, Bool.and_eq_true, decide_eq_true_eq] at h hc
+    simp only [Ty.renR, Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨Nat.lt_succ_of_le (rmap_le h0 (Nat.le_of_lt_succ h.1)), Ty.renR_regionsBelow_succA h0 hc h.2⟩
+  | .fn _ _, _, _, _ => rfl
+  | .mus _ _ _, _, _, _ => rfl
+  | .rvar _, _, _, _ => rfl
+  | .muRs r _ _ b, k, _, h => by
+    simp only [Ty.regionsBelow, decide_eq_true_eq] at h
+    simp only [Ty.renR, Ty.regionsBelow, decide_eq_true_eq]
+    exact Nat.lt_succ_of_le (rmap_le h0 (Nat.le_of_lt_succ h))
+
 /-- escape 検査の保存（狭義単調性だけから） -/
 theorem Ty.renR_regionsBelow {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) :
     ∀ {t : Ty} {n : Nat}, t.regionsBelow n = true → (t.renR ρ0 δ).regionsBelow (rmap ρ0 δ n) = true
@@ -684,13 +731,18 @@ theorem Ty.relocA_regionsBelow {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) :
       simp only [Ty.relocA, Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq]
       exact ⟨by split <;> omega, Ty.relocA_regionsBelow h0 h.2⟩
   | .chan _ _, h => by simp [Ty.retOk] at h
-  | .dom _ _, h => by simp [Ty.retOk] at h
+  | .dom r t, h => by
+    simp only [Ty.retOk, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, ht⟩ := h
+    have h2 := Ty.renR_regionsBelow (ρ0 := ρ0) (δ := δ) h0 (n := 1) ht
+    simp only [Ty.relocA, Ty.regionsBelow, rmap, Bool.and_eq_true, decide_eq_true_eq] at h2 ⊢
+    exact ⟨by omega, by simpa [Nat.add_comm] using h2⟩
   | .fn _ _, _ => rfl
   | .mus _ _ _, _ => rfl
   | .rvar _, _ => rfl
   | .muRs r _ _ b, h => by
-    simp only [Ty.retOk, Bool.and_eq_true, decide_eq_true_eq] at h
-    simp only [Ty.relocA, h.1.1, if_true, Ty.regionsBelow, decide_eq_true_eq]
+    simp only [Ty.retOk, Bool.and_eq_true] at h
+    simp only [Ty.relocA, h.1, if_true, Ty.regionsBelow, decide_eq_true_eq]
     split <;> omega
 
 theorem Ty.relocA_mutFree {ρ0 δ : Nat} : ∀ {t : Ty}, t.retOk = true → (t.relocA ρ0 δ).mutFree = true
@@ -734,13 +786,13 @@ theorem Ty.relocA_mutFree {ρ0 δ : Nat} : ∀ {t : Ty}, t.retOk = true → (t.r
       simp only [Ty.relocA, Ty.mutFree, Bool.not_false, Bool.true_and]
       exact Ty.relocA_mutFree h.2
   | .chan _ _, h => by simp [Ty.retOk] at h
-  | .dom _ _, h => by simp [Ty.retOk] at h
+  | .dom _ _, _ => rfl
   | .fn _ _, _ => rfl
   | .mus _ _ _, _ => rfl
   | .rvar _, _ => rfl
   | .muRs r _ _ b, h => by
     simp only [Ty.retOk, Bool.and_eq_true] at h
-    simp [Ty.relocA, h.1.1, Ty.mutFree]
+    simp [Ty.relocA, h.1, Ty.mutFree]
 
 /-! ## R4b（脱出の境界コピー）: 締めと写像の交換 -/
 
@@ -815,13 +867,52 @@ theorem Ty.chanFree_renR {ρ0 δ : Nat} : ∀ t : Ty, (t.renR ρ0 δ).chanFree =
   | .muRs r _ _ b => by simp [Ty.renR, Ty.chanFree]
 
 
+theorem Ty.payFree_renR {ρ0 δ : Nat} : ∀ t : Ty, (t.renR ρ0 δ).payFree = t.payFree := by
+  intro t; induction t with
+  | tvar i r kd => cases h : kd.rf <;> simp [Ty.renR, Ty.payFree, h]
+  | _ => simp_all [Ty.renR, Ty.payFree]
+
+theorem Ty.renR_regionsBelow_succP {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) : ∀ {t : Ty} {k : Nat}, t.payFree = true →
+    t.regionsBelow (k + 1) = true → (t.renR ρ0 δ).regionsBelow (rmap ρ0 δ k + 1) = true := by
+  have key : ∀ {r k : Nat}, r < k + 1 → rmap ρ0 δ r < rmap ρ0 δ k + 1 := fun h => by
+    have := rmap_le (ρ0 := ρ0) (δ := δ) h0 (Nat.le_of_lt_succ h); omega
+  intro t; induction t with
+  | tvar i r kd =>
+    intro k _ h; simp only [Ty.regionsBelow, Bool.or_eq_true, decide_eq_true_eq] at h
+    cases hr : kd.rf <;> simp_all [Ty.renR, Ty.regionsBelow]
+  | chan _ _ _ => intro k h; simp [Ty.payFree] at h
+  | own _ _ _ _ => intro k h; simp [Ty.payFree] at h
+  | _ => intro k hp h; simp_all [Ty.renR, Ty.regionsBelow, Ty.payFree]
+
+theorem Ty.homesBelow_renR {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {k : Nat} : ∀ {t : Ty}, t.payFree = true →
+    t.homesBelow (k + 1) = true → (t.renR ρ0 δ).homesBelow (rmap ρ0 δ k + 1) = true := by
+  intro t; induction t with
+  | dom r t _ =>
+    intro hp h; simp only [Ty.homesBelow, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [Ty.renR, Ty.homesBelow, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨by have := rmap_le (ρ0 := ρ0) (δ := δ) h0 (show r ≤ k by omega); omega, Ty.renR_regionsBelow_succP h0 hp h.2⟩
+  | tvar i r kd => intro _ _; simp [Ty.renR, Ty.homesBelow]
+  | _ => simp_all [Ty.renR, Ty.homesBelow, Ty.payFree]
+
+/-- 受けの写し（家を動かさない）は座標の写像と可換 -/
+theorem Ty.renR_relocD {ρ0 δ k : Nat} : ∀ {t : Ty}, t.mutFree = true → t.payFree = true →
+    (t.relocD k).renR ρ0 δ = (t.renR ρ0 δ).relocD (rmap ρ0 δ k) := by
+  intro t; induction t with
+  | tvar i r kd =>
+    intro hm hc; rcases kd with ⟨rf, mf, cf, cov⟩
+    cases rf <;> cases mf <;> cases cf <;> simp_all [Ty.relocD, Ty.relocR, Ty.renR, Ty.mutFree, Ty.payFree, Kind.imm]
+  | ref m r t ih => cases m <;> simp_all [Ty.relocD, Ty.renR, Ty.mutFree, Ty.payFree]
+  | slice m r t ih => cases m <;> simp_all [Ty.relocD, Ty.renR, Ty.mutFree, Ty.payFree]
+  | map m r t ih => cases m <;> simp_all [Ty.relocD, Ty.renR, Ty.mutFree, Ty.payFree]
+  | muRs r n i b _ => intro h _; simp_all [Ty.relocD, Ty.relocR, Ty.renR, Ty.mutFree]
+  | _ => simp_all [Ty.relocD, Ty.relocR, Ty.renR, Ty.mutFree, Ty.payFree]
+
 theorem Ty.payOk_renR {ρ0 δ : Nat} {te t : Ty} (h : Ty.payOk te t = true) :
     Ty.payOk (te.renR ρ0 δ) (t.renR ρ0 δ) = true := by
   simp only [Ty.payOk, Bool.and_eq_true, decide_eq_true_eq] at h ⊢
   obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
-  refine ⟨⟨⟨⟨by rw [Ty.renR_mutFree]; exact h1, by rw [Ty.chanFree_renR]; exact h2⟩,
-    by rw [Ty.renR_mutFree]; exact h3⟩, by rw [Ty.chanFree_renR]; exact h4⟩, ?_⟩
-  rw [Ty.relocR_renR_left h1 h2, Ty.relocR_renR_left h3 h4, h5]
+  exact ⟨⟨⟨⟨by rw [Ty.renR_mutFree]; exact h1, by rw [Ty.payFree_renR]; exact h2⟩,
+    by rw [Ty.renR_mutFree]; exact h3⟩, by rw [Ty.payFree_renR]; exact h4⟩, Ty.relocR_congr_renR h5⟩
 
 theorem Ty.clampOk_renR {ρ0 δ b k : Nat} (h0 : ρ0 ≤ δ) :
     ∀ t : Ty, (t.renR ρ0 δ).clampOk (rmap ρ0 δ b) (rmap ρ0 δ k) = t.clampOk b k
@@ -836,9 +927,9 @@ theorem Ty.clampOk_renR {ρ0 δ b k : Nat} (h0 : ρ0 ≤ δ) :
   | .opt t => by simp [Ty.renR, Ty.clampOk, Ty.clampOk_renR h0 t]
   | .union l r => by simp [Ty.renR, Ty.clampOk, Ty.clampOk_renR h0 l, Ty.clampOk_renR h0 r]
   | .prod l r => by simp [Ty.renR, Ty.clampOk, Ty.clampOk_renR h0 l, Ty.clampOk_renR h0 r]
-  | .ref m r t => by cases m <;> simp [Ty.renR, Ty.clampOk, Ty.chanFree_renR, rmap_le_iff h0]
-  | .slice m r t => by cases m <;> simp [Ty.renR, Ty.clampOk, Ty.chanFree_renR, rmap_le_iff h0]
-  | .map m r t => by cases m <;> simp [Ty.renR, Ty.clampOk, Ty.chanFree_renR, rmap_le_iff h0]
+  | .ref m r t => by cases m <;> simp [Ty.renR, Ty.clampOk, Ty.clampOk_renR h0 t, rmap_le_iff h0]
+  | .slice m r t => by cases m <;> simp [Ty.renR, Ty.clampOk, Ty.clampOk_renR h0 t, rmap_le_iff h0]
+  | .map m r t => by cases m <;> simp [Ty.renR, Ty.clampOk, Ty.clampOk_renR h0 t, rmap_le_iff h0]
   | .chan _ _ => rfl
   | .dom _ _ => rfl
   | .own _ _ _ => rfl
@@ -881,10 +972,23 @@ end Expr
 
 /-! 段 6 P1: 引き渡し（give:）の型と region の写像 -/
 
+theorem Ty.argFree_renR {ρ0 δ : Nat} : ∀ t : Ty, (t.renR ρ0 δ).argFree = t.argFree := by
+  intro t
+  induction t with
+  | tvar i r kd => cases h : kd.rf <;> simp [Ty.renR, Ty.argFree, h]
+  | _ => simp_all [Ty.renR, Ty.argFree, Ty.chanFree_renR]
+
 theorem Ty.givable_renR {ρ0 δ rs : Nat} (h0 : ρ0 ≤ δ) :
     ∀ {t : Ty}, t.givable rs = true → (t.renR ρ0 δ).givable (rmap ρ0 δ rs) = true := by
   intro t ht
   induction t with
+  | tvar i r kd =>
+    have hd : (Ty.tvar i r kd).mutFree = true ∧ (Ty.tvar i r kd).chanFree = true ∧ (Ty.tvar i r kd).regionsBelow (rs + 1) = true := by
+      simpa only [Ty.givable, Bool.and_eq_true, and_assoc] using ht
+    have h1 := Ty.renR_regionsBelow_succ h0 hd.2.1 hd.2.2
+    have h2 : ((Ty.tvar i r kd).renR ρ0 δ).mutFree = true := by rw [Ty.renR_mutFree]; exact hd.1
+    have h3 : ((Ty.tvar i r kd).renR ρ0 δ).chanFree = true := by rw [Ty.chanFree_renR]; exact hd.2.1
+    cases hk : kd.rf <;> simp_all [Ty.renR, Ty.givable]
   | prod l r ihl ihr =>
     simp only [Ty.givable, Bool.and_eq_true] at ht
     simp [Ty.renR, Ty.givable, ihl ht.1, ihr ht.2]
@@ -895,22 +999,22 @@ theorem Ty.givable_renR {ρ0 δ rs : Nat} (h0 : ρ0 ≤ δ) :
     | tx =>
       simp only [Ty.givable, Bool.and_eq_true] at ht
       simp only [Ty.renR, Ty.givable, Bool.and_eq_true]
-      rw [Ty.renR_mutFree, Ty.chanFree_renR]; exact ht
+      rw [Ty.renR_mutFree, Ty.payFree_renR]; exact ⟨ht.1, Ty.homesBelow_renR h0 ht.1.2 ht.2⟩
     | rx =>
       simp only [Ty.givable, Bool.and_eq_true] at ht
       simp only [Ty.renR, Ty.givable, Bool.and_eq_true]
-      rw [Ty.renR_mutFree, Ty.chanFree_renR]; exact ht
+      rw [Ty.renR_mutFree, Ty.payFree_renR]; exact ⟨ht.1, Ty.homesBelow_renR h0 ht.1.2 ht.2⟩
   | dom r u _ =>
     simp only [Ty.givable, Bool.and_eq_true, decide_eq_true_eq] at ht
     simp only [Ty.renR, Ty.givable, Bool.and_eq_true, decide_eq_true_eq]
-    rw [Ty.renR_mutFree, Ty.chanFree_renR]
-    exact ⟨⟨rmap_le h0 ht.1.1, ht.1.2⟩, ht.2⟩
+    rw [Ty.renR_mutFree, Ty.payFree_renR]
+    exact ⟨⟨⟨rmap_le h0 ht.1.1.1, ht.1.1.2⟩, ht.1.2⟩, Ty.homesBelow_renR h0 ht.1.2 ht.2⟩
   | _ =>
-    rw [Ty.givable_eq_data (by intros; simp) (by intros; simp) (by intros; simp)] at ht
-    rw [Ty.givable_eq_data (by intros; simp [Ty.renR]) (by intros; simp [Ty.renR]) (by intros; simp [Ty.renR])]
+    rw [Ty.givable_eq_data (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)] at ht
+    rw [Ty.givable_eq_data (by intros; simp [Ty.renR]) (by intros; simp [Ty.renR]) (by intros; simp [Ty.renR]) (by intros; simp [Ty.renR])]
     simp only [Bool.and_eq_true] at ht ⊢
-    exact ⟨⟨by rw [Ty.renR_mutFree]; exact ht.1.1, by rw [Ty.chanFree_renR]; exact ht.1.2⟩,
-      Ty.renR_regionsBelow_succ h0 ht.1.2 ht.2⟩
+    exact ⟨⟨by rw [Ty.renR_mutFree]; exact ht.1.1, by rw [Ty.argFree_renR]; exact ht.1.2⟩,
+      Ty.renR_regionsBelow_succA h0 ht.1.2 ht.2⟩
 
 theorem Ty.rehome_renR {ρ0 δ d : Nat} :
     ∀ t : Ty, (t.rehome d).renR ρ0 δ = (t.renR ρ0 δ).rehome (rmap ρ0 δ d) := by
@@ -954,12 +1058,6 @@ theorem Def.inst_map_renR {ρ0 δ : Nat} (dfn : Def) (ts : List Ty) :
     dfn.inst (ts.map (Ty.renR ρ0 δ)) = dfn.inst ts := by
   simp only [Def.inst, Ty.tsubst_congr (map_renR_atR_eq ts), Expr.tsubstTy_congr (map_renR_atR_eq ts)]
 
-theorem Ty.argFree_renR {ρ0 δ : Nat} : ∀ t : Ty, (t.renR ρ0 δ).argFree = t.argFree := by
-  intro t
-  induction t with
-  | tvar i r kd => cases h : kd.rf <;> simp [Ty.renR, Ty.argFree, h]
-  | _ => simp_all [Ty.renR, Ty.argFree, Ty.chanFree_renR]
-
 theorem Ty.rfree_renR {ρ0 δ : Nat} (n : Nat) : ∀ t : Ty, (t.renR ρ0 δ).rfree n = t.rfree n := by
   intro t
   induction t generalizing n with
@@ -982,6 +1080,7 @@ theorem Ty.covOk_renR {ρ0 δ : Nat} : ∀ t : Ty, t.covOk = true → (t.renR ρ
     · simp
   | slice m r t ih => cases m <;> simp_all [Ty.renR, Ty.covOk]
   | map m r t ih => cases m <;> simp_all [Ty.renR, Ty.covOk]
+  | dom r t ih => intro h; simp only [Ty.covOk, Bool.and_eq_true] at h; simp [Ty.renR, Ty.covOk, ih h.1.1, Ty.chanFree_renR, Ty.rfree_renR, h.1.2, h.2]
   | _ => simp_all [Ty.renR, Ty.covOk]
 
 theorem kindOk_renR {ρ0 δ : Nat} {k : Kind} {s : Ty} (h : kindOk k s = true) : kindOk k (s.renR ρ0 δ) = true := by
@@ -1167,7 +1266,7 @@ theorem ren_typing {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {e : Expr} {Δ : Defs} {f b 
     simp only [Expr.src] at hs
     cases he with
     | copyTo h hk hr hrb hcf =>
-      refine .copyTo (ihe h hd hs) ?_ (Ty.jumpRel_renR h0 hr) (Ty.renR_regionsBelow_succ h0 hcf hrb) (by rw [Ty.chanFree_renR]; exact hcf)
+      refine .copyTo (ihe h hd hs) ?_ (Ty.jumpRel_renR h0 hr) (Ty.renR_regionsBelow_succA h0 hcf hrb) (by rw [Ty.argFree_renR]; exact hcf)
       rcases k with _ | k
       · simp only [rmap]; omega
       · rw [rmap_pos (by omega)]; omega
@@ -1206,8 +1305,8 @@ theorem ren_typing {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {e : Expr} {Δ : Defs} {f b 
     simp only [Expr.src] at hs
     cases he with
     | allocAt h hrb hbr hrd hmf hcf =>
-      refine .allocAt (ihe h hd hs) (Ty.renR_regionsBelow_succ h0 hcf hrb) (rmap_le h0 hbr) ?_ ?_
-        (by rw [Ty.chanFree_renR]; exact hcf)
+      refine .allocAt (ihe h hd hs) (Ty.renR_regionsBelow_succA h0 hcf hrb) (rmap_le h0 hbr) ?_ ?_
+        (by rw [Ty.argFree_renR]; exact hcf)
       · rcases r with _ | r
         · simp only [rmap]; omega
         · rw [rmap_pos (by omega)]; omega
@@ -1254,8 +1353,8 @@ theorem ren_typing {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {e : Expr} {Δ : Defs} {f b 
   | mksliceAt m t r =>
     cases he with
     | mksliceAt hrb hbr hrd hmf hcf =>
-      refine .mksliceAt (Ty.renR_regionsBelow_succ h0 hcf hrb) (rmap_le h0 hbr) ?_ ?_
-        (by rw [Ty.chanFree_renR]; exact hcf)
+      refine .mksliceAt (Ty.renR_regionsBelow_succA h0 hcf hrb) (rmap_le h0 hbr) ?_ ?_
+        (by rw [Ty.argFree_renR]; exact hcf)
       · rcases r with _ | r
         · simp only [rmap]; omega
         · rw [rmap_pos (by omega)]; omega
@@ -1263,8 +1362,8 @@ theorem ren_typing {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {e : Expr} {Δ : Defs} {f b 
   | mkmapAt m t r =>
     cases he with
     | mkmapAt hko hrb hbr hrd hmf hcf =>
-      have hrb' := Ty.renR_regionsBelow_succ h0 hcf hrb
-      have hcf' := (Ty.chanFree_renR (ρ0 := ρ0) (δ := δ) _).trans hcf
+      have hrb' := Ty.renR_regionsBelow_succA h0 hcf hrb
+      have hcf' := (Ty.argFree_renR (ρ0 := ρ0) (δ := δ) _).trans hcf
       simp only [Ty.renR] at hrb' hcf' ⊢
       refine .mkmapAt (Ty.keyOk_renR ρ0 δ hko) hrb' (rmap_le h0 hbr) ?_ ?_ hcf'
       · rcases r with _ | r
@@ -1442,10 +1541,9 @@ theorem ren_typing {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {e : Expr} {Δ : Defs} {f b 
     | recv h => exact .recv (ihc h hd hs)
     | recvE h hm hc =>
       rename_i r t
-      have h' := HasType.recvE (ihc h hd hs) (by rw [Ty.renR_mutFree]; exact hm) (by rw [Ty.chanFree_renR]; exact hc)
-      rw [Ty.relocR_renR_left hm hc] at h'
+      have h' := HasType.recvE (ihc h hd hs) (by rw [Ty.renR_mutFree]; exact hm) (by rw [Ty.payFree_renR]; exact hc)
       simp only [Ty.renR]
-      rw [Ty.renR_relocR_mf hm hc, rmap_pos (k := d - 1) (by omega), Ty.relocR_renR_left hm hc]
+      rw [Ty.renR_relocD hm hc, rmap_pos (k := d - 1) (by omega)]
       rwa [show d - 1 + δ = d + δ - 1 by omega]
   | close c ihc =>
     simp only [Expr.src] at hs
@@ -1454,9 +1552,10 @@ theorem ren_typing {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {e : Expr} {Δ : Defs} {f b 
   | dnew r i t ihi =>
     simp only [Expr.src] at hs
     cases he with
-    | dnewE h1 h2 h3 hp =>
+    | dnewE h1 h2 h3 hp hh =>
       simp only [Expr.renTy, Ty.renR]
       refine .dnewE (rmap_le h0 h1) ?_ (ihi h3 hd hs) (Ty.payOk_renR hp)
+        (Ty.homesBelow_renR h0 (by simp only [Ty.payOk, Bool.and_eq_true] at hp; exact hp.1.2) hh)
       have := rmap_lt (ρ0 := ρ0) (δ := δ) h0 h2
       rwa [rmap_pos (k := d) (by omega)] at this
   | domV p k r => simp [Expr.src] at hs
@@ -1465,9 +1564,8 @@ theorem ren_typing {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {e : Expr} {Δ : Defs} {f b 
     cases he with
     | denterE h hbd hm hc =>
       have h' := HasType.denterE (ihd h hd hs) (by unfold rmap; split <;> omega) (by rw [Ty.renR_mutFree]; exact hm)
-        (by rw [Ty.chanFree_renR]; exact hc)
-      rw [Ty.relocR_renR_left hm hc] at h'
-      rw [Ty.renR_relocR_mf hm hc, rmap_pos (k := d - 1) (by omega), Ty.relocR_renR_left hm hc]
+        (by rw [Ty.payFree_renR]; exact hc)
+      rw [Ty.renR_relocD hm hc, rmap_pos (k := d - 1) (by omega)]
       rwa [show d - 1 + δ = d + δ - 1 by omega]
   | dexit e v ihd ihv =>
     simp only [Expr.src, Bool.and_eq_true] at hs
@@ -1526,9 +1624,10 @@ theorem ren_typing {ρ0 δ : Nat} (h0 : ρ0 ≤ δ) {e : Expr} {Δ : Defs} {f b 
   | taskV rs n => simp [Expr.src] at hs
   | newch r cap t₀ =>
     cases he with
-    | newch h1 h2 h3 h4 h5 h6 =>
+    | newch h1 h2 h3 h4 h5 h6 h7 =>
       simp only [Expr.renTy, Ty.renR]
-      refine .newch (rmap_le h0 h1) ?_ h3 (by rw [Ty.renR_mutFree]; exact h4) (by rw [Ty.chanFree_renR]; exact h5) ?_
+      refine .newch (rmap_le h0 h1) ?_ h3 (by rw [Ty.renR_mutFree]; exact h4) (by rw [Ty.payFree_renR]; exact h5) ?_
+        (Ty.homesBelow_renR h0 h5 h7)
       · have := rmap_lt (ρ0 := ρ0) (δ := δ) h0 h2
         rwa [rmap_pos (k := d) (by omega)] at this
       · have := Ty.renR_regionsBelow (ρ0 := ρ0) (δ := δ) h0 h6

@@ -1,0 +1,64 @@
+package main
+
+// http.server.Serve で2つのポートを同じ表で動かす。ready: は両方を開いた後に1回だけ呼ばれ、ポート 0 で開いた実際の番号を渡す。
+// 片方のポートは HTTP/2（h2c）にも応じる。stop: の関数が返ると、両方の待ち受けを閉じ、処理中の要求に答えてから nil を返す
+
+import "std/http/client"
+import "std/http/server"
+import "std/net"
+import "std/task"
+
+type State struct {
+    a int
+    b int
+    stop bool
+}
+
+func get(port int, path string) string {
+    r, e := http.client.Request("http://127.0.0.1:${port}${path}")
+    if e != nil {
+        return "failed"
+    }
+    b := string(r.body) catch "?"
+    return "${r.status} ${b}"
+}
+
+// 2つのポートへ1件ずつ送ってから、サーバーを止める
+func visit(d task.Domain[State]) string {
+    a, _ := task.Await(d, (st mut State) => st.a, when: (st State) => st.a != 0)
+    b, _ := task.Await(d, (st mut State) => st.b, when: (st State) => st.b != 0)
+    first := get(a, "/one")
+    second := get(b, "/two")
+    _ = task.Update(d, (st mut State) => {
+        st.stop = true
+        0
+    })
+    return "a: ${first} / b: ${second}"
+}
+
+func main() {
+    t := http.server.NewTable(handler: (r) => http.server.Text("hello ${r.path}"))
+    _, _ = task.Run((s) => {
+        d := task.NewDomain(s, State{a: 0, b: 0, stop: false})
+        h := task.Spawn(s, () => visit(d))
+        ls := []http.server.Listen{{addr: "127.0.0.1:0"}, {addr: "127.0.0.1:0", proto: http.server.Both}}
+        e := http.server.Serve(ls, t, stop: () => {
+            _, _ = task.Await(d, (st mut State) => 0, when: (st State) => st.stop)
+        }, ready: (open) => {
+            _ = task.Update(d, (st mut State) => {
+                st.a = open[0].port
+                st.b = open[1].port
+                0
+            })
+        })
+        println(task.Join(h))
+        println(if e == nil { "stopped" } else { "failed" })
+        0
+    }, deadline: 10000 * task.MS)
+    // 1つでも開けなければ、1つも受けずに返る
+    println(switch http.server.Serve([]http.server.Listen{{addr: "127.0.0.1:0"}, {addr: "localhost:1"}}, t) {
+    case nil: "ok"
+    case net.MalformedAddr{addr}: "malformed address ${addr}"
+    default: "?"
+    })
+}

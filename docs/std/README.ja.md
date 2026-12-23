@@ -27,6 +27,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 | [std/cli](cli.ja.md) | コマンド行の解析と使い方の文書: フラグ・位置引数・環境変数・コマンドを const の表で宣言し（BoolFlag・StrFlag・IntFlag・ChoiceFlag・ListFlag・Positional・Env・Command・App）、Main が引数の解析・`--help`・`--version`・誤用の印字・コマンドへの振り分けを持つ。 |
 | [std/compress/flate](compress-flate.ja.md) | DEFLATE（RFC 1951）の符号化（Encode）と復号（Decode — inflate.sober） |
 | [std/compress/gzip](compress-gzip.ja.md) | gzip（RFC 1952）の符号化と復号（中身は std/compress/flate） |
+| [std/compress/zlib](compress-zlib.ja.md) | zlib（RFC 1950）の符号化と復号（中身は std/compress/flate）。 |
 | [std/convert](convert.ja.md) | 数値と文字列の変換（[language.md 37 節](../language.md)・[language.md 34 節](../language.md)の Format… / Parse…）。 |
 | [std/crypto](crypto.ja.md) | 暗号プリミティブの集約パッケージ。 |
 | [std/crypto/aescbc](crypto-aescbc.ja.md) | AES-128-CBC（NIST SP 800-38A 6.2 — 鍵 16 バイト・IV 16 バイト・長さは 16 の倍数。 |
@@ -47,14 +48,14 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 | [std/hex](hex.ja.md) | バイト列の小文字の 16 進表記（Format）と、その逆向きの読み（Parse） |
 | [std/http](http.ja.md) | HTTP の語彙のうちサーバ（std/http/server）とクライアント（std/http/client）が共に使うもの: ヘッダの 1 本・書けないヘッダの panic ラベル・状態の番号 |
 | [std/http/client](http-client.ja.md) | HTTPのクライアント（httpとhttps — httpsではALPNでh2も申し出て、相手が選べばHTTP/2〔1接続で1ストリームずつ〕・ほかはHTTP/1.1・TLSは1.3が既定・証明書のチェーンは常に検証する〔検証を切るフィールドは無い〕）。 |
-| [std/http/server](http-server.ja.md) | HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2も受ける〔平文のh2c・TLSではALPNでh2に決まった接続〕）: 接続1本のリクエストを順にrouteへ渡し、レスポンスを書く。 |
+| [std/http/server](http-server.ja.md) | HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2も受ける〔平文のh2c・TLSではALPNでh2に決まった接続〕）: 接続1本のリクエストを順に表のハンドラへ渡し、レスポンスを書く。 |
 | [std/io](io.ja.md) | ファイル・標準ストリーム・ディレクトリの読み書き（[language.md 28 節](../language.md)）と根の下の開き（OpenRoot / OpenUnder）。 |
 | [std/iter](iter.ja.md) | push 型の生産者 Iter[T] と、for 式の生成元（Slice・Range）・消費（Each・Count・Sum） |
 | [std/json](json.ja.md) | JSON（RFC 8259）の読みと決定的な印字（[language.md 16 節](../language.md)）。 |
 | [std/layout](layout.ja.md) | @layout（[language.md 36 節](../language.md)）の裏方: 利用者は `layout.Decode[T](b, off)`・`layout.DecodeAt[T](b, off, i)`・`layout.Encode[T](mut out, v)`・`layout.Size[T]` を書き、loaderの固定テンプレート（compiler/loader/layout.sober）が @layoutのstructごとの変換の関数（普通のSober）を合成し、呼び出しをその関数の呼び出しに変換する。 |
 | [std/math](math.ja.md) | float の数学（[language.md 37 節](../language.md)）: 基本演算で書けないものだけを組み込みで（sqrtsd・ビット列の読み替え）。 |
 | [std/net](net.ja.md) | TCP のリスナーと接続（[language.md 28 節](../language.md)の net）: 寿命は for の本体で言う（閉じる関数は無い）。 |
-| [std/os](os.ja.md) | プロセスとOSのAPI: 引数（Args）・子プロセス（Run・RunTo・RunToEnv）・環境変数（Getenv）・ファイルの属性と名前（WriteMode・Mkdir・Rename・Remove・RemoveDir・ModTime）・スリープ（Sleep）・期限（Alarm）・単調時計（Monotonic） |
+| [std/os](os.ja.md) | プロセスとOSのAPI: 引数（Args）・子プロセス（Run・RunTo・RunToEnv）・環境変数（Getenv）・ファイルの書き足し（AppendFile）・ファイルの属性と名前（WriteMode・Mkdir・Rename・Remove・RemoveDir・ModTime）・スリープ（Sleep・SleepExpired）・停止のシグナルの待ち（Terminated）・期限（Alarm）・単調時計（Monotonic） |
 | [std/pg](pg.ja.md) | PostgreSQL のクライアント（wire protocol 3.0・extended query・TLS 1.3 + SCRAM-SHA-256-PLUS が既定）。 |
 | [std/pool](pool.ja.md) | スロットを使い回す資源のプール Pool[T]（region-domain-pool.md 2・4 節の最小形）。 |
 | [std/print](print.ja.md) | 結果・デバッグ出力・ログのAPI（[language.md 42 節](../language.md)）。 |
@@ -76,7 +77,6 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 ## 索引
 
 - [`aescbc.Available`](crypto-aescbc.ja.md#available) — この機械で CBC が使えるか
-- [`aescbc.BadSize`](crypto-aescbc.ja.md#badsize) — 鍵・IV の長さが違う・本文の長さが 16 の倍数でない・切片の外を指す
 - [`aescbc.BlockSize`](crypto-aescbc.ja.md#blocksize) — 長さの定数（バイト）
 - [`aescbc.Decrypt`](crypto-aescbc.ja.md#decrypt) — Encrypt の逆（ct と同じ長さの平文 — 埋め草はそのまま返す）
 - [`aescbc.DecryptAt`](crypto-aescbc.ja.md#decryptat) — b[off, off + n) を iv から連鎖して復号したもの（record の受けの列から写さずに読む形）
@@ -84,15 +84,17 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`aescbc.Key`](crypto-aescbc.ja.md#key) — 展開した鍵（暗号化の鍵 11 ラウンドと復号の鍵 11 ラウンド。
 - [`aescbc.KeySize`](crypto-aescbc.ja.md#keysize) — 長さの定数（バイト）
 - [`aescbc.NoHardware`](crypto-aescbc.ja.md#nohardware) — この機械で AES の専用命令の実装を使えない（AES-NI が無い・SOBER\_NOAES=1・x86 の最適化のバックエンド以外の出力）
+- [`aescbc.NotBlockAligned`](crypto-aescbc.ja.md#notblockaligned) — 本文の長さが BlockSize（16）の倍数でない
 - [`aescbc.Prepare`](crypto-aescbc.ja.md#prepare) — key を展開した Key（専用命令の有無と鍵の長さはここで見る）
-- [`aesgcm.Auth`](crypto-aesgcm.ja.md#auth) — tag が合わない
+- [`aescbc.SliceOutOfRange`](crypto-aescbc.ja.md#sliceoutofrange) — [off, off + n) が切片の外
+- [`aescbc.WrongIvLength`](crypto-aescbc.ja.md#wrongivlength) — IV の長さが BlockSize でない
+- [`aescbc.WrongKeyLength`](crypto-aescbc.ja.md#wrongkeylength) — 鍵の長さが KeySize でない
 - [`aesgcm.Available`](crypto-aesgcm.ja.md#available) — この機械で Seal / Open が使えるか
-- [`aesgcm.BadSize`](crypto-aesgcm.ja.md#badsize) — 鍵・nonce の長さが違う・暗号文が tag より短い・切片の外を指す
 - [`aesgcm.Key`](crypto-aesgcm.ja.md#key) — 展開した鍵（Prepare の結果 — 鍵の展開 11 段・GHASH の H^1〜H^8 と定数を持つ表。
 - [`aesgcm.KeySize`](crypto-aesgcm.ja.md#keysize) — 長さの定数（バイト）
 - [`aesgcm.NoHardware`](crypto-aesgcm.ja.md#nohardware) — この機械で AES-GCM の専用命令の実装を使えない（AES-NI / PCLMULQDQ / SSSE3 が無い・SOBER\_NOAES=1・x86 の最適化のバックエンド以外の出力）
 - [`aesgcm.NonceSize`](crypto-aesgcm.ja.md#noncesize) — 長さの定数（バイト）
-- [`aesgcm.Open`](crypto-aesgcm.ja.md#open) — Seal の逆（復号しながら GHASH を畳み、tag を crypto.Equal で照合する — 合わなければ平文を消して Auth）
+- [`aesgcm.Open`](crypto-aesgcm.ja.md#open) — Seal の逆（復号しながら GHASH を畳み、tag を crypto.Equal で照合する — 合わなければ平文を消して TagMismatch）
 - [`aesgcm.OpenAt`](crypto-aesgcm.ja.md#openat) — b[off, off + n)（暗号文 ‖ tag）を復号した平文（OpenAtIntoの宛先を新しい列にした形）。
 - [`aesgcm.OpenAtInto`](crypto-aesgcm.ja.md#openatinto) — b[off, off + n)（暗号文 ‖ tag）を呼び手の列 dst[at:] へ復号して、平文の長さ m = n − Overhead を返す（平文 = dst[at, at + m)）。
 - [`aesgcm.Overhead`](crypto-aesgcm.ja.md#overhead) — 長さの定数（バイト）
@@ -100,12 +102,17 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`aesgcm.Seal`](crypto-aesgcm.ja.md#seal) — pt を暗号化して tag を付けたもの（暗号文 ‖ tag）。
 - [`aesgcm.SealInto`](crypto-aesgcm.ja.md#sealinto) — SealTo の宛先を呼び手の列 dst[at:] にした形（head ‖ 暗号文 ‖ tag を dst へ書いて、書いたバイト数を返す — 入らなければ −1・nonce の長さが違えば −1）。
 - [`aesgcm.SealTo`](crypto-aesgcm.ja.md#sealto) — head ‖ 暗号文 ‖ tag（平文 = pt ‖ tail — tailはTLS 1.3の内側の型と詰め物のような後ろの数バイトを、呼び手がptに繋いでコピーせずに渡すAPI。
+- [`aesgcm.SliceOutOfRange`](crypto-aesgcm.ja.md#sliceoutofrange) — [off, off + n) か宛先の [at, at + n) が切片の外
+- [`aesgcm.TagMismatch`](crypto-aesgcm.ja.md#tagmismatch) — tag が合わない
+- [`aesgcm.Truncated`](crypto-aesgcm.ja.md#truncated) — 暗号文が tag（Overhead）より短い
+- [`aesgcm.WrongKeyLength`](crypto-aesgcm.ja.md#wrongkeylength) — 鍵の長さが KeySize（16 バイト — AES-128 だけを受ける） でない
+- [`aesgcm.WrongNonceLength`](crypto-aesgcm.ja.md#wrongnoncelength) — nonce の長さが NonceSize でない
 - [`arg.OutOfRange`](arg.ja.md#outofrange) — 引数nameの値valueが、範囲 [lo, hi]（両端を含む）の外
-- [`base64.Bad`](base64.ja.md#bad) — Decode / DecodeUrl の入力が綴りの規則に合わない（字母の外の文字・長さ・詰めの位置と数・最後の文字の使わない bit が 0 でない — RFC 4648 3.3・3.5）
 - [`base64.Decode`](base64.ja.md#decode) — 標準の字母の base64 の s のバイト列（長さは 4 の倍数・'=' の詰めは端の 1〜2 文字だけ — Encode の綴りだけを受ける）
 - [`base64.DecodeUrl`](base64.ja.md#decodeurl) — URL・ファイル名に安全な字母の base64 の s のバイト列（詰めの '=' は受けない — EncodeUrl の綴りだけを受ける）
 - [`base64.Encode`](base64.ja.md#encode) — b の標準の字母の base64（4 文字ずつ・端は '=' で詰める — Go の base64.StdEncoding.EncodeToString と同じ綴り）
 - [`base64.EncodeUrl`](base64.ja.md#encodeurl) — b の URL・ファイル名に安全な字母の base64（'+' '/' の代わりに '-' '\_'・詰めの '=' を書かない — Go の base64.RawURLEncoding と同じ綴り）
+- [`base64.Malformed`](base64.ja.md#malformed) — Decode / DecodeUrl の入力が綴りの規則に合わない（字母の外の文字・長さ・詰めの位置と数・最後の文字の使わない bit が 0 でない — RFC 4648 3.3・3.5）。
 - [`binary.AppendWord`](binary.ja.md#appendword) — v の下位 k バイトを b の末尾に積む（v の最下位のバイトが先 — little-endian）。
 - [`binary.Load64`](binary.ja.md#load64) — b[i]〜b[i + 7] の 8 バイトを little-endian で読んだ int（b[i] が最下位のバイト）。
 - [`binary.MatchLen`](binary.ja.md#matchlen) — b[i:i+n] と b[j:j+n] の先頭からの一致の長さ（0〜n — 最初に食い違うバイトの位置・全部一致なら n）。
@@ -125,21 +132,23 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`chacha20.Block`](crypto-chacha20.ja.md#block) — 鍵 key・nonce・ブロック番号 counter の鍵ストリームの 1 ブロック（64 バイト）。
 - [`chacha20.XorKeyStream`](crypto-chacha20.ja.md#xorkeystream) — src を鍵ストリーム（ブロック番号 counter から）と xor したもの（暗号化 = 復号）。
 - [`chacha20.XorKeyStreamAt`](crypto-chacha20.ja.md#xorkeystreamat) — src[off, off + n) を鍵ストリームとxorしたもの（コピーせずに読む — record層向けのAPI）。
-- [`chacha20poly1305.Auth`](crypto-chacha20poly1305.ja.md#auth) — tag が合わない（暗号文・ad・nonce・鍵のどれかが違う）
-- [`chacha20poly1305.BadSize`](crypto-chacha20poly1305.ja.md#badsize) — 鍵・nonce の長さが違う・暗号文が tag より短い
 - [`chacha20poly1305.Key`](crypto-chacha20poly1305.ja.md#key) — 鍵（Prepare の結果 — ChaCha20 は鍵の展開を持たないので鍵そのもの）
 - [`chacha20poly1305.KeySize`](crypto-chacha20poly1305.ja.md#keysize) — 長さの定数（バイト）
 - [`chacha20poly1305.NonceSize`](crypto-chacha20poly1305.ja.md#noncesize) — 長さの定数（バイト）
 - [`chacha20poly1305.Open`](crypto-chacha20poly1305.ja.md#open) — Seal の逆（tag を照合してから復号する）
 - [`chacha20poly1305.OpenAt`](crypto-chacha20poly1305.ja.md#openat) — b[off, off + n)（暗号文 ‖ tag）をコピーせずにtagを照合してから復号した平文。
-- [`chacha20poly1305.OpenAtInto`](crypto-chacha20poly1305.ja.md#openatinto) — b[off, off + n)（暗号文 ‖ tag）を呼び手の列 dst[at:] へ開いて、平文の長さ m = n − Overhead を返す（aesgcm.OpenAtIntoと同じAPI — 平文 = dst[at, at + m)・dst[at, at + n) が dst の外なら BadSize）。
+- [`chacha20poly1305.OpenAtInto`](crypto-chacha20poly1305.ja.md#openatinto) — b[off, off + n)（暗号文 ‖ tag）を呼び手の列 dst[at:] へ開いて、平文の長さ m = n − Overhead を返す（aesgcm.OpenAtIntoと同じAPI — 平文 = dst[at, at + m)・dst[at, at + n) が dst の外なら SliceOutOfRange）。
 - [`chacha20poly1305.Overhead`](crypto-chacha20poly1305.ja.md#overhead) — 長さの定数（バイト）
 - [`chacha20poly1305.Prepare`](crypto-chacha20poly1305.ja.md#prepare) — key の Key（鍵の長さはここで見る）
 - [`chacha20poly1305.Seal`](crypto-chacha20poly1305.ja.md#seal) — pt を暗号化して tag を付けたもの（暗号文 ‖ tag）。
 - [`chacha20poly1305.SealInto`](crypto-chacha20poly1305.ja.md#sealinto) — SealToの宛先を呼び手の列dst[at:] にした形（aesgcm.SealIntoと同じAPI — 書いたバイト数・入らなければ / nonceの長さが違えば −1）。
 - [`chacha20poly1305.SealTo`](crypto-chacha20poly1305.ja.md#sealto) — head ‖ 暗号文 ‖ tag（平文 = pt ‖ tail — tailは呼び手がptに繋いでコピーせずに渡す後ろの数バイト。
+- [`chacha20poly1305.SliceOutOfRange`](crypto-chacha20poly1305.ja.md#sliceoutofrange) — [off, off + n) か宛先の [at, at + n) が切片の外
+- [`chacha20poly1305.TagMismatch`](crypto-chacha20poly1305.ja.md#tagmismatch) — tag が合わない（暗号文・ad・nonce・鍵のどれかが違う）
+- [`chacha20poly1305.Truncated`](crypto-chacha20poly1305.ja.md#truncated) — 暗号文が tag（Overhead）より短い
+- [`chacha20poly1305.WrongKeyLength`](crypto-chacha20poly1305.ja.md#wrongkeylength) — 鍵の長さが KeySize（32 バイト） でない
+- [`chacha20poly1305.WrongNonceLength`](crypto-chacha20poly1305.ja.md#wrongnoncelength) — nonce の長さが NonceSize でない
 - [`cli.App`](cli.ja.md#app) — プログラム全体の表（Main の入口）。
-- [`cli.BadValue`](cli.ja.md#badvalue) — 値が受けられない（want = 受ける値の説明 — `an integer`・`one of elf, ll, ir`・`an integer in 1..32` 等）
 - [`cli.Bool`](cli.ja.md#bool) — f が出たか
 - [`cli.BoolFlag`](cli.ja.md#boolflag) — 値を取らないフラグ（`--name` が出れば true）。
 - [`cli.Choice`](cli.ja.md#choice) — f の値（choices か dev のどれか。
@@ -149,11 +158,12 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`cli.Duplicate`](cli.ja.md#duplicate) — 繰り返しを受けないフラグが 2 回出た（first = 1 回目の添字）
 - [`cli.Env`](cli.ja.md#env) — プログラムが読む環境変数の宣言（文書だけ — 読むのは利用者のコード）
 - [`cli.Extra`](cli.ja.md#extra) — 位置引数の余り
-- [`cli.Format`](cli.ja.md#format) — Parse の誤り e の文面（r = Parse が返した Parsed）。
+- [`cli.Format`](cli.ja.md#format) — Parse(app, args) の誤り e の文面。
 - [`cli.Handler`](cli.ja.md#handler) — コマンドの本体（Main が解析の後に呼ぶ — 戻り値が終了コード）
 - [`cli.Int`](cli.ja.md#int) — f の値（Str と同じ規則 — 無い opt のフラグは panic — IntOpt で引く）
 - [`cli.IntFlag`](cli.ja.md#intflag) — 整数の値のフラグ（10進）。
 - [`cli.IntOpt`](cli.ja.md#intopt) — f の値（無ければ nil）
+- [`cli.InvalidValue`](cli.ja.md#invalidvalue) — 値が受けられない（want = 受ける値の説明 — `an integer`・`one of elf, ll, ir`・`an integer in 1..32` 等）
 - [`cli.Is`](cli.ja.md#is) — 当たったコマンドが c か（Main を使わず Parse を直に呼ぶ人向け — Main は run で振り分ける）
 - [`cli.List`](cli.ja.md#list) — f の値の列（出た順 — 出なければ空）
 - [`cli.ListFlag`](cli.ja.md#listflag) — 繰り返して出せる文字列の値のフラグ（List は出た順の列 — 出なければ空）
@@ -177,16 +187,20 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`cli.UnknownCommand`](cli.ja.md#unknowncommand) — 表に無いコマンド（near は UnknownFlag と同じ）
 - [`cli.UnknownFlag`](cli.ja.md#unknownflag) — 表に無いフラグ（near = 編集距離 2 以内の最寄りの綴り — dev のフラグも含む）
 - [`cli.Usage`](cli.ja.md#usage) — name のコマンド（空なら App の全体・語の途中ならその下のサブコマンドの一覧）の使い方。
-- [`client.BadProxy`](http-client.ja.md#badproxy) — ParseProxy の文字列が http / https の URL（path なし・userinfo なし）でない
-- [`client.BadResponse`](http-client.ja.md#badresponse) — レスポンスの形の誤り（状態行・頭・chunkedの形・頭の上限64 KiB超え）
-- [`client.BadUrl`](http-client.ja.md#badurl) — URL の形の誤り（scheme が http / https でない・userinfo・角括弧の中が IPv6 の番地でない・IPv6 の zone〔RFC 6874〕・空白や制御文字）
 - [`client.BodyTooLarge`](http-client.ja.md#bodytoolarge) — 本文が上限（Policy の maxBody）を超えた
 - [`client.Closed`](http-client.ja.md#closed) — 相手が接続を拒んだ・レスポンスの途中で閉じた
 - [`client.Cookie`](http-client.ja.md#cookie) — リクエストに載せるcookie 1本（Cookieの頭に `name=value` を `; ` で繋いで載せる。
 - [`client.CookieValue`](http-client.ja.md#cookievalue) — レスポンスのSet-Cookieのうち名前がnameの最後の1本の値（無ければnil — 属性〔Path・Max-Age …〕は読まない。
-- [`client.Dns`](http-client.ja.md#dns) — 名前の解決の失敗（cause = net.NoHost / net.NonASCIIHost）
+- [`client.CrossOrigin`](http-client.ja.md#crossorigin) — Session の Send に、Session と別の origin の URL を渡した
+- [`client.HandshakeFailed`](http-client.ja.md#handshakefailed) — TLSの失敗（証明書のチェーンの検証・相手のalert・recordの形の誤り — causeに内側の誤り）
 - [`client.Header`](http-client.ja.md#header) — レスポンスの頭の最初の1本（名前は大文字小文字を区別しない）
 - [`client.InsecureRedirect`](http-client.ja.md#insecureredirect) — https から http への redirect（降格は追わない）
+- [`client.MalformedProxy`](http-client.ja.md#malformedproxy) — ParseProxy の文字列が http / https の URL（path なし・userinfo なし）でない
+- [`client.MalformedProxyResponse`](http-client.ja.md#malformedproxyresponse) — proxy の CONNECT への応答の形の誤り（応答のヘッダの後ろに余分なバイトがあるときも）
+- [`client.MalformedRedirect`](http-client.ja.md#malformedredirect) — redirect のレスポンスの Location が URL の形でない（相手のサーバの誤りで、呼び手は直せない）
+- [`client.MalformedResponse`](http-client.ja.md#malformedresponse) — レスポンスの形の誤り（状態行・ヘッダ・chunked の形・ヘッダの上限 64 KiB 超え）
+- [`client.MalformedUrl`](http-client.ja.md#malformedurl) — 渡した URL の形の誤り（scheme が http / https でない・userinfo・角括弧の中が IPv6 の番地でない・IPv6 の zone〔RFC 6874〕・空白や制御文字・ホスト名が DNS の名前の綴りでない）
+- [`client.NoHost`](http-client.ja.md#nohost) — 名前の解決の失敗（cause = net.NoHost / net.NonASCIIHost）
 - [`client.Open`](http-client.ja.md#open) — at の origin（"https://host[:port]" — path は見ない）へ接続を張り（proxy があれば proxy を通す）、Session を k に渡す（k が返ったら TLS なら close\_notify を送って閉じる）。
 - [`client.ParseProxy`](http-client.ja.md#parseproxy) — proxy の URL s（"http://host:port" か "https://host:port" — https なら proxy へも TLS）の Proxy。
 - [`client.Part`](http-client.ja.md#part) — Streamの生成元の要素（head = レスポンスの頭〔bodyは空 — 要素ごとに同じ値〕・chunk = 本文の切片）
@@ -195,21 +209,20 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`client.ProxyRefused`](http-client.ja.md#proxyrefused) — proxyがCONNECTを断った（status = proxyのレスポンスの状態 — 407は認証の要求）
 - [`client.Request`](http-client.ja.md#request) — urlへリクエストを送ってレスポンスを返す（methodの既定 = GET・headersはHost / Content-Length / Transfer-Encoding / Connectionを書けない〔stdが書く — 書くと panic(http.BadHeader)〕・body があれば Content-Length をつけて送る・cookies は Cookie の頭に載せる・policy の既定 = Policy{}）。
 - [`client.Response`](http-client.ja.md#response) — レスポンス（headersの名前は小文字・url = redirectを辿った後のURL）
-- [`client.Send`](http-client.ja.md#send) — sの接続の上でリクエストを1往復（urlは "/path" かsと同じoriginの絶対URL — 別のoriginはBadUrl・method / headers / body / cookiesはRequestと同じ）。
+- [`client.Send`](http-client.ja.md#send) — sの接続の上でリクエストを1往復（urlは "/path" かsと同じoriginの絶対URL — 別のoriginはCrossOrigin・method / headers / body / cookiesはRequestと同じ）。
 - [`client.Session`](http-client.ja.md#session) — 1つのoriginへのkeep-aliveの接続（同一性の型 — Openのkの仮引数としてだけ生まれる。
 - [`client.Stream`](http-client.ja.md#stream) — urlへリクエストを送り（method / headers / body / cookies / policyはRequestと同じ）、レスポンスの頭と本文の切片をkへ渡す（最初の要素は頭と空の切片で、本文が空でも1度は渡る）。
 - [`client.Timeout`](http-client.ja.md#timeout) — リクエスト1本の期限（Policyのtimeout）が過ぎた・相手が応答しない
-- [`client.Tls`](http-client.ja.md#tls) — TLSの失敗（証明書のチェーンの検証・相手のalert・recordの形の誤り — causeに内側の誤り）
 - [`client.TooManyRedirects`](http-client.ja.md#toomanyredirects) — redirect が上限を超えた
-- [`convert.BadBool`](convert.ja.md#badbool) — ParseBool の構文の違い（受ける綴りの外 — Go の strconv.ErrSyntax と同じ）
-- [`convert.BadFloat`](convert.ja.md#badfloat) — ParseFloat の構文の違い（10 進の数字・小数点・指数、または inf / infinity / nan でない）
-- [`convert.BadInt`](convert.ja.md#badint) — ParseInt の構文の違い（[+-]? と 10 進の数字の列でない — 空・空白・\_・16 進は受けない）
 - [`convert.FloatOutOfRange`](convert.ja.md#floatoutofrange) — ParseFloat の溢れ（値は ±Inf — Go の ErrRange と同じ）
 - [`convert.FormatBool`](convert.ja.md#formatbool) — b の綴り "true" / "false"（Go の strconv.FormatBool と同じ — ParseBool の対・補間 `${b}` と同じ綴り）
 - [`convert.FormatFixed`](convert.ja.md#formatfixed) — f を小数点以下 prec 桁で（Go の strconv.FormatFloat(f, 'f', prec, 64)・fmt の %.\<prec>f と同じ綴り — 正確な値を最近接・偶数へ丸める）
 - [`convert.FormatFloat`](convert.ja.md#formatfloat) — f の最短の往復表現（読み戻すと同じビットになる最短の 10 進 — Go の strconv.FormatFloat(f, 'g', -1, 64) と同じ綴り・println と同じ）
 - [`convert.FormatInt`](convert.ja.md#formatint) — n の 10 進表記（Go の strconv.Itoa と同じ — ParseInt の対）。
 - [`convert.IntOutOfRange`](convert.ja.md#intoutofrange) — ParseInt の溢れ（int〔64 ビット〕の範囲の外 — Go の ErrRange と同じ。
+- [`convert.MalformedBool`](convert.ja.md#malformedbool) — ParseBool の綴りが受ける綴りの外（Go の strconv.ErrSyntax と同じ）
+- [`convert.MalformedFloat`](convert.ja.md#malformedfloat) — ParseFloat の綴りが受ける形でない（10 進の数字・小数点・指数、または inf / infinity / nan でない）。
+- [`convert.MalformedInt`](convert.ja.md#malformedint) — ParseInt の綴りが受ける形でない（[+-]? と 10 進の数字の列でない — 空・空白・\_・16 進は受けない）。
 - [`convert.ParseBool`](convert.ja.md#parsebool) — s の真偽（Go の strconv.ParseBool と同じ受け方 — 真 = "1" "t" "T" "TRUE" "true" "True"・偽 = "0" "f" "F" "FALSE" "false" "False"。
 - [`convert.ParseFloat`](convert.ja.md#parsefloat) — s の値（10 進の正確な値を 1 回だけ最近接・偶数へ丸める — 浮動小数のリテラルと同じ算法。
 - [`convert.ParseInt`](convert.ja.md#parseint) — s の 10 進の値（Go の strconv.Atoi と同じ受け方 — `[+-]? 数字+`）
@@ -221,15 +234,15 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`crypto.RandIntn`](crypto.ja.md#randintn) — [0, n) の暗号論的な乱数（OS の乱数 8 バイトの下位 62 bit — 偏りなし: n の倍数に収まる範囲の値だけ使う棄却法。
 - [`crypto.Select`](crypto.ja.md#select) — m が -1 なら a、0 なら b（m は NonZero などで作った mask だけ — 他の値は契約違反で結果は不定）
 - [`crypto.Wipe`](crypto.ja.md#wipe) — b の全バイトを 0 にする（用済みの鍵の後始末）
-- [`env.BadUtf8`](env.ja.md#badutf8) — 値が不正な UTF-8
-- [`env.BadValue`](env.ja.md#badvalue) — 値が受けられない（want = 受ける値の説明 — `an integer`・`an integer in 1..65535`・`1, true, 0 or false`）
 - [`env.Bool`](env.ja.md#bool) — v の値
 - [`env.BoolVar`](env.ja.md#boolvar) — 真偽の環境変数（無ければ偽）
 - [`env.Format`](env.ja.md#format) — Load / Parse の誤り e の文面（1〜2 行 — 最後は改行）
 - [`env.Int`](env.ja.md#int) — v の値（Str と同じ規則 — 無い opt の変数は panic — IntOpt で引く）
 - [`env.IntOpt`](env.ja.md#intopt) — v の値（無ければ nil）
 - [`env.IntVar`](env.ja.md#intvar) — 整数の環境変数（10進）。
+- [`env.InvalidValue`](env.ja.md#invalidvalue) — 値が受けられない（want = 受ける値の説明 — `an integer`・`an integer in 1..65535`・`1, true, 0 or false`）
 - [`env.Load`](env.ja.md#load) — t の変数を全部プロセスの環境から読んで検査する（誤りは宣言の順で最初の 1 つ）。
+- [`env.MalformedUtf8`](env.ja.md#malformedutf8) — 値が不正な UTF-8
 - [`env.Misdeclared`](env.ja.md#misdeclared) — 表の宣言の誤り（同じ名前の 2 回の宣言・def と opt の併記・空の名前）
 - [`env.Missing`](env.ja.md#missing) — opt でも def つきでもない変数が無い
 - [`env.Parse`](env.ja.md#parse) — tの変数をpairs（`NAME=value` の列 — environと同じ形・同名は最初の1つ）から読んで検査する（Loadの中身 — テストと再現のAPI）
@@ -240,26 +253,29 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`env.Table`](env.ja.md#table) — プログラムが読む環境変数の表（Load の入口）
 - [`env.Undeclared`](env.ja.md#undeclared) — 引いた把手が表に無い・値の無いことがある把手を値の要る引き（Str・Int）で引いた
 - [`env.Values`](env.ja.md#values) — 読んだ値の表。
-- [`flate.Bad`](compress-flate.ja.md#bad) — Decode の入力が DEFLATE の列でない（ブロックの型 3・stored の LEN と NLEN の不一致・Huffman の符号の長さの表が過剰 / 不完全・使えない記号〔長さ 286 / 287・距離 30 / 31〕・出力の頭より前を指す距離・最後のブロックの前で入力が尽きた〔切り詰め〕・最後のブロックの後に余りのバイト）
 - [`flate.Decode`](compress-flate.ja.md#decode) — DEFLATE（RFC 1951 — 頭も検査和もない生の圧縮列。
 - [`flate.Encode`](compress-flate.ja.md#encode) — data を DEFLATE（RFC 1951 — 頭も検査和もない生の圧縮列）に符号化する。
 - [`flate.EncodeHistory`](compress-flate.ja.md#encodehistory) — Encode と同じ符号化を記録 h つきで行う（History の注釈）
 - [`flate.EncodeWith`](compress-flate.ja.md#encodewith) — Encode と同じ符号化を作業域 w で行う（w の中身は入口で捨てる — 結果は w に依らず Encode(data, level) と同じバイト列）
 - [`flate.EncodeWithHistory`](compress-flate.ja.md#encodewithhistory) — EncodeHistory を作業域 w で行う（EncodeWith と同じ作業域 — 結果は w に依らない）
 - [`flate.History`](compress-flate.ja.md#history) — 直近の符号化で作った動的 Huffman の木の記録（最大 4 本・1 本 ≈ 360 バイト — 最初の記録で確保・ゼロ値 = 空）。
+- [`flate.Malformed`](compress-flate.ja.md#malformed) — Decode の入力が DEFLATE の列でない（ブロックの型 3・stored の LEN と NLEN の不一致・Huffman の符号の長さの表が過剰 / 不完全・使えない記号〔長さ 286 / 287・距離 30 / 31〕・出力の先頭より前を指す距離・最後のブロックの後に余りのバイト）
 - [`flate.NewWork`](compress-flate.ja.md#newwork) — wを最大の入力（ウィンドウ32 KiBのチェーン・2^15のハッシュの表・ブロック1つの記号）の容量に整える（task.NewLocalの整え方）
 - [`flate.TooLarge`](compress-flate.ja.md#toolarge) — Decode の出力が maxSize バイトを越える（展開爆弾の封 — 越える書きの手前で止める。
+- [`flate.Truncated`](compress-flate.ja.md#truncated) — Decode の入力が、最後のブロックの前で尽きた（切り詰め）
 - [`flate.Work`](compress-flate.ja.md#work) — 符号器の作業域（ハッシュチェーンと記号のバッファ — 8 KiBの本文で ≈ 70 KB・最大 ≈ 200 KB）。
-- [`gzip.Bad`](compress-gzip.ja.md#bad) — Decodeの入力のgzipの包みが違う（IDが1f 8bでない・CMが8でない・FLGの予約ビット・頭のフィールドの途中で尽きた・FHCRCの不一致・末尾の CRC-32 / 長さ〔ISIZE〕が中身と合わない・メンバの後に余りのバイト）。
+- [`gzip.ChecksumMismatch`](compress-gzip.ja.md#checksummismatch) — 末尾の CRC-32 か長さ（ISIZE）が、復号した中身と合わない（転送や保存の途中で壊れた）
 - [`gzip.Decode`](compress-gzip.ja.md#decode) — gzip（RFC 1952）の data を復号したバイト列（Encode の対）。
 - [`gzip.Encode`](compress-gzip.ja.md#encode) — data を gzip（RFC 1952 — 1 個のメンバ）に符号化する: 10 バイトの頭（ID 1f 8b・CM 8 = deflate・FLG 0・MTIME 0・XFL・OS 255 = 不明）+ compress.flate.Encode(data, level) + CRC-32 + 長さ（mod 2^32）の 8 バイト（どちらも little endian）。
 - [`gzip.EncodeHistory`](compress-gzip.ja.md#encodehistory) — Encode と同じ符号化を記録 h つきで行う（中身は compress.flate.EncodeHistory — 出力は (data, level, h の値) で決まる・大きさは記録を使ったブロックで h なしの最適の木の 1.03 倍まで）
 - [`gzip.EncodeWith`](compress-gzip.ja.md#encodewith) — Encode と同じ符号化を flate の作業域 w で行う（compress.flate.EncodeWith と同じ API — ワーカー局所の lease で借りた w を渡す。
 - [`gzip.EncodeWithHistory`](compress-gzip.ja.md#encodewithhistory) — EncodeHistory を作業域 w で行う（EncodeWith と同じ作業域 — 結果は w に依らない）
 - [`gzip.History`](compress-gzip.ja.md#history) — compress.flate.History と同じ記録（似た本文を続けて符号化する列ごとに 1 つ — 注釈は flate.History）
+- [`gzip.MalformedHeader`](compress-gzip.ja.md#malformedheader) — Decodeの入力のgzipヘッダの形が違う（IDが1f 8bでない・CMが8でない・FLGの予約ビット・ヘッダのフィールドの途中で尽きた・FHCRCの不一致・メンバの後に余りのバイト）。
+- [`gzip.Truncated`](compress-gzip.ja.md#truncated) — メンバの末尾の 8 バイト（CRC-32 と ISIZE）が足りない（切り詰め）
 - [`hash.Sha256`](hash.ja.md#sha256) — data の SHA-256 の値（32 バイト — FIPS 180-4）。
-- [`hex.Bad`](hex.ja.md#bad) — Parse の入力が 16 進の綴りでない（奇数の長さ・0-9 a-f A-F 以外の文字）
 - [`hex.Format`](hex.ja.md#format) — b の小文字の 16 進表記（1 バイト 2 桁 — Go の hex.EncodeToString・sha256sum の出力と同じ綴り）。
+- [`hex.Malformed`](hex.ja.md#malformed) — Parse の入力が 16 進の綴りでない（奇数の長さ・0-9 a-f A-F 以外の文字）。
 - [`hex.Parse`](hex.ja.md#parse) — 16 進の綴り s のバイト列（大文字・小文字とも受ける — 暗号のテストベクタの読み）
 - [`hkdf.Expand`](crypto-hkdf.ja.md#expand) — OKM の先頭 n バイト（T(i) = HMAC(prk, T(i-1) ++ info ++ i) を繋ぐ — RFC 5869 2.3）。
 - [`hkdf.Extract`](crypto-hkdf.ja.md#extract) — PRK = HMAC-SHA256(salt, ikm)（salt が空なら 32 バイトの 0 — RFC 5869 2.2）
@@ -274,10 +290,10 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`http.Found`](http.ja.md#found) — 302 Found
 - [`http.HTTPVersionNotSupported`](http.ja.md#httpversionnotsupported) — 505 HTTP Version Not Supported
 - [`http.InternalServerError`](http.ja.md#internalservererror) — 500 Internal Server Error（handler の失敗）
-- [`http.MethodNotAllowed`](http.ja.md#methodnotallowed) — 405 Method Not Allowed（Dispatch — Allow を付ける）
+- [`http.MethodNotAllowed`](http.ja.md#methodnotallowed) — 405 Method Not Allowed（dispatch — Allow を付ける）
 - [`http.MovedPermanently`](http.ja.md#movedpermanently) — 301 Moved Permanently
 - [`http.NoContent`](http.ja.md#nocontent) — 204 No Content（本文なし・Content-Length を書かない）
-- [`http.NotFound`](http.ja.md#notfound) — 404 Not Found（Dispatch の一致なし・Static のファイルなし）
+- [`http.NotFound`](http.ja.md#notfound) — 404 Not Found（dispatch の一致なし・Static のファイルなし）
 - [`http.NotImplemented`](http.ja.md#notimplemented) — 501 Not Implemented（知らない Transfer-Encoding）
 - [`http.NotModified`](http.ja.md#notmodified) — 304 Not Modified（条件付き GET の一致 — 本文なし）
 - [`http.OK`](http.ja.md#ok) — 200 OK
@@ -286,6 +302,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`http.ServiceUnavailable`](http.ja.md#serviceunavailable) — 503 Service Unavailable
 - [`http.StatusCode`](http.ja.md#statuscode) — レスポンスの状態の番号（RFC 9110 15 節）。
 - [`http.Unauthorized`](http.ja.md#unauthorized) — 401 Unauthorized
+- [`http.UnsupportedMediaType`](http.ja.md#unsupportedmediatype) — 415 Unsupported Media Type（本文の Content-Type を受けない）
 - [`io.Bytes`](io.ja.md#bytes) — 読むだけのバイト列の View（Chunks / Lines の切片 — [language.md 28 節](../language.md)「読み込みのストリーム」）。
 - [`io.Chunks`](io.ja.md#chunks) — f を今の位置から EOF まで切片ずつ k へ渡す（失敗しうる生成元 — `for c <- io.Chunks(f)? { … }`）。
 - [`io.ChunksAt`](io.ja.md#chunksat) — f の off バイト目から EOF まで切片ずつ k へ渡す（Chunks と同じ切片・先読み — 読みは pread の形で f の位置を動かさない。
@@ -318,7 +335,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`io.Stdin`](io.ja.md#stdin) — 標準ストリーム（開いている fd 0 / 1 / 2）
 - [`io.Stdout`](io.ja.md#stdout) — 標準ストリーム（開いている fd 0 / 1 / 2）
 - [`io.Stream`](io.ja.md#stream) — 標準ストリーム（[language.md 28 節](../language.md)「標準ストリーム」— Stdin / Stdout / Stderr の 3 つだけ）。
-- [`io.Timeout`](io.ja.md#timeout) — 相手の事情のタイムアウト（errno の ETIMEDOUT〔110〕— connect の不達・TCP の再送の尽き）: リトライの余地がある側。
+- [`io.Timeout`](io.ja.md#timeout) — 相手の事情のタイムアウト・待ちの上限: リトライの余地がある側。
 - [`io.WriteByte`](io.ja.md#writebyte) — 1バイト書く（高速パス = 空きがあれば書いて進めるだけ — 呼び手に展開される大きさに保つ。
 - [`io.WriteBytes`](io.ja.md#writebytes) — バイト列を書く（バッファの空きの分ずつ — 内側は添字のコピーの形で、最適化のバックエンドが一括のコピーにする）
 - [`io.WriteFile`](io.ja.md#writefile) — path に b を書く（作成 / 切り詰め、0644）。
@@ -333,13 +350,11 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`iter.Slice`](iter.ja.md#slice) — slice の走査。
 - [`iter.Sum`](iter.ja.md#sum) — int の要素の和
 - [`json.At`](json.ja.md#at) — ノード n を 1 段開く
-- [`json.BadJson`](json.ja.md#badjson) — 読めなかった位置（src 上のバイトオフセット）と種類（Syntax・BadUtf8・TooDeep・DuplicateKey）
-- [`json.BadUtf8`](json.ja.md#badutf8) — BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
-- [`json.Decode`](json.ja.md#decode) — ノードnを struct T に読む。
+- [`json.Decode`](json.ja.md#decode) — ノードnをTに読む。
 - [`json.DecodeWith`](json.ja.md#decodewith) — Decodeのフィールド名の対応つき版（rename = フィールド名 → JSONのキー・入れ子のstructのフィールドにも同じ辞書が掛かる・対応の無いフィールドはフィールド名のまま）
 - [`json.Doc`](json.ja.md#doc) — 読んだ文書: ノードの表（番号 = 添字。
 - [`json.Done`](json.ja.md#done) — 積んだバイト列の string
-- [`json.DuplicateKey`](json.ja.md#duplicatekey) — BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
+- [`json.DuplicateKey`](json.ja.md#duplicatekey) — オブジェクトに同じキーが 2 度ある（防御の既定 — 後勝ちと先勝ちで読み手が食い違う）。
 - [`json.Encode`](json.ja.md#encode) — vのJSON（空白なし・フィールドは宣言の順・`U?` のnilはnull）。
 - [`json.EncodeWith`](json.ja.md#encodewith) — Encodeのフィールド名の対応つき版（renameはDecodeWithと同じ辞書 — 同じ辞書で両方向に使える）
 - [`json.Format`](json.ja.md#format) — ノードnの決定的なJSON（空白なし・フィールドはソースの順・数は字句のまま・文字列は '"' '\\' と制御文字だけをエスケープ）
@@ -348,14 +363,17 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`json.IntOutOfRange`](json.ja.md#intoutofrange) — intのフィールドの数がintに収まらない（小数・指数を含む数はWrongType{want: "int"}）
 - [`json.IsNull`](json.ja.md#isnull) — ノード n が null か
 - [`json.Items`](json.ja.md#items) — 配列 n の要素のノード（配列でなければ WrongType）
-- [`json.KeyOf`](json.ja.md#keyof) — フィールドfieldのJSONのキー（renameの対応が無ければフィールド名のまま。
+- [`json.KeyOf`](json.ja.md#keyof) — フィールドfieldのJSONのキー（renameの対応が無ければフィールド名のまま）。
+- [`json.Malformed`](json.ja.md#malformed) — 入力が JSON の文法に合わない（後ろに何か残る・値の途中で終わるも）。
+- [`json.MalformedUtf8`](json.ja.md#malformedutf8) — 入力が UTF-8 でない。
 - [`json.MaxDepth`](json.ja.md#maxdepth) — 入れ子の深さの上限（配列とオブジェクトの開き — 防御の上限。
+- [`json.Merged`](json.ja.md#merged) — 2つのstructのフィールドを、1つのオブジェクトに続けて書く値。
 - [`json.Missing`](json.ja.md#missing) — T? でないフィールドfieldが無い（pos = オブジェクトの位置）
 - [`json.Need`](json.ja.md#need) — オブジェクトnのフィールドkeyの値のノード（無ければMissing）
 - [`json.NeedAt`](json.ja.md#needat) — Needに手掛かりの位置hintを足したもの（GetAtと同じ — 変換の関数はフィールドの宣言の位置を渡す）
 - [`json.NeedObject`](json.ja.md#needobject) — ノード n がオブジェクトなら n（でなければ WrongType）
 - [`json.NotFinite`](json.ja.md#notfinite) — JSON に書けない float（NaN・±Inf）を Encode に渡した
-- [`json.Parse`](json.ja.md#parse) — b 全体を 1 つの JSON の値として読む（前後の空白は可・後ろに何か残れば Syntax）
+- [`json.Parse`](json.ja.md#parse) — b 全体を 1 つの JSON の値として読む（前後の空白は可・後ろに何か残れば Malformed）
 - [`json.ParseBool`](json.ja.md#parsebool) — true / false
 - [`json.ParseFloat`](json.ja.md#parsefloat) — 数を binary64 に（最近接・偶数への丸め — convert.ParseFloat。
 - [`json.ParseInt`](json.ja.md#parseint) — 整数の字句（小数点・指数なし）の数を int に（範囲外は IntOutOfRange）
@@ -369,8 +387,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`json.PutString`](json.ja.md#putstring) — s を JSON の文字列（引用符つき — `"` `\` と制御文字だけをエスケープ）として積む
 - [`json.PutValue`](json.ja.md#putvalue) — 値の木vをoに書く（json.Encode[json.Value] の変換と、フィールドの型がjson.Valueのstructの変換が呼ぶ部品）。
 - [`json.Root`](json.ja.md#root) — 根のノード
-- [`json.Syntax`](json.ja.md#syntax) — BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
-- [`json.TooDeep`](json.ja.md#toodeep) — BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
+- [`json.TooDeep`](json.ja.md#toodeep) — 配列とオブジェクトの入れ子が MaxDepth を越えた（防御の上限）。
 - [`json.Tree`](json.ja.md#tree) — ノード n を根とする部分木を値の木に開く。
 - [`json.Value`](json.ja.md#value) — JSON の値の木（再帰の union — 組んで Encode[json.Value] で書く・Doc の節から Tree で開く）。
 - [`json.View`](json.ja.md#view) — ノード 1 つのビュー（子はノードの番号 — json.At で開く）
@@ -393,16 +410,20 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`math.Sqrt`](math.ja.md#sqrt) — x の平方根（IEEE 754 の sqrt — 正しく丸めた値・負は NaN・-0 は -0）
 - [`math.Trunc`](math.ja.md#trunc) — x の 0 方向への切り捨て（整数部 — 小数部のビットを落とす。
 - [`net.Accept`](net.ja.md#accept) — l の接続を受けるたびに k に渡し、k が返ったら閉じる（列は終わらない — 本体の break か失敗で止まる。
-- [`net.Bad`](net.ja.md#bad) — addr の形の誤り。
+- [`net.AddrInUse`](net.ja.md#addrinuse) — Listen の addr のポートを、ほかのプロセスが使っている（bind か listen の EADDRINUSE）。
 - [`net.Conn`](net.ja.md#conn) — 接続（同一性の型 — Listener と同じ規則。
 - [`net.Dial`](net.ja.md#dial) — addr（"a.b.c.d:port"・"[IPv6]:port"・"ホスト名:port"）へ接続した Conn を 1 回だけ k に渡し、k が返ったら閉じる。
 - [`net.Flush`](net.ja.md#flush) — cの送信バッファに積んだ分を送る（無ければ何もしない。
 - [`net.Listen`](net.ja.md#listen) — addr で listen した Listener を 1 回だけ k に渡し（addr の "0.0.0.0:port" は IPv4 だけ・"[::]:port" は IPv6 だけ・ホストを省いた ":port" は両方。
+- [`net.ListenOn`](net.ja.md#listenon) — Listen の開く所だけ（fd は呼び手が internal.conn.CloseFd で閉じる）。
 - [`net.Listener`](net.ja.md#listener) — listenしているsocket（同一性の型 — コピーできない・外へ出せない・give: で渡せない。
+- [`net.MalformedAddr`](net.ja.md#malformedaddr) — addr の形の誤り。
+- [`net.MalformedHostName`](net.ja.md#malformedhostname) — Dial の addr のホスト名が DNS の名前の綴りでない（長さが 0 か 253 字を越える・ラベルの長さや文字の規則）。
 - [`net.NoHost`](net.ja.md#nohost) — ホストの名前が引けない（NXDOMAIN・どの候補にも答えが無い・hosts にも無い）
 - [`net.NonASCIIHost`](net.ja.md#nonasciihost) — ホストの名前に非 ASCII の字がある（IDN は punycode〔xn--〕で渡す — 名前の解決の層は扱わない）
 - [`net.Pair`](net.ja.md#pair) — 繋がった接続の組（一方へ送ったバイトが他方の受けに届く — カーネルのsocketpair・AF\_UNIXのstream・非ブロック）の一方をserverへ子のtaskで、他方をclientへ呼び手のtaskで渡す。
 - [`net.Port`](net.ja.md#port) — l が bind している port（"…:0" で listen したときの割り当ての読み — getsockname）
+- [`net.PortOn`](net.ja.md#porton) — ListenOn の fd のポート。
 - [`net.Put`](net.ja.md#put) — bをcの送信バッファに積む（送りの2段階の1段目）。
 - [`net.Recv`](net.ja.md#recv) — c の受信を切片ずつ k へ渡す（失敗しうる生成元 — `for chunk <- net.Recv(c)? { … }`）。
 - [`net.Send`](net.ja.md#send) — b を全部 c へ送る（同期 — 短い書きは続きから・MSG\_NOSIGNAL で相手が閉じた後の書きは io.Closed）。
@@ -424,24 +445,26 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`os.RunToEnv`](os.ja.md#runtoenv) — RunTo と同じで、子の環境を「env（`NAME=値` の列）→ 親の環境のうち env に無い名前」にする（同名は env が勝つ。
 - [`os.Sleep`](os.ja.md#sleep) — msミリ秒スリープする（負の値は0と同じ）。
 - [`os.SleepExpired`](os.ja.md#sleepexpired) — Sleep と同じで、期限で早く起きたら true（どの待ちが期限で切れたかを観測する関数）
+- [`os.Terminated`](os.ja.md#terminated) — 停止のリクエスト（SIGTERM か SIGINT）が届くまで待つ。
 - [`os.WriteMode`](os.ja.md#writemode) — path のファイルの許可の bit（mode — chmod(2) の 12 bit: 0o755 = 493 等）を書く。
 - [`password.Argon2id`](crypto-password.ja.md#argon2id) — pw の Argon2id の PHC 文字列（$argon2id$v=19$m=…,t=…,p=…$塩$値 — 値は 32 バイト）。
-- [`password.Bad`](crypto-password.ja.md#bad) — 保存した文字列が読めない（知らない方式・フィールドの形・base64・範囲の外の費用）
-- [`password.BadParams`](crypto-password.ja.md#badparams) — 費用が方式の範囲の外（Argon2id: 1 ≤ lanes \< 2^24・passes ≥ 1・8·lanes ≤ memoryKiB \< 2^32 / bcrypt: 4 ≤ cost ≤ 31 / PBKDF2: 1 ≤ iters \< 2^32）
 - [`password.Bcrypt`](crypto-password.ja.md#bcrypt) — pw の bcrypt の文字列（$2b$費用$塩と値 — 60 文字）。
+- [`password.CostOutOfRange`](crypto-password.ja.md#costoutofrange) — 費用が方式の範囲の外（Argon2id: 1 ≤ lanes \< 2^24・passes ≥ 1・8·lanes ≤ memoryKiB \< 2^32 / bcrypt: 4 ≤ cost ≤ 31 / PBKDF2: 1 ≤ iters \< 2^32）
+- [`password.MalformedHash`](crypto-password.ja.md#malformedhash) — 保存した文字列のフィールドの形・base64・費用が、方式の規則に合わない（DB の値の破損や切り詰めのとき。
 - [`password.NeedsRehash`](crypto-password.ja.md#needsrehash) — 保存した文字列 stored を目標 policy で作り直すべきか（方式が違う・費用が目標と違う・値の長さが既定〔32 バイト〕でない）。
 - [`password.Pbkdf2`](crypto-password.ja.md#pbkdf2) — pw の PBKDF2-HMAC-SHA256 の PHC 文字列（$pbkdf2-sha256$i=…,l=32$塩$値）。
 - [`password.Policy`](crypto-password.ja.md#policy) — NeedsRehash に渡す目標の方式と費用。
 - [`password.TooLong`](crypto-password.ja.md#toolong) — bcrypt に渡せない pw（72 バイトを超える・NUL を含む — bcrypt は 72 バイトで黙って打ち切り、C の実装は NUL で切る。
+- [`password.UnknownScheme`](crypto-password.ja.md#unknownscheme) — 保存した文字列の方式（先頭の $…$）が Argon2id・bcrypt・PBKDF2-SHA256 のどれでもない
 - [`password.Verify`](crypto-password.ja.md#verify) — pw が保存した文字列 stored（Argon2id・bcrypt〔$2a$ / $2b$ / $2y$〕・PBKDF2-SHA256）と合うか。
-- [`pem.Bad`](crypto-pem.ja.md#bad) — PEM の形が違う（BEGIN と END が対にならない・base64 の綴りが違う）
 - [`pem.Block`](crypto-pem.ja.md#block) — 1つのPEMのチャンク（label = BEGINの後ろの名前・der = 中身）
+- [`pem.MalformedBase64`](crypto-pem.ja.md#malformedbase64) — BEGIN と END の間の本文が base64 の綴りでない
+- [`pem.MissingEnd`](crypto-pem.ja.md#missingend) — BEGIN の行に対になる END の行（同じ label）が無い
 - [`pem.Parse`](crypto-pem.ja.md#parse) — textの中のPEMのチャンクの全部（チャンクの外の行は無視 — RFC 7468の説明文の扱い）
 - [`pg.Aborted`](pg.ja.md#aborted) — k の中で文の誤りを握りつぶしたまま k が普通に終わった（サーバのトランザクションは失敗の状態だったので巻き戻した — 何も COMMIT されていない）
-- [`pg.Auth`](pg.ja.md#auth) — 認証が成り立たない（SCRAM の方式が無い・サーバの署名が合わない・SCRAM 以外の方式を求められた）
-- [`pg.BadArg`](pg.ja.md#badarg) — 引数 index（0 起点）の値の variant がサーバの型 oid に合わない（Int の範囲外も）
-- [`pg.BadUrl`](pg.ja.md#badurl) — URL が読めない（形・port・password や クエリを含む — password は Policy に）
-- [`pg.Closed`](pg.ja.md#closed) — 接続が使えない（相手が閉じた・期限切れや壊れたレスポンスの後）
+- [`pg.ArgTypeMismatch`](pg.ja.md#argtypemismatch) — 引数 index（0 起点）の値の variant がサーバの型 oid に合わない（Int の範囲外も）
+- [`pg.ChannelBindingMissing`](pg.ja.md#channelbindingmissing) — TLS の接続で、サーバが SCRAM-SHA-256-PLUS（チャネルバインディング）を出さない。
+- [`pg.Closed`](pg.ja.md#closed) — 接続が使えない（相手が閉じた・接続を拒んだ・期限切れや壊れたレスポンスの後の再使用・io.Denied や io.Other の失敗）
 - [`pg.Col`](pg.ja.md#col) — 列 i の値
 - [`pg.ColBool`](pg.ja.md#colbool) — 列 i の値 — bool の列
 - [`pg.ColBytes`](pg.ja.md#colbytes) — 列 i の値 — bytea の列
@@ -455,18 +478,22 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`pg.ColTime`](pg.ja.md#coltime) — 列 i の値 — timestamptz の列（UTC の時刻）
 - [`pg.ColUuid`](pg.ja.md#coluuid) — 列 i の値 — uuid の列
 - [`pg.Conn`](pg.ja.md#conn) — 接続 1 本（同一性の型 — Open の k の仮引数としてだけ生まれる。
-- [`pg.Dns`](pg.ja.md#dns) — 名前が引けない
+- [`pg.ErrorResponse`](pg.ja.md#errorresponse) — サーバの ErrorResponse（code = SQLSTATE — 一意制約違反 23505・password 違い 28P01・直列化の失敗 40001 ほか）。
 - [`pg.Exec`](pg.ja.md#exec) — 文を 1 つ実行して影響行数（CommandComplete の数 — 行を返す文は返した行の数）を返す。
+- [`pg.HandshakeFailed`](pg.ja.md#handshakefailed) — TLS の握手が失敗した（証明書の検証・相手の alert・record の形の誤り）
 - [`pg.Inexact`](pg.ja.md#inexact) — Scaled の値が scale 桁に収まらない端数を持つ
 - [`pg.IsNull`](pg.ja.md#isnull) — 列 i が NULL か
 - [`pg.Isolation`](pg.ja.md#isolation) — 分離の水準（省くとサーバの既定 — 通常 READ COMMITTED）
+- [`pg.MalformedUrl`](pg.ja.md#malformedurl) — URL の形が読めない（scheme・クエリや fragment を含む・user が無い・% の復号・IPv6 の角括弧・port・host や db の形）
+- [`pg.NoHost`](pg.ja.md#nohost) — ホストの名前が引けない
 - [`pg.NullColumn`](pg.ja.md#nullcolumn) — 列 index が NULL（型つきの読み — IsNull で先に分けるか Col の switch で Null{} を受ける）
 - [`pg.Open`](pg.ja.md#open) — at（URL "postgres://user@host[:port]/db" — "postgresql://" も・port の既定 5432・db の既定 = user）の PostgreSQL へ繋ぎ、認証まで済ませて Conn を k に渡す（k が返ったら Terminate して閉じる）。
 - [`pg.OpenPool`](pg.ja.md#openpool) — at（Open と同じ URL・Policy）の接続を最大 size 本（既定 10・1 未満は 1）まで張って共有するプールを k に渡す。
 - [`pg.OutOfRange`](pg.ja.md#outofrange) — Scaled の結果が int に収まらない
+- [`pg.PasswordInUrl`](pg.ja.md#passwordinurl) — URL に password を書いた（user:password@）。
 - [`pg.Policy`](pg.ja.md#policy) — 方針（省いたフィールド・nil は既定）: password = SCRAM の password（URL には書かない・"" = 無し — サーバが SCRAM を求めれば 28P01 で断られる）・extraRoots = 焼き込みの WebPKI のルートに足す起点（私的 PKI — tls.ParseRoots の値）・timeout = 1 回の呼び出し〔Open の握手と認証・Query / Exec / Script の往復 — Query は k の時間も含む〕の期限 ns・既定 30 秒・1 ns〜2^62 ns の外は panic(arg.OutOfRange)・maxRow = 1 つのメッセージ〔行〕の上限バイト・既定 16 MiB・1〜1 GiB の外は panic(arg.OutOfRange)・appName = application\_name〔既定 "sober"〕・dangerouslyPlaintext = TLS を使わない・dangerouslyAllowNoChannelBinding = TLS の上で SCRAM-SHA-256-PLUS を出さないサーバ〔PgBouncer 等〕も受ける・dangerouslyAllowTls12 = TLS 1.2 も申し出る（どれも既定は安全な側 — 綴りで緩めたことが grep で拾え、check が毎回警告する）
 - [`pg.Pool`](pg.ja.md#pool) — プール（domain と預かり所の組 — 捕獲でき、関数の実引数にできる。
-- [`pg.Protocol`](pg.ja.md#protocol) — サーバのレスポンスが wire protocol の形でない
+- [`pg.ProtocolViolation`](pg.ja.md#protocolviolation) — サーバのレスポンスが wire protocol の形でない
 - [`pg.Query`](pg.ja.md#query) — 行を 1 行ずつ k に渡す呼び出し形の生成元: `for r <- pg.Query(c, sql, args: …)? { … }`。
 - [`pg.ReadCommitted`](pg.ja.md#readcommitted) — READ COMMITTED（文ごとに、その文の始まりまでに COMMIT された行を見る）
 - [`pg.Reentered`](pg.ja.md#reentered) — Query の本体の中から同じ Conn を使った（行を流している途中の接続は使えない — 行を読み切ってから使うか、別の接続で）
@@ -475,9 +502,12 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`pg.Scaled`](pg.ja.md#scaled) — Numeric / Int の値の 10^scale 倍の int（金額の固定小数点 — scale 桁より下に 0 でない端数があれば Inexact・int に入らなければ OutOfRange・NaN / Infinity と他の variant は WrongType{index: -1}）
 - [`pg.Script`](pg.ja.md#script) — 複数の文（; 区切り — migration 用・引数なし）を simple query で 1 回に送る。
 - [`pg.Serializable`](pg.ja.md#serializable) — SERIALIZABLE（直列に走らせたのと同じ結果にならない組を 40001 で断る — 呼び手が再試行する）
-- [`pg.Server`](pg.ja.md#server) — サーバの ErrorResponse（code = SQLSTATE — 一意制約違反 23505・password 違い 28P01・直列化の失敗 40001 ほか）。
-- [`pg.Tls`](pg.ja.md#tls) — TLS が張れない（サーバが SSLRequest を断った・証明書の検証・握手の失敗）
+- [`pg.ServerSignatureMismatch`](pg.ja.md#serversignaturemismatch) — SCRAM の最後でサーバの署名が合わない（相手はパスワードを知らない。
+- [`pg.SplitUrl`](pg.ja.md#spliturl) — password つきの URL u（"postgres://user:pass@host[:port]/db"。
+- [`pg.TlsNotOffered`](pg.ja.md#tlsnotoffered) — サーバが TLS を出さない（SSLRequest を断った）。
+- [`pg.TwoPasswords`](pg.ja.md#twopasswords) — SplitUrl の URL と policy: の両方に password がある（どちらを使うかを決めない。
 - [`pg.Tx`](pg.ja.md#tx) — c の上で k をトランザクションとして走らせる。
+- [`pg.UnsupportedAuthMethod`](pg.ja.md#unsupportedauthmethod) — サーバが、std/pg の受けられない認証の方式しか出さない（code = 求められた方式の番号: 3 = 平文のパスワード・5 = MD5・10 = SASL でSCRAM-SHA-256 が無い ほか）。
 - [`pg.Value`](pg.ja.md#value) — 値 1 つ（NULL は Null{}・第一陣の外の型は Unknown — text 形式の字句のまま）
 - [`pg.Width`](pg.ja.md#width) — 列の数
 - [`pg.With`](pg.ja.md#with) — p から接続を 1 本借りて k に渡す（待機が無く張れる本数も尽きていれば、返されるまで来た順に待つ）。
@@ -488,6 +518,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`pool.Cap`](pool.ja.md#cap) — s の項目の数（NewScratch の n）
 - [`pool.Get`](pool.ja.md#get) — h のスロットの中身。
 - [`pool.Handle`](pool.ja.md#handle) — Pool のスロットを指すハンドル（index + 世代）。
+- [`pool.Home`](pool.ja.md#home) — 格納場所の住所（LeaseAttachだけが作る封の型。
 - [`pool.LeaseAttach`](pool.ja.md#leaseattach) — task.Leaseの変換先（loaderが組む — 利用者の直の呼び出しはloaderが拒否）: ウィンドウのwのi番目のScratchのフィールドsを、ストレージblkのエリアatに付ける（at = −1 = 倒れ: 新しい割り当て）。
 - [`pool.Len`](pool.ja.md#len) — 未返却（Acquire したが Release していない）の個数
 - [`pool.Load`](pool.ja.md#load) — s の i 番目の値（今の世代で Store していなければ 0）
@@ -537,14 +568,16 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`rand.Next`](rand.ja.md#next) — 次の 32 bit の値（[0, 2^32)）
 - [`rand.Rand`](rand.ja.md#rand) — シードを明示する決定的な擬似乱数（`xoshiro128**` — Blackman / Vigna。
 - [`rand.Split`](rand.ja.md#split) — r から独立した列の Rand を作る（r も 1 歩進む — ジェネレータの部分木に別のシードを配る用途）
-- [`rsa.BadKey`](crypto-rsa.ja.md#badkey) — 鍵の DER の形が違う（PKCS#8 の RSA でない・長さが合わない）
-- [`rsa.BadSize`](crypto-rsa.ja.md#badsize) — salt の長さや鍵の大きさが PSS に足りない
 - [`rsa.DecryptPremaster`](crypto-rsa.ja.md#decryptpremaster) — TLS 1.2 の RSA 鍵交換の premaster（48 バイト）。
 - [`rsa.Fault`](crypto-rsa.ja.md#fault) — 署名の自己検証が合わなかった（計算の故障 — 署名を捨てた）
 - [`rsa.HashSha1`](crypto-rsa.ja.md#hashsha1) — 署名のハッシュの種類（DigestInfo の前置き — RFC 8017 9.2 の注 1）
 - [`rsa.HashSha256`](crypto-rsa.ja.md#hashsha256) — 署名のハッシュの種類（DigestInfo の前置き — RFC 8017 9.2 の注 1）
 - [`rsa.HashSha384`](crypto-rsa.ja.md#hashsha384) — 署名のハッシュの種類（DigestInfo の前置き — RFC 8017 9.2 の注 1）
+- [`rsa.InvalidKey`](crypto-rsa.ja.md#invalidkey) — 鍵の形は読めるが値の組が成り立たない（素因数 p q が偶数・公開指数 e が 7 バイトを越える）
+- [`rsa.KeyTooSmall`](crypto-rsa.ja.md#keytoosmall) — 鍵が、受ける大きさ（n が 512 bit）や署名の形（PSS の salt とハッシュ・PKCS#1 v1.5 のハッシュの前置き）に足りない
+- [`rsa.MalformedKey`](crypto-rsa.ja.md#malformedkey) — 鍵の DER の形が PKCS#8 の規則に合わない（長さ・タグ・入れ子）
 - [`rsa.NewPublic`](crypto-rsa.ja.md#newpublic) — 大きい端のバイト列のnとeの公開鍵（検証に使うAPI）
+- [`rsa.NotRsaKey`](crypto-rsa.ja.md#notrsakey) — PKCS#8 の鍵のアルゴリズムが rsaEncryption でない（P-256 の鍵などを渡した）
 - [`rsa.ParsePKCS8`](crypto-rsa.ja.md#parsepkcs8) — PKCS#8 の DER（PEM の中身を base64 で戻したもの）の RSA の秘密鍵
 - [`rsa.PrivateKey`](crypto-rsa.ja.md#privatekey) — RSAPrivateKey の成分（RFC 8017 A.1.2 — d は使わない・CRT の p, q〔の Montgomery の文脈 mp, mq〕, dp, dq, qinv）
 - [`rsa.Public`](crypto-rsa.ja.md#public) — k の公開鍵
@@ -553,17 +586,17 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`rsa.SignPSS`](crypto-rsa.ja.md#signpss) — msg の RSASSA-PSS の署名（k バイト）。
 - [`rsa.Size`](crypto-rsa.ja.md#size) — pub の法のバイト長（署名の長さ）
 - [`rsa.VerifyPSS`](crypto-rsa.ja.md#verifypss) — sig が pub で msg の RSASSA-PSS の署名（salt 長 sLen）か
+- [`server.AcceptFailed`](http-server.ja.md#acceptfailed) — addr は開いたが、接続を受けている途中で、受け付けが続けられなくなった。
 - [`server.After`](http-server.ja.md#after) — ハンドラの後に走るコールバック（内側が返したレスポンスwを受けてレスポンスを返す）
 - [`server.Authorization`](http-server.ja.md#authorization) — r の Authorization ヘッダの値（認証の源 — 最初の行。
 - [`server.BadEvent`](http-server.ja.md#badevent) — Eventのevent / idにCR・LF・NULがある（呼び手の契約違反 — イベントの差し込みの封: 行の区切りを値に書けると、受け手に別のイベントやフィールドを足せる。
-- [`server.BadMultipart`](http-server.ja.md#badmultipart) — Multipart が読めない本文（Content-Type が multipart/form-data でない・boundary が無いか形が違う・境界の行や部分の頭の形の誤り・閉じの境界が無い・部分の数か部分の頭の大きさが上限を超える）。
 - [`server.Before`](http-server.ja.md#before) — ハンドラの前に走るコールバック（nil = 続ける・レスポンスを返すとshort-circuit — 内側のmiddlewareとハンドラは走らない）
 - [`server.Both`](http-server.ja.md#both) — 両方: 最初の24バイトが接続の前置きならHTTP/2、でなければHTTP/1.1。
+- [`server.Bound`](http-server.ja.md#bound) — 開いた待ち受け。
 - [`server.Cache`](http-server.ja.md#cache) — 保存の方針（Cache-Controlの値）。
 - [`server.Coded`](http-server.ja.md#coded) — レスポンスの本文がリクエストのAccept-Encodingで選ばれたこと（encoding = 選んだ符号化〔"br" / "gzip"〕・"" = 候補を見たが元のまま）。
 - [`server.Cookie`](http-server.ja.md#cookie) — r の Cookie ヘッダの name の値（認証の源 — RFC 6265 5.4 の `name=value; name2=value2` を `;` で切り、前後の空白を除いて名前がちょうど等しい〔大文字小文字を区別する〕最初の組の値。
 - [`server.Delayed`](http-server.ja.md#delayed) — rをmsミリ秒待ってから送るレスポンス（ms ≤ 0は待たない）。
-- [`server.Dispatch`](http-server.ja.md#dispatch) — 表 t から r に一致する行を選んで middleware とハンドラを走らせる。
 - [`server.Event`](http-server.ja.md#event) — Server-Sent Events のイベント 1 つ（WHATWG HTML 9.2 の text/event-stream — FormatEvent で組んで stream の emit に渡す）。
 - [`server.Form`](http-server.ja.md#form) — 本文（Content-Type が application/x-www-form-urlencoded のとき）の key の値（Query と同じ切り方 — `k=v&…` の最初の一致・デコードしない。
 - [`server.FormatEvent`](http-server.ja.md#formatevent) — e の text/event-stream の 1 イベント（`event:`・`id:`・`retry:`・`data:` の行と、終わりの空行）。
@@ -575,35 +608,43 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`server.HeaderList`](http-server.ja.md#headerlist) — rのヘッダの全部（受けた順・同じ名前の行は別の要素）。
 - [`server.Headers`](http-server.ja.md#headers) — 任意ヘッダの列（Responseのフィールドをoptionの包みにしてあるのは、フィールドを持たないレスポンス〔大半〕のパスに空の列の確保とregionの付け替えを積まないため）
 - [`server.Json`](http-server.ja.md#json) — 200・application/jsonのレスポンス（sは組み上がったJSON — std/jsonのPut… / Done）
-- [`server.JsonDoc`](http-server.ja.md#jsondoc) — 本文を JSON として読んだ表（std/json の Doc — 型へは `json.Decode[T](d, json.Root(d))`）FIXME(decode-generic): json.Decode の型引数は具体の struct でないといけないので、T を受ける総称の包みが書けない。
+- [`server.JsonDoc`](http-server.ja.md#jsondoc) — 本文を JSON として読んだ表（std/json の Doc — 型へは `json.Decode[T](d, json.Root(d))`）FIXME(decode-generic): json.Decode の型引数には型パラメータを書けないので、T を受ける総称の包みが書けない。
 - [`server.Ledger`](http-server.ja.md#ledger) — 読んだ値はスケジュールと時刻に依る
 - [`server.LedgerView`](http-server.ja.md#ledgerview) — Ledger()の結果（機能ごとの組）
+- [`server.Listen`](http-server.ja.md#listen) — 待ち受け1つと、そこで受けた接続の設定。
+- [`server.ListenDenied`](http-server.ja.md#listendenied) — addr を開く権限が無い
+- [`server.ListenFailed`](http-server.ja.md#listenfailed) — addr を開けない（ポートが使用中の net.AddrInUse と、ListenDenied のほか）。
+- [`server.MalformedMultipart`](http-server.ja.md#malformedmultipart) — multipart/form-data の本文の形の誤り（boundary が無いか形が違う・境界の行や部分のヘッダの形の誤り・name / filename / Content-Type が UTF-8 でない・閉じの境界が無い）。
 - [`server.Merge`](http-server.ja.md#merge) — a と b を繋いだ表
 - [`server.Middleware`](http-server.ja.md#middleware) — ルートの前後に挟む処理（beforeとafterの組 — どちらも省ける）。
-- [`server.Mount`](http-server.ja.md#mount) — routes の各行の path の前に prefix を付け、mw を各行の middleware の列の頭に足した表（純関数 — 足した mw は元の行の mw より外側で走る）。
+- [`server.Mount`](http-server.ja.md#mount) — routes の各行の path の前に prefix を付け、mw を各行の middleware の列の先頭に足した表（純関数 — 足した mw は元の行の mw より外側で走る）。
 - [`server.Multipart`](http-server.ja.md#multipart) — r の本文（Content-Type が multipart/form-data — boundary つき）の部分の列（本文の順）。
 - [`server.NewTable`](http-server.ja.md#newtable) — routes の表を作る。
+- [`server.NotMultipart`](http-server.ja.md#notmultipart) — リクエストに Content-Type が無いか、multipart/form-data でない。
 - [`server.Out`](http-server.ja.md#out) — stream の送りの状態（圧縮する stream の符号器・送った合計・長さ既知なら length・超えたか）。
-- [`server.Param`](http-server.ja.md#param) — rのパターンの :key / \*keyの値（Dispatchが一致させたパターンとpathを並べて歩く — パターンにkeyが無い・ルーターを通らないリクエストはnil）
+- [`server.Param`](http-server.ja.md#param) — rのパターンの :key / \*keyの値（dispatchが一致させたパターンとpathを並べて歩く — パターンにkeyが無い・ルーターを通らないリクエストはnil）
 - [`server.Part`](http-server.ja.md#part) — multipart/form-data の部分 1 つ（Multipart の結果 — 本文の順）
+- [`server.PartHeaderTooLarge`](http-server.ja.md#partheadertoolarge) — 部分のヘッダの大きさが上限（limit = 8192 バイト）を越える。
 - [`server.Proto`](http-server.ja.md#proto) — ServeConnが応じるプロトコル（proto:）
 - [`server.Query`](http-server.ja.md#query) — r の query の key の値（`k=v&…` の最初の一致・= の無い項目は値 ""・デコードしない。
-- [`server.Request`](http-server.ja.md#request) — リクエスト1件（この反復のregion — routeが返ったら消える。
+- [`server.Request`](http-server.ja.md#request) — リクエスト1件（この反復のregion — ハンドラが返ったら消える。
 - [`server.Response`](http-server.ja.md#response) — レスポンス（status・Content-Type〔"" なら書かない〕・本文）。
 - [`server.Route`](http-server.ja.md#route) — ルートの表の 1 行（method + path のパターン → ハンドラ・ルート単位の middleware）。
 - [`server.SameSite`](http-server.ja.md#samesite) — SameSite 属性（RFC 6265bis 5.4.7 — None は Secure が要る）
-- [`server.ServeConn`](http-server.ja.md#serveconn) — cのリクエストを順にrouteに渡してレスポンスを書く（keep-alive）。
+- [`server.Serve`](http-server.ja.md#serve) — listen の全部を開いてから、表 t で要求に答える。
+- [`server.ServeConn`](http-server.ja.md#serveconn) — cのリクエストを順に表tのハンドラに渡してレスポンスを書く（keep-alive）。
 - [`server.SetCookie`](http-server.ja.md#setcookie) — Set-Cookieの1本（Response.cookiesの要素。
 - [`server.Static`](http-server.ja.md#static) — prefix の下の GET を root の下のファイルで返すルートの表（1 行 — `GET <prefix>/*path` — Mount / Merge で合成する。
-- [`server.StaticView`](http-server.ja.md#staticview) — Staticのファイルの置き場（rootごとの領域の合計）
+- [`server.StaticView`](http-server.ja.md#staticview) — Staticのファイルのキャッシュ（rootごとの領域の合計）
 - [`server.Status`](http-server.ja.md#status) — 本文なしのレスポンス（http.NotFound / http.MethodNotAllowed …）
 - [`server.Stream`](http-server.ja.md#stream) — レスポンスの本文の供給（emitは借り — 呼ぶ・借りの位置へ渡すだけ。
 - [`server.StreamView`](http-server.ja.md#streamview) — HTTP/2のストリームの応答を置くバッファ（プロセスで1つ）
-- [`server.Table`](http-server.ja.md#table) — ルートの表と、完全一致の行の索引。
+- [`server.Table`](http-server.ja.md#table) — ルートの表と、pathのセグメントの木。
 - [`server.Text`](http-server.ja.md#text) — 200・text/plainのレスポンス
+- [`server.TooManyParts`](http-server.ja.md#toomanyparts) — 部分の数が上限（limit = 1000）を越える。
 - [`server.Validators`](http-server.ja.md#validators) — レスポンスの検証子（ETagとLast-Modified — Staticが作る。
+- [`server.WithHeader`](http-server.ja.md#withheader) — r の任意ヘッダの列の末尾に name: value を1本足したレスポンス（ほかのフィールドはそのまま）。
 - [`server.WorkNoCompress`](http-server.ja.md#worknocompress) — ServeConn の work: を compression: なしで渡した（作業域は圧縮の符号器のもの — 呼び手の契約違反。
-- [`session.Bad`](session.ja.md#bad) — トークンの形が崩れている・タグが合わない（改竄・鍵違い・知らない版）
 - [`session.BadTtl`](session.ja.md#badttl) — Mint の ttlSec が 0 以下（発行した時点で切れているトークンは作らない）
 - [`session.Check`](session.ja.md#check) — u の世代が今の世代 currentGen と同じなら Claims、違えば Stale（根の世代が進んだ — 再ログインが要る）
 - [`session.Claims`](session.ja.md#claims) — Check を通ったトークン（作れるのは Check だけ — 受け取った関数は世代まで検証済みと読める）。
@@ -611,17 +652,20 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`session.Info`](session.ja.md#info) — Claims の中身（Of の結果 — ただの値で、検証の証人は Claims の側）。
 - [`session.Key`](session.ja.md#key) — 照合の鍵（HMAC-SHA256 の 32 バイト）
 - [`session.KeyFrom`](session.ja.md#keyfrom) — 設定由来の secret（32 バイト以上）から HKDF-SHA256 で導いた鍵（同じ secret から同じ鍵 — 再起動をまたいでトークンが通る）。
-- [`session.KeyNew`](session.ja.md#keynew) — OS の乱数の新しい鍵（プロセスの寿命だけ使う鍵 — 再起動で発行済みのトークンは全部 Bad になる）
+- [`session.KeyNew`](session.ja.md#keynew) — OS の乱数の新しい鍵（プロセスの寿命だけ使う鍵 — 再起動で発行済みのトークンは全部 TagMismatch になる）
+- [`session.Malformed`](session.ja.md#malformed) — トークンが base64url で読めないか、版・ヘッダ・タグの長さに足りない
 - [`session.Mint`](session.ja.md#mint) — subject・世代 gen のトークン（now から ttlSec 秒有効 — 上限は無い・int の上限で飽和）。
-- [`session.Of`](session.ja.md#of) — cの全フィールド（世代・id・発行と期限の時刻 — idは端末単位の失効の表の鍵）とtrue。
+- [`session.Of`](session.ja.md#of) — cの全フィールド（世代・id・発行と期限の時刻 — idは端末単位の失効の表の鍵）とtrue（Whoと同じく、いつもtrue）
 - [`session.Open`](session.ja.md#open) — raw（Seal の文字列）を鍵 k で照合し、今の時刻 now で期限を見たもの（世代はまだ見ない — Subject で根の行を引いて Check へ）。
 - [`session.Seal`](session.ja.md#seal) — tの文字列（base64url・詰めなし — cookieの値に引用なしで置ける）。
 - [`session.Stale`](session.ja.md#stale) — トークンの世代が今の世代と違う（Check — 期限の切れたトークンは Open が先に Expired で落とす）— 根の世代が進んでいる（パスワードの変更・全端末のログアウトなど）ので、そのトークンでは入れない。
 - [`session.Subject`](session.ja.md#subject) — u の subject — 根の行（今の世代）を引くための値。
+- [`session.TagMismatch`](session.ja.md#tagmismatch) — トークンの HMAC のタグが合わない（改竄か、別の鍵〔鍵の切り替えの前に発行したもの〕で作ったトークン）
 - [`session.Token`](session.ja.md#token) — 発行したトークン（外へ出すインターフェースはSealだけ）
 - [`session.Unchecked`](session.ja.md#unchecked) — タグと期限は通ったが、世代はまだ見ていないトークン（Open の結果 — Subject で根の行を引いて Check へ渡す）
+- [`session.UnknownVersion`](session.ja.md#unknownversion) — タグは合うが、トークンの版がこの std の知らない値（版を上げたデプロイの切り替えの途中など）
 - [`session.WeakSecret`](session.ja.md#weaksecret) — KeyFrom の secret が 32 バイトに満たない（短い秘密は発行済みのトークンから総当たりで鍵を割られる）
-- [`session.Who`](session.ja.md#who) — c の subject（認可に使える値）と true。
+- [`session.Who`](session.ja.md#who) — c の subject（認可に使える値）と true（外の Claims はどれも Check が作ったものなので、いつも true）
 - [`sha256.BlockSize`](crypto-sha256.ja.md#blocksize) — 長さの定数（バイト）
 - [`sha256.New`](crypto-sha256.ja.md#new) — 空の入力の状態
 - [`sha256.Size`](crypto-sha256.ja.md#size) — 長さの定数（バイト）
@@ -632,7 +676,6 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`sort.Order`](sort.ja.md#order) — 0..n−1 を less の順に並べた添字の列を返す（安定 — less で前後の付かない添字は小さい順のまま）。
 - [`sort.OrderUnstable`](sort.ja.md#orderunstable) — 0..n−1 を less の順に並べた添字の列を返す（不安定 — less で前後の付かない添字の順は約束しない。
 - [`strings.Arena`](strings.ja.md#arena) — string のコピー先の region を表す（region 多相の seed の慣用句）。
-- [`strings.BadUtf8`](strings.ja.md#badutf8) — 不正な UTF-8（pos = 最初の不正なシーケンスの先頭バイトのオフセット）
 - [`strings.Clone`](strings.ja.md#clone) — s のバイト列を a の region へコピーした string を返す（コピーのコストはソースに見える — 境界コピー = 明示イディオム）
 - [`strings.Contains`](strings.ja.md#contains) — substr が s に含まれるかを返す（空の substr は常に含まれる）
 - [`strings.Count`](strings.ja.md#count) — s に含まれる substr の重ならない出現数を返す。
@@ -647,6 +690,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`strings.IndexInvalid`](strings.ja.md#indexinvalid) — 最初の不正なシーケンスの位置、妥当なら -1
 - [`strings.Join`](strings.ja.md#join) — psをsepで繋いだstring（Goのstrings.Joinと同じ）。
 - [`strings.LastIndex`](strings.ja.md#lastindex) — substr が s に最後に現れる位置を bytes(s) 上のバイトオフセットで返す。
+- [`strings.MalformedUtf8`](strings.ja.md#malformedutf8) — バイト列が UTF-8 でない（pos = 最初の不正なシーケンスの先頭バイトのオフセット）
 - [`strings.Replace`](strings.ja.md#replace) — s の old の重ならない出現を前から n 個 new に置き換えた string（Go の strings.Replace — n \< 0 なら全部・n == 0 なら s）。
 - [`strings.Split`](strings.ja.md#split) — s を sep の出現ごとに割った片の列（Go の strings.Split と同じ）。
 - [`strings.ToLower`](strings.ja.md#tolower) — s の ASCII の大文字（'A'..'Z'）を小文字にした string（Go の strings.ToLower の ASCII の部分 — 非 ASCII の文字はそのまま。
@@ -718,12 +762,12 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`testing.Report`](testing.ja.md#report) — assert の失敗の印字: `assert failed: <式>`（ラベルがあれば `assert failed (<ラベル>): <式>`）と部分式の値を 1 行ずつ標準エラーへ書く。
 - [`time.AbbrAt`](time.ja.md#abbrat) — t のゾーン z での略称（JST・PDT など — 略称の無い地域は `+09` の形）
 - [`time.Add`](time.ja.md#add) — t + d（d は ns — 負も可）
-- [`time.Bad`](time.ja.md#bad) — RFC 3339 / HTTP の日付が読めない
 - [`time.Before`](time.ja.md#before) — a が b より前か
 - [`time.Civil`](time.ja.md#civil) — 暦の上の日時（UTC からのオフセット offset 秒を足した壁の読み — weekday は 0 = 日曜〜6 = 土曜）
 - [`time.DstAt`](time.ja.md#dstat) — t がゾーン z で夏時間か
 - [`time.Elapsed`](time.ja.md#elapsed) — b - a（ns）
 - [`time.Equal`](time.ja.md#equal) — a と b が同じ時刻か
+- [`time.FieldOutOfRange`](time.ja.md#fieldoutofrange) — 綴りは形に合うが、月・日・時・分・秒・時差の値が範囲の外（2 月 30 日・25 時など）
 - [`time.FormatHTTP`](time.ja.md#formathttp) — t の HTTP の日付（IMF-fixdate — `Sun, 06 Nov 1994 08:49:37 GMT`・RFC 9110 5.6.7。
 - [`time.FormatRFC3339`](time.ja.md#formatrfc3339) — t の RFC 3339（`YYYY-MM-DDThh:mm:ssZ`・オフセットが 0 でなければ末尾が `+hh:mm` の形・端数の秒があれば末尾の 0 を落として最大 9 桁）。
 - [`time.FromCivil`](time.ja.md#fromcivil) — 暦の日時 c（オフセット offset 秒の壁の読み）の時刻。
@@ -731,6 +775,7 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`time.Hour`](time.ja.md#hour) — 長さ（ns の int — 経過・期限の値）
 - [`time.Instant`](time.ja.md#instant) — 単調時計の読み（ns — 起点は不定で、同じプロセスの中の 2 つの差だけに意味がある）
 - [`time.LoadZone`](time.ja.md#loadzone) — 焼き込みの表のゾーン name（`Asia/Tokyo` の IANA の名前・別名〔`Japan` など〕も引ける。
+- [`time.Malformed`](time.ja.md#malformed) — RFC 3339 / HTTP の日付の綴りが形に合わない（区切り・数字の桁・月の名前・端数の秒の桁）。
 - [`time.Microsecond`](time.ja.md#microsecond) — 長さ（ns の int — 経過・期限の値）
 - [`time.Millisecond`](time.ja.md#millisecond) — 長さ（ns の int — 経過・期限の値）
 - [`time.Minute`](time.ja.md#minute) — 長さ（ns の int — 経過・期限の値）
@@ -756,18 +801,21 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`time.Zone`](time.ja.md#zone) — 地域の時刻の規則
 - [`time.ZoneName`](time.ja.md#zonename) — ゾーンの名前（IANA の名前 — 別名で読んだら正の名前）
 - [`tls.Alpn`](tls.ja.md#alpn) — 受ける ALPN をサーバの好みの順 alpn に替えた Config（空 = ALPN を使わない。
-- [`tls.BadRoots`](tls.ja.md#badroots) — ParseRootsのPEMが読めない（CERTIFICATEのチャンクが無い・チャンクのDERが証明書の形でない）
 - [`tls.Closed`](tls.ja.md#closed) — handshakeの途中で接続が閉じた（相手の切断・転送路の失敗）
 - [`tls.Config`](tls.ja.md#config) — サーバの設定（Load / Parseが作る — 証明書のチェーン・葉の鍵・受けるALPN）
 - [`tls.DangerouslyAllowTls12`](tls.ja.md#dangerouslyallowtls12) — TLS 1.2 のクライアントも受ける Config（既定は 1.3 だけ）。
 - [`tls.HandshakeFailed`](tls.ja.md#handshakefailed) — handshake が失敗した（alert = 送った alert の番号 — RFC 9846 6）
 - [`tls.Load`](tls.ja.md#load) — Parse のファイル版（certPath / keyPath を読む）
+- [`tls.MalformedCertificate`](tls.ja.md#malformedcertificate) — CERTIFICATEのチャンクのDERが証明書の形でない。
+- [`tls.MissingCertificate`](tls.ja.md#missingcertificate) — PEMにCERTIFICATEのチャンクが1つも無い（Parseの証明書のチェーン・ParseRootsの起点）
+- [`tls.MissingKey`](tls.ja.md#missingkey) — Parseの鍵のPEMにチャンクが1つも無い
 - [`tls.Overflow`](tls.ja.md#overflow) — 方向のワードの列が席に入らない（stdの内部の約束違反 — panicラベル）
 - [`tls.Parse`](tls.ja.md#parse) — PEMの証明書のチェーン（CERTIFICATEが1つ以上 — 葉が先頭）とPKCS#8の鍵のConfig（ALPNの既定 = http/1.1 — 変えるならAlpn）。
 - [`tls.ParseRoots`](tls.ja.md#parseroots) — PEMの文字列pemのCERTIFICATEのチャンクを全部読んだ信頼の起点（私的PKIのCA — 外部ファイルを読むインターフェースは作らない。
 - [`tls.Protocol`](tls.ja.md#protocol) — cのALPNで決まったプロトコル（"h2"・"http/1.1"。
 - [`tls.Roots`](tls.ja.md#roots) — 足す信頼の起点（ParseRoots が作る — 封の型。
 - [`tls.Serve`](tls.ja.md#serve) — addr で待ち受け、接続ごとに handshake を済ませてから k を走らせる（接続 1 本 = task 1 本 — net.Serve と同じ admission・k の失敗と死は吸収）。
+- [`tls.ServeOn`](tls.ja.md#serveon) — Serve の受け付けの所だけ（lfd = net.ListenOn の待ち受け）。
 - [`url.Bad`](url.ja.md#bad) — Unescape / ParseQuery の入力が読めない（'%' の後が 16 進の 2 桁でない・復号したバイト列が UTF-8 でない）
 - [`url.Escape`](url.ja.md#escape) — s の percent-encoding（RFC 3986 2.3 の unreserved = 英数字と '-' '.' '\_' '~' はそのまま・他のバイトは "%XX" — 16 進は大文字 2.1。
 - [`url.FormatQuery`](url.ja.md#formatquery) — ps のクエリ文字列（`k=v&…` — key と value は Escape〔空白は "%20"〕・書かれた順のまま。
@@ -778,15 +826,22 @@ Sober の標準ライブラリ（`src/std/`）の公開の宣言の一覧です�
 - [`utf8.Bytes`](utf8.ja.md#bytes) — View のバイト列（読むだけ）
 - [`utf8.CHECK_GRAIN`](utf8.ja.md#check_grain) — 大きい入力の Check を区間に割って並列に検査するときの大きさ（バイト）。
 - [`utf8.CHECK_PAR_MIN`](utf8.ja.md#check_par_min) — 大きい入力の Check を区間に割って並列に検査するときの大きさ（バイト）。
-- [`utf8.Check`](utf8.ja.md#check) — b 全体を検査して View にする（不正なら最初の不正なシーケンスの位置の BadUtf8 — string(b) と同じ位置）
+- [`utf8.Check`](utf8.ja.md#check) — b 全体を検査して View にする（不正なら最初の不正なシーケンスの位置の strings.MalformedUtf8 — string(b) と同じ位置）
+- [`utf8.NotCharBoundary`](utf8.ja.md#notcharboundary) — Str の添字が文字の境界でない（バイト列そのものは正しい UTF-8。
 - [`utf8.Str`](utf8.ja.md#str) — v の [s, i) を検査し直さずに string にする。
 - [`utf8.View`](utf8.ja.md#view) — 中身が有効なUTF-8と検査済みのバイト列（型つき証人）。
-- [`uuid.Bad`](uuid.ja.md#bad) — Parse の入力が 36 文字の 8-4-4-4-12 の 16 進でない
 - [`uuid.Equal`](uuid.ja.md#equal) — a と b が同じ UUID か
 - [`uuid.Format`](uuid.ja.md#format) — 8-4-4-4-12 の 16 進（小文字）
+- [`uuid.Malformed`](uuid.ja.md#malformed) — Parse の入力が 36 文字の 8-4-4-4-12 の 16 進でない。
 - [`uuid.NewV4`](uuid.ja.md#newv4) — 版 4 の UUID（乱数 122 bit + 版 4 + 変種 10 — RFC 9562 5.4）。
 - [`uuid.NewV7`](uuid.ja.md#newv7) — 版 7 の UUID（RFC 9562 5.7 — 上位 48 bit = time.Now の UNIX 時刻のミリ秒・版 7・変種 10・残り 74 bit は OS の乱数）。
 - [`uuid.Parse`](uuid.ja.md#parse) — 8-4-4-4-12 の 16 進（大文字小文字どちらも）の UUID。
 - [`uuid.UUID`](uuid.ja.md#uuid) — 16バイトを big endian の64 bit 2ワードで（hi = 0〜7バイト目・lo = 8〜15バイト目）
 - [`x25519.Base`](crypto-x25519.ja.md#base) — 秘密鍵 k（32 バイト — 短ければ添字の境界の panic・長い分は読まない）の公開鍵 = k × 9
 - [`x25519.Shared`](crypto-x25519.ja.md#shared) — 秘密鍵 k（32 バイト — 内部で RFC 7748 の clamp を掛ける）と相手の u 座標（32 バイト — 最上位のビットは無視）の X25519。
+- [`zlib.ChecksumMismatch`](compress-zlib.ja.md#checksummismatch) — 末尾の Adler-32 が、復号した中身と合わない（転送や保存の途中で壊れた）
+- [`zlib.Decode`](compress-zlib.ja.md#decode) — zlib（RFC 1950）の data を復号したバイト列（Encode の対）。
+- [`zlib.Encode`](compress-zlib.ja.md#encode) — data を zlib（RFC 1950）に符号化する: 2 バイトのヘッダ（CMF 78: deflate・ウィンドウ 32 KiB・FLG = FLEVEL と FCHECK・辞書なし）+ compress.flate.Encode(data, level) + Adler-32（big endian）。
+- [`zlib.EncodeWith`](compress-zlib.ja.md#encodewith) — Encode と同じ符号化を flate の作業域 w で行う（compress.flate.EncodeWith と同じ API。
+- [`zlib.MalformedHeader`](compress-zlib.ja.md#malformedheader) — Decode の入力の zlib のヘッダの形が違う（2 バイトに足りない・CM が 8 でない・ウィンドウが 32 KiB を越える・FCHECK が合わない・辞書つき〔FDICT。
+- [`zlib.Truncated`](compress-zlib.ja.md#truncated) — 末尾の 4 バイト（Adler-32）が足りない（切り詰め）

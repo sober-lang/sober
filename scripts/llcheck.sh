@@ -15,14 +15,14 @@ else
     exit 1
 fi
 scripts/lltext.sh --gen > /dev/null || { echo "FAIL: scripts/lltext.sh --gen"; exit 1; }
-gold_rlock ll
+gsnap=$(gold_snap ll) || { echo "FAIL: gold_snap ll"; exit 1; }
 W=$(mktemp -d)
-trap 'rm -rf "$W"' EXIT
+trap 'rm -rf "$W" "$gsnap"' EXIT
 export W
 one() { "${CC[@]}" -o "$W/$(basename "$1").o" "$1" 2> "$W/$(basename "$1").err" || { echo "FAIL: $1: $(grep -m1 'error:' "$W/$(basename "$1").err")"; }; }
 fails=0
 n=0
-for f in out/gold/ll/*.ll; do
+for f in "$gsnap"/*.ll; do
     while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-8}" ]; do wait -n || true; done
     one "$f" >> "$W/out.$n" &
     n=$((n + 1))

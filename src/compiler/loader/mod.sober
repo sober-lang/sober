@@ -24,12 +24,13 @@ type Mod struct {
     dep_mod []string
     al_name []string
     al_root []string
-    // 読んだ sober.mod のパス（答えの再生の照合に足す）
+    // 読んだ sober.mod のパス（答えの再生の照合に足す）と、読んだ中身の鍵（同じ並び — SrcKey）
     files []string
+    fkeys []string
 }
 
 func NoMod() Mod {
-    return Mod{false, "", []string{}, []string{}, []string{}, []string{}, []string{}, []string{}}
+    return Mod{false, "", []string{}, []string{}, []string{}, []string{}, []string{}, []string{}, []string{}}
 }
 
 // 1 枚の sober.mod の字句の読み（tok = 各行の頭の字句の番号 — 拒否の位置）
@@ -194,13 +195,13 @@ func stdRoots(sm map[string]string) []string {
     return freeze(out)
 }
 
-// 起点の sober.mod を読んで検証する（無ければ NoMod）。拒否のときは位置の載るファイルのパスを返す（Pos.file = 0 がそのファイル）
+// 起点の sober.mod を読んで検証する（無ければ NoMod）。拒否のときは位置の載るファイルのパスと、読んだその中身を返す（Pos.file = 0 がそのファイル — 位置はこの中身で数える）
 @errors(diag.Mod)
-func ReadMod(sm map[string]string) (Mod, string, error?) {
-    src := io.ReadFile(MOD_FILE) catch return NoMod(), "", nil
+func ReadMod(sm map[string]string) (Mod, string, []byte, error?) {
+    src := io.ReadFile(MOD_FILE) catch return NoMod(), "", []byte{}, nil
     mt, perr := parseMod(src)
     if perr != nil {
-        return NoMod(), MOD_FILE, perr
+        return NoMod(), MOD_FILE, src, perr
     }
     roots := stdRoots(sm)
     mut names := mut []string{}
@@ -208,7 +209,9 @@ func ReadMod(sm map[string]string) (Mod, string, error?) {
     mut dd := mut []string{}
     mut dm := mut []string{}
     mut files := mut []string{}
+    mut mkeys := mut []string{}
     files = append(files, MOD_FILE)
+    mkeys = append(mkeys, SrcKey(src))
     // alias（stdの根の付け替え）を先に — 付け替えた根のセグメントは木での名前から外れる
     mut an := mut []string{}
     mut ar := mut []string{}
@@ -216,7 +219,7 @@ func ReadMod(sm map[string]string) (Mod, string, error?) {
         s := mt.al_src[i]
         root := if strings.HasPrefix(s, "std/") { cut(s, 4, len(bytes(s))) } else { "" }
         if root == "" || strings.Contains(root, "/") || !has(roots, root) || has(freeze(ar), root) {
-            return NoMod(), MOD_FILE, diag.Mod{at: diag.Pos{file: 0, tok: mt.al_tok[i] + 2}, kind: 8}
+            return NoMod(), MOD_FILE, src, diag.Mod{at: diag.Pos{file: 0, tok: mt.al_tok[i] + 2}, kind: 8}
         }
         an = append(an, mt.al_name[i])
         ar = append(ar, root)
@@ -228,7 +231,7 @@ func ReadMod(sm map[string]string) (Mod, string, error?) {
     }
     for i <- iter.Range(0, len(an)) {
         if has(freeze(names), an[i]) || isDir(an[i]) {
-            return NoMod(), MOD_FILE, diag.Mod{at: diag.Pos{file: 0, tok: mt.al_tok[i] + 1}, kind: 7}
+            return NoMod(), MOD_FILE, src, diag.Mod{at: diag.Pos{file: 0, tok: mt.al_tok[i] + 1}, kind: 7}
         }
         names = append(names, an[i])
     }
@@ -236,38 +239,39 @@ func ReadMod(sm map[string]string) (Mod, string, error?) {
         s := mt.dep_src[i]
         tk := mt.dep_tok[i] + if mt.dep_named[i] { 2 } else { 1 }
         if !localSrc(s) {
-            return NoMod(), MOD_FILE, diag.Mod{at: diag.Pos{file: 0, tok: tk}, kind: 4}
+            return NoMod(), MOD_FILE, src, diag.Mod{at: diag.Pos{file: 0, tok: tk}, kind: 4}
         }
         if mt.dep_ver[i] != "" {
-            return NoMod(), MOD_FILE, diag.Mod{at: diag.Pos{file: 0, tok: tk + 1}, kind: 5}
+            return NoMod(), MOD_FILE, src, diag.Mod{at: diag.Pos{file: 0, tok: tk + 1}, kind: 5}
         }
         dir := strings.TrimSuffix(if strings.HasPrefix(s, "./") { cut(s, 2, len(bytes(s))) } else { s }, "/")
         dpath := dir + "/" + MOD_FILE
-        dsrc := io.ReadFile(dpath) catch return NoMod(), MOD_FILE, diag.Mod{at: diag.Pos{file: 0, tok: tk}, kind: 6}
+        dsrc := io.ReadFile(dpath) catch return NoMod(), MOD_FILE, src, diag.Mod{at: diag.Pos{file: 0, tok: tk}, kind: 6}
         dt, derr := parseMod(dsrc)
         if derr != nil {
-            return NoMod(), dpath, derr
+            return NoMod(), dpath, dsrc, derr
         }
         if len(dt.dep_src) > 0 || len(dt.al_src) > 0 {
-            return NoMod(), dpath, diag.Mod{at: diag.Pos{file: 0, tok: if len(dt.dep_src) > 0 { dt.dep_tok[0] } else { dt.al_tok[0] }}, kind: 9}
+            return NoMod(), dpath, dsrc, diag.Mod{at: diag.Pos{file: 0, tok: if len(dt.dep_src) > 0 { dt.dep_tok[0] } else { dt.al_tok[0] }}, kind: 9}
         }
         mname := Basename(dt.name)
         nm := if mt.dep_named[i] { mt.dep_name[i] } else { mname }
         if has(freeze(names), nm) || isDir(nm) {
-            return NoMod(), MOD_FILE, diag.Mod{at: diag.Pos{file: 0, tok: if mt.dep_named[i] { mt.dep_tok[i] + 1 } else { tk }}, kind: 7}
+            return NoMod(), MOD_FILE, src, diag.Mod{at: diag.Pos{file: 0, tok: if mt.dep_named[i] { mt.dep_tok[i] + 1 } else { tk }}, kind: 7}
         }
         names = append(names, nm)
         dn = append(dn, nm)
         dd = append(dd, dir)
         dm = append(dm, mname)
         files = append(files, dpath)
+        mkeys = append(mkeys, SrcKey(dsrc))
     }
-    return Mod{true, mt.name, freeze(dn), freeze(dd), freeze(dm), freeze(an), freeze(ar), freeze(files)}, "", nil
+    return Mod{true, mt.name, freeze(dn), freeze(dd), freeze(dm), freeze(an), freeze(ar), freeze(files), freeze(mkeys)}, "", []byte{}, nil
 }
 
 // 起点のsober.mod（拒否ならNoMod — 拒否は丸ごとの読みが先に出すパスで使う）
 func modLax(sm map[string]string) Mod {
-    md, _, err := ReadMod(sm)
+    md, _, _, err := ReadMod(sm)
     return if err != nil { NoMod() } else { md }
 }
 

@@ -1,0 +1,34 @@
+package main
+
+// incrwedit の題材: task.Spawn の子（値の位置のラムダ）が main の struct を値で捕捉し、結果をチャネルで親へ送る形。
+// 編集の印: zzv（捕捉する struct の値）・zzCap（addcap が zzv.n に、dropcap が zzv.n を zzCap に書き換える）・zzt（chgfield が int を string に変える）
+
+import "std/task"
+
+type Conf struct {
+    zzt int
+    n int
+    s string
+}
+
+const zzCap = 0
+
+func main() {
+    zzv := Conf{n: 3, s: "abc", zzt: 5}
+    r, e := task.Run((s task.Scope) => {
+        tx, rx := task.NewChannel[int](cap: 1)
+        h := task.Spawn(s, (out) => {
+            task.Send(out, len(bytes(zzv.s)) + zzCap)
+            "${zzv.n} ${zzv.zzt}"
+        }, give: tx)
+        x := task.Recv(rx)
+        mut v := -1
+        if x != nil {
+            v = x
+        }
+        "${v} ${task.Join(h)}"
+    })
+    if e == nil {
+        println(r)
+    }
+}

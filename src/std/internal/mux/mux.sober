@@ -10,6 +10,9 @@ import "std/io"
 import "std/net"
 import "std/internal/sec"
 
+// Serveが止まり始めた知らせ（std/internal/connのHaltedと同じ値）
+const halted = -133
+
 // 記録の大きさ（int の数 — 頭8 + ストリームの枠 Slots × 2 + 死んだ枠のビット2 + 直の列の頭と尾・持ち主 + 枠ごとの参照の世代 Slots
 // + 枠ごとの渡した席 Slots + 接続の錨 1）。最後の2つはstdだけが読み書きする（rtは触らない — Word・SetWord）
 const Words = 526
@@ -481,6 +484,7 @@ func secAfter(c net.Conn, n int) int {
 }
 
 // cの受信をkへ渡す（net.Recvと同じ受け）。最初にfirst（空でなければ — 前に受けて見分けに使った切片）を渡してから続きを受ける。
+// Serveが止まり始めたら、要求の境目で待つ接続（net_op 43の印）の受けは、相手が閉じたのと同じに終わる。
 // kを呼ぶ所は1つだけ（呼び手のループの本体を2か所へ展開させない — ServeConnのHTTP/1.1の経路の命令を増やさない）
 @errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, nondet)
@@ -523,10 +527,10 @@ func RecvAfter(c net.Conn, first []byte, k func([]byte)) error? {
         if n == 0 - 11 || n == 0 - 4 {
             w := sysWaitFd(c.fd, 1)
             if w < 0 {
-                return waitErr(w)
+                return if w == halted { nil } else { waitErr(w) }
             }
         } else if n < 0 {
-            return errOf(0 - n)
+            return if n == halted { nil } else { errOf(0 - n) }
         } else if n == 0 {
             return nil
         }

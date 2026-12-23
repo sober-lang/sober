@@ -1,0 +1,21 @@
+package main
+
+// A generic function called with a name narrowed by `== nil` in an if: the else branch passes the value, not the T?
+
+func pick() int? {
+    return if two() == 1 { nil } else { 5 }
+}
+
+func two() int {
+    return 2
+}
+
+func idf[T](x T) T {
+    return x
+}
+
+func main() {
+    g := pick()
+    x := if g == nil { -1 } else { idf(g) }
+    println("${x}")
+}

@@ -137,6 +137,23 @@
 | 覗き窓 | デバッグ出力 | print.Debugの用途（即時・順序の保証なし） |
 | 可変の局所 | mutなローカル変数 | 2026-11-19（ユーザー指摘「変に翻訳しないほうがわかる」） | 束縛の話なら「mutの束縛」でもよい |
 | 捕獲（クロージャの文脈） | キャプチャ | 同上 | ラムダが外の変数を取り込むこと。spawnの規則の文脈で頻出 |
+| 頭（HTTPの） | ヘッダ（レスポンスヘッダ・リクエストヘッダ・フレームヘッダ） | 2026-12-13（ユーザーの指摘「頭を送る、は規則に反する表現」・.pair/report-checklist.md 20） | Head等の識別子はそのまま |
+| 合図（子のtaskから接続のtaskへ渡すもの） | メッセージ | 同上 | std/internal/muxのSig・Post等の識別子はそのまま |
+| 昇格（逐次の子の） | 独立したtaskへの切り替え（promote） | 同上 | rt.task_promote |
+| 留め・留めの印 | ピン（Pin） | 同上 |  |
+| 記憶（同じ入力の結果を覚えておくこと） | キャッシュ・メモ化 | 同上 |  |
+| 片 | チャンク | 同上 |  |
+| 周 | ループの1回・イテレーション | 同上 |  |
+| 枠 | スロット・スタックフレーム・時間枠 | 同上 | 指す物で分ける |
+| 客 | クライアント | 同上 |  |
+| 封・封じる | 暗号化（Seal） | 同上 |  |
+| 題材 | テストケース・ベンチマーク・課題 | 同上 | 指す物で分ける |
+| 手（改善の） | 施策・変更 | 同上 |  |
+| 効き | 効果 | 同上 |  |
+| 崩れる・壊れる（結果の説明に） | 具体の症状を書く | 同上 | 「命令数が6.4倍」「値が上書きされる」「rpsが0」 |
+| 列車・乗客 | まとめの枝・取り込み候補の枝 | 同上 | train141の形の名前はそのまま |
+| 上限の形 | サーバーのCPUが上限になる計測構成 | 同上 |  |
+| 退避の枠 | レジスタの退避領域 | 同上 |  |
 
 ## errorラベルの語彙（識別子）
 
@@ -146,6 +163,20 @@
 |---|---|---|---|
 | `TooLong` | 呼び手が渡した値（入力・求める長さ）が仕様の上限を超える | 2026-11-06（stdの流儀の棚卸し — ユーザー裁定U-13） | `crypto.hkdf.TooLong`（求めた出力の長さnが255 × 32を超える）・`crypto.password.TooLong`（bcryptに渡すpwが72バイトを超える） |
 | `TooLarge` | 走りながら積もった量（受けた本文・展開した出力）が上限を越える | 同上 | `compress.flate.TooLarge`（Decodeの出力がmaxSizeを越える）・`http.client.BodyTooLarge`（本文がmaxBodyを超える）・`ConnTooLarge`（std/internal/hscの握手の残りの列） |
+| `Malformed…` | 入力の綴りや形が文法に合わない | 2026-12-15（F-badname1 — 型ごとに語を選ぶ） | `crypto.password.MalformedHash`・`crypto.rsa.MalformedKey`・`http.server.MalformedMultipart`・`http.client.MalformedUrl` / `MalformedRedirect` / `MalformedResponse` / `MalformedProxyResponse` / `MalformedProxy`・`net.MalformedAddr` / `MalformedHostName`・`crypto.pem.MalformedBase64`・`tls.MalformedCertificate` |
+| `Truncated` | 入力が途中で終わっている | 同上 | `crypto.aesgcm.Truncated`・`crypto.chacha20poly1305.Truncated`（暗号文がtagより短い） |
+| `…Mismatch` | 一致すべき2つが一致しない（改竄や中間者の疑いを含む — 疑いは文書コメントで言う） | 同上 | `session.TagMismatch`・`crypto.aesgcm` / `chacha20poly1305` の `TagMismatch`・`pg.ServerSignatureMismatch`・`compress.gzip.ChecksumMismatch` |
+| `…InUse` | 求めた資源を、ほかの持ち主が使っている | 2026-12-22（ユーザー決定） | `net.AddrInUse` |
+| `Unknown…` | 族の中で知らない識別子（版・方式） | 同上 | `crypto.password.UnknownScheme` |
+| `Not…` | 入力の全体が別の種類 | 同上 | `crypto.rsa.NotRsaKey`・`http.server.NotMultipart`・`crypto.aescbc.NotBlockAligned` |
+| `Missing…` | 必要な要素が入力に無い | 同上 | `crypto.pem.MissingEnd`・`tls.MissingCertificate` / `MissingKey` |
+| `Wrong…Length` | 呼び手が渡した長さが決まった値と違う | 同上 | `crypto.aesgcm` / `chacha20poly1305` / `aescbc` の `WrongKeyLength`・`WrongNonceLength`・`WrongIvLength` |
+| `Invalid…` | 形は読めるが値の組が成り立たない | 同上 | `crypto.rsa.InvalidKey` |
+| `Unsupported…` | 相手が出した方式が、こちらの受けられる物に無い | 2026-12-21（領域の名前だけのラベルをやめる） | `pg.UnsupportedAuthMethod` |
+| `…NotOffered` | 相手が、求めた機能を出さない | 同上 | `pg.TlsNotOffered` |
+| `…Violation` | 相手のメッセージが規約に合わない | 同上 | `pg.ProtocolViolation` |
+| `…OutOfRange` | 範囲の外 | 同上（U-14の語を残す） | `crypto.password.CostOutOfRange`・`SliceOutOfRange`（共通鍵暗号の3つ） |
+| `…TooSmall` / `TooMany…` | 下限に足りない・数の上限を越える | 同上 | `crypto.rsa.KeyTooSmall`・`http.server.TooManyParts`・`PartHeaderTooLarge` |
 
 ## 未裁定
 

@@ -36,8 +36,8 @@ func parCall(st mut S, key int, fi int, args ListRef, at NodeRef, eb int, ef int
             return 0, diag.Malformed{at: posOf(mut st, at)}
         }
         t := parTypeArg(mut st, at)?
-        // ペイロードの型のregionは意味を持たない（送りで梱包・受けで受け手の最内へコピーする）: 0へ締めた形で持つ
-        return cNewch(mut st, st.rdepth - 1, nodeOf(mut st, latN(mut st, args, 0)).a, tyRelocAll(mut st, t, 0)), nil
+        // ペイロードの型のデータのregionは意味を持たない（送りで梱包・受けで受け手の最内へコピーする）: 0へ締めた形で持つ。domainの家はチャネルを作ったregion
+        return cNewch(mut st, st.rdepth - 1, nodeOf(mut st, latN(mut st, args, 0)).a, tyDomAt(mut st, tyRelocAll(mut st, t, 0), st.rdepth - 1)), nil
     }
     if key == PAR_SEND {
         if na != 2 {
@@ -45,6 +45,16 @@ func parCall(st mut S, key int, fi int, args ListRef, at NodeRef, eb int, ef int
         }
         c := expr(mut st, latN(mut st, args, 0), eb, ef, depth)?
         v := expr(mut st, latN(mut st, args, 1), eb, ef, depth)?
+        // 送る値のdomainの家を、ペイロードの型の家（チャネルを作ったregion）まで広げる
+        ct := computeTy(mut st, latN(mut st, args, 0), eb, ef)
+        pr := if ct != -1 && tg(mut st, ct) == TOwn { tyDomR(mut st, tElem(mut st, ct)) } else { -1 }
+        if pr >= 0 {
+            vt := computeTy(mut st, latN(mut st, args, 1), eb, ef)
+            if vt == -1 {
+                return 0, diag.CoreFragment{at: posOf(mut st, at)}
+            }
+            return cSend(mut st, c, cAnn(mut st, v, tyDomAt(mut st, vt, pr))), nil
+        }
         return cSend(mut st, c, v), nil
     }
     if key == PAR_RECV {
@@ -133,7 +143,7 @@ func parCall(st mut S, key int, fi int, args ListRef, at NodeRef, eb int, ef int
     if e1 != nil || e2 != nil {
         return 0, diag.CoreFragment{at: posOf(mut st, at)}
     }
-    dz := zeroOf(mut st, dpt, at)?
+    dz := labelZero(mut st, dpt, at)?
     st.tenv = outcomeEnv(mut st, ok.decl, t)
     diedv, e3 := encodeVariant(mut st, pk, died.decl, 0, died.idx, dz, at)
     st.tenv = saved
@@ -313,7 +323,7 @@ func parTypeArg(st mut S, at NodeRef) (TyRef, error?) {
     if kindN(mut st, callee) != ast.EIndex {
         return 0, diag.Malformed{at: posOf(mut st, at)}
     }
-    te := typeNameOf(mut st, nB(nodeOf(mut st, callee)))
+    te := oneTypeArg(mut st, nB(nodeOf(mut st, callee)))
     if te == -1 {
         return 0, diag.Malformed{at: posOf(mut st, at)}
     }
@@ -336,7 +346,7 @@ func parScope(st mut S, fi int, arg NodeRef, at NodeRef, eb int, ef int, depth i
         return 0, diag.Malformed{at: posOf(mut st, at)}
     }
     et := errTy(mut st, st.curPkg, at, TYFUEL)?
-    nilv := zeroOf(mut st, tOpt(mut st, et), at)?
+    nilv := nilFor(mut st, et, at)?
     saved := fnCtx(mut st)
     st.retTarget = -1
     st.loopFloor = st.nlab
@@ -370,7 +380,7 @@ func parScope(st mut S, fi int, arg NodeRef, at NodeRef, eb int, ef int, depth i
     if rl != -1 {
         st.nlab = st.nlab - 1
         if berr == nil && lab(mut st, rl).used {
-            nilIn := zeroOf(mut st, tOpt(mut st, etIn), at)?
+            nilIn := nilFor(mut st, etIn, at)?
             body = labelNode(mut st, rl, c2(mut st, CPair, body0, nilIn), WAnn)
         }
     }
@@ -382,16 +392,22 @@ func parScope(st mut S, fi int, arg NodeRef, at NodeRef, eb int, ef int, depth i
         return 0, berr
     }
     if tb == -1 {
+        if noValueBody(mut st, nB(nodeOf(mut st, lam)), eb) {
+            return 0, diag.TypeMismatch{at: posOf(mut st, lam), kind: 15}
+        }
         return 0, diag.CoreFragment{at: posOf(mut st, at)}
     }
     t := if tyRegionAbove(mut st, tb, kk) { tyClamp(mut st, tb, kk) } else { tb }
-    zv := zeroOf(mut st, t, at)?
+    zv, ze := deadFill(mut st, t, at)
+    if ze != nil {
+        return 0, zeroSiteErr(ze, 14)
+    }
     td := variantIn(mut st, fnPkg(mut st, fi), strLit(mut st, "ChildDied"), 0)
     if td.decl != NodeRef(ERRS) {
         return 0, diag.CoreFragment{at: posOf(mut st, at)}
     }
     tpt := payloadTy(mut st, td.pkg, vat(mut st, td.decl, td.idx), TYFUEL)?
-    tz := zeroOf(mut st, tpt, at)?
+    tz := labelZero(mut st, tpt, at)?
     // ラベルの注釈は宣言の形（region 0）なので、空のチェーン・nil（zeroOf / emptyChain — 今の点のregion）と同じ座標へ締める（Defの本体では
     // 点がregion 0でなく、sliceをフィールドに持つラベルがプログラムにあるとcaseの分岐の型が食い違ってcheckがdef error。TryのcoreRelocAnnと同じ手当て）
     topv := coreRelocAnn(mut st, encodeVariant(mut st, td.pkg, td.decl, 0, td.idx, tz, at)?, st.rdepth - 1)
@@ -432,13 +448,13 @@ func parSpawnIn(st mut S, fi int, args ListRef, at NodeRef, eb int, ef int, dept
     sc := expr(mut st, latN(mut st, args, 0), eb, ef, depth + 1)?
     sp := parSpawn(mut st, sc, latN(mut st, args, 0), latN(mut st, args, 2), at, eb, ef, depth + 1, 0)?
     et := errTy(mut st, st.curPkg, at, TYFUEL)?
-    nilv := zeroOf(mut st, tOpt(mut st, et), at)?
+    nilv := nilFor(mut st, et, at)?
     td := variantIn(mut st, fnPkg(mut st, fi), strLit(mut st, "Shed"), 0)
     if td.decl != NodeRef(ERRS) {
         return 0, diag.CoreFragment{at: posOf(mut st, at)}
     }
     tpt := payloadTy(mut st, td.pkg, vat(mut st, td.decl, td.idx), TYFUEL)?
-    tz := zeroOf(mut st, tpt, at)?
+    tz := labelZero(mut st, tpt, at)?
     // ラベルの注釈は宣言の形（region 0）なので、空のチェーン・nil（zeroOf / emptyChain — 今の点のregion）と同じ座標へ締める（Defの本体では
     // 点がregion 0でなく、sliceをフィールドに持つラベルがプログラムにあるとcaseの分岐の型が食い違ってcheckがdef error。TryのcoreRelocAnnと同じ手当て）
     topv := coreRelocAnn(mut st, encodeVariant(mut st, td.pkg, td.decl, 0, td.idx, tz, at)?, st.rdepth - 1)
@@ -480,6 +496,9 @@ func parSpawn(st mut S, sc CoreRef, scn NodeRef, arg NodeRef, at NodeRef, eb int
     if lam == -1 {
         return 0, diag.Malformed{at: posOf(mut st, at)}
     }
+    if noValueBody(mut st, nB(nodeOf(mut st, lam)), eb) {
+        return 0, diag.TypeMismatch{at: posOf(mut st, lam), kind: 15}
+    }
     saved := fnCtx(mut st)
     st.retTarget = -1
     st.loopFloor = st.nlab
@@ -495,7 +514,7 @@ func parSpawn(st mut S, sc CoreRef, scn NodeRef, arg NodeRef, at NodeRef, eb int
     }
     // 自由変数はヒープの末尾に積む（[base, hlen) — 再帰する mut の関数へ局所の mut slice を st と一緒に渡すと check の 1 slot の規則に掛かる）
     base := hlen(mut st)
-    coreFree(mut st, body, 0, base)
+    coreFree(mut st, body, 0, base, pcEnv("SOBER_CAPTURE_MUT"))
     mut fv0 := mut []int{}
     for q <- iter.Range(base, hlen(mut st)) {
         fv0 = append(fv0, hget(mut st, q))
@@ -516,7 +535,7 @@ func parSpawn(st mut S, sc CoreRef, scn NodeRef, arg NodeRef, at NodeRef, eb int
     kid0 := coreCapture(mut st, body, 0, fv)
     kid := if parFallibleY(mut st, YTypeOf(mut st, nB(nodeOf(mut st, lam)))) { kid0 } else {
         et := parErrTy(mut st, at)?
-        c2(mut st, CPair, kid0, zeroOf(mut st, tOpt(mut st, et), at)?)
+        c2(mut st, CPair, kid0, nilFor(mut st, et, at)?)
     }
     return cSpawn(mut st, sc, treePair(mut st, vs), kid), nil
 }
@@ -536,11 +555,14 @@ func parDomCall(st mut S, key int, args ListRef, at NodeRef, eb int, ef int, dep
             return 0, diag.CoreFragment{at: posOf(mut st, at)}
         }
         i := expr(mut st, latN(mut st, args, 1), eb, ef, depth)?
-        ii := domConv(mut st, i, it, false)
+        r := tRegion(mut st, stt)
+        // 状態の中のdomainの家は、このdomainの家まで広げて持つ（長く生きる値だけを置ける — domesc.sober）
+        t := tyDomAt(mut st, it, r)
+        ii := domConv(mut st, if t == it { i } else { cAnn(mut st, i, t) }, t, false)
         if ii == -1 {
             return 0, diag.CoreFragment{at: posOf(mut st, at)}
         }
-        return cDnew(mut st, tRegion(mut st, stt), ii, tElem(mut st, tOwnDom(mut st, 0, it))), nil
+        return cDnew(mut st, r, ii, tElem(mut st, tOwnDom(mut st, 0, t))), nil
     }
     if key == PAR_DENTER {
         dt := if na == 1 { computeTy(mut st, latN(mut st, args, 0), eb, ef) } else { TyRef(-1) }
@@ -596,10 +618,15 @@ func parDomCall(st mut S, key int, args ListRef, at NodeRef, eb int, ef int, dep
         if dt == -1 || tg(mut st, dt) != TOwn || tyAt(mut st, dt).a != OWN_DOM {
             return 0, diag.CoreFragment{at: posOf(mut st, at)}
         }
-        return cUnreach(mut st, tyRelocAllM(mut st, tDomFull(mut st, dt), st.rdepth - 1)), nil
+        return cUnreach(mut st, loadTy(mut st, dt)), nil
     }
     t := parTypeArg(mut st, at)?
     return cUnreach(mut st, t), nil
+}
+
+// 読み直した状態の型（dt = domainの型）: 代入先の束縛のregionに置く。ループの本体のような内側のregionに置くと、mutの器の型が束縛と一致しない
+func loadTy(st mut S, dt TyRef) TyRef {
+    return tyRelocAllM(mut st, tDomFull(mut st, dt), if st.loadDest > 0 { st.loadDest - 1 } else { st.rdepth - 1 })
 }
 
 // domainの状態の値eのコピー（full = mutの器を残した状態の型）: toMut = falseならmutの器をimmのコピーへ（作る・出る — 梱包する形 =
@@ -717,7 +744,7 @@ func parDomTy(st mut S, key int, args ListRef, eb int, ef int, at NodeRef) TyRef
         }
         stt := computeTy(mut st, latN(mut st, args, 0), eb, ef)
         it := computeTy(mut st, latN(mut st, args, 1), eb, ef)
-        return if stt == -1 || tg(mut st, stt) != TOwn || it == -1 { TyRef(-1) } else { tOwnDom(mut st, tRegion(mut st, stt), it) }
+        return if stt == -1 || tg(mut st, stt) != TOwn || it == -1 { TyRef(-1) } else { tOwnDom(mut st, tRegion(mut st, stt), tyDomAt(mut st, it, tRegion(mut st, stt))) }
     }
     if key == PAR_DENTER {
         dt := if na == 1 { computeTy(mut st, latN(mut st, args, 0), eb, ef) } else { TyRef(-1) }
@@ -738,9 +765,9 @@ func parDomTy(st mut S, key int, args ListRef, eb int, ef int, at NodeRef) TyRef
     }
     if key == PAR_DLOAD {
         dt := if na == 1 { computeTy(mut st, latN(mut st, args, 0), eb, ef) } else { TyRef(-1) }
-        return if dt == -1 || tg(mut st, dt) != TOwn || tyAt(mut st, dt).a != OWN_DOM { TyRef(-1) } else { tyRelocAllM(mut st, tDomFull(mut st, dt), st.rdepth - 1) }
+        return if dt == -1 || tg(mut st, dt) != TOwn || tyAt(mut st, dt).a != OWN_DOM { TyRef(-1) } else { loadTy(mut st, dt) }
     }
-    te := if at != -1 { typeNameOf(mut st, at) } else { NodeRef(-1) }
+    te := if at != -1 { oneTypeArg(mut st, at) } else { NodeRef(-1) }
     return if te == -1 { TyRef(-1) } else { tyOf(mut st, st.curPkg, te, at, TYFUEL) catch TyRef(-1) }
 }
 
@@ -754,13 +781,13 @@ func parTy(st mut S, key int, fi int, args ListRef, eb int, ef int, tex NodeRef)
         if tex == -1 {
             return -1
         }
-        te := typeNameOf(mut st, tex)
+        te := oneTypeArg(mut st, tex)
         if te == -1 {
             return -1
         }
         t0 := tyOf(mut st, st.curPkg, te, tex, TYFUEL) catch return -1
-        t := tyRelocAll(mut st, t0, 0)
         r := st.rdepth - 1
+        t := tyDomAt(mut st, tyRelocAll(mut st, t0, 0), r)
         return tProd(mut st, tOwn(mut st, OWN_TX, r, t), tOwn(mut st, OWN_RX, r, t))
     }
     if key == PAR_SEND || key == PAR_CLOSE {
@@ -898,57 +925,164 @@ func coreBinds(tag int, f int) int {
 }
 
 // e（束縛 k 個の下）の自由変数（外の添字 — 束縛の外から数えた i - k）をヒープの末尾に積む（[base, hlen) に重複なし・現れた順）
-func coreFree(st mut S, e CoreRef, k int, base int) {
-    x := coreAt(mut st, e)
-    if x.tag == CVar {
-        if x.a >= k {
-            j := x.a - k
-            for q <- iter.Range(base, hlen(mut st)) {
-                if hget(mut st, q) == j {
-                    return
+// コアでは文の並びが let の入れ子になり、文の数だけ深くなるので、再帰でなく明示のスタックで辿る（再帰は region の深度の上限に当たる）。
+// rec = 検査用のミュータント（子を再帰で辿る）
+func coreFree(st mut S, e CoreRef, k int, base int, rec bool) {
+    mut es := mut []int{}
+    mut ks := mut []int{}
+    mut n := 0
+    mut cur := int(e)
+    mut d := k
+    while true {
+        x := coreAt(mut st, CoreRef(cur))
+        kids := coreKids(x.tag)
+        if x.tag == CVar || kids == 0 {
+            if x.tag == CVar && x.a >= d {
+                pushNew(mut st, x.a - d, base)
+            }
+            if n == 0 {
+                return
+            }
+            n -= 1
+            cur = es[n]
+            d = ks[n]
+        } else if rec {
+            for i <- iter.Range(0, 3) {
+                bit := 1 << i
+                if (kids & bit) != 0 {
+                    coreFree(mut st, CoreRef(coreKid(x, bit)), d + coreBinds(x.tag, bit), base, true)
                 }
             }
-            hpush(mut st, j)
+            return
+        } else {
+            first := firstKid(kids)
+            n = pushRest(mut es, mut ks, n, x, kids - first, d)
+            cur = coreKid(x, first)
+            d = d + coreBinds(x.tag, first)
         }
-        return
     }
-    ks := coreKids(x.tag)
-    if (ks & 1) != 0 {
-        coreFree(mut st, CoreRef(x.a), k + coreBinds(x.tag, 1), base)
+}
+
+// 子のフィールドの集まり kids（空でない）の、最初に辿る子（a・b・c の順）
+func firstKid(kids int) int {
+    return if (kids & 1) != 0 { 1 } else if (kids & 2) != 0 { 2 } else { 4 }
+}
+
+// x の子（bit = 1: a・2: b・4: c）
+func coreKid(x CoreExpr, bit int) int {
+    return if bit == 1 { x.a } else if bit == 2 { x.b } else { x.c }
+}
+
+// x の、最初の子を除いた子 rest を、b から取り出せる向き（c・b の順）で積む。戻りは新しい高さ
+func pushRest(es mut []int, ks mut []int, n0 int, x CoreExpr, rest int, d int) int {
+    mut n := n0
+    if (rest & 4) != 0 {
+        putAt(mut es, n, x.c)
+        putAt(mut ks, n, d + coreBinds(x.tag, 4))
+        n += 1
     }
-    if (ks & 2) != 0 {
-        coreFree(mut st, CoreRef(x.b), k + coreBinds(x.tag, 2), base)
+    if (rest & 2) != 0 {
+        putAt(mut es, n, x.b)
+        putAt(mut ks, n, d + coreBinds(x.tag, 2))
+        n += 1
     }
-    if (ks & 4) != 0 {
-        coreFree(mut st, CoreRef(x.c), k + coreBinds(x.tag, 4), base)
+    return n
+}
+
+// j を、ヒープの [base, hlen) に無ければ末尾に積む
+func pushNew(st mut S, j int, base int) {
+    for q <- iter.Range(base, hlen(mut st)) {
+        if hget(mut st, q) == j {
+            return
+        }
+    }
+    hpush(mut st, j)
+}
+
+// xs[n] = v（n が長さと同じなら1つ伸ばす）
+func putAt(xs mut []int, n int, v int) {
+    if n < len(xs) {
+        xs[n] = v
+    } else {
+        xs = append(xs, v)
     }
 }
 
 // e（束縛 k 個の下）の自由変数 fv[m] の参照を、子の渡す値（var k）の m 番目の射影へ置き換えた式
+// coreFree と同じ理由で明示のスタックで辿る。結果を待つ節は、深さを -1 - k にして積む
 func coreCapture(st mut S, e CoreRef, k int, fv []int) CoreRef {
-    x := coreAt(mut st, e)
-    if x.tag == CVar {
-        if x.a < k {
-            return e
+    mut es := mut []int{}
+    mut ks := mut []int{}
+    mut n := 0
+    // 子の結果（a・b・c の順に並ぶ）
+    mut vs := mut []int{}
+    mut m := 0
+    mut cur := int(e)
+    mut d := k
+    while true {
+        x := coreAt(mut st, CoreRef(cur))
+        kids := coreKids(x.tag)
+        if x.tag == CVar || kids == 0 {
+            putAt(mut vs, m, int(captureVar(mut st, CoreRef(cur), d, fv)))
+            m += 1
+            // 子の結果がそろった節を組み立てる
+            while n > 0 && ks[n - 1] < 0 {
+                n -= 1
+                m = rebuildNode(mut st, es[n], mut vs, m)
+            }
+            if n == 0 {
+                return CoreRef(vs[0])
+            }
+            n -= 1
+            cur = es[n]
+            d = ks[n]
+        } else {
+            first := firstKid(kids)
+            putAt(mut es, n, cur)
+            putAt(mut ks, n, -1 - d)
+            n = pushRest(mut es, mut ks, n + 1, x, kids - first, d)
+            cur = coreKid(x, first)
+            d = d + coreBinds(x.tag, first)
         }
+    }
+    return e
+}
+
+// 節 e の子の結果を vs の末尾（[…, m)）から取り、e を組み立て直して積む（子が全部同じなら e のまま）。戻りは新しい高さ
+func rebuildNode(st mut S, e int, vs mut []int, m0 int) int {
+    x := coreAt(mut st, CoreRef(e))
+    kids := coreKids(x.tag)
+    mut m := m0
+    mut c := x.c
+    mut b := x.b
+    mut a := x.a
+    if (kids & 4) != 0 {
+        m -= 1
+        c = vs[m]
+    }
+    if (kids & 2) != 0 {
+        m -= 1
+        b = vs[m]
+    }
+    if (kids & 1) != 0 {
+        m -= 1
+        a = vs[m]
+    }
+    vs[m] = if a == x.a && b == x.b && c == x.c { e } else { int(ce(mut st, x.tag, a, b, c, x.d)) }
+    return m + 1
+}
+
+// 子を持たない節 e（束縛 k 個の下）の coreCapture
+func captureVar(st mut S, e CoreRef, k int, fv []int) CoreRef {
+    x := coreAt(mut st, e)
+    if x.tag == CVar && x.a >= k {
         for m <- iter.Range(0, len(fv)) {
             if fv[m] == x.a - k {
                 return treeProj(mut st, cVar(mut st, k), m, len(fv))
             }
         }
-        return e
     }
-    ks := coreKids(x.tag)
-    if ks == 0 {
-        return e
-    }
-    a := if (ks & 1) != 0 { int(coreCapture(mut st, CoreRef(x.a), k + coreBinds(x.tag, 1), fv)) } else { x.a }
-    b := if (ks & 2) != 0 { int(coreCapture(mut st, CoreRef(x.b), k + coreBinds(x.tag, 2), fv)) } else { x.b }
-    c := if (ks & 4) != 0 { int(coreCapture(mut st, CoreRef(x.c), k + coreBinds(x.tag, 4), fv)) } else { x.c }
-    if a == x.a && b == x.b && c == x.c {
-        return e
-    }
-    return ce(mut st, x.tag, a, b, c, x.d)
+    return e
 }
 
 // 型の表の dr が std/task の Task か

@@ -1,0 +1,32 @@
+package main
+
+// 入れ子のスライスと map の要素の struct の欄を読む（`g[i][j].x`・束縛した要素・仮引数・map の値のスライス・総称の struct・3レベル）
+
+type P struct {
+    x int
+}
+
+type G[T] struct {
+    v T
+}
+
+func corner(g [][]P) int {
+    return g[0][0].x
+}
+
+func main() {
+    g := [][]P{[]P{P{1}, P{2}}, []P{P{3}}}
+    a := g[0][1].x
+    row := g[1]
+    b := row[0].x
+    p := g[0][0]
+    c := p.x
+    m := map[string][]P{"k": []P{P{4}}}
+    ms := m["k"]
+    d := if ms != nil { ms[0].x } else { 0 }
+    gg := [][]G[int]{[]G[int]{G[int]{v: 5}}}
+    e := gg[0][0].v
+    deep := [][][]P{[][]P{[]P{P{6}}}}
+    f := deep[0][0][0].x
+    println("${a} ${b} ${c} ${d} ${e} ${f} ${corner(g)}")
+}

@@ -1,0 +1,24 @@
+bind 2 false
+drop 2
+mut 2
+mut nil -1
+held 2
+pipe 2
+if 2
+catch 2
+switch 2
+generic 2
+generic ? 2 false
+run 2 false
+bind -1 true
+drop -1
+mut -1
+mut nil -1
+held -1
+pipe -2
+if -1
+catch -1
+switch -2
+generic -1
+generic ? -1 true
+run -1 true

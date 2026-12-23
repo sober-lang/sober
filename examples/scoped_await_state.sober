@@ -1,0 +1,37 @@
+package main
+
+// 状態のstructが @scoped の関数型の欄（ここでは nil のまま）を持つ domain を、task.Await で待って書く形。std/task の Await の本体の
+// 読み直し（st = domLoad(d)）が、状態の型の domain の家のまま型付くことを見る
+
+import "std/task"
+
+type Slots struct {
+    h Hzq?
+    free int
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Slots{free: 2}, wait: 5 * task.MS)
+        h := task.Spawn(s, () => {
+            v, err := task.Await(d, (st mut Slots) => {
+                st.free -= 1
+                st.free
+            }, when: (st Slots) => st.free > 0)
+            if err != nil {
+                -1
+            } else {
+                v
+            }
+        })
+        task.Join(h) + task.Read(d, (st Slots) => st.free)
+    })
+    if e != nil {
+        println("died")
+        return
+    }
+    println(r)
+}
+
+@scoped
+type Hzq func(k int) int

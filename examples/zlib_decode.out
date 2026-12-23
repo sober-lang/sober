@@ -1,0 +1,11 @@
+level 0: 69 -> 80 (head 7801) -> same
+level 1: 69 -> 55 (head 7801) -> same
+level 6: 69 -> 55 (head 789c) -> same
+level 9: 69 -> 55 (head 78da) -> same
+ok hello
+flate.TooLarge
+checksum: zlib.ChecksumMismatch
+short: zlib.Truncated
+trailing: zlib.MalformedHeader
+dictionary: zlib.MalformedHeader
+deflate: flate.Malformed

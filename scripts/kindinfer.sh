@@ -9,29 +9,33 @@ cd "$(dirname "$0")/.."
 ROOT=$PWD
 STAGE2=${STAGE2:-$ROOT/out/stage2/sober2}
 CHECK=${SOBER_CHECK:-$ROOT/lean/.lake/build/bin/sober-check}
-[ -x "$CHECK" ] || { echo "error: $CHECK not found (cd lean && lake build sober-check)"; exit 1; }
+[ -x "$CHECK" ] || { echo "error: $CHECK not found (run scripts/leanbin.sh)"; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/j"
 # 例ごとに: コアの JSON の Def の kinds（jq で取り出す — 全部の例のコアの JSON は大きすぎて 1 つの文字列にできない）と、形の JSON
+# コンパイラが落ちた例（終了コードが0でも1〔拒否〕でもない）は、対象から黙って外さず FAIL
 ls examples/*.sober | xargs -P "${JOBS:-8}" -I{} sh -c '
     f={}; k=$(basename "$f" .sober)
-    "$1" check --core-json "$f" 2> /dev/null > "$2/j/$k.core" || true
+    "$1" check --core-json "$f" > "$2/j/$k.core" 2> "$2/j/$k.err"; ec=$?
+    [ $ec = 0 ] || [ $ec = 1 ] || echo "FAIL: $f: check --core-json did not finish (exit $ec): $(grep -m1 . "$2/j/$k.err" | cut -c1-200)" >> "$2/died.$$"
     if grep -q "\"kinds\":\[{" "$2/j/$k.core"; then
         jq -c "[(.defs // [])[] | (.kinds // [])]" "$2/j/$k.core" > "$2/j/$k.want"
-        "$1" check --emit=kindshape "$f" 2> /dev/null | tr -d "\n" > "$2/j/$k.shape" || true
+        # 形の JSON は core-json の kind の旗を全部外した物（check --emit=kindshape と同じ — コンパイラの起動を1回にする）
+        NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/kindshape.ts < "$2/j/$k.core" > "$2/j/$k.shape" || true
     else
         rm -f "$2/j/$k.core"
     fi
 ' _ "$STAGE2" "$tmp"
+cat "$tmp"/died.* 2> /dev/null && exit 1
 : > "$tmp/keys"
 : > "$tmp/want"
 : > "$tmp/shape"
 for f in "$tmp"/j/*.core; do
     [ -e "$f" ] || continue
     k=$(basename "$f" .core)
-    [ -s "$tmp/j/$k.shape" ] || { echo "FAIL $k: --core-json succeeded but --emit=kindshape did not"; exit 1; }
+    [ -s "$tmp/j/$k.shape" ] || { echo "FAIL $k: --core-json succeeded but the shape (scripts/kindshape.ts) is empty"; exit 1; }
     echo "$k" >> "$tmp/keys"
     cat "$tmp/j/$k.want" >> "$tmp/want"
     { cat "$tmp/j/$k.shape"; echo; } >> "$tmp/shape"

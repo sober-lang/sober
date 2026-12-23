@@ -38,10 +38,10 @@ type Policy struct {
 
 方針（省いたフィールド・nil は既定）: password = SCRAM の password（URL には書かない・"" = 無し — サーバが SCRAM を求めれば 28P01 で断られる）・extraRoots = 焼き込みの WebPKI のルートに足す起点（私的 PKI — tls.ParseRoots の値）・timeout = 1 回の呼び出し〔Open の握手と認証・Query / Exec / Script の往復 — Query は k の時間も含む〕の期限 ns・既定 30 秒・1 ns〜2^62 ns の外は panic(arg.OutOfRange)・maxRow = 1 つのメッセージ〔行〕の上限バイト・既定 16 MiB・1〜1 GiB の外は panic(arg.OutOfRange)・appName = application\_name〔既定 "sober"〕・dangerouslyPlaintext = TLS を使わない・dangerouslyAllowNoChannelBinding = TLS の上で SCRAM-SHA-256-PLUS を出さないサーバ〔PgBouncer 等〕も受ける・dangerouslyAllowTls12 = TLS 1.2 も申し出る（どれも既定は安全な側 — 綴りで緩めたことが grep で拾え、check が毎回警告する）
 
-## Server
+## ErrorResponse
 
 ```sober
-type Server error {
+type ErrorResponse error {
     code string
     message string
     detail string
@@ -52,21 +52,47 @@ type Server error {
 
 サーバの ErrorResponse（code = SQLSTATE — 一意制約違反 23505・password 違い 28P01・直列化の失敗 40001 ほか）。message / detail / hint = 人に見せる文面（hint = サーバの直し方の提案 — 無ければ ""）・constraint = 違反した制約の名前
 
-## Auth
+## UnsupportedAuthMethod
 
 ```sober
-type Auth error
+type UnsupportedAuthMethod error {
+    code int
+}
 ```
 
-認証が成り立たない（SCRAM の方式が無い・サーバの署名が合わない・SCRAM 以外の方式を求められた）
+サーバが、std/pg の受けられない認証の方式しか出さない（code = 求められた方式の番号: 3 = 平文のパスワード・5 = MD5・10 = SASL でSCRAM-SHA-256 が無い ほか）。サーバの認証の設定を SCRAM-SHA-256 にする。パスワードの誤りはこれでなく ErrorResponse（28P01）で届く
 
-## Tls
+## ChannelBindingMissing
 
 ```sober
-type Tls error
+type ChannelBindingMissing error
 ```
 
-TLS が張れない（サーバが SSLRequest を断った・証明書の検証・握手の失敗）
+TLS の接続で、サーバが SCRAM-SHA-256-PLUS（チャネルバインディング）を出さない。TLS を終端する中間者の疑いがある。PLUS に対応しない中継（接続プーラーなど）を挟む構成でも起きる。その構成だけ Policy の dangerouslyAllowNoChannelBinding で緩める
+
+## ServerSignatureMismatch
+
+```sober
+type ServerSignatureMismatch error
+```
+
+SCRAM の最後でサーバの署名が合わない（相手はパスワードを知らない。偽のサーバか中間者の疑い）
+
+## TlsNotOffered
+
+```sober
+type TlsNotOffered error
+```
+
+サーバが TLS を出さない（SSLRequest を断った）。サーバの TLS の設定を直すか、平文で繋ぐなら Policy の dangerouslyPlaintext
+
+## HandshakeFailed
+
+```sober
+type HandshakeFailed error
+```
+
+TLS の握手が失敗した（証明書の検証・相手の alert・record の形の誤り）
 
 ## Closed
 
@@ -74,36 +100,52 @@ TLS が張れない（サーバが SSLRequest を断った・証明書の検証�
 type Closed error
 ```
 
-接続が使えない（相手が閉じた・期限切れや壊れたレスポンスの後）
+接続が使えない（相手が閉じた・接続を拒んだ・期限切れや壊れたレスポンスの後の再使用・io.Denied や io.Other の失敗）
 
-## Protocol
+## ProtocolViolation
 
 ```sober
-type Protocol error
+type ProtocolViolation error
 ```
 
 サーバのレスポンスが wire protocol の形でない
 
-## BadUrl
+## MalformedUrl
 
 ```sober
-type BadUrl error
+type MalformedUrl error
 ```
 
-URL が読めない（形・port・password や クエリを含む — password は Policy に）
+URL の形が読めない（scheme・クエリや fragment を含む・user が無い・% の復号・IPv6 の角括弧・port・host や db の形）
 
-## Dns
+## PasswordInUrl
 
 ```sober
-type Dns error
+type PasswordInUrl error
 ```
 
-名前が引けない
+URL に password を書いた（user:password@）。password は Policy に渡す。password つきの URL は、先に SplitUrl で分ける
 
-## BadArg
+## TwoPasswords
 
 ```sober
-type BadArg error {
+type TwoPasswords error
+```
+
+SplitUrl の URL と policy: の両方に password がある（どちらを使うかを決めない。片方にする）
+
+## NoHost
+
+```sober
+type NoHost error
+```
+
+ホストの名前が引けない
+
+## ArgTypeMismatch
+
+```sober
+type ArgTypeMismatch error {
     index int
     oid int
 }
@@ -180,6 +222,7 @@ type Row struct {
     cells []int
     oids []int
     fmts []int
+    seal rowSeal
 }
 ```
 
@@ -188,54 +231,55 @@ type Row struct {
 フィールド:
 
 - `cells` — 列ごとの [body の中の値の位置, 長さ（-1 = NULL）]
+- `seal` — 封（外では欄つきのリテラルを書けない — body・cells を書いた偽物は、ColString が UTF-8 を確かめていないバイト列を string にする）
 
 ## Open
 
 ```sober
-@errors(BadUrl, Dns, Tls, Auth, Server, Protocol, Closed, io.Expired)
+@errors(MalformedUrl, PasswordInUrl, NoHost, TlsNotOffered, HandshakeFailed, UnsupportedAuthMethod, ChannelBindingMissing, ServerSignatureMismatch, ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Open(at string, k func(c Conn), policy Policy?) error?
 ```
 
 at（URL "postgres://user@host[:port]/db" — "postgresql://" も・port の既定 5432・db の既定 = user）の PostgreSQL へ繋ぎ、認証まで済ませて Conn を k に渡す（k が返ったら Terminate して閉じる）。既定は TLS（SSLRequest → 検証つき TLS 1.3）+ SCRAM-SHA-256-PLUS。k の中の誤りは k の中で受ける
 
-失敗のラベル: [`BadUrl`](#badurl)・[`Dns`](#dns)・[`Tls`](#tls)・[`Auth`](#auth)・[`Server`](#server)・[`Protocol`](#protocol)・[`Closed`](#closed)・`io.Expired`
+失敗のラベル: [`MalformedUrl`](#malformedurl)・[`PasswordInUrl`](#passwordinurl)・[`NoHost`](#nohost)・[`TlsNotOffered`](#tlsnotoffered)・[`HandshakeFailed`](#handshakefailed)・[`UnsupportedAuthMethod`](#unsupportedauthmethod)・[`ChannelBindingMissing`](#channelbindingmissing)・[`ServerSignatureMismatch`](#serversignaturemismatch)・[`ErrorResponse`](#errorresponse)・[`ProtocolViolation`](#protocolviolation)・[`Closed`](#closed)・`io.Timeout`・`io.Expired`
 
 ## Query
 
 ```sober
-@errors(Server, Protocol, Closed, BadArg, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, ArgTypeMismatch, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Query(c Conn, sql string, k func(r Row), args ([]Value)?) error?
 ```
 
 行を 1 行ずつ k に渡す呼び出し形の生成元: `for r <- pg.Query(c, sql, args: …)? { … }`。本体の `?` / return / break で抜けると、残りの行を読み捨てて接続を使える状態に戻す（生成元の defer）。sql は const 仮引数。本体の中から同じ Conn を使うと panic(Reentered) — 行を読み切ってから使うか、別の接続で
 
-失敗のラベル: [`Server`](#server)・[`Protocol`](#protocol)・[`Closed`](#closed)・[`BadArg`](#badarg)・`io.Expired`
+失敗のラベル: [`ErrorResponse`](#errorresponse)・[`ProtocolViolation`](#protocolviolation)・[`Closed`](#closed)・[`ArgTypeMismatch`](#argtypemismatch)・`io.Timeout`・`io.Expired`
 
 ## Exec
 
 ```sober
-@errors(Server, Protocol, Closed, BadArg, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, ArgTypeMismatch, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Exec(c Conn, sql string, args ([]Value)?) (int, error?)
 ```
 
 文を 1 つ実行して影響行数（CommandComplete の数 — 行を返す文は返した行の数）を返す。sql は const 仮引数
 
-失敗のラベル: [`Server`](#server)・[`Protocol`](#protocol)・[`Closed`](#closed)・[`BadArg`](#badarg)・`io.Expired`
+失敗のラベル: [`ErrorResponse`](#errorresponse)・[`ProtocolViolation`](#protocolviolation)・[`Closed`](#closed)・[`ArgTypeMismatch`](#argtypemismatch)・`io.Timeout`・`io.Expired`
 
 ## Script
 
 ```sober
-@errors(Server, Protocol, Closed, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Script(c Conn, sql string) error?
 ```
 
 複数の文（; 区切り — migration 用・引数なし）を simple query で 1 回に送る。最初の誤りで止まる（サーバの振る舞い）。sql は const 仮引数
 
-失敗のラベル: [`Server`](#server)・[`Protocol`](#protocol)・[`Closed`](#closed)・`io.Expired`
+失敗のラベル: [`ErrorResponse`](#errorresponse)・[`ProtocolViolation`](#protocolviolation)・[`Closed`](#closed)・`io.Timeout`・`io.Expired`
 
 ## Pool
 
@@ -253,26 +297,26 @@ type Pool struct {
 ## OpenPool
 
 ```sober
-@errors(BadUrl)
+@errors(MalformedUrl, PasswordInUrl)
 @effects(block, io, panic, nondet)
 func OpenPool(at string, k func(p Pool), size int?, wait int?, policy Policy?) error?
 ```
 
-at（Open と同じ URL・Policy）の接続を最大 size 本（既定 10・1 未満は 1）まで張って共有するプールを k に渡す。k が返ったら待機の接続に Terminate を送って全部閉じる。wait = With が空きを待つ上限（ns・既定 30 秒 — 越えたら io.Expired）。接続は With の初めての借りで張る（OpenPool は繋がない）
+at（Open と同じ URL・Policy）の接続を最大 size 本（既定 10・1 未満は 1）まで張って共有するプールを k に渡す。k が返ったら待機の接続に Terminate を送って全部閉じる。wait = With が空きを待つ上限（ns・既定 30 秒 — 越えたら io.Timeout。包む期限が過ぎていたら io.Expired）。接続は With の初めての借りで張る（OpenPool は繋がない）
 
-失敗のラベル: [`BadUrl`](#badurl)
+失敗のラベル: [`MalformedUrl`](#malformedurl)・[`PasswordInUrl`](#passwordinurl)
 
 ## With
 
 ```sober
-@errors(Dns, Tls, Auth, Server, Protocol, Closed, io.Expired)
+@errors(NoHost, TlsNotOffered, HandshakeFailed, UnsupportedAuthMethod, ChannelBindingMissing, ServerSignatureMismatch, ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func With(p Pool, k func(c Conn)) error?
 ```
 
 p から接続を 1 本借りて k に渡す（待機が無く張れる本数も尽きていれば、返されるまで来た順に待つ）。k の中の誤りは k の中で受ける。k が普通に返り、接続が使える状態（トランザクションの外・読み残しなし）なら預け直す — それ以外は閉じる
 
-失敗のラベル: [`Dns`](#dns)・[`Tls`](#tls)・[`Auth`](#auth)・[`Server`](#server)・[`Protocol`](#protocol)・[`Closed`](#closed)・`io.Expired`
+失敗のラベル: [`NoHost`](#nohost)・[`TlsNotOffered`](#tlsnotoffered)・[`HandshakeFailed`](#handshakefailed)・[`UnsupportedAuthMethod`](#unsupportedauthmethod)・[`ChannelBindingMissing`](#channelbindingmissing)・[`ServerSignatureMismatch`](#serversignaturemismatch)・[`ErrorResponse`](#errorresponse)・[`ProtocolViolation`](#protocolviolation)・[`Closed`](#closed)・`io.Timeout`・`io.Expired`
 
 ## Col
 
@@ -488,7 +532,7 @@ k の中で文の誤りを握りつぶしたまま k が普通に終わった（
 ## Tx
 
 ```sober
-@errors(Server, Protocol, Closed, Aborted, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, Aborted, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Tx(c Conn, k func(c Conn), isolation Isolation?, readOnly bool?) error?
 ```
@@ -502,7 +546,24 @@ pg.Tx(c, (tc) => {
 }, isolation: pg.Serializable)?
 ```
 
-失敗のラベル: [`Server`](#server)・[`Protocol`](#protocol)・[`Closed`](#closed)・[`Aborted`](#aborted)・`io.Expired`
+失敗のラベル: [`ErrorResponse`](#errorresponse)・[`ProtocolViolation`](#protocolviolation)・[`Closed`](#closed)・[`Aborted`](#aborted)・`io.Timeout`・`io.Expired`
+
+## SplitUrl
+
+```sober
+@errors(MalformedUrl, TwoPasswords)
+@effects()
+func SplitUrl(u string, policy Policy?) (string, Policy, error?)
+```
+
+password つきの URL u（"postgres://user:pass@host[:port]/db"。環境変数 DATABASE\_URL などの形）を、Open・OpenPool に渡す password の無い URL と、policy（省略 = Policy{}。Open・OpenPool の policy: の既定と同じ）の password のフィールド（@secret）に password を入れた Policy に分ける（password は percent-encoding を戻す・ほかのフィールドは policy のまま）。URL に password が無ければ u と policy をそのまま返す。userinfo に ':' があれば、空でも password ありと数える。分けた後の URL が読めなければ MalformedUrl。password が URL と policy の両方にあれば TwoPasswords（どちらかを黙って勝たせない）:
+
+```sober
+at, pol := pg.SplitUrl(url, policy: pg.Policy{appName: "shop"})?   // url = os.Getenv("DATABASE_URL") の値（nil を除いた string）
+pg.OpenPool(at, (p) => serve(p), policy: pol)?
+```
+
+失敗のラベル: [`MalformedUrl`](#malformedurl)・[`TwoPasswords`](#twopasswords)
 
 ## Value
 

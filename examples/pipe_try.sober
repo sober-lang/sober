@@ -1,0 +1,109 @@
+package main
+
+// パイプの段の `?`: `x |> f(a)?` は `f(x, a)?`。段の結果に掛かり、値は次の段の左になる。errorなら、残りの段を評価せずに囲む関数から返す
+
+import "std/convert"
+import "std/utf8"
+
+type TooBig error {
+    n int
+}
+
+func parse(s string) (int, error?) {
+    return convert.ParseInt(s)?, nil
+}
+
+func small(n int, max int) (int, error?) {
+    if n > max {
+        return 0, TooBig{n: n}
+    }
+    return n, nil
+}
+
+func split(n int) (int, int) {
+    return n / 2, n - n / 2
+}
+
+func twice(n int) int {
+    println("twice", n)
+    return n * 2
+}
+
+// 段の途中の `?`・穴・包み替え
+func chain(s string) (int, error?) {
+    return s |> parse? |> small(_, 10)? |> twice, nil
+}
+
+func plain(s string) (int, error?) {
+    return twice(small(parse(s)?, 10)?), nil
+}
+
+func wrap(s string) (int, error?) {
+    n := s |> parse()? TooBig{n: -1}
+    return n, nil
+}
+
+// 左が多値の段
+func pair(n int) (int, error?) {
+    m := split(n) |> small(_, _)?
+    return m, nil
+}
+
+// 左が多値で、`?` の後の結果も2つ以上の段（regionを持つ値も）
+func words(s string) (string, []int) {
+    return s + "!", []int{1, 2}
+}
+
+func both(a string, b []int, ok bool) (string, []int, error?) {
+    if !ok {
+        return "", []int{}, TooBig{n: 0}
+    }
+    return a + "?", append(append([]int{}, b[1]), 9), nil
+}
+
+func join(a string, b []int) string {
+    return "${a}${len(b)}${b[0]}"
+}
+
+func multi(s string, ok bool) (string, error?) {
+    a, b := words(s) |> both(_, _, true)?
+    c := words(s) |> both(_, _, ok)? TooBig{n: 1} |> join(_, _)
+    return "${join(a, b)} ${c}", nil
+}
+
+func size(v utf8.View) int {
+    return len(utf8.Bytes(v))
+}
+
+// 外のpackageの封の型（utf8.View）: 段の `?` で受けた値はそのまま次の段へ流せる。名前で受けると `T?`（docs/spec/07-errors E-3）
+func sealed(b []byte) (int, error?) {
+    v, e := b |> utf8.Check
+    println(if v == nil { "nil" } else { "view" }, e == nil)
+    return b |> utf8.Check()? |> size, nil
+}
+
+func show(r int, e error?) string {
+    return switch e {
+    case nil: "ok ${r}"
+    case TooBig{n}: "too big ${n}"
+    default: "error"
+    }
+}
+
+func main() {
+    xs := []string{"4", "12", "x"}
+    for s <- xs {
+        a, ae := chain(s)
+        b, be := plain(s)
+        println(show(a, ae), show(b, be))
+        w, we := wrap(s)
+        println(show(w, we))
+    }
+    p, pe := pair(7)
+    println(show(p, pe))
+    println(chain("x") catch -1)
+    println(sealed(bytes("ab")) catch -2)
+    println(sealed([]byte{255}) catch -2)
+    println(multi("x", true) catch "bad")
+    println(multi("x", false) catch "bad")
+}

@@ -1,0 +1,30 @@
+package main
+
+// The state of a domain holds a @scoped value that captures no domain
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        d := task.NewDomain(s, Reg{h: (k) => k + 1, n: 5})
+        x := task.Update(d, (st mut Reg) => {
+            st.n += 1
+            st.n
+        })
+        f := task.Read(d, (st Reg) => st.h)
+        x + f(10)
+    })
+    println("${r} ${e == nil}")
+}

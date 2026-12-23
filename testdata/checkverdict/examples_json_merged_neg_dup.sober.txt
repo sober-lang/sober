@@ -1,0 +1,2 @@
+sober: load error at examples/json_merged_neg_dup.sober:17:24: json.Merged[A, B] writes the fields of A and B into one JSON object, and both have a field named `total`: rename one of them
+exit=1

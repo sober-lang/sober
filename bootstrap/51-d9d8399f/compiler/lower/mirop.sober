@@ -1,0 +1,3003 @@
+package lower
+
+// 生成物（scripts/mirgen.ts）。手で直さない: x86.soberの符号化の関数を足したり引数を変えたら、`node scripts/mirgen.ts` で作り直す。
+// m〈名前〉 = x86.〈名前〉 と同じ引数でMIRの命令を1つ書く（MIRが立っていなければ、その場で符号化する）。mcEncOp = 命令を1つ符号化する
+
+import "x86"
+
+// 種類の番号の始め（これより小さい番号は疑似命令）
+const MOP_FIRST = 32
+const MOP_Mfence = 32
+const MOP_Lfence = 33
+const MOP_Rdtscp = 34
+const MOP_Rdtsc = 35
+const MOP_PrefetchT0Rax = 36
+const MOP_Pause = 37
+const MOP_RepStosq = 38
+const MOP_RepMovsb = 39
+const MOP_RepMovsq = 40
+const MOP_JrcxzRel8 = 41
+const MOP_Cpuid = 42
+const MOP_AndAlCl = 43
+const MOP_OrAlCl = 44
+const MOP_Cqo = 45
+const MOP_MovzxRaxAl = 46
+const MOP_JmpRel32 = 47
+const MOP_CallRel32 = 48
+const MOP_Leave = 49
+const MOP_Ret = 50
+const MOP_Syscall = 51
+const MOP_Ud2 = 52
+const MOP_LeaRegRip = 53
+const MOP_PushReg = 54
+const MOP_PopReg = 55
+const MOP_NegReg = 56
+const MOP_ShlRegCl = 57
+const MOP_SarRegCl = 58
+const MOP_SetccCl = 59
+const MOP_MulReg = 60
+const MOP_ImulReg1 = 61
+const MOP_IdivReg = 62
+const MOP_SetccAl = 63
+const MOP_JccRel32 = 64
+const MOP_JccRel8 = 65
+const MOP_JmpReg = 66
+const MOP_CallReg = 67
+const MOP_MovRegImm32 = 68
+const MOP_MovReg32Imm32 = 69
+const MOP_MovRegImm64 = 70
+const MOP_MovRegReg = 71
+const MOP_MovRegReg32 = 72
+const MOP_MovRegFs = 73
+const MOP_MovChMem8 = 74
+const MOP_MovMem8Ch = 75
+const MOP_AddRegReg = 76
+const MOP_SubRegReg = 77
+const MOP_AndRegReg = 78
+const MOP_OrRegReg = 79
+const MOP_XorRegReg = 80
+const MOP_CmpRegReg = 81
+const MOP_ImulRegReg = 82
+const MOP_AddRegImm = 83
+const MOP_SubRegImm = 84
+const MOP_CmpRegImm = 85
+const MOP_TestRegImm = 86
+const MOP_OrRegImm = 87
+const MOP_AndRegImm = 88
+const MOP_ShlRegImm = 89
+const MOP_ShrRegImm = 90
+const MOP_AdcxRR = 91
+const MOP_AdoxRR = 92
+const MOP_SbbRegReg = 93
+const MOP_SarRegImm = 94
+const MOP_MovdqaXX = 95
+const MOP_PcmpeqbXX = 96
+const MOP_PcmpgtbXX = 97
+const MOP_PxorXX = 98
+const MOP_PorXX = 99
+const MOP_PsubbXX = 100
+const MOP_PsadbwXX = 101
+const MOP_PunpcklqdqXX = 102
+const MOP_PunpckldqXX = 103
+const MOP_PminubXX = 104
+const MOP_PmovmskbRX = 105
+const MOP_PandnXX = 106
+const MOP_PslldqXI = 107
+const MOP_PsrldqXI = 108
+const MOP_PandXX = 109
+const MOP_PsrlqXI = 110
+const MOP_Sha256rnds2XX = 111
+const MOP_Sha256msg1XX = 112
+const MOP_Sha256msg2XX = 113
+const MOP_AesencXX = 114
+const MOP_AesenclastXX = 115
+const MOP_AesdecXX = 116
+const MOP_AesdeclastXX = 117
+const MOP_AesimcXX = 118
+const MOP_PshufbXX = 119
+const MOP_PslldXI = 120
+const MOP_PsrldXI = 121
+const MOP_PsradXI = 122
+const MOP_PadddXX = 123
+const MOP_MovqXR = 124
+const MOP_MovqRX = 125
+const MOP_MovapdXX = 126
+const MOP_AddsdXX = 127
+const MOP_SubsdXX = 128
+const MOP_MulsdXX = 129
+const MOP_DivsdXX = 130
+const MOP_SqrtsdXX = 131
+const MOP_UcomisdXX = 132
+const MOP_Cvtsi2sdXR = 133
+const MOP_Cvttsd2siRX = 134
+const MOP_AddpdXX = 135
+const MOP_SubpdXX = 136
+const MOP_MulpdXX = 137
+const MOP_DivpdXX = 138
+const MOP_SqrtpdXX = 139
+const MOP_UnpcklpdXX = 140
+const MOP_UnpckhpdXX = 141
+const MOP_BsfRR = 142
+const MOP_CmoveRR = 143
+const MOP_SetccReg = 144
+const MOP_MovzxReg32Reg8 = 145
+const MOP_MovRegMem = 146
+const MOP_LockXaddMemReg = 147
+const MOP_XchgMemReg = 148
+const MOP_LockCmpxchgMemReg = 149
+const MOP_LeaRegMem = 150
+const MOP_MovMemReg = 151
+const MOP_MovMemImm32 = 152
+const MOP_MovMem8Reg = 153
+const MOP_MovzxRegMem8 = 154
+const MOP_MovzxRegMem16 = 155
+const MOP_MovMem16Reg = 156
+const MOP_MovRegMem32 = 157
+const MOP_MovMem32Reg = 158
+const MOP_AddRegMem = 159
+const MOP_SubRegMem = 160
+const MOP_AndRegMem = 161
+const MOP_OrRegMem = 162
+const MOP_XorRegMem = 163
+const MOP_CmpRegMem = 164
+const MOP_ImulRegMem = 165
+const MOP_ImulRegRegImm = 166
+const MOP_MulxRRR = 167
+const MOP_PclmulqdqXXI = 168
+const MOP_PalignrXXI = 169
+const MOP_AeskeygenassistXXI = 170
+const MOP_PshufdXXI = 171
+const MOP_MovsdXMem = 172
+const MOP_MovsdMemX = 173
+const MOP_MovdquXMemSib = 174
+const MOP_MovdquXMem = 175
+const MOP_MovdquMemX = 176
+const MOP_MovqXMem = 177
+const MOP_MovqMemX = 178
+const MOP_MovdXMem = 179
+const MOP_MovdMemX = 180
+const MOP_MovupdXMem = 181
+const MOP_MovupdMemX = 182
+const MOP_LeaRegSib = 183
+const MOP_MovdquXSib = 184
+const MOP_MovdquSibX = 185
+const MOP_MovqXSib = 186
+const MOP_MovqSibX = 187
+const MOP_MovdXSib = 188
+const MOP_MovdSibX = 189
+const MOP_MovRegMemSib = 190
+const MOP_MovMemRegSib = 191
+const MOP_MovzxRegMem8Sib = 192
+const MOP_MovMem8RegSib = 193
+const MOP_MovzxRegMem16Sib = 194
+const MOP_MovMem16RegSib = 195
+const MOP_MovRegMem32Sib = 196
+const MOP_MovMem32RegSib = 197
+const MOP_AdcxRM = 198
+const MOP_AdoxRM = 199
+const MOP_MovsdXMemSib = 200
+const MOP_MovsdMemXSib = 201
+const MOP_MulxRM = 202
+
+func mMovRegImm32(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovRegImm32
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovRegImm32(mut c.b, a0, a1)
+    }
+}
+
+func mMovReg32Imm32(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovReg32Imm32
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovReg32Imm32(mut c.b, a0, a1)
+    }
+}
+
+func mMovRegImm64(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovRegImm64
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovRegImm64(mut c.b, a0, a1)
+    }
+}
+
+func mMovRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mMovRegReg32(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovRegReg32
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovRegReg32(mut c.b, a0, a1)
+    }
+}
+
+func mMovRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovRegFs(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovRegFs
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovRegFs(mut c.b, a0, a1)
+    }
+}
+
+func mLockXaddMemReg(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_LockXaddMemReg
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.LockXaddMemReg(mut c.b, a0, a1, a2)
+    }
+}
+
+func mXchgMemReg(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_XchgMemReg
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.XchgMemReg(mut c.b, a0, a1, a2)
+    }
+}
+
+func mLockCmpxchgMemReg(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_LockCmpxchgMemReg
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.LockCmpxchgMemReg(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMfence(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Mfence
+    } else {
+        x86.Mfence(mut c.b)
+    }
+}
+
+func mLfence(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Lfence
+    } else {
+        x86.Lfence(mut c.b)
+    }
+}
+
+func mRdtscp(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Rdtscp
+    } else {
+        x86.Rdtscp(mut c.b)
+    }
+}
+
+func mRdtsc(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Rdtsc
+    } else {
+        x86.Rdtsc(mut c.b)
+    }
+}
+
+func mPrefetchT0Rax(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_PrefetchT0Rax
+    } else {
+        x86.PrefetchT0Rax(mut c.b)
+    }
+}
+
+func mPause(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Pause
+    } else {
+        x86.Pause(mut c.b)
+    }
+}
+
+func mLeaRegRip(c mut XCode, a0 int) int {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_LeaRegRip
+        c.m[c.n - 1] = a0
+        return mcHereD(mut c, -4)
+    }
+    return x86.LeaRegRip(mut c.b, a0)
+}
+
+func mLeaRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_LeaRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.LeaRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovMemReg(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovMemReg
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovMemReg(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovMemImm32(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovMemImm32
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovMemImm32(mut c.b, a0, a1, a2)
+    }
+}
+
+func mLeaRegSib(c mut XCode, a0 int, a1 int, a2 int, a3 int) {
+    if c.on {
+        mcIns(mut c, 5)
+        c.m[c.n - 5] = MOP_LeaRegSib
+        c.m[c.n - 4] = a0
+        c.m[c.n - 3] = a1
+        c.m[c.n - 2] = a2
+        c.m[c.n - 1] = a3
+    } else {
+        x86.LeaRegSib(mut c.b, a0, a1, a2, a3)
+    }
+}
+
+func mMovRegMemSib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovRegMemSib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovRegMemSib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovMemRegSib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovMemRegSib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovMemRegSib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovzxRegMem8Sib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovzxRegMem8Sib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovzxRegMem8Sib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovMem8RegSib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovMem8RegSib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovMem8RegSib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovMem8Reg(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovMem8Reg
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovMem8Reg(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovChMem8(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovChMem8
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovChMem8(mut c.b, a0, a1)
+    }
+}
+
+func mMovMem8Ch(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovMem8Ch
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovMem8Ch(mut c.b, a0, a1)
+    }
+}
+
+func mMovzxRegMem8(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovzxRegMem8
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovzxRegMem8(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovzxRegMem16(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovzxRegMem16
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovzxRegMem16(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovzxRegMem16Sib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovzxRegMem16Sib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovzxRegMem16Sib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovMem16Reg(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovMem16Reg
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovMem16Reg(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovMem16RegSib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovMem16RegSib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovMem16RegSib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovRegMem32(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovRegMem32
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovRegMem32(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovRegMem32Sib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovRegMem32Sib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovRegMem32Sib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovMem32Reg(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovMem32Reg
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovMem32Reg(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovMem32RegSib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovMem32RegSib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovMem32RegSib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mRepStosq(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_RepStosq
+    } else {
+        x86.RepStosq(mut c.b)
+    }
+}
+
+func mRepMovsb(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_RepMovsb
+    } else {
+        x86.RepMovsb(mut c.b)
+    }
+}
+
+func mRepMovsq(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_RepMovsq
+    } else {
+        x86.RepMovsq(mut c.b)
+    }
+}
+
+func mPushReg(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_PushReg
+        c.m[c.n - 1] = a0
+    } else {
+        x86.PushReg(mut c.b, a0)
+    }
+}
+
+func mPopReg(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_PopReg
+        c.m[c.n - 1] = a0
+    } else {
+        x86.PopReg(mut c.b, a0)
+    }
+}
+
+func mAddRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AddRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AddRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mSubRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SubRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SubRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mAndRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AndRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AndRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mOrRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_OrRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.OrRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mXorRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_XorRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.XorRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mCmpRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_CmpRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.CmpRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mImulRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_ImulRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.ImulRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mAddRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_AddRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.AddRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mSubRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_SubRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.SubRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mAndRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_AndRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.AndRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mOrRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_OrRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.OrRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mXorRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_XorRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.XorRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mCmpRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_CmpRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.CmpRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mImulRegMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_ImulRegMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.ImulRegMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mImulRegRegImm(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_ImulRegRegImm
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.ImulRegRegImm(mut c.b, a0, a1, a2)
+    }
+}
+
+func mAddRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AddRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AddRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mSubRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SubRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SubRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mCmpRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_CmpRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.CmpRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mTestRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_TestRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.TestRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mOrRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_OrRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.OrRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mAndRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AndRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AndRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mNegReg(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_NegReg
+        c.m[c.n - 1] = a0
+    } else {
+        x86.NegReg(mut c.b, a0)
+    }
+}
+
+func mShlRegCl(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_ShlRegCl
+        c.m[c.n - 1] = a0
+    } else {
+        x86.ShlRegCl(mut c.b, a0)
+    }
+}
+
+func mSarRegCl(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_SarRegCl
+        c.m[c.n - 1] = a0
+    } else {
+        x86.SarRegCl(mut c.b, a0)
+    }
+}
+
+func mShlRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_ShlRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.ShlRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mShrRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_ShrRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.ShrRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mMulxRRR(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MulxRRR
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MulxRRR(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMulxRM(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int, a5 int) {
+    if c.on {
+        mcIns(mut c, 7)
+        c.m[c.n - 7] = MOP_MulxRM
+        c.m[c.n - 6] = a0
+        c.m[c.n - 5] = a1
+        c.m[c.n - 4] = a2
+        c.m[c.n - 3] = a3
+        c.m[c.n - 2] = a4
+        c.m[c.n - 1] = a5
+    } else {
+        x86.MulxRM(mut c.b, a0, a1, a2, a3, a4, a5)
+    }
+}
+
+func mAdcxRR(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AdcxRR
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AdcxRR(mut c.b, a0, a1)
+    }
+}
+
+func mAdoxRR(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AdoxRR
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AdoxRR(mut c.b, a0, a1)
+    }
+}
+
+func mAdcxRM(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_AdcxRM
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.AdcxRM(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mAdoxRM(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_AdoxRM
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.AdoxRM(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mSbbRegReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SbbRegReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SbbRegReg(mut c.b, a0, a1)
+    }
+}
+
+func mJrcxzRel8(c mut XCode) int {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_JrcxzRel8
+        return mcHereD(mut c, -1)
+    }
+    return x86.JrcxzRel8(mut c.b)
+}
+
+func mSarRegImm(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SarRegImm
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SarRegImm(mut c.b, a0, a1)
+    }
+}
+
+func mMovdqaXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovdqaXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovdqaXX(mut c.b, a0, a1)
+    }
+}
+
+func mPcmpeqbXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PcmpeqbXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PcmpeqbXX(mut c.b, a0, a1)
+    }
+}
+
+func mPcmpgtbXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PcmpgtbXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PcmpgtbXX(mut c.b, a0, a1)
+    }
+}
+
+func mPxorXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PxorXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PxorXX(mut c.b, a0, a1)
+    }
+}
+
+func mPorXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PorXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PorXX(mut c.b, a0, a1)
+    }
+}
+
+func mPsubbXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PsubbXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PsubbXX(mut c.b, a0, a1)
+    }
+}
+
+func mPsadbwXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PsadbwXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PsadbwXX(mut c.b, a0, a1)
+    }
+}
+
+func mPunpcklqdqXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PunpcklqdqXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PunpcklqdqXX(mut c.b, a0, a1)
+    }
+}
+
+func mPunpckldqXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PunpckldqXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PunpckldqXX(mut c.b, a0, a1)
+    }
+}
+
+func mPminubXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PminubXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PminubXX(mut c.b, a0, a1)
+    }
+}
+
+func mPmovmskbRX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PmovmskbRX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PmovmskbRX(mut c.b, a0, a1)
+    }
+}
+
+func mPandnXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PandnXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PandnXX(mut c.b, a0, a1)
+    }
+}
+
+func mPslldqXI(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PslldqXI
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PslldqXI(mut c.b, a0, a1)
+    }
+}
+
+func mPsrldqXI(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PsrldqXI
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PsrldqXI(mut c.b, a0, a1)
+    }
+}
+
+func mPandXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PandXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PandXX(mut c.b, a0, a1)
+    }
+}
+
+func mPsrlqXI(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PsrlqXI
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PsrlqXI(mut c.b, a0, a1)
+    }
+}
+
+func mPclmulqdqXXI(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_PclmulqdqXXI
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.PclmulqdqXXI(mut c.b, a0, a1, a2)
+    }
+}
+
+func mSha256rnds2XX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_Sha256rnds2XX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.Sha256rnds2XX(mut c.b, a0, a1)
+    }
+}
+
+func mSha256msg1XX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_Sha256msg1XX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.Sha256msg1XX(mut c.b, a0, a1)
+    }
+}
+
+func mSha256msg2XX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_Sha256msg2XX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.Sha256msg2XX(mut c.b, a0, a1)
+    }
+}
+
+func mPalignrXXI(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_PalignrXXI
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.PalignrXXI(mut c.b, a0, a1, a2)
+    }
+}
+
+func mAesencXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AesencXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AesencXX(mut c.b, a0, a1)
+    }
+}
+
+func mAesenclastXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AesenclastXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AesenclastXX(mut c.b, a0, a1)
+    }
+}
+
+func mAesdecXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AesdecXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AesdecXX(mut c.b, a0, a1)
+    }
+}
+
+func mAesdeclastXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AesdeclastXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AesdeclastXX(mut c.b, a0, a1)
+    }
+}
+
+func mAesimcXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AesimcXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AesimcXX(mut c.b, a0, a1)
+    }
+}
+
+func mPshufbXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PshufbXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PshufbXX(mut c.b, a0, a1)
+    }
+}
+
+func mAeskeygenassistXXI(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_AeskeygenassistXXI
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.AeskeygenassistXXI(mut c.b, a0, a1, a2)
+    }
+}
+
+func mPshufdXXI(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_PshufdXXI
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.PshufdXXI(mut c.b, a0, a1, a2)
+    }
+}
+
+func mPslldXI(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PslldXI
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PslldXI(mut c.b, a0, a1)
+    }
+}
+
+func mPsrldXI(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PsrldXI
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PsrldXI(mut c.b, a0, a1)
+    }
+}
+
+func mPsradXI(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PsradXI
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PsradXI(mut c.b, a0, a1)
+    }
+}
+
+func mPadddXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_PadddXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.PadddXX(mut c.b, a0, a1)
+    }
+}
+
+func mCpuid(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Cpuid
+    } else {
+        x86.Cpuid(mut c.b)
+    }
+}
+
+func mMovqXR(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovqXR
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovqXR(mut c.b, a0, a1)
+    }
+}
+
+func mMovqRX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovqRX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovqRX(mut c.b, a0, a1)
+    }
+}
+
+func mMovapdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovapdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovapdXX(mut c.b, a0, a1)
+    }
+}
+
+func mAddsdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AddsdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AddsdXX(mut c.b, a0, a1)
+    }
+}
+
+func mSubsdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SubsdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SubsdXX(mut c.b, a0, a1)
+    }
+}
+
+func mMulsdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MulsdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MulsdXX(mut c.b, a0, a1)
+    }
+}
+
+func mDivsdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_DivsdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.DivsdXX(mut c.b, a0, a1)
+    }
+}
+
+func mSqrtsdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SqrtsdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SqrtsdXX(mut c.b, a0, a1)
+    }
+}
+
+func mUcomisdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_UcomisdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.UcomisdXX(mut c.b, a0, a1)
+    }
+}
+
+func mCvtsi2sdXR(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_Cvtsi2sdXR
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.Cvtsi2sdXR(mut c.b, a0, a1)
+    }
+}
+
+func mCvttsd2siRX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_Cvttsd2siRX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.Cvttsd2siRX(mut c.b, a0, a1)
+    }
+}
+
+func mSetccCl(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_SetccCl
+        c.m[c.n - 1] = a0
+    } else {
+        x86.SetccCl(mut c.b, a0)
+    }
+}
+
+func mAndAlCl(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_AndAlCl
+    } else {
+        x86.AndAlCl(mut c.b)
+    }
+}
+
+func mOrAlCl(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_OrAlCl
+    } else {
+        x86.OrAlCl(mut c.b)
+    }
+}
+
+func mMovsdXMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovsdXMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovsdXMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovsdMemX(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovsdMemX
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovsdMemX(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovsdXMemSib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovsdXMemSib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovsdXMemSib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovsdMemXSib(c mut XCode, a0 int, a1 int, a2 int, a3 int, a4 int) {
+    if c.on {
+        mcIns(mut c, 6)
+        c.m[c.n - 6] = MOP_MovsdMemXSib
+        c.m[c.n - 5] = a0
+        c.m[c.n - 4] = a1
+        c.m[c.n - 3] = a2
+        c.m[c.n - 2] = a3
+        c.m[c.n - 1] = a4
+    } else {
+        x86.MovsdMemXSib(mut c.b, a0, a1, a2, a3, a4)
+    }
+}
+
+func mMovdquXMemSib(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovdquXMemSib
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovdquXMemSib(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovdquXMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovdquXMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovdquXMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovdquMemX(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovdquMemX
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovdquMemX(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovdquXSib(c mut XCode, a0 int, a1 int, a2 int, a3 int) {
+    if c.on {
+        mcIns(mut c, 5)
+        c.m[c.n - 5] = MOP_MovdquXSib
+        c.m[c.n - 4] = a0
+        c.m[c.n - 3] = a1
+        c.m[c.n - 2] = a2
+        c.m[c.n - 1] = a3
+    } else {
+        x86.MovdquXSib(mut c.b, a0, a1, a2, a3)
+    }
+}
+
+func mMovdquSibX(c mut XCode, a0 int, a1 int, a2 int, a3 int) {
+    if c.on {
+        mcIns(mut c, 5)
+        c.m[c.n - 5] = MOP_MovdquSibX
+        c.m[c.n - 4] = a0
+        c.m[c.n - 3] = a1
+        c.m[c.n - 2] = a2
+        c.m[c.n - 1] = a3
+    } else {
+        x86.MovdquSibX(mut c.b, a0, a1, a2, a3)
+    }
+}
+
+func mMovqXMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovqXMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovqXMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovqMemX(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovqMemX
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovqMemX(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovqXSib(c mut XCode, a0 int, a1 int, a2 int, a3 int) {
+    if c.on {
+        mcIns(mut c, 5)
+        c.m[c.n - 5] = MOP_MovqXSib
+        c.m[c.n - 4] = a0
+        c.m[c.n - 3] = a1
+        c.m[c.n - 2] = a2
+        c.m[c.n - 1] = a3
+    } else {
+        x86.MovqXSib(mut c.b, a0, a1, a2, a3)
+    }
+}
+
+func mMovqSibX(c mut XCode, a0 int, a1 int, a2 int, a3 int) {
+    if c.on {
+        mcIns(mut c, 5)
+        c.m[c.n - 5] = MOP_MovqSibX
+        c.m[c.n - 4] = a0
+        c.m[c.n - 3] = a1
+        c.m[c.n - 2] = a2
+        c.m[c.n - 1] = a3
+    } else {
+        x86.MovqSibX(mut c.b, a0, a1, a2, a3)
+    }
+}
+
+func mMovdXMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovdXMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovdXMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovdMemX(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovdMemX
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovdMemX(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovdXSib(c mut XCode, a0 int, a1 int, a2 int, a3 int) {
+    if c.on {
+        mcIns(mut c, 5)
+        c.m[c.n - 5] = MOP_MovdXSib
+        c.m[c.n - 4] = a0
+        c.m[c.n - 3] = a1
+        c.m[c.n - 2] = a2
+        c.m[c.n - 1] = a3
+    } else {
+        x86.MovdXSib(mut c.b, a0, a1, a2, a3)
+    }
+}
+
+func mMovdSibX(c mut XCode, a0 int, a1 int, a2 int, a3 int) {
+    if c.on {
+        mcIns(mut c, 5)
+        c.m[c.n - 5] = MOP_MovdSibX
+        c.m[c.n - 4] = a0
+        c.m[c.n - 3] = a1
+        c.m[c.n - 2] = a2
+        c.m[c.n - 1] = a3
+    } else {
+        x86.MovdSibX(mut c.b, a0, a1, a2, a3)
+    }
+}
+
+func mMovupdXMem(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovupdXMem
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovupdXMem(mut c.b, a0, a1, a2)
+    }
+}
+
+func mMovupdMemX(c mut XCode, a0 int, a1 int, a2 int) {
+    if c.on {
+        mcIns(mut c, 4)
+        c.m[c.n - 4] = MOP_MovupdMemX
+        c.m[c.n - 3] = a0
+        c.m[c.n - 2] = a1
+        c.m[c.n - 1] = a2
+    } else {
+        x86.MovupdMemX(mut c.b, a0, a1, a2)
+    }
+}
+
+func mAddpdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_AddpdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.AddpdXX(mut c.b, a0, a1)
+    }
+}
+
+func mSubpdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SubpdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SubpdXX(mut c.b, a0, a1)
+    }
+}
+
+func mMulpdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MulpdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MulpdXX(mut c.b, a0, a1)
+    }
+}
+
+func mDivpdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_DivpdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.DivpdXX(mut c.b, a0, a1)
+    }
+}
+
+func mSqrtpdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SqrtpdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SqrtpdXX(mut c.b, a0, a1)
+    }
+}
+
+func mUnpcklpdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_UnpcklpdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.UnpcklpdXX(mut c.b, a0, a1)
+    }
+}
+
+func mUnpckhpdXX(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_UnpckhpdXX
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.UnpckhpdXX(mut c.b, a0, a1)
+    }
+}
+
+func mBsfRR(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_BsfRR
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.BsfRR(mut c.b, a0, a1)
+    }
+}
+
+func mCmoveRR(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_CmoveRR
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.CmoveRR(mut c.b, a0, a1)
+    }
+}
+
+func mCqo(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Cqo
+    } else {
+        x86.Cqo(mut c.b)
+    }
+}
+
+func mMulReg(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_MulReg
+        c.m[c.n - 1] = a0
+    } else {
+        x86.MulReg(mut c.b, a0)
+    }
+}
+
+func mImulReg1(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_ImulReg1
+        c.m[c.n - 1] = a0
+    } else {
+        x86.ImulReg1(mut c.b, a0)
+    }
+}
+
+func mIdivReg(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_IdivReg
+        c.m[c.n - 1] = a0
+    } else {
+        x86.IdivReg(mut c.b, a0)
+    }
+}
+
+func mSetccAl(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_SetccAl
+        c.m[c.n - 1] = a0
+    } else {
+        x86.SetccAl(mut c.b, a0)
+    }
+}
+
+func mSetccReg(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_SetccReg
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.SetccReg(mut c.b, a0, a1)
+    }
+}
+
+func mMovzxReg32Reg8(c mut XCode, a0 int, a1 int) {
+    if c.on {
+        mcIns(mut c, 3)
+        c.m[c.n - 3] = MOP_MovzxReg32Reg8
+        c.m[c.n - 2] = a0
+        c.m[c.n - 1] = a1
+    } else {
+        x86.MovzxReg32Reg8(mut c.b, a0, a1)
+    }
+}
+
+func mMovzxRaxAl(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_MovzxRaxAl
+    } else {
+        x86.MovzxRaxAl(mut c.b)
+    }
+}
+
+func mJmpRel32(c mut XCode) int {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_JmpRel32
+        return mcHereD(mut c, -4)
+    }
+    return x86.JmpRel32(mut c.b)
+}
+
+func mJccRel32(c mut XCode, a0 int) int {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_JccRel32
+        c.m[c.n - 1] = a0
+        return mcHereD(mut c, -4)
+    }
+    return x86.JccRel32(mut c.b, a0)
+}
+
+func mJccRel8(c mut XCode, a0 int) int {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_JccRel8
+        c.m[c.n - 1] = a0
+        return mcHereD(mut c, -1)
+    }
+    return x86.JccRel8(mut c.b, a0)
+}
+
+func mCallRel32(c mut XCode) int {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_CallRel32
+        return mcHereD(mut c, -4)
+    }
+    return x86.CallRel32(mut c.b)
+}
+
+func mJmpReg(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_JmpReg
+        c.m[c.n - 1] = a0
+    } else {
+        x86.JmpReg(mut c.b, a0)
+    }
+}
+
+func mCallReg(c mut XCode, a0 int) {
+    if c.on {
+        mcIns(mut c, 2)
+        c.m[c.n - 2] = MOP_CallReg
+        c.m[c.n - 1] = a0
+    } else {
+        x86.CallReg(mut c.b, a0)
+    }
+}
+
+func mLeave(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Leave
+    } else {
+        x86.Leave(mut c.b)
+    }
+}
+
+func mRet(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Ret
+    } else {
+        x86.Ret(mut c.b)
+    }
+}
+
+func mSyscall(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Syscall
+    } else {
+        x86.Syscall(mut c.b)
+    }
+}
+
+func mUd2(c mut XCode) {
+    if c.on {
+        mcIns(mut c, 1)
+        c.m[c.n - 1] = MOP_Ud2
+    } else {
+        x86.Ud2(mut c.b)
+    }
+}
+
+// 位置kの命令（種類op）を符号化し、次の命令の位置を返す。疑似命令はmcEncPseudo
+func mcEncOp(c mut XCode, op int, k int) int {
+    switch op {
+    case MOP_MovRegImm32:
+        x86.MovRegImm32(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovReg32Imm32:
+        x86.MovReg32Imm32(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovRegImm64:
+        x86.MovRegImm64(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovRegReg:
+        x86.MovRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovRegReg32:
+        x86.MovRegReg32(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovRegMem:
+        x86.MovRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovRegFs:
+        x86.MovRegFs(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_LockXaddMemReg:
+        x86.LockXaddMemReg(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_XchgMemReg:
+        x86.XchgMemReg(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_LockCmpxchgMemReg:
+        x86.LockCmpxchgMemReg(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_Mfence:
+        x86.Mfence(mut c.b)
+        return k + 1
+    case MOP_Lfence:
+        x86.Lfence(mut c.b)
+        return k + 1
+    case MOP_Rdtscp:
+        x86.Rdtscp(mut c.b)
+        return k + 1
+    case MOP_Rdtsc:
+        x86.Rdtsc(mut c.b)
+        return k + 1
+    case MOP_PrefetchT0Rax:
+        x86.PrefetchT0Rax(mut c.b)
+        return k + 1
+    case MOP_Pause:
+        x86.Pause(mut c.b)
+        return k + 1
+    case MOP_LeaRegRip:
+        _ = x86.LeaRegRip(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_LeaRegMem:
+        x86.LeaRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovMemReg:
+        x86.MovMemReg(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovMemImm32:
+        x86.MovMemImm32(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_LeaRegSib:
+        x86.LeaRegSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4])
+        return k + 5
+    case MOP_MovRegMemSib:
+        x86.MovRegMemSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovMemRegSib:
+        x86.MovMemRegSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovzxRegMem8Sib:
+        x86.MovzxRegMem8Sib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovMem8RegSib:
+        x86.MovMem8RegSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovMem8Reg:
+        x86.MovMem8Reg(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovChMem8:
+        x86.MovChMem8(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovMem8Ch:
+        x86.MovMem8Ch(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovzxRegMem8:
+        x86.MovzxRegMem8(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovzxRegMem16:
+        x86.MovzxRegMem16(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovzxRegMem16Sib:
+        x86.MovzxRegMem16Sib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovMem16Reg:
+        x86.MovMem16Reg(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovMem16RegSib:
+        x86.MovMem16RegSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovRegMem32:
+        x86.MovRegMem32(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovRegMem32Sib:
+        x86.MovRegMem32Sib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovMem32Reg:
+        x86.MovMem32Reg(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovMem32RegSib:
+        x86.MovMem32RegSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_RepStosq:
+        x86.RepStosq(mut c.b)
+        return k + 1
+    case MOP_RepMovsb:
+        x86.RepMovsb(mut c.b)
+        return k + 1
+    case MOP_RepMovsq:
+        x86.RepMovsq(mut c.b)
+        return k + 1
+    case MOP_PushReg:
+        x86.PushReg(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_PopReg:
+        x86.PopReg(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_AddRegReg:
+        x86.AddRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_SubRegReg:
+        x86.SubRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AndRegReg:
+        x86.AndRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_OrRegReg:
+        x86.OrRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_XorRegReg:
+        x86.XorRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_CmpRegReg:
+        x86.CmpRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_ImulRegReg:
+        x86.ImulRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AddRegMem:
+        x86.AddRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_SubRegMem:
+        x86.SubRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_AndRegMem:
+        x86.AndRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_OrRegMem:
+        x86.OrRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_XorRegMem:
+        x86.XorRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_CmpRegMem:
+        x86.CmpRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_ImulRegMem:
+        x86.ImulRegMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_ImulRegRegImm:
+        x86.ImulRegRegImm(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_AddRegImm:
+        x86.AddRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_SubRegImm:
+        x86.SubRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_CmpRegImm:
+        x86.CmpRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_TestRegImm:
+        x86.TestRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_OrRegImm:
+        x86.OrRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AndRegImm:
+        x86.AndRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_NegReg:
+        x86.NegReg(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_ShlRegCl:
+        x86.ShlRegCl(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_SarRegCl:
+        x86.SarRegCl(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_ShlRegImm:
+        x86.ShlRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_ShrRegImm:
+        x86.ShrRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MulxRRR:
+        x86.MulxRRR(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MulxRM:
+        x86.MulxRM(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5], c.m[k + 6])
+        return k + 7
+    case MOP_AdcxRR:
+        x86.AdcxRR(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AdoxRR:
+        x86.AdoxRR(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AdcxRM:
+        x86.AdcxRM(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_AdoxRM:
+        x86.AdoxRM(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_SbbRegReg:
+        x86.SbbRegReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_JrcxzRel8:
+        _ = x86.JrcxzRel8(mut c.b)
+        return k + 1
+    case MOP_SarRegImm:
+        x86.SarRegImm(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovdqaXX:
+        x86.MovdqaXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PcmpeqbXX:
+        x86.PcmpeqbXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PcmpgtbXX:
+        x86.PcmpgtbXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PxorXX:
+        x86.PxorXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PorXX:
+        x86.PorXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PsubbXX:
+        x86.PsubbXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PsadbwXX:
+        x86.PsadbwXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PunpcklqdqXX:
+        x86.PunpcklqdqXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PunpckldqXX:
+        x86.PunpckldqXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PminubXX:
+        x86.PminubXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PmovmskbRX:
+        x86.PmovmskbRX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PandnXX:
+        x86.PandnXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PslldqXI:
+        x86.PslldqXI(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PsrldqXI:
+        x86.PsrldqXI(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PandXX:
+        x86.PandXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PsrlqXI:
+        x86.PsrlqXI(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PclmulqdqXXI:
+        x86.PclmulqdqXXI(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_Sha256rnds2XX:
+        x86.Sha256rnds2XX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_Sha256msg1XX:
+        x86.Sha256msg1XX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_Sha256msg2XX:
+        x86.Sha256msg2XX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PalignrXXI:
+        x86.PalignrXXI(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_AesencXX:
+        x86.AesencXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AesenclastXX:
+        x86.AesenclastXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AesdecXX:
+        x86.AesdecXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AesdeclastXX:
+        x86.AesdeclastXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AesimcXX:
+        x86.AesimcXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PshufbXX:
+        x86.PshufbXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AeskeygenassistXXI:
+        x86.AeskeygenassistXXI(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_PshufdXXI:
+        x86.PshufdXXI(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_PslldXI:
+        x86.PslldXI(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PsrldXI:
+        x86.PsrldXI(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PsradXI:
+        x86.PsradXI(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_PadddXX:
+        x86.PadddXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_Cpuid:
+        x86.Cpuid(mut c.b)
+        return k + 1
+    case MOP_MovqXR:
+        x86.MovqXR(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovqRX:
+        x86.MovqRX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovapdXX:
+        x86.MovapdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_AddsdXX:
+        x86.AddsdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_SubsdXX:
+        x86.SubsdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MulsdXX:
+        x86.MulsdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_DivsdXX:
+        x86.DivsdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_SqrtsdXX:
+        x86.SqrtsdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_UcomisdXX:
+        x86.UcomisdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_Cvtsi2sdXR:
+        x86.Cvtsi2sdXR(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_Cvttsd2siRX:
+        x86.Cvttsd2siRX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_SetccCl:
+        x86.SetccCl(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_AndAlCl:
+        x86.AndAlCl(mut c.b)
+        return k + 1
+    case MOP_OrAlCl:
+        x86.OrAlCl(mut c.b)
+        return k + 1
+    case MOP_MovsdXMem:
+        x86.MovsdXMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovsdMemX:
+        x86.MovsdMemX(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovsdXMemSib:
+        x86.MovsdXMemSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovsdMemXSib:
+        x86.MovsdMemXSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4], c.m[k + 5])
+        return k + 6
+    case MOP_MovdquXMemSib:
+        x86.MovdquXMemSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovdquXMem:
+        x86.MovdquXMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovdquMemX:
+        x86.MovdquMemX(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovdquXSib:
+        x86.MovdquXSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4])
+        return k + 5
+    case MOP_MovdquSibX:
+        x86.MovdquSibX(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4])
+        return k + 5
+    case MOP_MovqXMem:
+        x86.MovqXMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovqMemX:
+        x86.MovqMemX(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovqXSib:
+        x86.MovqXSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4])
+        return k + 5
+    case MOP_MovqSibX:
+        x86.MovqSibX(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4])
+        return k + 5
+    case MOP_MovdXMem:
+        x86.MovdXMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovdMemX:
+        x86.MovdMemX(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovdXSib:
+        x86.MovdXSib(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4])
+        return k + 5
+    case MOP_MovdSibX:
+        x86.MovdSibX(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3], c.m[k + 4])
+        return k + 5
+    case MOP_MovupdXMem:
+        x86.MovupdXMem(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_MovupdMemX:
+        x86.MovupdMemX(mut c.b, c.m[k + 1], c.m[k + 2], c.m[k + 3])
+        return k + 4
+    case MOP_AddpdXX:
+        x86.AddpdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_SubpdXX:
+        x86.SubpdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MulpdXX:
+        x86.MulpdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_DivpdXX:
+        x86.DivpdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_SqrtpdXX:
+        x86.SqrtpdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_UnpcklpdXX:
+        x86.UnpcklpdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_UnpckhpdXX:
+        x86.UnpckhpdXX(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_BsfRR:
+        x86.BsfRR(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_CmoveRR:
+        x86.CmoveRR(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_Cqo:
+        x86.Cqo(mut c.b)
+        return k + 1
+    case MOP_MulReg:
+        x86.MulReg(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_ImulReg1:
+        x86.ImulReg1(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_IdivReg:
+        x86.IdivReg(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_SetccAl:
+        x86.SetccAl(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_SetccReg:
+        x86.SetccReg(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovzxReg32Reg8:
+        x86.MovzxReg32Reg8(mut c.b, c.m[k + 1], c.m[k + 2])
+        return k + 3
+    case MOP_MovzxRaxAl:
+        x86.MovzxRaxAl(mut c.b)
+        return k + 1
+    case MOP_JmpRel32:
+        _ = x86.JmpRel32(mut c.b)
+        return k + 1
+    case MOP_JccRel32:
+        _ = x86.JccRel32(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_JccRel8:
+        _ = x86.JccRel8(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_CallRel32:
+        _ = x86.CallRel32(mut c.b)
+        return k + 1
+    case MOP_JmpReg:
+        x86.JmpReg(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_CallReg:
+        x86.CallReg(mut c.b, c.m[k + 1])
+        return k + 2
+    case MOP_Leave:
+        x86.Leave(mut c.b)
+        return k + 1
+    case MOP_Ret:
+        x86.Ret(mut c.b)
+        return k + 1
+    case MOP_Syscall:
+        x86.Syscall(mut c.b)
+        return k + 1
+    case MOP_Ud2:
+        x86.Ud2(mut c.b)
+        return k + 1
+    }
+    return mcEncPseudo(mut c, op, k)
+}
+
+// 種類opの命令が暗黙に書くGPRの集合（ビットr = レジスタr。被演算子に出るものは mcDefMask）
+func mcImplicitDef(op int) int {
+    switch op {
+    case MOP_LockCmpxchgMemReg:
+        return 1
+    case MOP_Rdtscp:
+        return 7
+    case MOP_Rdtsc:
+        return 5
+    case MOP_RepStosq:
+        return 130
+    case MOP_RepMovsb:
+        return 194
+    case MOP_RepMovsq:
+        return 194
+    case MOP_PushReg:
+        return 16
+    case MOP_PopReg:
+        return 16
+    case MOP_Cpuid:
+        return 15
+    case MOP_SetccCl:
+        return 2
+    case MOP_AndAlCl:
+        return 1
+    case MOP_OrAlCl:
+        return 1
+    case MOP_Cqo:
+        return 4
+    case MOP_MulReg:
+        return 5
+    case MOP_ImulReg1:
+        return 5
+    case MOP_IdivReg:
+        return 5
+    case MOP_SetccAl:
+        return 1
+    case MOP_MovzxRaxAl:
+        return 1
+    case MOP_CallRel32:
+        return 4039
+    case MOP_CallReg:
+        return 4039
+    case MOP_Leave:
+        return 48
+    case MOP_Syscall:
+        return 2051
+    }
+    return 0
+}
+
+// 種類opの命令の語の数（種類の語を含む）。疑似命令はmcPseudoLen
+func mcOpLen(op int) int {
+    return if op < MOP_FIRST { mcPseudoLen(op) } else if op < 53 { 1 } else if op < 68 { 2 } else if op < 146 { 3 } else if op < 183 { 4 } else if op < 190 { 5 } else if op < 202 { 6 } else { 7 }
+}
+
+// 種類opの命令の語のうち、GPRの被演算子の位置（ビットk = 命令の語k。語0は種類）。疑似命令は0
+func mcGprMask(op int) int {
+    switch op {
+    case MOP_MovRegImm32:
+        return 2
+    case MOP_MovReg32Imm32:
+        return 2
+    case MOP_MovRegImm64:
+        return 2
+    case MOP_MovRegReg:
+        return 6
+    case MOP_MovRegReg32:
+        return 6
+    case MOP_MovRegMem:
+        return 6
+    case MOP_MovRegFs:
+        return 2
+    case MOP_LockXaddMemReg:
+        return 10
+    case MOP_XchgMemReg:
+        return 10
+    case MOP_LockCmpxchgMemReg:
+        return 10
+    case MOP_LeaRegRip:
+        return 2
+    case MOP_LeaRegMem:
+        return 6
+    case MOP_MovMemReg:
+        return 10
+    case MOP_MovMemImm32:
+        return 2
+    case MOP_LeaRegSib:
+        return 14
+    case MOP_MovRegMemSib:
+        return 14
+    case MOP_MovMemRegSib:
+        return 38
+    case MOP_MovzxRegMem8Sib:
+        return 14
+    case MOP_MovMem8RegSib:
+        return 38
+    case MOP_MovMem8Reg:
+        return 10
+    case MOP_MovChMem8:
+        return 2
+    case MOP_MovMem8Ch:
+        return 2
+    case MOP_MovzxRegMem8:
+        return 6
+    case MOP_MovzxRegMem16:
+        return 6
+    case MOP_MovzxRegMem16Sib:
+        return 14
+    case MOP_MovMem16Reg:
+        return 10
+    case MOP_MovMem16RegSib:
+        return 38
+    case MOP_MovRegMem32:
+        return 6
+    case MOP_MovRegMem32Sib:
+        return 14
+    case MOP_MovMem32Reg:
+        return 10
+    case MOP_MovMem32RegSib:
+        return 38
+    case MOP_PushReg:
+        return 2
+    case MOP_PopReg:
+        return 2
+    case MOP_AddRegReg:
+        return 6
+    case MOP_SubRegReg:
+        return 6
+    case MOP_AndRegReg:
+        return 6
+    case MOP_OrRegReg:
+        return 6
+    case MOP_XorRegReg:
+        return 6
+    case MOP_CmpRegReg:
+        return 6
+    case MOP_ImulRegReg:
+        return 6
+    case MOP_AddRegMem:
+        return 6
+    case MOP_SubRegMem:
+        return 6
+    case MOP_AndRegMem:
+        return 6
+    case MOP_OrRegMem:
+        return 6
+    case MOP_XorRegMem:
+        return 6
+    case MOP_CmpRegMem:
+        return 6
+    case MOP_ImulRegMem:
+        return 6
+    case MOP_ImulRegRegImm:
+        return 6
+    case MOP_AddRegImm:
+        return 2
+    case MOP_SubRegImm:
+        return 2
+    case MOP_CmpRegImm:
+        return 2
+    case MOP_TestRegImm:
+        return 2
+    case MOP_OrRegImm:
+        return 2
+    case MOP_AndRegImm:
+        return 2
+    case MOP_NegReg:
+        return 2
+    case MOP_ShlRegCl:
+        return 2
+    case MOP_SarRegCl:
+        return 2
+    case MOP_ShlRegImm:
+        return 2
+    case MOP_ShrRegImm:
+        return 2
+    case MOP_MulxRRR:
+        return 14
+    case MOP_MulxRM:
+        return 30
+    case MOP_AdcxRR:
+        return 6
+    case MOP_AdoxRR:
+        return 6
+    case MOP_AdcxRM:
+        return 14
+    case MOP_AdoxRM:
+        return 14
+    case MOP_SbbRegReg:
+        return 6
+    case MOP_SarRegImm:
+        return 2
+    case MOP_PmovmskbRX:
+        return 2
+    case MOP_MovqXR:
+        return 4
+    case MOP_MovqRX:
+        return 2
+    case MOP_Cvtsi2sdXR:
+        return 4
+    case MOP_Cvttsd2siRX:
+        return 2
+    case MOP_MovsdXMem:
+        return 4
+    case MOP_MovsdMemX:
+        return 2
+    case MOP_MovsdXMemSib:
+        return 12
+    case MOP_MovsdMemXSib:
+        return 6
+    case MOP_MovdquXMemSib:
+        return 12
+    case MOP_MovdquXMem:
+        return 4
+    case MOP_MovdquMemX:
+        return 2
+    case MOP_MovdquXSib:
+        return 12
+    case MOP_MovdquSibX:
+        return 6
+    case MOP_MovqXMem:
+        return 4
+    case MOP_MovqMemX:
+        return 2
+    case MOP_MovqXSib:
+        return 12
+    case MOP_MovqSibX:
+        return 6
+    case MOP_MovdXMem:
+        return 4
+    case MOP_MovdMemX:
+        return 2
+    case MOP_MovdXSib:
+        return 12
+    case MOP_MovdSibX:
+        return 6
+    case MOP_MovupdXMem:
+        return 4
+    case MOP_MovupdMemX:
+        return 2
+    case MOP_BsfRR:
+        return 6
+    case MOP_CmoveRR:
+        return 6
+    case MOP_MulReg:
+        return 2
+    case MOP_ImulReg1:
+        return 2
+    case MOP_IdivReg:
+        return 2
+    case MOP_SetccReg:
+        return 4
+    case MOP_MovzxReg32Reg8:
+        return 6
+    case MOP_JmpReg:
+        return 2
+    case MOP_CallReg:
+        return 2
+    }
+    return 0
+}
+
+// 種類opの命令が書くGPRの被演算子の位置（mcGprMaskと同じ形。暗黙に書くレジスタは含まない）
+func mcDefMask(op int) int {
+    switch op {
+    case MOP_MovRegImm32:
+        return 2
+    case MOP_MovReg32Imm32:
+        return 2
+    case MOP_MovRegImm64:
+        return 2
+    case MOP_MovRegReg:
+        return 2
+    case MOP_MovRegReg32:
+        return 2
+    case MOP_MovRegMem:
+        return 2
+    case MOP_MovRegFs:
+        return 2
+    case MOP_LockXaddMemReg:
+        return 8
+    case MOP_XchgMemReg:
+        return 8
+    case MOP_LeaRegRip:
+        return 2
+    case MOP_LeaRegMem:
+        return 2
+    case MOP_LeaRegSib:
+        return 2
+    case MOP_MovRegMemSib:
+        return 2
+    case MOP_MovzxRegMem8Sib:
+        return 2
+    case MOP_MovzxRegMem8:
+        return 2
+    case MOP_MovzxRegMem16:
+        return 2
+    case MOP_MovzxRegMem16Sib:
+        return 2
+    case MOP_MovRegMem32:
+        return 2
+    case MOP_MovRegMem32Sib:
+        return 2
+    case MOP_PopReg:
+        return 2
+    case MOP_AddRegReg:
+        return 2
+    case MOP_SubRegReg:
+        return 2
+    case MOP_AndRegReg:
+        return 2
+    case MOP_OrRegReg:
+        return 2
+    case MOP_XorRegReg:
+        return 2
+    case MOP_ImulRegReg:
+        return 2
+    case MOP_AddRegMem:
+        return 2
+    case MOP_SubRegMem:
+        return 2
+    case MOP_AndRegMem:
+        return 2
+    case MOP_OrRegMem:
+        return 2
+    case MOP_XorRegMem:
+        return 2
+    case MOP_ImulRegMem:
+        return 2
+    case MOP_ImulRegRegImm:
+        return 2
+    case MOP_AddRegImm:
+        return 2
+    case MOP_SubRegImm:
+        return 2
+    case MOP_OrRegImm:
+        return 2
+    case MOP_AndRegImm:
+        return 2
+    case MOP_NegReg:
+        return 2
+    case MOP_ShlRegCl:
+        return 2
+    case MOP_SarRegCl:
+        return 2
+    case MOP_ShlRegImm:
+        return 2
+    case MOP_ShrRegImm:
+        return 2
+    case MOP_MulxRRR:
+        return 6
+    case MOP_MulxRM:
+        return 6
+    case MOP_AdcxRR:
+        return 2
+    case MOP_AdoxRR:
+        return 2
+    case MOP_AdcxRM:
+        return 2
+    case MOP_AdoxRM:
+        return 2
+    case MOP_SbbRegReg:
+        return 2
+    case MOP_SarRegImm:
+        return 2
+    case MOP_PmovmskbRX:
+        return 2
+    case MOP_MovqXR:
+        return 4
+    case MOP_MovqRX:
+        return 2
+    case MOP_Cvtsi2sdXR:
+        return 4
+    case MOP_Cvttsd2siRX:
+        return 2
+    case MOP_BsfRR:
+        return 2
+    case MOP_CmoveRR:
+        return 2
+    case MOP_SetccReg:
+        return 4
+    case MOP_MovzxReg32Reg8:
+        return 2
+    }
+    return 0
+}

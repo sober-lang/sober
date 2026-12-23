@@ -234,7 +234,7 @@ func gathStallClient(port int, req []byte, ms int) (int, error?) {
 // 接続1本を送りの期限swで受ける。ServeConnが戻ったら1
 func gathServeWait(l net.Listener, sw int?) (int, error?) {
     for c <- net.Accept(l)? {
-        _ = ServeConn(c, h2tRoute, sendWait: sw, proto: Both)
+        _ = ServeConn(c, NewTable(handler: h2tRoute), sendWait: sw, proto: Both)
         break
     }
     return 1, nil
@@ -349,7 +349,7 @@ func gathRunX2(req []byte, req2 []byte, sids []int, at2 int, want int, pause int
 
 func gathServe(l net.Listener) (int, error?) {
     for c <- net.Accept(l)? {
-        _ = ServeConn(c, gathRoute, proto: Both)
+        _ = ServeConn(c, NewTable(handler: gathRoute), proto: Both)
         break
     }
     return 0, nil

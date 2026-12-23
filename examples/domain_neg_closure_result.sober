@@ -1,0 +1,23 @@
+package main
+
+// A lambda kept as a value cannot capture a domain: the result of task.Run outlives the scope (build rejects it too)
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type H func(k int) int
+
+func leak() []H {
+    hs, _ := task.Run((s) => {
+        d := task.NewDomain(s, St{n: 5})
+        []H{(k) => task.Read(d, (st St) => st.n) + k}
+    })
+    return hs
+}
+
+func main() {
+    println(leak()[0](1))
+}

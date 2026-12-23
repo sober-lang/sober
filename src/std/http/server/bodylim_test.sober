@@ -1,0 +1,212 @@
+package server
+
+// 経路の行のmaxBodyと、接続のmaxBody（ここでは1000）の境界: 上限ちょうどは通り、1バイト越えれば413
+
+import "std/convert"
+import "std/internal/h2frame"
+import "std/internal/hpack"
+import "std/net"
+import "std/strings"
+
+func limSize(r Request) Response {
+    return Text(convert.FormatInt(len(r.body)))
+}
+
+func limTable() Table {
+    none := []Middleware{}
+    rows := []Route{Route{method: "POST", path: "/big", handler: limSize, middleware: none, maxBody: 200000}, Route{method: "POST", path: "/small/:id", handler: limSize, middleware: none, maxBody: 10}, Route{method: "POST", path: "/plain", handler: limSize, middleware: none}, Route{method: "GET", path: "/ok", handler: limSize, middleware: none}}
+    return NewTable(Mount("/v1", rows, none))
+}
+
+func limBody(n int) string {
+    mut o := mut []byte{}
+    mut i := 0
+    while i < n {
+        o = append(o, 'x')
+        i += 1
+    }
+    return bytesToString(freeze(o))
+}
+
+// 平文のHTTP/1.1で part を順に送り、届いたレスポンスのstatusを並べる（200は本文の長さも）
+func limH1(parts []string) string {
+    t := limTable()
+    mut got := mut []byte{}
+    e := net.Pair((c) => ServeConn(c, t, maxBody: 1000), (c) => {
+        for x <- parts {
+            _ = net.Send(c, bytes(x))
+        }
+        _ = net.Recv(c, (b) => {
+            for y <- b {
+                got = append(got, y)
+            }
+        })
+    })
+    assert(e == nil)
+    // 前のレスポンスの本文の直後に次のステータス行が続くので、行ではなく版の綴りで切る
+    parts2 := strings.Split(string(freeze(got)) catch "", "HTTP/1.1 ")
+    mut out := ""
+    mut i := 1
+    while i < len(parts2) {
+        out = "${out}${string(bytes(parts2[i])[0:3]) catch ""} "
+        i += 1
+    }
+    return out
+}
+
+func limReq(path string, n int) string {
+    return "POST ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: ${n}\r\n\r\n"
+}
+
+func limHex(n int) string {
+    d := "0123456789abcdef"
+    c := string(bytes(d)[n % 16:n % 16 + 1]) catch ""
+    return if n < 16 { c } else { limHex(n / 16) + c }
+}
+
+// 同じ本文をchunkedで（chunk 1つ）
+func limChunked(path string, n int) string {
+    return "POST ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n${limHex(n)}\r\n${limBody(n)}\r\n0\r\n\r\n"
+}
+
+func TestBodyLimitH1() {
+    paths := []string{"/v1/big", "/v1/small/7", "/v1/plain", "/nope"}
+    lims := []int{200000, 10, 1000, 1000}
+    mut i := 0
+    while i < len(paths) {
+        ok := if paths[i] == "/nope" { "404 " } else { "200 " }
+        p := paths[i]
+        n := lims[i]
+        // 1つの送り・ヘッダと本文を分けた送り・chunked
+        assert(limH1([]string{limReq(p, n) + limBody(n)}) == ok, p)
+        assert(limH1([]string{limReq(p, n), limBody(n)}) == ok, p)
+        assert(limH1([]string{limReq(p, n + 1)}) == "413 ", p)
+        assert(limH1([]string{limChunked(p, n)}) == ok, p)
+        assert(limH1([]string{limChunked(p, n + 1)}) == "413 ", p)
+        i += 1
+    }
+    // absolute-formとqueryのある要求も、pathの行の上限で見る
+    assert(limH1([]string{limReq("http://x/v1/small/7?a=1", 10) + limBody(10)}) == "200 ")
+    assert(limH1([]string{limReq("http://x/v1/small/7?a=1", 11)}) == "413 ")
+    // 同じ送りで先に済んだ要求のレスポンスを失わない
+    assert(limH1([]string{"GET /v1/ok HTTP/1.1\r\nHost: x\r\n\r\n" + limReq("/v1/small/7", 11)}) == "200 413 ")
+}
+
+// HTTP/2の1要求。cl = content-lengthを付ける・n = 送る本文のバイト数・es = 本文の終わりを送る。
+// 結果 = [status, サーバーが広告した受けの窓, このストリームの窓を開けた量]
+func limH2(path string, cl int, n int, es bool) []int {
+    t := limTable()
+    mut blk := mut []byte{}
+    internal.hpack.Field(mut blk, bytes(":method"), bytes("POST"), false)
+    internal.hpack.Field(mut blk, bytes(":scheme"), bytes("http"), false)
+    internal.hpack.Field(mut blk, bytes(":path"), bytes(path), false)
+    internal.hpack.Field(mut blk, bytes(":authority"), bytes("x"), false)
+    if cl >= 0 {
+        internal.hpack.Field(mut blk, bytes("content-length"), bytes(convert.FormatInt(cl)), false)
+    }
+    mut o := mut []byte{}
+    for x <- bytes(internal.h2frame.Preface) {
+        o = append(o, x)
+    }
+    internal.h2frame.PutSettings(mut o, []int{}, []int{})
+    internal.h2frame.PutHead(mut o, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders, 1)
+    for x <- blk {
+        o = append(o, x)
+    }
+    if n > 0 {
+        internal.h2frame.PutHead(mut o, n, internal.h2frame.Data, if es { internal.h2frame.EndStream } else { 0 }, 1)
+        for x <- bytes(limBody(n)) {
+            o = append(o, x)
+        }
+    }
+    req := freeze(o)
+    mut status := 0
+    mut win := 0
+    mut wu := 0
+    e := net.Pair((c) => ServeConn(c, t, maxBody: 1000, proto: H2), (c) => {
+        _ = net.Send(c, req)
+        mut d := internal.hpack.Dec{}
+        internal.hpack.Init(mut d)
+        _ = limFrames(c, (f, p) => {
+            typ := internal.h2frame.Type(f)
+            if typ == internal.h2frame.Settings && !internal.h2frame.Has(f, internal.h2frame.Ack) {
+                mut i := 0
+                while i + 6 <= len(p) {
+                    if int(p[i]) * 256 + int(p[i + 1]) == internal.h2frame.InitialWindowSize {
+                        win = lim32(p, i + 2)
+                    }
+                    i += 6
+                }
+            } else if typ == internal.h2frame.WindowUpdate && internal.h2frame.Sid(f) == 1 {
+                wu += lim32(p, 0)
+            } else if typ == internal.h2frame.Headers {
+                mut ho := mut []byte{}
+                mut fs := mut []int{}
+                _ = internal.hpack.Decode(mut d, p, mut ho, mut fs, 65536)
+                v := freeze(ho)
+                status = (int(v[fs[2]]) - 48) * 100 + (int(v[fs[2] + 1]) - 48) * 10 + int(v[fs[2] + 2]) - 48
+            }
+            status == 0
+        })
+    })
+    assert(e == nil)
+    return []int{status, win, wu}
+}
+
+func lim32(p []byte, i int) int {
+    return int(p[i]) * 16777216 + int(p[i + 1]) * 65536 + int(p[i + 2]) * 256 + int(p[i + 3])
+}
+
+// 届いたフレームを順にkへ渡す（kがfalseを返したら終わる）
+func limFrames(c net.Conn, k func(internal.h2frame.Frame, []byte) bool) error? {
+    mut buf := mut []byte{}
+    mut at := 0
+    mut more := true
+    for x <- net.Recv(c)? {
+        for y <- x {
+            buf = append(buf, y)
+        }
+        while more && len(buf) - at >= 9 {
+            mut h := mut []byte{}
+            mut q := 0
+            while q < 9 {
+                h = append(h, buf[at + q])
+                q += 1
+            }
+            f := internal.h2frame.Head(freeze(h), 0)
+            n := internal.h2frame.Len(f)
+            if len(buf) - at < 9 + n {
+                break
+            }
+            mut p := mut []byte{}
+            mut j := 0
+            while j < n {
+                p = append(p, buf[at + 9 + j])
+                j += 1
+            }
+            at += 9 + n
+            more = k(f, freeze(p))
+        }
+        if !more {
+            break
+        }
+    }
+    return nil
+}
+
+func TestBodyLimitH2() {
+    // 広告する窓は上限より1バイト大きい（窓を守る相手も、越えるバイトを送れる）。行の上限が大きければ、差の分だけ窓を開ける
+    r := limH2("/v1/plain", 1000, 1000, true)
+    assert(r[0] == 200 && r[1] == 1001 && r[2] == 0)
+    b := limH2("/v1/big", 1001, 1001, true)
+    assert(b[0] == 200 && b[2] == 199000)
+    assert(limH2("/v1/small/7", 10, 10, true)[0] == 200)
+    // content-lengthが上限を越えていれば、本文を待たずに413
+    assert(limH2("/v1/plain", 1001, 0, false)[0] == 413)
+    assert(limH2("/v1/big", 200001, 0, false)[0] == 413)
+    assert(limH2("/v1/small/7", 11, 0, false)[0] == 413)
+    assert(limH2("/nope", 1001, 0, false)[0] == 413)
+    // content-lengthが無ければ、越えた時点で413（本文の終わりを待たない）
+    assert(limH2("/v1/plain", -1, 1001, false)[0] == 413)
+    assert(limH2("/v1/small/7", -1, 11, false)[0] == 413)
+}

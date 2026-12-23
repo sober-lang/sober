@@ -20,7 +20,7 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route, maxBody: 4194304, proto: http.server.Both)
+    return http.server.ServeConn(c, http.server.NewTable(handler: route), maxBody: 4194304, proto: http.server.Both)
 }
 
 func serve() error? {

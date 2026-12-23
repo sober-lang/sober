@@ -68,7 +68,7 @@ func fnSet(az mut Az, decl int) LSet {
         if fnParamOf(mut az, decl, s) == -1 {
             L := labelOf(mut az, s)
             if L != -1 {
-                m = lsOr(m, lsBit(L))
+                m = lsOr(mut az, m, lsBit(mut az, L))
             }
         }
     }
@@ -121,7 +121,7 @@ func lamPush(az mut Az, name desugar.StrRef, j int) {
     az.lamFN += 1
 }
 
-const LAM_W = 5  // F の値のラムダの記録の幅 [ラムダ, 型宣言, 集合.lo, 集合.hi, 呼んだ仮引数]
+const LAM_W = 7  // F の値のラムダの記録の幅 [ラムダ, 型宣言, 集合の4ワード, 呼んだ仮引数]
 
 // 最後の 1 周で F の値のラムダの本体の集合 v と呼んだ仮引数 cand を記録する
 func lamRecord(az mut Az, lam desugar.NodeRef, decl int, v LSet, cand int) {
@@ -130,14 +130,13 @@ func lamRecord(az mut Az, lam desugar.NodeRef, decl int, v LSet, cand int) {
     }
     table.Push(mut az.lamck, int(lam))
     table.Push(mut az.lamck, decl)
-    table.Push(mut az.lamck, v.lo)
-    table.Push(mut az.lamck, v.hi)
+    lsPush(mut az.lamck, v)
     table.Push(mut az.lamck, cand)
 }
 
 // 記録 i の集合
 func lamSet(az mut Az, i int) LSet {
-    return LSet{lo: table.Get(mut az.lamck, i * LAM_W + 2), hi: table.Get(mut az.lamck, i * LAM_W + 3)}
+    return lsLoad(mut az.lamck, i * LAM_W + 2)
 }
 
 // F の値のラムダの記録を宣言と照合する（同じラムダの記録は合併 — 局所の不動点で本体を 2 度以上歩く）
@@ -156,15 +155,14 @@ func checkFnTypes(az mut Az) {
             mut c := 0
             for j <- iter.Range(i, n) {
                 if table.Get(mut az.lamck, j * LAM_W) == lam {
-                    v = lsOr(v, lamSet(mut az, j))
-                    c = c | table.Get(mut az.lamck, j * LAM_W + 4)
+                    v = lsOr(mut az, v, lamSet(mut az, j))
+                    c = c | table.Get(mut az.lamck, j * LAM_W + LAM_W - 1)
                 }
             }
-            table.Set(mut az.lamck, i * LAM_W + 2, v.lo)
-            table.Set(mut az.lamck, i * LAM_W + 3, v.hi)
-            table.Set(mut az.lamck, i * LAM_W + 4, c)
+            lsStore(mut az.lamck, i * LAM_W + 2, v)
+            table.Set(mut az.lamck, i * LAM_W + LAM_W - 1, c)
             decl := table.Get(mut az.lamck, i * LAM_W + 1)
-            if lsIsTop(v) || lsIsFlow(v) || !lsSub(v, fnSet(mut az, decl)) {
+            if lsIsTop(mut az, v) || lsIsFlow(mut az, v) || !lsSub(mut az, v, fnSet(mut az, decl)) {
                 report(mut az, MFnLeak, desugar.NodeRef(lam), desugar.NodeRef(i))
             } else if (c | fnDeclFlow(mut az, decl)) != fnDeclFlow(mut az, decl) {
                 report(mut az, MFnFlowLeak, desugar.NodeRef(lam), desugar.NodeRef(i))
@@ -182,16 +180,16 @@ func fnTyName(az mut Az, decl int) string {
 func fnMessage(az mut Az, k int, i int) string {
     decl := table.Get(mut az.lamck, i * LAM_W + 1)
     v := lamSet(mut az, i)
-    c := table.Get(mut az.lamck, i * LAM_W + 4)
+    c := table.Get(mut az.lamck, i * LAM_W + LAM_W - 1)
     l, t, pk := desugar.FnTypeErrors(mut az.d, desugar.NodeRef(decl))
     name := fnTyName(mut az, decl)
     if k == MFnFlowLeak {
         return "this function value of type '${name}' may return the errors of its parameter ${fnParamNames(mut az, decl, c & ^fnDeclFlow(mut az, decl))} not listed in the @errors of '${name}'"
     }
-    if lsIsTop(v) || lsIsFlow(v) {
+    if lsIsTop(mut az, v) || lsIsFlow(mut az, v) {
         return "the errors of this function value of type '${name}' cannot be derived (a call through a function value, or a parameter of the enclosing function): the @errors of '${name}' bounds them"
     }
-    return "this function value of type '${name}' may return ${labelNames(mut az, lsMinus(v, fnSet(mut az, decl)), pk)} not listed in the @errors of '${name}'"
+    return "this function value of type '${name}' may return ${labelNames(mut az, lsMinus(mut az, v, fnSet(mut az, decl)), pk)} not listed in the @errors of '${name}'"
 }
 
 // 型宣言 decl の仮引数の集合 m の名前を並べる（`'emit'`）

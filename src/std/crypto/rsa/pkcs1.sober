@@ -25,7 +25,7 @@ func digestPrefix(hash int) []byte {
 }
 
 // digest（hash の値 — SHA-1 は 20・SHA-256 は 32・SHA-384 は 48 バイト）の RSASSA-PKCS1-v1_5 の署名（k バイト）
-@errors(BadSize, Fault)
+@errors(KeyTooSmall, Fault)
 @bless
 @effects(!io, !block, !nondet)
 func SignPKCS1v15(k PrivateKey, hash int, digest []byte) ([]byte, error?) {
@@ -33,7 +33,7 @@ func SignPKCS1v15(k PrivateKey, hash int, digest []byte) ([]byte, error?) {
     pre := digestPrefix(hash)
     tLen := len(pre) + len(digest)
     if pub.k < tLen + 11 {
-        return []byte{}, BadSize{}
+        return []byte{}, KeyTooSmall{}
     }
     // EM = 0x00 ‖ 0x01 ‖ PS（0xff の列）‖ 0x00 ‖ T
     mut em := mut []byte{byte(0), byte(1)}

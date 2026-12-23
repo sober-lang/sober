@@ -1,0 +1,637 @@
+package lower
+
+// 停止のリクエスト（language.md 27節「停止のリクエスト」・28節「Serveの止め方」）: SIGTERMとSIGINTを非同期のハンドラで受け、段階の期限はtimer_createのタイマー（実時間のシグナルSTOP_TSIG）で計る。
+// Serve（op 39）か os.Terminated（op 37）を使うstd/taskのプログラムだけが持つ。
+// - ハンドラは、最初のop 37・39で置く（呼ばないプログラムは既定の動作のまま）。起動の時に無視になっているシグナルには置かない
+//   STOP_TSIGのハンドラとタイマーは、既定の段階に入るときにSIGTERM・SIGINTのハンドラの中で置く（それまでは、ほかのシグナルの動作を変えない）。
+//   SIGALRMとITIMER_REALは使わない（os.Alarmが使う）
+// - ハンドラは、どのワーカーの、どの命令の途中でも走る。鍵を取らず、語のアトミックな操作とsyscallだけで扱いを決め、止めた所へ戻る。
+//   登録簿の鍵の要る仕事（listenerを閉じる）は、起こしたワーカーが孤児の走査の頭で行う（HL_WORK）。全部のワーカーが計算で塞がっている間は遅れるが、
+//   期限と2回目のシグナルはハンドラの中で死ぬので効く
+// - ワーカーの待ちのsyscallは -EINTR で戻りうる（io_uring_enter・epoll_waitはSA_RESTARTでも再開しない）。どの待ちも、戻ったら状態を見直して回り直す
+// - 状態の語SG_ST = os.Terminatedで待っているtaskの数 | 走っているServeの数 << 20 | HL_DELIV | HL_DRAIN。シグナルの扱いは、この語の1回のcasで決まる:
+//   待っているtaskがいればSG_DELIV（eventfdを読める状態にし、以後のos.Terminatedはすぐ返る）・Serveがあれば HL_DRAIN（既定の段階）・どちらも無ければ死ぬ。
+//   SG_DELIVとSG_DRAINは一度立ったら下りず、どちらも立った後の数は足し引きしない（Serveの数だけは、SG_DRAINの後も減らす）
+// - 既定の段階: 走っているServeの全部に停止のフラグを立て、登録簿のlistenerを全部閉じる。Serveは、終わるか自分のdrain: の期限が来たら数から抜け、
+//   最後に抜けた者がプロセスを終わらせる（最後がServeならそのワーカー・期限ならハンドラ）
+// - 停止のフラグ（SN_STOP）はServeのプールの節ごと。std/http/serverの接続のtask（op 43の印 — TC_RIDXの符号のビット。要求の途中では、stdがop 45で外す）が要求を待っている間なら、1回だけ
+//   STOP_CODEで起こす（孤児の走査と待ちの入口の関門に相乗り — 印は起こしたら消す）。stdの受けは、相手が閉じたのと同じに終わる（HTTP/2の接続のtaskは、合図が来たのと同じに起きて停止を見る）
+import "desugar"
+import "std/iter"
+
+const HL_ST = 0
+const HL_EFD = 1     // os.Terminatedの待ちのeventfd + 1
+const HL_SET = 2     // 受けるシグナルの集合（sigset_t）
+const HL_ANY = 3     // 停止のフラグを立てたServeが1つでもあれば1（要求ごとに読むのはこの語だけ）
+const HL_SIG = 4     // 既定の段階を始めたシグナル
+const HL_INI = 5     // ハンドラを置いたか（0 = まだ・1 = 置いている途中・2 = 置いた）
+const HL_WORK = 6    // listenerを閉じる仕事が残っている（ハンドラが立て、起きたワーカーが行う）
+const HL_TMR = 7     // 期限のタイマーの番号
+const HL_WORDS = 8
+const STOP_ARGS = 39
+const STOP_TSIG = 64
+const HL_WAIT = 1048575
+const HL_SRV1 = 1048576
+const HL_DELIV = 1099511627776
+const HL_DRAIN = 2199023255552
+// Serveのプールの節ごとの語（rt.stop_srv — 節の番号 × SN_W）: 走っているか・drain:（ns）・既定の段階の期限・停止のフラグ
+const SN_W = 4
+const SN_RUN = 0
+const SN_DRAIN = 1
+const SN_AT = 2
+const SN_STOP = 3
+// 停止を知らせる待ちの結果（stdの受けが終わりに読む。netのsyscallが返さないerrno = EHWPOISON）
+const STOP_CODE = -133
+// ringのPOLL_ADDの待ちを停止の知らせのために取り消した印（TC_ORGの種類に足す — fdWaitRingが取り消しの結果をSTOP_CODEに読み替える）
+const OK_STOP = 8
+const DRAIN_MAX = 4611686018427387904
+
+// 停止の部品を宣言する（net_opのop 37〜45を使うstd/taskのプログラムだけ）。ini = ハンドラが要る（Serveかos.Terminatedを使う）
+func needStop(st mut St, ini int) {
+    lsNeed(mut st, NEED_STOP, ini)
+    if !st.taskUse {
+        return
+    }
+    if !st.stopOn {
+        st.stopOn = true
+        st.stopG = addGlobalInit(mut st, int(strLit(mut st, "rt.stop")), HL_WORDS, -1)
+        st.stopNG = addGlobalInit(mut st, int(strLit(mut st, "rt.stop_srv")), POOL_MAX * SN_W, -1)
+        st.rtStopOp = addFunc(mut st, int(strLit(mut st, "rt.stop_op")), desugar.ListRef(list3(mut st, TyI64, TyI64, TyI64)), TyI64)
+        st.rtStopGate = addFunc(mut st, int(strLit(mut st, "rt.stop_gate")), desugar.ListRef(list2(mut st, TyI64, TyI64)), TyI64)
+    }
+    // 宣言済みでも毎回呼ぶ: 事象の列（束に記録して再生する NEED_ORPH）が、プログラムで先に停止の部品を要した関数があるかに依らないように
+    needOrph(mut st)
+    if ini != 0 && !st.stopIni {
+        st.stopIni = true
+        // rt.segvと同じ口: 仮引数kはucontextのk語目。siginfoはucontext（38語）の次で、最初の32ビットがシグナルの番号
+        sa := listN(mut st, STOP_ARGS)
+        for k <- iter.Range(1, STOP_ARGS + 1) {
+            desugar.HeapSet(mut st.d, sa + k, TyI64)
+        }
+        st.rtStopMain = addFunc(mut st, int(strLit(mut st, "rt.stop_sig")), desugar.ListRef(sa), -1)
+        st.rtStopDue = addFunc(mut st, int(strLit(mut st, "rt.stop_due")), desugar.ListRef(list0(mut st)), -1)
+        st.rtStopDie = addFunc(mut st, int(strLit(mut st, "rt.stop_die")), desugar.ListRef(list1(mut st, TyI64)), -1)
+    }
+}
+
+// net_opのop 37〜45（opは定数のときだけここへ来る）:
+// 37 = os.Terminatedの待ちに入る（→ 待つeventfd・もう届いていれば -1）・38 = 待ちから出る・
+// 39 = Serveの始まり（fd = プールの節・a = drain: のns → 0・既定の段階に入っていれば1）・40 = Serveの終わり（fd = 節 → ビット0: 既定の段階の途中・ビット1: 止め始めていた。既定の段階の最後の1つなら戻らない）・
+// 41 = Serveを止め始める（fd = 節 → 0・もう終わっていれば1）・42 = scopeのioの待ちを切る（fd = 0: 今のtaskの最内のscope・1: 今のtaskを生んだscope）・
+// 43 = 今のtaskを、停止を知らせる接続にする（op 16の後）・44 = 今のtaskのServeは止まり始めたか・
+// 45 = 43の印を外す
+func stopOp(st mut St, op int, a int, b int) int {
+    if !st.taskUse {
+        return if op == 37 { stopSolo(mut st) } else { iconst(mut st, 0) }
+    }
+    needStop(mut st, if op == 37 || op == 39 { 1 } else { 0 })
+    if op == 37 || op == 39 {
+        stopInstall(mut st, globaladdr(mut st, st.stopG))
+    }
+    if op != 44 {
+        return call(mut st, st.rtStopOp, list3(mut st, iconst(mut st, op), a, b))
+    }
+    // 要求ごとの道: 止まったServeが無い間は、読み1回と分岐1つ
+    zero := iconst(mut st, 0)
+    bJ := newBlock(mut st)
+    v := param(mut st, bJ, TyI64)
+    bQ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, load(mut st, globaladdr(mut st, st.stopG), HL_ANY), zero), bQ, -1, bJ, list1(mut st, zero))
+    setCur(mut st, bQ)
+    br(mut st, bJ, list1(mut st, call(mut st, st.rtStopOp, list3(mut st, iconst(mut st, 44), a, b))))
+    setCur(mut st, bJ)
+    return v
+}
+
+// std/taskの無いプログラムのos.Terminated: スレッドは1本なので、待つ間だけ2つのシグナルを止めて、その場で受ける。届いた後は止めないので、
+// 2回目は既定の動作（PID 1・print.Logなら入口のハンドラ）で死ぬ。もう届いていればすぐ返る
+func stopSolo(st mut St) int {
+    if st.stopG == -1 {
+        st.stopG = addGlobalInit(mut st, int(strLit(mut st, "rt.stop")), HL_WORDS, -1)
+    }
+    lsNeed(mut st, NEED_STOP, 0)
+    zero := iconst(mut st, 0)
+    sg := globaladdr(mut st, st.stopG)
+    bGo := branchIf(mut st, cmp(mut st, CEq, load(mut st, sg, HL_ST), zero))
+    stopMask(mut st, sg)
+    l := newBlock(mut st)
+    br(mut st, l, -1)
+    setCur(mut st, l)
+    r := sigWait(mut st, sg, zero)
+    bR := branchIf(mut st, cmp(mut st, CLe, r, zero))
+    br(mut st, l, -1)
+    setCur(mut st, bR)
+    store(mut st, sg, HL_ST, iconst(mut st, 1))
+    sigMask(mut st, 1, sg)
+    br(mut st, bGo, -1)
+    setCur(mut st, bGo)
+    return iconst(mut st, -1)
+}
+
+// rt_sigprocmask(how, HL_SET, 0, 8): how = 0（SIG_BLOCK）・1（SIG_UNBLOCK）
+func sigMask(st mut St, how int, sg int) {
+    _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGPROCMASK"), []int{iconst(mut st, how), ptoi(mut st, gepWord(mut st, sg, iconst(mut st, HL_SET))), iconst(mut st, 0), iconst(mut st, 8)})
+}
+
+// 受けるシグナルの集合（起動の時に無視になっていないもの）をSG_SETに置いて止める
+func stopMask(st mut St, sg int) {
+    zero := iconst(mut st, 0)
+    sa := newSlotAddr(mut st, 4)
+    mut set := zero
+    sigs := []int{15, 2}
+    for sig <- sigs {
+        store(mut st, sa, 0, zero)
+        _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGACTION"), []int{iconst(mut st, sig), zero, ptoi(mut st, sa), iconst(mut st, 8)})
+        set = bin(mut st, BOr, set, bin(mut st, BMul, cmp(mut st, CNe, load(mut st, sa, 0), iconst(mut st, 1)), iconst(mut st, 1 << (sig - 1))))
+    }
+    store(mut st, sg, HL_SET, set)
+    sigMask(mut st, 0, sg)
+}
+
+// rt_sigtimedwait(HL_SET, 0, ts, 8): ts = timespecの番地（0 = 期限なし）→ シグナルの番号か負のerrno（-EAGAIN = 期限・-EINTR）
+func sigWait(st mut St, sg int, ts int) int {
+    return urSys(mut st, sysNr(mut st, "SYS_RT_SIGTIMEDWAIT"), []int{ptoi(mut st, gepWord(mut st, sg, iconst(mut st, HL_SET))), iconst(mut st, 0), ts, iconst(mut st, 8)})
+}
+
+// シグナルsigのハンドラをrt.stop_sigにする（sa = 4語の作業の場所）。走る間はSIGINT・SIGTERM・STOP_TSIGを止める
+func stopAct(st mut St, sa int, sig int) {
+    h := funcaddr(mut st, st.rtStopMain)
+    store(mut st, sa, 0, h)
+    store(mut st, sa, 1, iconst(mut st, 469762052))
+    store(mut st, sa, 2, h)
+    store(mut st, sa, 3, iconst(mut st, 16386 | 1 << (STOP_TSIG - 1)))
+    _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGACTION"), []int{iconst(mut st, sig), ptoi(mut st, sa), iconst(mut st, 0), iconst(mut st, 8)})
+}
+
+// 最初のop 37・39で1回だけ: SIGTERMとSIGINTにハンドラを置く。起動の時に無視になっているSIGTERMとSIGINTには置かない。
+// ハンドラは代替のスタックで走り（taskのスタックは小さい）、止めた所へ戻る。flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART | SA_RESTORER
+func stopInstall(st mut St, sg int) {
+    zero := iconst(mut st, 0)
+    two0 := iconst(mut st, 2)
+    one := iconst(mut st, 1)
+    bDone := branchIf(mut st, cmp(mut st, CNe, load(mut st, sg, HL_INI), two0))
+    bMine := newBlock(mut st)
+    bSpin := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, atomicCas(mut st, sg, HL_INI, zero, one), zero), bMine, -1, bSpin, -1)
+    setCur(mut st, bSpin)
+    atomicPause(mut st)
+    condbr(mut st, cmp(mut st, CEq, atomicXadd(mut st, sg, HL_INI, zero), two0), bDone, -1, bSpin, -1)
+    setCur(mut st, bMine)
+    store(mut st, sg, HL_EFD, urAdd(mut st, urSys(mut st, sysNr(mut st, "SYS_EVENTFD2"), []int{zero, iconst(mut st, 526336)}), 1))
+    sa := newSlotAddr(mut st, 4)
+    sigs := []int{15, 2}
+    for sig <- sigs {
+        store(mut st, sa, 0, zero)
+        _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGACTION"), []int{iconst(mut st, sig), zero, ptoi(mut st, sa), iconst(mut st, 8)})
+        bSet := branchIf(mut st, cmp(mut st, CNe, load(mut st, sa, 0), one))
+        stopAct(mut st, sa, sig)
+        br(mut st, bSet, -1)
+        setCur(mut st, bSet)
+    }
+    if mutIs(st.rtMut, "254") {
+        // 照合のビルド: 段階の前から置く（負荷の間に外からSTOP_TSIGを送って、途中で戻るsyscallを作る）
+        stopAct(mut st, sa, STOP_TSIG)
+    }
+    _ = atomicXchg(mut st, sg, HL_INI, two0)
+    br(mut st, bDone, -1)
+    setCur(mut st, bDone)
+}
+
+// os.Runのforkの前後: 子がexecveするまでの間に届いたシグナルを、親のハンドラのコピーが受けて消さないように、止めてからforkする。
+// k = 0（止める・forkの前）・1（通す・親）・2（ハンドラを既定の動作に戻してから通す・子。起動の時に無視だったものは無視のまま）
+func stopFork(st mut St, k int) {
+    if !st.stopIni {
+        return
+    }
+    zero := iconst(mut st, 0)
+    sa := newSlotAddr(mut st, 4)
+    if k == 2 {
+        sigs := []int{15, 2}
+        for sig <- sigs {
+            store(mut st, sa, 0, zero)
+            _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGACTION"), []int{iconst(mut st, sig), zero, ptoi(mut st, sa), iconst(mut st, 8)})
+            bIg := branchIf(mut st, cmp(mut st, CNe, load(mut st, sa, 0), iconst(mut st, 1)))
+            for w <- iter.Range(0, 4) {
+                store(mut st, sa, w, zero)
+            }
+            _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGACTION"), []int{iconst(mut st, sig), ptoi(mut st, sa), zero, iconst(mut st, 8)})
+            br(mut st, bIg, -1)
+            setCur(mut st, bIg)
+        }
+    }
+    store(mut st, sa, 0, iconst(mut st, 16386))
+    _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGPROCMASK"), []int{iconst(mut st, if k == 0 { 0 } else { 1 }), ptoi(mut st, sa), zero, iconst(mut st, 8)})
+}
+
+// rt.orph_scanの頭: 既定の段階に入ったら、登録簿のlistenerを全部止める（shutdown(SHUT_RD) — 張ってあるACCEPTはEINVALで終わり、受け付けのループが抜ける）。
+// 登録簿の鍵を取るので、ハンドラの中ではなく、起こされたワーカーのうちの1つが行う
+func stopWork(st mut St) {
+    if !st.stopIni || !st.poolOn {
+        return
+    }
+    zero := iconst(mut st, 0)
+    sg := globaladdr(mut st, st.stopG)
+    bW := branchIf(mut st, cmp(mut st, CNe, load(mut st, sg, HL_WORK), zero))
+    bMe := branchIf(mut st, cmp(mut st, CNe, atomicXchg(mut st, sg, HL_WORK, zero), zero))
+    mn := globaladdrRaw(mut st, st.mnG)
+    spinLock(mut st, mn, MN_LSNL)
+    k := newBlock(mut st)
+    j := param(mut st, k, TyI64)
+    kb := newBlock(mut st)
+    kd := newBlock(mut st)
+    br(mut st, k, list1(mut st, zero))
+    setCur(mut st, k)
+    condbr(mut st, cmp(mut st, CLt, j, load(mut st, mn, MN_LSNN)), kb, -1, kd, -1)
+    setCur(mut st, kb)
+    _ = urSys(mut st, sysNr(mut st, "SYS_SHUTDOWN"), []int{load(mut st, gepWord(mut st, itop(mut st, load(mut st, mn, MN_LSNF)), j), 0), zero})
+    br(mut st, k, list1(mut st, urAdd(mut st, j, 1)))
+    setCur(mut st, kd)
+    lockGive(mut st, mn, MN_LSNL)
+    br(mut st, bMe, -1)
+    setCur(mut st, bMe)
+    br(mut st, bW, -1)
+    setCur(mut st, bW)
+}
+
+// プールの節wの語の番地（節の外の番地 — budget: のscopeの記録など — なら0）
+func stopNode(st mut St, w int) int {
+    pg := ptoi(mut st, globaladdr(mut st, st.poolG))
+    off := bin(mut st, BSub, w, bin(mut st, BAdd, pg, iconst(mut st, (1 - SR_LED) * 8)))
+    in := bin(mut st, BAnd, cmp(mut st, CGe, off, iconst(mut st, 0)), cmp(mut st, CLt, off, iconst(mut st, POOL_MAX * POOL_W * 8)))
+    ix := bin(mut st, BDiv, bin(mut st, BMul, off, in), iconst(mut st, POOL_W * 8))
+    return bin(mut st, BMul, in, ptoi(mut st, gepWord(mut st, globaladdr(mut st, st.stopNG), bin(mut st, BMul, ix, iconst(mut st, SN_W)))))
+}
+
+// taskの入場した節のServeは止まり始めたか（0 / 1）
+func stopOfTask(st mut St, tp int) int {
+    zero := iconst(mut st, 0)
+    if !st.poolOn {
+        return zero
+    }
+    bJ := newBlock(mut st)
+    v := param(mut st, bJ, TyI64)
+    bN := newBlock(mut st)
+    n := stopNode(mut st, load(mut st, tp, TC_NODE))
+    condbr(mut st, cmp(mut st, CNe, n, zero), bN, -1, bJ, list1(mut st, zero))
+    setCur(mut st, bN)
+    br(mut st, bJ, list1(mut st, load(mut st, itop(mut st, n), SN_STOP)))
+    setCur(mut st, bJ)
+    return v
+}
+
+// taskに停止を知らせるか（kind = 待ちの種類）: 知らせる接続の印があり、要求を待っていて（受けの期限 — 送りの間隔のビットが0。HTTP/1.1は期限も置いてある）、
+// Serveが止まり始めている。知らせるなら印を消す（知らせるのは1回）
+func stopNudge(st mut St, tp int, kind int) int {
+    zero := iconst(mut st, 0)
+    bJ := newBlock(mut st)
+    v := param(mut st, bJ, TyI64)
+    ri := load(mut st, tp, TC_RIDX)
+    rdl := load(mut st, tp, TC_RDL)
+    idle := bin(mut st, BAnd, cmp(mut st, CEq, bin(mut st, BAnd, rdl, iconst(mut st, RDL_IVM)), zero), bin(mut st, BOr, cmp(mut st, CNe, rdl, zero), cmp(mut st, CEq, kind, iconst(mut st, OK_MUX))))
+    bA := newBlock(mut st)
+    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CLt, ri, zero), idle), bA, -1, bJ, list1(mut st, zero))
+    setCur(mut st, bA)
+    bS := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, stopOfTask(mut st, tp), zero), bS, -1, bJ, list1(mut st, zero))
+    setCur(mut st, bS)
+    store(mut st, tp, TC_RIDX, bin(mut st, BAnd, ri, iconst(mut st, 9223372036854775807)))
+    br(mut st, bJ, list1(mut st, iconst(mut st, 1)))
+    setCur(mut st, bJ)
+    return v
+}
+
+// 孤児の走査（rt.orph_scan）の中: 待っているtask t（kind = 待ちの種類の値）が停止を知らせる接続なら起こす。どの場合もnxへ続く
+func stopWake(st mut St, rg int, t int, tp int, k int, nx BlkRef) {
+    zero := iconst(mut st, 0)
+    bN := newBlock(mut st)
+    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CNe, k, iconst(mut st, OK_SEND)), cmp(mut st, CNe, stopNudge(mut st, tp, k), zero)), bN, -1, nx, -1)
+    setCur(mut st, bN)
+    if mutIs(st.rtMut, "stop-nonudge") {
+        br(mut st, nx, -1)
+        return
+    }
+    if dlFn(st.rtD3) != 0 {
+        bU := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CNe, k, iconst(mut st, OK_EP)), cmp(mut st, CNe, rg, zero)))
+        dlUnlink(mut st, t, load(mut st, tp, TC_DL))
+        br(mut st, bU, -1)
+        setCur(mut st, bU)
+    }
+    code := iconst(mut st, STOP_CODE)
+    if st.muxUse {
+        bX := branchIf(mut st, cmp(mut st, CEq, k, iconst(mut st, OK_MUX)))
+        muxCasWake(mut st, t, code)
+        br(mut st, nx, -1)
+        setCur(mut st, bX)
+    }
+    bP := branchIf(mut st, cmp(mut st, CNe, k, iconst(mut st, OK_POLL)))
+    epWake(mut st, t, code)
+    br(mut st, nx, -1)
+    setCur(mut st, bP)
+    store(mut st, tp, TC_ORG, bin(mut st, BOr, load(mut st, tp, TC_ORG), iconst(mut st, OK_STOP * ORG_KIND)))
+    urSqe(mut st, rg, iconst(mut st, 14), bin(mut st, BOr, t, iconst(mut st, UDT_POLL)), zero, iconst(mut st, UD_CANCEL), zero)
+    br(mut st, nx, -1)
+}
+
+// POLL_ADDの待ちの結果r: 停止の知らせで取り消した待ちなら、取り消しの完了（-110）をSTOP_CODEに読み替える
+func stopPollRes(st mut St, me int, r int) int {
+    told := cmp(mut st, CGe, load(mut st, itop(mut st, me), TC_ORG), iconst(mut st, OK_STOP * ORG_KIND))
+    hit := bin(mut st, BAnd, told, cmp(mut st, CEq, r, iconst(mut st, -110)))
+    return bin(mut st, BAdd, r, bin(mut st, BMul, hit, iconst(mut st, STOP_CODE + 110)))
+}
+
+func buildStopRt(st mut St) {
+    if !st.stopOn {
+        return
+    }
+    // rt.stop_gate(me, kind) → STOP_CODE（知らせる）/ 0
+    begin(mut st, st.rtStopGate)
+    ret(mut st, bin(mut st, BMul, stopNudge(mut st, itop(mut st, 0), 1), iconst(mut st, STOP_CODE)))
+    buildStopOp(mut st)
+    if st.stopIni {
+        buildStopMain(mut st)
+        buildStopDie(mut st)
+    }
+}
+
+// rt.stop_op(op, a, b)（番号の意味はstopOpの注記）
+func buildStopOp(st mut St) {
+    begin(mut st, st.rtStopOp)
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    sg := globaladdr(mut st, st.stopG)
+    b44 := branchIf(mut st, cmp(mut st, CEq, 0, iconst(mut st, 44)))
+    ret(mut st, if mutIs(st.rtMut, "stop-keep") { zero } else { stopOfTask(mut st, itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))) })
+    setCur(mut st, b44)
+    b43 := branchIf(mut st, cmp(mut st, CEq, 0, iconst(mut st, 43)))
+    tp := itop(mut st, waitSelf(mut st))
+    ri := load(mut st, tp, TC_RIDX)
+    bIn := branchIf(mut st, cmp(mut st, CNe, ri, zero))
+    store(mut st, tp, TC_RIDX, bin(mut st, BOr, ri, iconst(mut st, -9223372036854775807 - 1)))
+    br(mut st, bIn, -1)
+    setCur(mut st, bIn)
+    ret(mut st, zero)
+    setCur(mut st, b43)
+    b45 := branchIf(mut st, cmp(mut st, CEq, 0, iconst(mut st, 45)))
+    tz := itop(mut st, waitSelf(mut st))
+    store(mut st, tz, TC_RIDX, bin(mut st, BAnd, load(mut st, tz, TC_RIDX), iconst(mut st, 9223372036854775807)))
+    ret(mut st, zero)
+    setCur(mut st, b45)
+    b42 := branchIf(mut st, cmp(mut st, CEq, 0, iconst(mut st, 42)))
+    // scopeの記録に「持ち主の死」のフラグを立てて孤児の走査を起こす（持ち主は生きているので、自分の子が全部終わるまでscopeは閉じない）
+    tq := itop(mut st, waitSelf(mut st))
+    bRec := newBlock(mut st)
+    rec := param(mut st, bRec, TyI64)
+    bOwn := newBlock(mut st)
+    bPar := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, 1, zero), bOwn, -1, bPar, -1)
+    setCur(mut st, bOwn)
+    br(mut st, bRec, list1(mut st, load(mut st, tq, TC_SCOPE)))
+    setCur(mut st, bPar)
+    br(mut st, bRec, list1(mut st, load(mut st, itop(mut st, load(mut st, tq, TC_FRAME)), FR_SREC)))
+    setCur(mut st, bRec)
+    bHr := branchIf(mut st, cmp(mut st, CNe, rec, zero))
+    _ = atomicXchg(mut st, itop(mut st, rec), SR_CUT, one)
+    orphFire(mut st)
+    br(mut st, bHr, -1)
+    setCur(mut st, bHr)
+    ret(mut st, zero)
+    setCur(mut st, b42)
+    // op 37・38: os.Terminatedの待ちの出入り
+    b37 := branchIf(mut st, cmp(mut st, CLe, 0, iconst(mut st, 38)))
+    goIn := cmp(mut st, CEq, 0, iconst(mut st, 37))
+    l := newBlock(mut st)
+    br(mut st, l, -1)
+    setCur(mut st, l)
+    v := load(mut st, sg, HL_ST)
+    bDl := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, v, iconst(mut st, HL_DELIV)), zero))
+    ret(mut st, iconst(mut st, -1))
+    setCur(mut st, bDl)
+    bDr := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, v, iconst(mut st, HL_DRAIN)), zero))
+    ret(mut st, urAdd(mut st, load(mut st, sg, HL_EFD), -1))
+    setCur(mut st, bDr)
+    nv := bin(mut st, BAdd, v, bin(mut st, BSub, bin(mut st, BMul, goIn, iconst(mut st, 2)), one))
+    bGot := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, atomicCas(mut st, sg, HL_ST, v, nv), v), bGot, -1, l, -1)
+    setCur(mut st, bGot)
+    ret(mut st, urAdd(mut st, load(mut st, sg, HL_EFD), -1))
+    setCur(mut st, b37)
+    if !st.poolOn {
+        ret(mut st, zero)
+        return
+    }
+    np := itop(mut st, stopNode(mut st, 1))
+    b39 := branchIf(mut st, cmp(mut st, CEq, 0, iconst(mut st, 39)))
+    store(mut st, np, SN_DRAIN, 2)
+    store(mut st, np, SN_STOP, zero)
+    _ = atomicXchg(mut st, np, SN_RUN, one)
+    ls := newBlock(mut st)
+    br(mut st, ls, -1)
+    setCur(mut st, ls)
+    vs := load(mut st, sg, HL_ST)
+    bNd := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, vs, iconst(mut st, HL_DRAIN)), zero))
+    _ = atomicXchg(mut st, np, SN_RUN, zero)
+    ret(mut st, one)
+    setCur(mut st, bNd)
+    bGs := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, atomicCas(mut st, sg, HL_ST, vs, bin(mut st, BAdd, vs, iconst(mut st, HL_SRV1))), vs), bGs, -1, ls, -1)
+    setCur(mut st, bGs)
+    ret(mut st, zero)
+    setCur(mut st, b39)
+    b40 := branchIf(mut st, cmp(mut st, CEq, 0, iconst(mut st, 40)))
+    if st.stopIni {
+        bRun := branchIf(mut st, cmp(mut st, CEq, atomicXchg(mut st, np, SN_RUN, zero), one))
+        stopLess(mut st, sg, iconst(mut st, 0))
+        br(mut st, bRun, -1)
+        setCur(mut st, bRun)
+    }
+    dr := cmp(mut st, CNe, bin(mut st, BAnd, load(mut st, sg, HL_ST), iconst(mut st, HL_DRAIN)), zero)
+    ret(mut st, bin(mut st, BOr, dr, bin(mut st, BShl, load(mut st, np, SN_STOP), one)))
+    setCur(mut st, b40)
+    // op 41
+    bLive := branchIf(mut st, cmp(mut st, CEq, load(mut st, np, SN_RUN), zero))
+    ret(mut st, one)
+    setCur(mut st, bLive)
+    _ = atomicXchg(mut st, np, SN_STOP, one)
+    _ = atomicXchg(mut st, sg, HL_ANY, one)
+    orphFire(mut st)
+    ret(mut st, zero)
+}
+
+// 走っているServeの数を1つ減らす。既定の段階の途中で0になったら、プロセスを終わらせる（戻らない）。sig = 死ぬシグナル（0 = 届いたもの）
+func stopLess(st mut St, sg int, sig int) {
+    v := urAdd(mut st, atomicXadd(mut st, sg, HL_ST, iconst(mut st, 0 - HL_SRV1)), 0 - HL_SRV1)
+    last := bin(mut st, BAnd, cmp(mut st, CNe, bin(mut st, BAnd, v, iconst(mut st, HL_DRAIN)), iconst(mut st, 0)), cmp(mut st, CEq, bin(mut st, BAnd, v, iconst(mut st, HL_WAIT * HL_SRV1)), iconst(mut st, 0)))
+    bN := branchIf(mut st, last)
+    call(mut st, st.rtStopDie, list1(mut st, sig))
+    br(mut st, bN, -1)
+    setCur(mut st, bN)
+}
+
+// rt.stop_sig: SIGTERM・SIGINT・STOP_TSIGのハンドラ。どのワーカーの、どの命令の途中でも走るので、鍵を取らない
+// （語のアトミックな操作とsyscallだけ）。状態の語で扱いを決め、止めた所へ戻る
+func buildStopMain(st mut St) {
+    begin(mut st, st.rtStopMain)
+    sig := bin(mut st, BAnd, STOP_ARGS - 1, iconst(mut st, 4294967295))
+    sg := globaladdrRaw(mut st, st.stopG)
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    ts := newSlotAddr(mut st, 1)
+    out := newBlock(mut st)
+    bAl := newBlock(mut st)
+    dl := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, sig, iconst(mut st, STOP_TSIG)), bAl, -1, dl, -1)
+    setCur(mut st, bAl)
+    call(mut st, st.rtStopDue, list0(mut st))
+    br(mut st, out, -1)
+    setCur(mut st, out)
+    sigReturn(mut st)
+    ret(mut st, -1)
+    setCur(mut st, dl)
+    v := load(mut st, sg, HL_ST)
+    // もう1回受けている: 死ぬ
+    bFst := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, v, iconst(mut st, HL_DELIV + HL_DRAIN)), zero))
+    call(mut st, st.rtStopDie, list1(mut st, sig))
+    br(mut st, bFst, -1)
+    setCur(mut st, bFst)
+    bT := newBlock(mut st)
+    bNt := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, v, iconst(mut st, if mutIs(st.rtMut, "stop-nowait") { 0 } else { HL_WAIT })), zero), bT, -1, bNt, -1)
+    // os.Terminatedで待っている者がいる: 全員に返し、次のシグナルで死ぬ
+    setCur(mut st, bT)
+    bTo := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, atomicCas(mut st, sg, HL_ST, v, bin(mut st, BOr, v, iconst(mut st, HL_DELIV))), v), bTo, -1, dl, -1)
+    setCur(mut st, bTo)
+    store(mut st, ts, 0, one)
+    _ = urSys(mut st, sysNr(mut st, "SYS_WRITE"), []int{urAdd(mut st, load(mut st, sg, HL_EFD), -1), ptoi(mut st, ts), iconst(mut st, 8)})
+    br(mut st, out, -1)
+    setCur(mut st, bNt)
+    bSv := newBlock(mut st)
+    bNo := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, v, iconst(mut st, if mutIs(st.rtMut, "stop-nodrain") { 0 } else { HL_WAIT * HL_SRV1 })), zero), bSv, -1, bNo, -1)
+    setCur(mut st, bNo)
+    call(mut st, st.rtStopDie, list1(mut st, sig))
+    ret(mut st, -1)
+    setCur(mut st, bSv)
+    if !st.poolOn {
+        call(mut st, st.rtStopDie, list1(mut st, sig))
+        ret(mut st, -1)
+        begin(mut st, st.rtStopDue)
+        ret(mut st, -1)
+        return
+    }
+    // 既定の段階: 死ぬシグナルを置いてから状態を変える（最後に抜けたServeが読む）
+    _ = atomicXchg(mut st, sg, HL_SIG, sig)
+    bDr := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, atomicCas(mut st, sg, HL_ST, v, bin(mut st, BOr, v, iconst(mut st, HL_DRAIN))), v), bDr, -1, dl, -1)
+    setCur(mut st, bDr)
+    now := clockNs(mut st)
+    cnt := imin(mut st, load(mut st, globaladdr(mut st, st.poolG), 0), iconst(mut st, POOL_MAX))
+    ng := globaladdr(mut st, st.stopNG)
+    f := newBlock(mut st)
+    i := param(mut st, f, TyI64)
+    fb := newBlock(mut st)
+    fd := newBlock(mut st)
+    br(mut st, f, list1(mut st, zero))
+    setCur(mut st, f)
+    condbr(mut st, cmp(mut st, CLt, i, cnt), fb, -1, fd, -1)
+    setCur(mut st, fb)
+    np := gepWord(mut st, ng, bin(mut st, BMul, i, iconst(mut st, SN_W)))
+    bR := branchIf(mut st, cmp(mut st, CEq, load(mut st, np, SN_RUN), one))
+    store(mut st, np, SN_AT, bin(mut st, BAdd, now, imin(mut st, load(mut st, np, SN_DRAIN), iconst(mut st, DRAIN_MAX))))
+    _ = atomicXchg(mut st, np, SN_STOP, one)
+    br(mut st, bR, -1)
+    setCur(mut st, bR)
+    br(mut st, f, list1(mut st, urAdd(mut st, i, 1)))
+    setCur(mut st, fd)
+    _ = atomicXchg(mut st, sg, HL_ANY, one)
+    _ = atomicXchg(mut st, sg, HL_WORK, one)
+    orphFire(mut st)
+    // 期限のタイマー: timer_create(CLOCK_MONOTONIC, sigevent{値 0, STOP_TSIG, SIGEV_SIGNAL})
+    sa := newSlotAddr(mut st, 8)
+    stopAct(mut st, sa, STOP_TSIG)
+    for w <- iter.Range(0, 8) {
+        store(mut st, sa, w, iconst(mut st, if w == 1 { STOP_TSIG } else { 0 }))
+    }
+    _ = urSys(mut st, sysNr(mut st, "SYS_TIMER_CREATE"), []int{one, ptoi(mut st, sa), ptoi(mut st, gepWord(mut st, sg, iconst(mut st, HL_TMR)))})
+    call(mut st, st.rtStopDue, list0(mut st))
+    br(mut st, out, -1)
+    // rt.stop_due(): 期限の来たServeを数から外し、残りの最小の期限にタイマーを張る（ハンドラの中だけ）
+    begin(mut st, st.rtStopDue)
+    stopDue(mut st)
+}
+
+func stopDue(st mut St) {
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    sg := globaladdrRaw(mut st, st.stopG)
+    // 既定の段階に入る前のもの（照合のビルドだけ）は何もしない
+    bIn := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, load(mut st, sg, HL_ST), iconst(mut st, HL_DRAIN)), zero))
+    ret(mut st, -1)
+    setCur(mut st, bIn)
+    cnt := imin(mut st, load(mut st, globaladdr(mut st, st.poolG), 0), iconst(mut st, POOL_MAX))
+    ng := globaladdr(mut st, st.stopNG)
+    n2 := clockNs(mut st)
+    g := newBlock(mut st)
+    gi := param(mut st, g, TyI64)
+    gm := param(mut st, g, TyI64)
+    gb := newBlock(mut st)
+    gd := newBlock(mut st)
+    br(mut st, g, list2(mut st, zero, iconst(mut st, DRAIN_MAX)))
+    setCur(mut st, g)
+    condbr(mut st, cmp(mut st, CLt, gi, cnt), gb, -1, gd, -1)
+    setCur(mut st, gb)
+    gp := gepWord(mut st, ng, bin(mut st, BMul, gi, iconst(mut st, SN_W)))
+    gn := urAdd(mut st, gi, 1)
+    bLv := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, gp, SN_RUN), one), bLv, -1, g, list2(mut st, gn, gm))
+    setCur(mut st, bLv)
+    left := bin(mut st, BSub, load(mut st, gp, SN_AT), n2)
+    bEx := newBlock(mut st)
+    condbr(mut st, if mutIs(st.rtMut, "stop-nolimit") { cmp(mut st, CNe, zero, zero) } else { cmp(mut st, CLe, left, zero) }, bEx, -1, g, list2(mut st, gn, imin(mut st, gm, left)))
+    setCur(mut st, bEx)
+    bMine := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, atomicXchg(mut st, gp, SN_RUN, zero), one), bMine, -1, g, list2(mut st, gn, gm))
+    setCur(mut st, bMine)
+    stopLess(mut st, sg, zero)
+    br(mut st, g, list2(mut st, gn, gm))
+    setCur(mut st, gd)
+    // timer_settime(番号, 0, {繰り返しなし, 残り}): 期限の無いServeだけなら張らない
+    bTm := branchIf(mut st, cmp(mut st, CLt, gm, iconst(mut st, DRAIN_MAX / 2)))
+    it := newSlotAddr(mut st, 4)
+    store(mut st, it, 0, zero)
+    store(mut st, it, 1, zero)
+    store(mut st, it, 2, bin(mut st, BDiv, gm, iconst(mut st, 1000000000)))
+    store(mut st, it, 3, bin(mut st, BRem, gm, iconst(mut st, 1000000000)))
+    _ = urSys(mut st, sysNr(mut st, "SYS_TIMER_SETTIME"), []int{load(mut st, sg, HL_TMR), zero, ptoi(mut st, it), zero})
+    br(mut st, bTm, -1)
+    setCur(mut st, bTm)
+    ret(mut st, -1)
+}
+
+// rt.stop_die(sig): シグナルの既定の動作と同じ死に方をする（戻らない）。sig = 0なら既定の段階を始めたシグナル。print.Logのバッファを書き出し、
+// PID 1ならexit_group(128 + sig)・でなければ既定の動作に戻して自分へ送り直し、止めていれば通す
+func buildStopDie(st mut St) {
+    begin(mut st, st.rtStopDie)
+    zero := iconst(mut st, 0)
+    sg := globaladdr(mut st, st.stopG)
+    sig := bin(mut st, BAdd, 0, bin(mut st, BMul, cmp(mut st, CEq, 0, zero), load(mut st, sg, HL_SIG)))
+    if st.logUse {
+        call(mut st, st.rtLogDrain, list0(mut st))
+    }
+    pid := urSys(mut st, sysNr(mut st, "SYS_GETPID"), []int{})
+    bP := branchIf(mut st, cmp(mut st, CNe, pid, iconst(mut st, 1)))
+    sa := newSlotAddr(mut st, 4)
+    for w <- iter.Range(0, 4) {
+        store(mut st, sa, w, zero)
+    }
+    _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGACTION"), []int{sig, ptoi(mut st, sa), zero, iconst(mut st, 8)})
+    // 送る先はこのスレッドだけ（tgkill）。プロセス宛てに送ると、ほかのスレッドが先に受け取り、このスレッドは死なずに下のexit_groupへ進むことがある
+    tid := urSys(mut st, sysNr(mut st, "SYS_GETTID"), []int{})
+    _ = urSys(mut st, sysNr(mut st, "SYS_TGKILL"), []int{pid, tid, sig})
+    store(mut st, sa, 0, bin(mut st, BShl, iconst(mut st, 1), urAdd(mut st, sig, -1)))
+    _ = urSys(mut st, sysNr(mut st, "SYS_RT_SIGPROCMASK"), []int{iconst(mut st, 1), ptoi(mut st, sa), zero, iconst(mut st, 8)})
+    br(mut st, bP, -1)
+    setCur(mut st, bP)
+    _ = urSys(mut st, sysNr(mut st, "SYS_EXIT_GROUP"), []int{bin(mut st, BAdd, sig, iconst(mut st, 128))})
+    ret(mut st, -1)
+}

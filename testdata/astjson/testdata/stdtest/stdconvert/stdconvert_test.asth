@@ -1,0 +1,7 @@
+@@full	eb0c2380b1a4fee0	1070	28385
+@head	8fde9f9acde603d2	0	156
+func TestBoolLabel	d809567f3a21f814	19	808
+func TestFloatLabels	52d665d72ea52afd	56	1825
+func TestIntLabels	d2b36e193c184c17	48	1597
+func flab	c6dc7785a33eb43a	21	1004
+func ilab	85283e204a1a139a	21	994

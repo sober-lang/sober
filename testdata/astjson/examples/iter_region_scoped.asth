@@ -1,0 +1,10 @@
+@@full	882a0cb407f1d049	1417	47864
+@head	49cfdfea2b5aeb81	0	241
+func call	29dc44670af897e6	16	627
+func main	831512b00d720e9b	120	3978
+func routes	c59699b6eb3f764b	40	1574
+func table	cbbb4ed2134b1684	26	1030
+type Count	aab917c0b09d49df	2	112
+type Handler	e7fe719dde7828d3	3	164
+type Route	84e1016e81a921d7	3	168
+type Table	0089decddb2bf63b	5	241

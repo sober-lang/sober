@@ -1,0 +1,10 @@
+@@full	71ab68df39bc1cc7	1263	33541
+@head	20e69509dfebf8f5	0	66
+func groups	9c0fb0d806885912	11	447
+func items	1976913fbefc4bc0	11	554
+func main	cc317e42dffb4811	156	5013
+func tryGroups	1c82784df30a2a95	9	340
+func wrap	b43249b3147f7ce9	7	332
+type Box	cd7fa3508f11d943	2	111
+type Hold	555569c3d0b6c42d	8	337
+type Item	a84875708e85d78b	3	160

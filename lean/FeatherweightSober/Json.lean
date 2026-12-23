@@ -766,7 +766,39 @@ def defFromJson (fuel : Nat) (j : Json) : Except String Def := do
 def programToJson (Δ : Defs) (e : Expr) : Json :=
   Json.mkObj [("defs", Json.arr (Δ.map defToJson).toArray), ("e", exprToJson e)]
 
-def programFromJson (fuel : Nat) (j : Json) : Except String (Defs × Expr) := do
+/-- 型の表の参照 `{"k":"tref","i":n}` を tab の n 番の型に置き換える（tab にまだ無い番号 = 前を指さない参照・範囲の外は誤り） -/
+def substTref (tab : Array Json) : Nat → Json → Except String Json
+  | 0, _ => .error "substTref: out of fuel"
+  | fuel + 1, j =>
+    match j with
+    | .arr xs => do
+      let ys ← xs.mapM (substTref tab fuel)
+      pure (.arr ys)
+    | .obj kvs =>
+      if (j.getObjValAs? String "k").toOption == some "tref" then
+        match (j.getObjValAs? Nat "i").toOption with
+        | some n => if h : n < tab.size then pure tab[n] else .error s!"tref: {n} is not a preceding entry of tys"
+        | none => .error "tref: no index"
+      else do
+        let kvs2 ← kvs.foldl (fun acc key v => do
+          let a ← acc
+          let v2 ← substTref tab fuel v
+          pure (a.insert key v2)) (pure kvs)
+        pure (Json.obj kvs2)
+    | _ => pure j
+
+/-- 型の表（脱糖器が大きい型を1回だけ書く — 根の `"tys"`）を展開した入力。表の要素は前の要素だけを参照できる（循環しない）。
+`"tys"` の無い入力はそのまま -/
+def expandTyRefs (fuel : Nat) (j : Json) : Except String Json :=
+  match j.getObjVal? "tys" with
+  | .error _ => pure j
+  | .ok tj => do
+    let arr ← tj.getArr?
+    let tab ← arr.foldlM (fun (tab : Array Json) t => do pure (tab.push (← substTref tab fuel t))) #[]
+    substTref tab fuel (j.setObjVal! "tys" (Json.arr #[]))
+
+def programFromJson (fuel : Nat) (j0 : Json) : Except String (Defs × Expr) := do
+  let j ← expandTyRefs fuel j0
   match j.getObjVal? "defs" with
   | .ok jdefs => do
       let arr ← jdefs.getArr?
@@ -806,7 +838,8 @@ def defPartFromJson (fuel : Nat) (j : Json) : Except String (Def × Bool) := do
   | .error _ => pure ({ param := param, ret := ret, body := .triv, kinds := kinds }, false)
 
 /-- 部分検査の封筒: `{"parts":true,"defs":[D...],"e":E}`。e は省略できる（main 以外の package — 根の式が無い） -/
-def partsFromJson (fuel : Nat) (j : Json) : Except String (Defs × List Bool × Option Expr) := do
+def partsFromJson (fuel : Nat) (j0 : Json) : Except String (Defs × List Bool × Option Expr) := do
+  let j ← expandTyRefs fuel j0
   let arr ← j.getObjVal? "defs" >>= Json.getArr?
   let ds ← arr.toList.mapM (defPartFromJson fuel)
   let e ← match j.getObjVal? "e" with

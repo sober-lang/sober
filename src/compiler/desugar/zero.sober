@@ -1,0 +1,135 @@
+package desugar
+
+// ゼロ値のコアの式。コアの型には型宣言の名前が残らず、封の型もただの組に見えるので、作ってよいかは型の式ではなく用途で決まる。
+// このファイルの外から呼ぶのは、次の入口だけ（zeroOfとzeroAtを直接呼ばない — scripts/typerdiff.shが見る）:
+//   litZero   利用者が読めるゼロ値（`T{}` と、省いたフィールド）。値を作れない型（外の封の型・型パラメータ）を断る
+//   deadFill  失敗の側の埋め。受ける側が `T?` のnilにするので（sealbind.sober）、値を作れない型でも読まれない
+//   deadFillOk 失敗の側の値を式に置かない所（コアで到達しない分岐）で、値を作れる型かだけを見る。値は返さない
+//   zeroSiteErr task.Run・task.Awaitの位置の拒否の文
+//   nilFor    `T?` のnil
+//   labelZero std/taskのラベルとunionの、決まったフィールド
+
+import "diag"
+
+// composite（節at）のi番目のフィールド（型式te・宣言のpackage pk）を、書かなかったときにゼロ値で埋めてよいか（from = 書いたpackage）
+func litZeroOk(st mut S, at NodeRef, pk int, te NodeRef, i int, from int) bool {
+    y := YTypeOf(mut st, at)
+    f := if yk(mut st, y) == YDecl { yFieldAt(mut st, y, i) } else if te != -1 { yTe(mut st, pk, -1, te) } else { -1 }
+    return !ySealed(mut st, f, from, SEALFUEL)
+}
+
+// 書かなかったフィールドのゼロ値（コアの型w）。cd = 行き先（0 = 最内に作る・k = region k - 1 に作る）
+func litZero(st mut S, pk int, te NodeRef, i int, w TyRef, cd int, at NodeRef) (CoreRef, error?) {
+    if !litZeroOk(mut st, at, pk, te, i, st.curPkg) {
+        return 0, diag.TypeMismatch{at: posOf(mut st, at), kind: 7}
+    }
+    return if cd > 0 { zeroAt(mut st, w, cd - 1, at)? } else { zeroOf(mut st, w, at)? }, nil
+}
+
+// 失敗の側の値の位置の埋め（関数の `?` の脱出・task.Runの失敗・task.Awaitの期限切れ）。
+// ゼロ値はdomainを含まないので、domainの家は最も外のregion 0で書く（どの家の位置へもannで入る）
+func deadFill(st mut S, t TyRef, at NodeRef) (CoreRef, error?) {
+    saved := st.domHome
+    if st.domOn {
+        st.domHome = 1
+    }
+    defer {
+        st.domHome = saved
+    }
+    return zeroOf(mut st, t, at)
+}
+
+// 失敗の側の値を作れる型か（作れなければdeadFillと同じ診断）
+func deadFillOk(st mut S, t TyRef, at NodeRef, site int) error? {
+    _, e := deadFill(mut st, t, at)
+    return zeroSiteErr(e, site)
+}
+
+// task.Run（site = 14）・task.Await（13）の失敗の側の値の位置で、ゼロ値の無い型の拒否（kind 7）を、その位置の文に替える
+func zeroSiteErr(e error?, site int) error? {
+    if e == nil {
+        return nil
+    }
+    return switch e {
+    case diag.TypeMismatch{at, kind}: diag.TypeMismatch{at: at, kind: if kind == 7 { site } else { kind }}
+    default: e
+    }
+}
+
+
+// 中身の型がtの `T?` のnil
+func nilFor(st mut S, t TyRef, at NodeRef) (CoreRef, error?) {
+    return zeroOf(mut st, tOpt(mut st, t), at)
+}
+
+// std/taskが作るラベル・unionの値の、フィールドの組の型tのゼロ値
+func labelZero(st mut S, t TyRef, at NodeRef) (CoreRef, error?) {
+    return zeroOf(mut st, t, at)
+}
+
+// zeroOfの行き先つき: コンテナを region r の点座標でrに作る（外のmut場所へ流れ込むstructリテラルの省いたフィールド —
+// mutのコンテナはコピーできないので行き先に作る・immの空も同じ座標に揃える）
+func zeroAt(st mut S, t TyRef, r int, at NodeRef) (CoreRef, error?) {
+    saved := st.rdepth
+    st.rdepth = r + 1
+    defer {
+        st.rdepth = saved
+    }
+    k := tg(mut st, t)
+    switch k {
+    case TSl:
+        e := cMksliceAt(mut st, 1, pointTy(mut st, tElem(mut st, t)), r)
+        return if tMutBit(mut st, t) != 0 { e } else { c1(mut st, CFreeze, e) }, nil
+    case TMp:
+        kk := pointTy(mut st, tKey(mut st, t))
+        e := cMkmapAt(mut st, 1, kk, pointTy(mut st, tVal(mut st, t)), r)
+        return if tMutBit(mut st, t) != 0 { e } else { c1(mut st, CFreeze, e) }, nil
+    case TPr:
+        a := zeroAt(mut st, tLeft(mut st, t), r, at)?
+        b := zeroAt(mut st, tRight(mut st, t), r, at)?
+        return c2(mut st, CPair, a, b), nil
+    case TMuRs:
+        // 再帰の組の値: 1レベルの展開のゼロ値をfoldで包む（組の整形でガードの無い閉路は無い — 止まる）
+        tt := tMuRsAt(mut st, t, r)
+        return recFold(mut st, tt, zeroAt(mut st, tyUnfold(mut st, tt), r, at)?), nil
+    }
+    return zeroOf(mut st, t, at)
+}
+
+// 型のゼロ値（コンテナは点座標の空。imm は mut 構築 + freeze）
+func zeroOf(st mut S, t TyRef, at NodeRef) (CoreRef, error?) {
+    k := tg(mut st, t)
+    switch k {
+    case TInt:
+        return cLit(mut st, 0), nil
+    case TBool:
+        return cFF(mut st), nil
+    case TByte:
+        return c1(mut st, CToByte, cLit(mut st, 0)), nil
+    case TFloat:
+        return cFlit(mut st, 0), nil
+    case TUnit:
+        return cTriv(mut st), nil
+    case TOpt:
+        return cNil(mut st, pointTy(mut st, tInner(mut st, t))), nil
+    case TMuRs:
+        tt := pointTy(mut st, t)
+        return recFold(mut st, tt, zeroOf(mut st, tyUnfold(mut st, tt), at)?), nil
+    case TSl:
+        e := cMkslice(mut st, 1, pointTy(mut st, tElem(mut st, t)))
+        return if tMutBit(mut st, t) != 0 { e } else { c1(mut st, CFreeze, e) }, nil
+    case TMp:
+        kk := pointTy(mut st, tKey(mut st, t))
+        e := cMkmap(mut st, 1, kk, pointTy(mut st, tVal(mut st, t)))
+        return if tMutBit(mut st, t) != 0 { e } else { c1(mut st, CFreeze, e) }, nil
+    case TPr:
+        a := zeroOf(mut st, tLeft(mut st, t), at)?
+        b := zeroOf(mut st, tRight(mut st, t), at)?
+        return c2(mut st, CPair, a, b), nil
+    }
+    // 関数値（クロージャを含む）とunionにはゼロ値が無い（部分リテラルで省いたフィールド・`T{}`）— 専用の診断で拒否する
+    if k == TFn || k == TUn || isClosTy(mut st, t) {
+        return 0, diag.TypeMismatch{at: posOf(mut st, at), kind: 7}
+    }
+    return 0, diag.CoreFragment{at: posOf(mut st, at)}
+}

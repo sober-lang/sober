@@ -1,0 +1,60 @@
+package rsa
+
+// 鍵の誤りのラベル（DER の形・RSA でない・小さい・値が成り立たない）を、返す箇所ごとに通す
+
+import "std/crypto/pem"
+import "std/iter"
+
+@embed("testdata/crypto/httparena-server.*")
+const lbKeys = map[string]string{}
+
+func lbDer() []byte {
+    s := lbKeys["testdata/crypto/httparena-server.key"]
+    kb, _ := crypto.pem.Parse(if s != nil { s } else { "" })
+    return kb[0].der
+}
+
+func lbFill(n int, v int) []byte {
+    mut b := mut []byte{}
+    for i <- iter.Range(0, n) {
+        b = append(b, byte(v))
+    }
+    return freeze(b)
+}
+
+func lbLab(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case MalformedKey{}: "MalformedKey"
+    case NotRsaKey{}: "NotRsaKey"
+    case KeyTooSmall{}: "KeyTooSmall"
+    case InvalidKey{}: "InvalidKey"
+    case Fault{}: "Fault"
+    }
+}
+
+func TestKeyLabels() {
+    _, e1 := ParsePKCS8([]byte{byte(1), byte(2), byte(3)})
+    assert(lbLab(e1) == "MalformedKey")
+    // rsaEncryption の OID の最後のバイト（.1.1.1 → .1.1.2）を替えた鍵は RSA の鍵でない
+    d := lbDer()
+    mut m := mut []byte{}
+    mut hit := false
+    for i <- iter.Range(0, len(d)) {
+        last := !hit && i >= 8 && d[i - 8] == 0x2a && d[i - 7] == 0x86 && d[i - 6] == 0x48 && d[i - 1] == 0x01 && d[i] == 0x01
+        hit = hit || last
+        m = append(m, if last { byte(0x02) } else { d[i] })
+    }
+    assert(hit)
+    _, e2 := ParsePKCS8(freeze(m))
+    assert(lbLab(e2) == "NotRsaKey")
+    _, e3 := NewPublic(lbFill(32, 0xff), []byte{byte(1), byte(0), byte(1)})
+    assert(lbLab(e3) == "KeyTooSmall")
+    _, e4 := NewPublic(lbFill(128, 0xff), lbFill(8, 1))
+    assert(lbLab(e4) == "InvalidKey")
+    k, e0 := ParsePKCS8(d)
+    assert(e0 == nil)
+    // salt が鍵に対して長すぎる PSS
+    _, e5 := SignPSS(k, []byte{byte(1)}, lbFill(512, 7))
+    assert(lbLab(e5) == "KeyTooSmall")
+}

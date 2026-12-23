@@ -1,0 +1,5 @@
+# typerdiff: build / check --typer-diff が失敗してよい対象の例外（1 行 1 対象・# から行末はコメント）。
+# 既定で失敗してよいのは testdata/checkverdict のゴールデンで check が拒否する対象だけ（gatelib の omit_judge）。
+# ここに書いた対象が失敗しなかった・もう対象でないときも FAIL にする
+# 自己適用の check --typer-diff が、main のtaskのregionの上限（スロットの容量）を越えて panic する（F-typerself1。最大RSS 約4.4 GB。build の側は比べている）
+self/app:check

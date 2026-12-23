@@ -1,0 +1,42 @@
+package tls
+
+// Parse と ParseRoots の誤りのラベル
+
+import "std/crypto/pem"
+import "std/crypto/rsa"
+
+func tlLab(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case crypto.pem.MissingEnd{}: "pem.MissingEnd"
+    case crypto.pem.MalformedBase64{}: "pem.MalformedBase64"
+    case MissingCertificate{}: "MissingCertificate"
+    case MissingKey{}: "MissingKey"
+    case MalformedCertificate{index}: "MalformedCertificate ${index}"
+    case crypto.rsa.MalformedKey{}: "rsa.MalformedKey"
+    case crypto.rsa.NotRsaKey{}: "rsa.NotRsaKey"
+    case crypto.rsa.KeyTooSmall{}: "rsa.KeyTooSmall"
+    case crypto.rsa.InvalidKey{}: "rsa.InvalidKey"
+    }
+}
+
+func TestParseLabels() {
+    junk := "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+    _, e1 := Parse("", "")
+    assert(tlLab(e1) == "MissingCertificate")
+    _, e2 := Parse(junk, "")
+    assert(tlLab(e2) == "MissingKey")
+    _, e3 := Parse(junk, "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
+    assert(tlLab(e3) == "rsa.MalformedKey")
+    _, e4 := Parse("-----BEGIN CERTIFICATE-----\nAAAA\n", "")
+    assert(tlLab(e4) == "pem.MissingEnd")
+}
+
+func TestParseRootsLabels() {
+    _, e1 := ParseRoots("")
+    assert(tlLab(e1) == "MissingCertificate")
+    _, e2 := ParseRoots("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+    assert(tlLab(e2) == "MalformedCertificate 0")
+    _, e3 := ParseRoots("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n")
+    assert(tlLab(e3) == "pem.MalformedBase64")
+}

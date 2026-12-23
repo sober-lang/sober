@@ -24,14 +24,16 @@ const BadRequest = StatusCode(400)
 const Unauthorized = StatusCode(401)
 // 403 Forbidden
 const Forbidden = StatusCode(403)
-// 404 Not Found（Dispatch の一致なし・Static のファイルなし）
+// 404 Not Found（dispatch の一致なし・Static のファイルなし）
 const NotFound = StatusCode(404)
-// 405 Method Not Allowed（Dispatch — Allow を付ける）
+// 405 Method Not Allowed（dispatch — Allow を付ける）
 const MethodNotAllowed = StatusCode(405)
 // 412 Precondition Failed（If-Match / If-Unmodified-Since の不一致）
 const PreconditionFailed = StatusCode(412)
 // 413 Content Too Large（本文が上限を超える）
 const ContentTooLarge = StatusCode(413)
+// 415 Unsupported Media Type（本文の Content-Type を受けない）
+const UnsupportedMediaType = StatusCode(415)
 // 431 Request Header Fields Too Large（リクエストの頭が上限を超える）
 const RequestHeaderFieldsTooLarge = StatusCode(431)
 // 500 Internal Server Error（handler の失敗）

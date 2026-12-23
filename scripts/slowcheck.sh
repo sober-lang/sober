@@ -16,7 +16,7 @@ S2=${STAGE2:-out/stage2/sober2}
 source scripts/gatelib.sh
 W=$(mktemp -d)
 SP=
-trap '[ -n "$SP" ] && kill $SP 2>/dev/null; rm -rf "$W"' EXIT
+trap '[ -n "$SP" ] && kill $SP 2>/dev/null; [ -s "$W/pids" ] && kill $(cat "$W/pids") 2>/dev/null; rm -rf "$W"' EXIT
 "$S2" build testdata/slowcheck/srv.sober --emit=elf --passes -o "$W/srv" > "$W/build.log" 2>&1 || { echo "slowcheck: FAIL build ($(head -c 300 "$W/build.log"))"; exit 1; }
 # 署名の列（language.md 28節）の題材: W2 の TLS のサーバー（握手の headWait 100 ms）へ、素の TCP で ClientHello を送り続ける相手（signflood.ts）を掛ける。
 # loop = 3,000 本が返事を受けるたびに繋ぎ直す（その最中に確立済みの TLS の接続 1 本のリクエストの応答の最大 = probe max）・burst = 12,000 本を一度に繋ぐ。
@@ -24,6 +24,7 @@ trap '[ -n "$SP" ] && kill $SP 2>/dev/null; rm -rf "$W"' EXIT
 sig() {
     local m=$1 bin=$2 tp out rc
     tp=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+    : > "$W/sg.$m.out"
     (ulimit -n 65536; exec env SLOW_TLS_PORT=$tp SLOW_CONNS=30000 SLOW_TLS_HW=100 SOBER_WORKERS=2 SLOW_NOWATCH=1 "$bin" > "$W/sg.$m.out" 2> "$W/sg.$m.err") &
     SP=$!
     for i in $(seq 100); do grep -q tls-ready "$W/sg.$m.out" && (exec 3<>/dev/tcp/127.0.0.1/$tp) 2>/dev/null && break; sleep 0.05; done
@@ -49,9 +50,12 @@ if [ "${1:-}" = --probe ]; then
 fi
 fail=0
 sum=
-for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_IO=2" "SOBER_WORKERS=8 SOBER_NET_FUSE=0" "SOBER_WORKERS=8 SLOW_TLS=1" "SOBER_WORKERS=1 SLOW_TLS=1" \
-           "SOBER_WORKERS=8 SLOW_FULL=1" "SOBER_WORKERS=1 SLOW_FULL=1" "SOBER_WORKERS=8 SLOW_TLS=1 SLOW_FULL=1" "SOBER_WORKERS=1 SLOW_TLS=1 SLOW_FULL=1" \
-           "SOBER_WORKERS=8 SLOW_V6=1" "SOBER_WORKERS=8 SLOW_HEAD_MS=20000" "SOBER_WORKERS=8 SOBER_IO=2 SLOW_HEAD_MS=20000"; do
+# 構成ごとの検査（cfgrun <番号> <構成>）: 作業のファイルは $W/c<番号>/ に分け、FAIL の文は out・要約は sum・赤は fail に書く。
+# SLOW_PAR（既定3）本ずつ並べる。どの構成も待ちが主でCPUをほとんど使わない。判定は台帳の数えと期限の下限で決まる（経過時間の窓でない）ので、
+# 並べても判定の形は変わらない。4以上へ上げる前に、CPUを回し続けるプロセスを並べた負荷の下で、くり返し通ることを検証する
+cfgrun() {
+    local D=$W/c$1 cfg=$2 sp tlsenv tlsarg fullarg hostarg v6 port p i nl out crc wmax evm wlim
+    mkdir -p "$D"; : > "$D/sum"
     tlsenv=
     tlsarg=
     fullarg=
@@ -60,8 +64,8 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_IO=2" "SOB
     # IPv6 のループバックが無い環境は FAIL（外すのは SOBER_GATES_ALLOW_SKIP=ipv6 だけ）
     case "$cfg" in *SLOW_V6=1*)
         need_ipv6 slowcheck "the slow peers over ::1"; v6=$?
-        [ $v6 = 2 ] && fail=1
-        [ $v6 = 0 ] || continue
+        [ $v6 = 2 ] && echo 1 > "$D/fail"
+        [ $v6 = 0 ] || return 0
         hostarg="--host ::1" ;;
     esac
     case "$cfg" in *SLOW_FULL=1*) fullarg=--full ;; esac
@@ -71,48 +75,62 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_IO=2" "SOB
         tlsenv="SLOW_TLS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
         tlsarg=--tls ;;
     esac
-    rm -f "$W/ledger"
-    env $cfg $tlsenv SLOW_LEDGER_FILE="$W/ledger" "$W/srv" > "$W/srv.out" 2> "$W/srv.err" &
-    SP=$!
+    rm -f "$D/ledger"
+    : > "$D/srv.out"
+    env $cfg $tlsenv SLOW_LEDGER_FILE="$D/ledger" "$W/srv" > "$D/srv.out" 2> "$D/srv.err" &
+    sp=$!; echo "$sp" >> "$W/pids"
     port=
     for i in $(seq 600); do
         if [ -n "$tlsenv" ]; then
-            p=$(sed -n 's/^tls-ready \([0-9]*\)$/\1/p' "$W/srv.out")
+            p=$(sed -n 's/^tls-ready \([0-9]*\)$/\1/p' "$D/srv.out")
             [ -n "$p" ] && (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null && port=$p
         else
-            port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srv.out")
+            port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$D/srv.out")
         fi
-        [ -n "$port" ] && [ -s "$W/ledger" ] && break
+        [ -n "$port" ] && [ -s "$D/ledger" ] && break
         sleep 0.05
     done
-    if [ -z "$port" ] || [ ! -s "$W/ledger" ]; then
-        echo "slowcheck: FAIL $cfg: server did not start (port ${port:-none} ledger $([ -s "$W/ledger" ] && echo ok || echo none): $(head -c 200 "$W/srv.err"))"; fail=1
+    if [ -z "$port" ] || [ ! -s "$D/ledger" ]; then
+        echo "slowcheck: FAIL $cfg: server did not start (port ${port:-none} ledger $([ -s "$D/ledger" ] && echo ok || echo none): $(head -c 200 "$D/srv.err"))"; echo 1 > "$D/fail"
     else
         if [ -n "$hostarg" ]; then
             nl=$(ss -Hltn "sport = :$port" 2> /dev/null | wc -l)
-            [ "$nl" -ge 2 ] || { echo "slowcheck: FAIL $cfg: $nl IPv6 listener(s) on port $port (want one per worker, ≥ 2)"; fail=1; }
-            sum="$sum[v6 listeners $nl]"
+            [ "$nl" -ge 2 ] || { echo "slowcheck: FAIL $cfg: $nl IPv6 listener(s) on port $port (want one per worker, ≥ 2)"; echo 1 > "$D/fail"; }
+            printf '%s' "[v6 listeners $nl]" >> "$D/sum"
         fi
-        out=$(timeout 600 node --experimental-strip-types --no-warnings testdata/slowcheck/check.ts "$port" --ledger-file "$W/ledger" $tlsarg $fullarg $hostarg 2>&1); crc=$?
+        out=$(timeout 600 node --experimental-strip-types --no-warnings testdata/slowcheck/check.ts "$port" --ledger-file "$D/ledger" $tlsarg $fullarg $hostarg 2>&1); crc=$?
         if [ $crc != 0 ]; then
-            echo "slowcheck: FAIL $cfg (port $port)"; echo "$out" | grep -v '^ok' | tail -20; echo "--- srv stderr（末尾）"; tail -c 1000 "$W/srv.err"; fail=1
+            echo "slowcheck: FAIL $cfg (port $port)"; echo "$out" | grep -v '^ok' | tail -20; echo "--- srv stderr（末尾）"; tail -c 1000 "$D/srv.err"; echo 1 > "$D/fail"
         fi
-        sum="$sum [$cfg: $(echo "$out" | sed -n 's/^check: \([0-9]* passed, [0-9]* failed\).*/\1/p')]"
+        printf '%s' " [$cfg: $(echo "$out" | sed -n 's/^check: \([0-9]* passed, [0-9]* failed\).*/\1/p')]" >> "$D/sum"
         # net.Waiting: wait-full の間に待っている接続の数が 2 以上になり、上限は 1 以上（io_uring の経路では待ちが短いので、待っている接続のために
         # 枠を取り戻した〔evicted ≥ 1〕ことでも、待っている接続があったと見る — wait-full が evicted の増えを求めるので、wait-full が通れば満たす）
-        wmax=$(sed -n 's/^waiting \([0-9]*\) [0-9]*$/\1/p' "$W/srv.err" | sort -n | tail -1)
-        evm=$(sed -n 's/^evicted \([0-9]*\)$/\1/p' "$W/srv.err" | sort -n | tail -1)
+        wmax=$(sed -n 's/^waiting \([0-9]*\) [0-9]*$/\1/p' "$D/srv.err" | sort -n | tail -1)
+        evm=$(sed -n 's/^evicted \([0-9]*\)$/\1/p' "$D/srv.err" | sort -n | tail -1)
         [ "${evm:-0}" -ge 1 ] && [ "${wmax:-0}" -lt 2 ] && wmax=2
-        wlim=$(sed -n 's/^waiting [0-9]* \([0-9]*\)$/\1/p' "$W/srv.err" | sort -n | tail -1)
+        wlim=$(sed -n 's/^waiting [0-9]* \([0-9]*\)$/\1/p' "$D/srv.err" | sort -n | tail -1)
         # SLOW_FULL・SLOW_HEAD_MS の構成は check.ts が wait-full を走らせないので見ない
         if [ -z "$fullarg" ] && { [ "${wmax:-0}" -lt 2 ] || [ "${wlim:-0}" -lt 1 ]; }; then
-            echo "slowcheck: FAIL $cfg: net.Waiting max ${wmax:-none} limit ${wlim:-none} (want ≥ 2 and ≥ 1)"; fail=1
+            echo "slowcheck: FAIL $cfg: net.Waiting max ${wmax:-none} limit ${wlim:-none} (want ≥ 2 and ≥ 1)"; echo 1 > "$D/fail"
         fi
-        sum="$sum[waiting ${wmax:-0}/${wlim:-0} evicted ${evm:-0}]"
+        printf '%s' "[waiting ${wmax:-0}/${wlim:-0} evicted ${evm:-0}]" >> "$D/sum"
     fi
-    kill $SP 2>/dev/null
-    wait $SP 2>/dev/null
-    SP=
+    kill $sp 2>/dev/null
+    wait $sp 2>/dev/null
+}
+: > "$W/pids"
+k=0
+cfglist=("SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SOBER_IO=2" "SOBER_WORKERS=8 SOBER_NET_FUSE=0" "SOBER_WORKERS=8 SLOW_TLS=1" "SOBER_WORKERS=1 SLOW_TLS=1" "SOBER_WORKERS=8 SLOW_FULL=1" "SOBER_WORKERS=1 SLOW_FULL=1" "SOBER_WORKERS=8 SLOW_TLS=1 SLOW_FULL=1" "SOBER_WORKERS=1 SLOW_TLS=1 SLOW_FULL=1" "SOBER_WORKERS=8 SLOW_V6=1" "SOBER_WORKERS=8 SLOW_HEAD_MS=20000" "SOBER_WORKERS=8 SOBER_IO=2 SLOW_HEAD_MS=20000")
+for cfg in "${cfglist[@]}"; do
+    while [ "$(jobs -rp | wc -l)" -ge "${SLOW_PAR:-3}" ]; do wait -n; done
+    cfgrun "$k" "$cfg" > "$W/c$k.out" 2>&1 &
+    k=$((k + 1))
+done
+wait
+for i in $(seq 0 $((k - 1))); do
+    cat "$W/c$i.out"
+    sum="$sum$(cat "$W/c$i/sum" 2>/dev/null)"
+    [ -s "$W/c$i/fail" ] && fail=1
 done
 # 一斉の到着: 箱を小さくした（SOBER_BUDGET_MB=1024）TLS のサーバー（W2・conns: 2000 — 入場の本数の天井は conns: を書いたときだけ）へ、2,000 本の握手を始めて
 # ワーカーを握手で埋めた最中に、素の TCP を 20,000 本一度に繋ぐ（相手は node を6本に分ける）。サーバーの側の established の最大が、
@@ -121,6 +139,7 @@ done
 # 経路ごとに回す: $1 = 足す環境（空 = ringの経路）・$2 = 記録の名前の添え字
 flood() {
     tp=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+    : > "$W/fl$2.out"
     (ulimit -n 65536; exec env $1 SLOW_TLS_PORT=$tp SLOW_CONNS=2000 SOBER_WORKERS=2 SOBER_BUDGET_MB=1024 "$W/srv" > "$W/fl$2.out" 2> "$W/fl$2.err") &
     SP=$!
     for i in $(seq 100); do grep -q tls-ready "$W/fl$2.out" && (exec 3<>/dev/tcp/127.0.0.1/$tp) 2>/dev/null && break; sleep 0.05; done
@@ -136,7 +155,8 @@ flood() {
     wait $SP 2>/dev/null
     SP=
     acap=2000
-    lim=$(sed -n 's/^waiting [0-9]* \([0-9]*\)$/\1/p' "$W/fl$2.err" | tail -1)
+    # 止めた後（処理中を待つ間）は、listenerが閉じて上限が0になる。待ち受けている間の最後の値を読む
+    lim=$(sed -n 's/^waiting [0-9]* \([1-9][0-9]*\)$/\1/p' "$W/fl$2.err" | tail -1)
     # 握手の相手は2本とも結果を出すこと（終わった握手の数は記録に残す。列で長く待った握手は、後から来た素の TCP に押し出されて古い順に閉じられうる —
     # 満杯のときに列で待たせる既定の性質で、全部が終わることは求めない）
     hs=$(grep -c '^hs 1000 done [0-9]*$' "$W/fl$2.c")
@@ -186,6 +206,7 @@ for m in 180 181 182; do
         echo "slowcheck: FAIL build srv mutant $m"; fail=1; continue
     fi
     rm -f "$W/ledger.m$m"
+    : > "$W/m$m.out"
     SOBER_WORKERS=8 SLOW_HEAD_MS=20000 SLOW_LEDGER_FILE="$W/ledger.m$m" "$W/srv.m$m" > "$W/m$m.out" 2> "$W/m$m.err" &
     SP=$!
     port=
@@ -202,6 +223,7 @@ done
 # 4 MiB の pipelined の GET を読ませた後もサーバーの側の rb が 131072 のまま（受けた時点の SO_RCVBUF 64 KiB を外すと約 340 KB に広がる）
 rbo=$(unshare -rn bash -c '
 ip link set lo up && tc qdisc add dev lo root netem delay 10ms limit 100000 || { echo "netem: unavailable"; exit 0; }
+: > "$2/rb.out"
 SOBER_WORKERS=2 SOBER_IO=2 "$1" > "$2/rb.out" 2>&1 &
 p=$!
 for i in $(seq 100); do port=$(sed -n "s/^ready \([0-9]*\)$/\1/p" "$2/rb.out"); [ -n "$port" ] && break; sleep 0.05; done
@@ -213,6 +235,53 @@ if [ "$rbe" != "131072 131072" ]; then
     echo "slowcheck: FAIL rcvbuf (epoll, RTT 20 ms): ${rbo:-no output} (want rb_end=131072 rb_max=131072)"; fail=1
 else
     sum="$sum [rcvbuf epoll RTT 20ms: 131072]"
+fi
+# 無要求の起床: 頭の期限20秒の接続64本を張って黙る間、ワーカーは起きない（期限の見回りのタイマーは、次の期限の区画にだけ張る）。
+# ミュータント253（いつも0.27秒の周期で張る）は、8本のワーカーで3秒に約90回起きる。4回までは、サーバーの本体などの起床として許す
+idle() { # $1 = 足す環境・$2 = ELF → idle.ts の出力
+    local port=
+    : > "$W/idle.out"
+    env $1 SOBER_WORKERS=8 SLOW_CONNS=64 SLOW_HEAD_MS=20000 SLOW_NOWATCH=1 "$2" > "$W/idle.out" 2> "$W/idle.err" &
+    SP=$!
+    for i in $(seq 600); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/idle.out"); [ -n "$port" ] && break; sleep 0.05; done
+    timeout 60 node --experimental-strip-types --no-warnings testdata/slowcheck/idle.ts "$port" $SP 64 2>&1
+    kill $SP 2>/dev/null
+    wait $SP 2>/dev/null
+    SP=
+}
+for e in SOBER_IO=0 SOBER_IO=2; do
+    io=$(idle $e "$W/srv")
+    iw=$(echo "$io" | sed -n 's/^idle conns=64 closed=0 wakes=\([0-9]*\)$/\1/p')
+    if [ -z "$iw" ] || [ "$iw" -gt 4 ]; then echo "slowcheck: FAIL idle $e: $io (want 64 open connections and ≤ 4 wakes in 3 s)"; fail=1; else sum="$sum [idle $e: $iw wakes]"; fi
+done
+if "$S2" build testdata/slowcheck/srv.sober --emit=elf --passes --rt-mutant=253 -o "$W/srv.m253" > "$W/build.m253.log" 2>&1; then
+    io=$(idle SOBER_IO=0 "$W/srv.m253")
+    iw=$(echo "$io" | sed -n 's/^idle conns=64 closed=0 wakes=\([0-9]*\)$/\1/p')
+    if [ -n "$iw" ] && [ "$iw" -gt 4 ]; then sum="$sum [m253 caught: $iw wakes]"; else echo "slowcheck: FAIL — mutant 253 was not caught by idle ($io)"; fail=1; fi
+else
+    echo "slowcheck: FAIL build srv mutant 253"; fail=1
+fi
+# 去った接続の見分けの自己点検: std/internal/conn の peerGone を外したコンパイラで建てたサーバーでは、wait-gone と wait-gone-evict の両方が落ちる
+d=$W/mut-gone
+mkdir -p "$d/tree"
+cp -r src/compiler/. "$d/tree/"
+cp -r src/std "$d/tree/std"
+sed -i 's/!(pkv && peerGone(fd))/(!pkv || true)/' "$d/tree/std/internal/conn/conn.sober"
+case "$S2" in /*) as2=$S2 ;; *) as2=$PWD/$S2 ;; esac
+if grep -q 'pkv && peerGone' "$d/tree/std/internal/conn/conn.sober" || [ "$(grep -c '(!pkv || true)' "$d/tree/std/internal/conn/conn.sober")" != 2 ]; then
+    echo "slowcheck: FAIL — peerGone を外す所が2か所でない（std/internal/conn/conn.sober）"; fail=1
+elif ! (cd "$d/tree" && SOBER_WORKERS=1 "$as2" build app -o "$d/sober2" > "$d/build.log" 2>&1) || ! "$d/sober2" build testdata/slowcheck/srv.sober --emit=elf --passes -o "$d/srv" >> "$d/build.log" 2>&1; then
+    echo "slowcheck: FAIL build srv without peerGone ($(tail -c 300 "$d/build.log"))"; fail=1
+else
+    SOBER_WORKERS=8 SLOW_LEDGER_FILE="$d/ledger" "$d/srv" > "$d/out" 2> "$d/err" &
+    SP=$!
+    port=
+    for i in $(seq 600); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$d/out"); [ -n "$port" ] && [ -s "$d/ledger" ] && break; sleep 0.05; done
+    mo=$(timeout 300 node --experimental-strip-types --no-warnings testdata/slowcheck/check.ts "$port" --ledger-file "$d/ledger" --gone 2>&1)
+    kill $SP 2>/dev/null
+    wait $SP 2>/dev/null
+    SP=
+    if grep -q '^FAIL wait-gone: fail +1' <<< "$mo" && grep -q '^FAIL wait-gone-evict: fail +1' <<< "$mo"; then sum="$sum [peerGone off caught by wait-gone, wait-gone-evict]"; else echo "slowcheck: FAIL — the server without peerGone was not caught ($(echo "$mo" | tr '\n' ' '))"; fail=1; fi
 fi
 if [ $fail -ne 0 ]; then
     echo "slowcheck: FAIL$sum"

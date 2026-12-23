@@ -17,28 +17,28 @@ ok := crypto.rsa.VerifyPSS(crypto.rsa.Public(k), msg, sig, 32)
 ## ParsePKCS8
 
 ```sober
-@errors(BadKey)
+@errors(MalformedKey, NotRsaKey, KeyTooSmall, InvalidKey)
 @effects(!io, !block, !nondet)
 func ParsePKCS8(der []byte) (PrivateKey, error?)
 ```
 
 PKCS#8 の DER（PEM の中身を base64 で戻したもの）の RSA の秘密鍵
 
-失敗のラベル: [`BadKey`](#badkey)
+失敗のラベル: [`MalformedKey`](#malformedkey)・[`NotRsaKey`](#notrsakey)・[`KeyTooSmall`](#keytoosmall)・[`InvalidKey`](#invalidkey)
 
 対の `FormatPKCS8` は実需まで足さない（[language.md 34 節](../language.md) の規則 2）。
 
 ## NewPublic
 
 ```sober
-@errors(BadKey)
+@errors(KeyTooSmall, InvalidKey)
 @effects(!io, !block, !nondet)
 func NewPublic(nb []byte, eb []byte) (PublicKey, error?)
 ```
 
 大きい端のバイト列のnとeの公開鍵（検証に使うAPI）
 
-失敗のラベル: [`BadKey`](#badkey)
+失敗のラベル: [`KeyTooSmall`](#keytoosmall)・[`InvalidKey`](#invalidkey)
 
 ## HashSha1
 
@@ -67,7 +67,7 @@ const HashSha384 = 3
 ## SignPKCS1v15
 
 ```sober
-@errors(BadSize, Fault)
+@errors(KeyTooSmall, Fault)
 @bless
 @effects(!io, !block, !nondet)
 func SignPKCS1v15(k PrivateKey, hash int, digest []byte) ([]byte, error?)
@@ -75,7 +75,7 @@ func SignPKCS1v15(k PrivateKey, hash int, digest []byte) ([]byte, error?)
 
 digest（hash の値 — SHA-1 は 20・SHA-256 は 32・SHA-384 は 48 バイト）の RSASSA-PKCS1-v1\_5 の署名（k バイト）
 
-失敗のラベル: [`BadSize`](#badsize)・[`Fault`](#fault)
+失敗のラベル: [`KeyTooSmall`](#keytoosmall)・[`Fault`](#fault)
 
 ## DecryptPremaster
 
@@ -121,13 +121,37 @@ RSAPrivateKey の成分（RFC 8017 A.1.2 — d は使わない・CRT の p, q〔
 
 - `pbits` — p, q の bit 長（鍵の大きさ — 公開の値。CRT の冪の回数。秘密の素数そのものから毎回数えない）
 
-## BadKey
+## MalformedKey
 
 ```sober
-type BadKey error
+type MalformedKey error
 ```
 
-鍵の DER の形が違う（PKCS#8 の RSA でない・長さが合わない）
+鍵の DER の形が PKCS#8 の規則に合わない（長さ・タグ・入れ子）
+
+## NotRsaKey
+
+```sober
+type NotRsaKey error
+```
+
+PKCS#8 の鍵のアルゴリズムが rsaEncryption でない（P-256 の鍵などを渡した）
+
+## KeyTooSmall
+
+```sober
+type KeyTooSmall error
+```
+
+鍵が、受ける大きさ（n が 512 bit）や署名の形（PSS の salt とハッシュ・PKCS#1 v1.5 のハッシュの前置き）に足りない
+
+## InvalidKey
+
+```sober
+type InvalidKey error
+```
+
+鍵の形は読めるが値の組が成り立たない（素因数 p q が偶数・公開指数 e が 7 バイトを越える）
 
 ## Fault
 
@@ -136,14 +160,6 @@ type Fault error
 ```
 
 署名の自己検証が合わなかった（計算の故障 — 署名を捨てた）
-
-## BadSize
-
-```sober
-type BadSize error
-```
-
-salt の長さや鍵の大きさが PSS に足りない
 
 ## Public
 
@@ -167,7 +183,7 @@ pub の法のバイト長（署名の長さ）
 ## SignPSS
 
 ```sober
-@errors(BadSize, Fault)
+@errors(KeyTooSmall, Fault)
 @bless
 @effects(!io, !block, !nondet)
 func SignPSS(k PrivateKey, msg []byte, salt []byte) ([]byte, error?)
@@ -175,7 +191,7 @@ func SignPSS(k PrivateKey, msg []byte, salt []byte) ([]byte, error?)
 
 msg の RSASSA-PSS の署名（k バイト）。salt の長さが PSS の salt 長（通常は crypto.Rand(32) — ハッシュ〔SHA-256〕と同じ長さの乱数。検証の VerifyPSS の sLen に同じ長さを渡す）
 
-失敗のラベル: [`BadSize`](#badsize)・[`Fault`](#fault)
+失敗のラベル: [`KeyTooSmall`](#keytoosmall)・[`Fault`](#fault)
 
 ## VerifyPSS
 

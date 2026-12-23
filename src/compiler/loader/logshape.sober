@@ -139,7 +139,7 @@ func logSynth(ts []ast.Tree, fpkg []string, f int, cs []int, rr []JReq) (ast.Tre
             for k <- iter.Range(0, ast.ListLen(st, body.a)) {
                 fd := st.nodes[ast.ListAt(st, body.a, k)]
                 e, bad := jsonType(ts, fpkg, r.file, fd.b)
-                if bad >= 0 || e.kind == jValue {
+                if bad >= 0 || e.kind == jValue || e.kind == jMerged {
                     return t, "", diag.JsonShape{at: diag.Pos{file: r.file, tok: if bad >= 0 { bad } else { st.nodes[fd.b].tok }}, kind: 6}
                 }
                 if e.kind >= jStruct && reqIndex(freeze(reqs), e.canon) < 0 {
@@ -148,7 +148,7 @@ func logSynth(ts []ast.Tree, fpkg []string, f int, cs []int, rr []JReq) (ast.Tre
             }
         } else if r.kind == jSlice || r.kind == jOpt {
             e, bad := jsonType(ts, fpkg, r.file, r.node)
-            if bad >= 0 || e.kind == jValue {
+            if bad >= 0 || e.kind == jValue || e.kind == jMerged {
                 return t, "", diag.JsonShape{at: diag.Pos{file: r.file, tok: if bad >= 0 { bad } else { st0Tok(ts, r) }}, kind: 6}
             }
             if e.kind >= jStruct && reqIndex(freeze(reqs), e.canon) < 0 {

@@ -192,28 +192,31 @@ type tpGot struct {
 // 1本の接続で続けて送る要求の数
 const tpN = 8
 
-// far = falseならkにServeConnを直に書く・trueなら本体に大きい値を持つ。結果 = [答えの合った要求の数, parkShallowの増え, parkDeepの増え]
-func tpServe(far bool) []int {
+// many = 同時に張る接続の数。far = falseならkにServeConnを直に書く・trueなら本体に大きい値を持つ。wholeを書けば http.server.Serve で立てる。結果 = [答えの合った要求の数, parkShallowの増え, parkDeepの増え]
+func tpServe(far bool, many int, whole bool?) []int {
     port := h2lPort() catch 0
-    cfg, ce := tls.Parse(h2lFile("testdata/crypto/httparena-server.crt"), h2lFile("testdata/crypto/httparena-server.key"))
-    assert(ce == nil)
+    cfg := tls.Parse(h2lFile("testdata/crypto/httparena-server.crt"), h2lFile("testdata/crypto/httparena-server.key")) catch panic(InvariantBroken{})
+    // 表は接続の外で1回だけ作る（接続の中で作ると、待っている接続が表を持ち続け、浅い待ちにならない）
+    t := NewTable(handler: h2lRoute)
     v, e := task.Run((s task.Scope) => {
         d := task.NewDomain(s, tpGot{ok: 0 - 1, shallow: 0, deep: 0})
         _, e2 := task.Run((s2 task.Scope) => {
             _ = task.Spawn(s2, () => {
-                if far {
+                if whole != nil {
+                    _ = Serve([]Listen{Listen{addr: "127.0.0.1:${port}", tls: cfg, headWait: 5000 * task.MS, conns: many + 3}}, t)
+                } else if far {
                     _ = tls.Serve("127.0.0.1:${port}", cfg, (c) => {
                         p := tpPadOf(c.fd)
-                        r := ServeConn(c, h2lRoute, headWait: 5000 * task.MS)
+                        r := ServeConn(c, t, headWait: 5000 * task.MS)
                         if tpSum(p) == 0 { nil } else { r }
-                    }, conns: 4)
+                    }, conns: many + 3)
                 } else {
-                    _ = tls.Serve("127.0.0.1:${port}", cfg, (c) => ServeConn(c, h2lRoute, headWait: 5000 * task.MS), conns: 4)
+                    _ = tls.Serve("127.0.0.1:${port}", cfg, (c) => ServeConn(c, t, headWait: 5000 * task.MS), conns: many + 3)
                 }
                 0
             })
             _ = task.Spawn(s2, () => {
-                r := tpPeer(port)
+                r := tpPeer(port, many)
                 task.Update(d, (g mut tpGot) => {
                     g.ok = r[0]
                     g.shallow = r[1]
@@ -233,7 +236,25 @@ func tpServe(far bool) []int {
     return if e == nil { v } else { []int{0 - 2, 0, 0, 0, 0} }
 }
 
-func tpPeer(port int) []int {
+// 1本の接続でtpN回、続けて要求を送る → 答えの合った数
+func tpClient(base string, pol http.client.Policy) int {
+    mut ok := 0
+    _ = http.client.Open(base, (s) => {
+        mut i := 0
+        while i < tpN {
+            r, e := http.client.Send(s, "/a")
+            if e == nil && r.status == 200 && string(r.body) catch "" == "hello /a" {
+                ok += 1
+            }
+            // 相手が次の要求を待つ間を作る（受けの待ちに入る）
+            os.Sleep(5)
+            i += 1
+        }
+    }, policy: pol)
+    return ok
+}
+
+func tpPeer(port int, many int) []int {
     base := "https://localhost:${port}"
     roots := tls.ParseRoots(h2lFile("testdata/crypto/httparena-server.crt")) catch return []int{0 - 1, 0, 0, 0, 0}
     pol := http.client.Policy{extraRoots: roots, timeout: 5000 * task.MS}
@@ -248,37 +269,50 @@ func tpPeer(port int) []int {
         tries += 1
     }
     l0 := task.Ledger()
+    oks, _ := task.Map(h2Zeros(many), (_) => tpClient(base, pol))
     mut ok := 0
-    _ = http.client.Open(base, (s) => {
-        mut i := 0
-        while i < tpN {
-            r, e := http.client.Send(s, "/a")
-            if e == nil && r.status == 200 && string(r.body) catch "" == "hello /a" {
-                ok += 1
-            }
-            // 相手が次の要求を待つ間を作る（受けの待ちに入る）
-            os.Sleep(5)
-            i += 1
-        }
-    }, policy: pol)
+    for k <- oks {
+        ok += k
+    }
     l1 := task.Ledger()
     return []int{ok, l1.parkShallow - l0.parkShallow, l1.parkDeep - l0.parkDeep, l1.inline - l0.inline, l1.workers}
 }
 
-// 接続のtaskのエリアはワーカーが2本以上のときだけ働き、待ちの数えはringの経路の受けだけが足す（どちらでもなければ、どちらの形もLedgerの数えが0 —
-// 接続がどのワーカーのlistenerに振られるかはカーネルのハッシュで決まる）。待ちの形は数えがあるときだけ見る。答えはいつも見る
+// 接続のtaskのエリアはワーカーが2本以上のときだけ働く。待ちの数え（parkShallow・parkDeep）は、別のtaskへ切り替えた待ちだけが足す
+// （lower/area.soberのareaPark）。ワーカーの上にほかのtaskが無ければ、待ちはrt.task_waitの中で眠って同じtaskへ戻り、数えは増えない。
+// 1本の接続では、相手役のtaskと同じワーカーに当たった回（1 ÷ ワーカー数）だけ増える。だから待ちの形は、数えがtpN以上の回だけ見る。答えはいつも見る（数えが1つだけ増える回がある。どの待ちかは未特定）
 func TestTlsParkShallow() {
-    r := tpServe(false)
+    r := tpServe(false, 1)
     assert(r[0] == tpN, "answers ${r[0]}")
-    if r[1] + r[2] > 0 {
+    if r[1] + r[2] >= tpN {
         assert(r[1] >= tpN, "parkShallow ${r[1]} parkDeep ${r[2]} inline ${r[3]} workers ${r[4]}")
         assert(r[2] < tpN, "parkDeep ${r[2]}")
     }
 }
 
+// 浅い待ちに入るべき接続が深い待ちに入る退行を、毎回見る形: ワーカー数の2倍の接続を同時に張る。少なくとも1本のワーカーに2本以上の接続が乗り、
+// 片方が待つ間にもう片方へ切り替わるので、その待ちが数えに入る（見るのは全部の接続の数えの和）。深い待ちは接続の初めのhandshakeの分だけ（1本あたり2回ほど）なので、浅い待ちより少ない。
+// ワーカーが1本・ringの無い経路（SOBER_IO）では形を見られないので何もしない
+func TestTlsParkShallowRing() {
+    w := task.Ledger().workers
+    if w < 2 || os.Getenv("SOBER_IO") catch nil != nil {
+        return
+    }
+    many := w * 2
+    tpShallow(tpServe(false, many), many, "direct")
+    // Serve が中で立てる接続も同じ
+    tpShallow(tpServe(false, many, whole: true), many, "Serve")
+}
+
+func tpShallow(r []int, many int, what string) {
+    assert(r[0] == tpN * many, "answers ${r[0]}")
+    assert(r[1] >= tpN, "${what} parkShallow ${r[1]} parkDeep ${r[2]} inline ${r[3]} workers ${r[4]}")
+    assert(r[2] < r[1], "parkShallow ${r[1]} parkDeep ${r[2]}")
+}
+
 // 本体の枠が余白に入らない接続のtaskは帯の外（継続のスタック）で走る: 待ちはシャロースリープにならず、答えは同じ
 func TestTlsParkFar() {
-    r := tpServe(true)
+    r := tpServe(true, 1)
     assert(r[0] == tpN, "answers ${r[0]}")
     assert(r[1] == 0, "parkShallow ${r[1]}")
 }

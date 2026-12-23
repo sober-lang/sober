@@ -34,6 +34,43 @@ func negSelectIf(m int, a int, b int) int {
     return if m != 0 { a } else { b }
 }
 
+// 負例: 展開される小さな関数の中の比べ。展開の前のIRでは比べが呼び先の実引数どうしで、呼び手は呼び出しの結果で分岐する。
+// 展開の後のIRでだけ、比べの葉が列の中身の読みになる（照合を展開の後のIRに掛けていることの検査）
+func negDiffAt(a []byte, b []byte, i int) bool {
+    x := a[i]
+    y := b[i]
+    if x == y {
+        return false
+    }
+    println(i)
+    return true
+}
+
+@secret(a, b)
+func negEqInl(a []byte, b []byte) bool {
+    for i <- iter.Range(0, len(a)) {
+        if negDiffAt(a, b, i) {
+            return false
+        }
+    }
+    return true
+}
+
+// 負例: 構造体の欄から読んだ列の番地の先の読み。rt の記述子の欄の読みと同じ形（ポインタの読みが1回・定数の位置）だが、根が rt の大域でないので meta にしない
+type negBox struct {
+    tag int
+    pad int
+    key []byte
+}
+
+@secret(bs)
+func negDescRead(bs []negBox) int {
+    if bs[0].key[0] == 7 {
+        println(7)
+    }
+    return len(bs)
+}
+
 // 負例（analyzer も拒否する — testdata/analyzer_neg/secret_neg_eq_early）
 @secret(a, b)
 func negEqEarly(a []byte, b []byte) bool {
@@ -79,12 +116,29 @@ func main() {
     gp, _ := crypto.aesgcm.Open(a, n, b, ga)
     println(len(gp))
     gk, _ := crypto.aesgcm.Prepare(a)
-    go, _ := crypto.aesgcm.OpenAt(gk, n, b, ga, 0, len(ga))
-    println(len(ga) + len(go))
+    if gk != nil {
+        go, _ := crypto.aesgcm.OpenAt(gk, n, b, ga, 0, len(ga))
+        gt, _ := crypto.aesgcm.SealTo(gk, n, b, a, b, b)
+        mut gd := mut []byte{}
+        gw := crypto.aesgcm.SealInto(gk, n, b, a, b, b, mut gd, 0)
+        gm, _ := crypto.aesgcm.OpenAtInto(gk, n, b, ga, 0, len(ga), mut gd, 0)
+        println(len(ga) + len(go) + len(gt) + gw + gm)
+    }
+    hk, _ := crypto.chacha20poly1305.Prepare(k)
+    if hk != nil {
+        ht, _ := crypto.chacha20poly1305.SealTo(hk, n, b, a, b, b)
+        ho, _ := crypto.chacha20poly1305.OpenAt(hk, n, b, ht, 0, len(ht))
+        mut hd := mut []byte{}
+        hw := crypto.chacha20poly1305.SealInto(hk, n, b, a, b, b, mut hd, 0)
+        hm, _ := crypto.chacha20poly1305.OpenAtInto(hk, n, b, ht, 0, len(ht), mut hd, 0)
+        println(len(ht) + len(ho) + hw + hm)
+    }
     ck, _ := crypto.aescbc.Prepare(a)
-    ce, _ := crypto.aescbc.Encrypt(ck, k, k)
-    cd, _ := crypto.aescbc.Decrypt(ck, k, ce)
-    println(len(cd))
+    if ck != nil {
+        ce, _ := crypto.aescbc.Encrypt(ck, k, k)
+        cd, _ := crypto.aescbc.Decrypt(ck, k, ce)
+        println(len(cd))
+    }
     prk := crypto.hkdf.Extract(b, k)
     okm, _ := crypto.hkdf.Expand(prk, b, 32)
     println(len(okm) + len(crypto.hmac.Sum256(k, a)) + len(crypto.sha256.Sum256(a)) + binary.Load64(k, 0))
@@ -103,14 +157,21 @@ func main() {
     if len(a) == 1000 {
         println(session.Seal(session.Mint(sk, "s", 1, time.Unix(0, 0), 60)))
     }
+    // 開けない綴り（照合まで通す形は走らない枝）
     su, _ := session.Open(sk, "AQ", time.Unix(0, 0))
-    sc, _ := session.Check(su, 1)
-    si, _ := session.Of(sc)
-    println(si.gen)
+    if su != nil {
+        sc, _ := session.Check(su, 1)
+        if sc != nil {
+            si, _ := session.Of(sc)
+            println(si.gen)
+        }
+    }
     // tls（hs・TLSの状態を持つnet.Connの送り・内側の record 層）は走らない枝から参照する（ELF に載せるだけ）
     if len(a) == 1000 {
         cfg, _ := tls.Parse("", "")
-        _ = tls.Serve(":0", cfg, (nc) => serveNet(nc, a))
+        if cfg != nil {
+            _ = tls.Serve(":0", cfg, (nc) => serveNet(nc, a))
+        }
     }
     // HTTPクライアント（hscの握手・1.2のrecord・バッチの格納場所）は走らない枝から参照する（ELFに載せるだけ）
     if len(a) == 1000 {
@@ -132,13 +193,15 @@ func main() {
         bs, _ := crypto.pem.Parse(kt)
         if len(bs) == 1 {
             pk, _ := crypto.rsa.ParsePKCS8(bs[0].der)
-            sig, _ := crypto.rsa.SignPSS(pk, a, b)
-            println(len(sig))
-            sig1, _ := crypto.rsa.SignPKCS1v15(pk, crypto.rsa.HashSha256, a)
-            pm := crypto.rsa.DecryptPremaster(pk, b, a, b)
-            println(len(sig1) + len(pm))
+            if pk != nil {
+                sig, _ := crypto.rsa.SignPSS(pk, a, b)
+                println(len(sig))
+                sig1, _ := crypto.rsa.SignPKCS1v15(pk, crypto.rsa.HashSha256, a)
+                pm := crypto.rsa.DecryptPremaster(pk, b, a, b)
+                println(len(sig1) + len(pm))
+            }
         }
     }
     println(len(xs) + len(t) + len(c) + len(opened) + len(crypto.chacha20.Block(k, n, 0)) == 0)
-    println(crypto.Equal(a, b) || negEqEarly(a, b) || crypto.Select(m, 1, 2) + negSelectIf(m, 1, 2) + negPrefix(k) == 0 || int(w[0]) == 9)
+    println(crypto.Equal(a, b) || negEqEarly(a, b) || crypto.Select(m, 1, 2) + negSelectIf(m, 1, 2) + negPrefix(k) == 0 || int(w[0]) == 9 || negEqInl(a, b) || negDescRead([]negBox{negBox{tag: 1, pad: 2, key: k}}) == 0)
 }

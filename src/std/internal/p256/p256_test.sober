@@ -56,8 +56,10 @@ func scalar32(h string) []byte {
 func TestWycheproof() {
     v := wycheproof["testdata/wycheproof/ecdh_secp256r1_ecpoint_test.json"]
     assert(v != nil, "vectors embedded")
-    d, err := json.Parse(bytes(if v != nil { v } else { "" }))
-    assert(err == nil, "json")
+    d := json.Parse(bytes(if v != nil { v } else { "" })) catch {
+        assert(false, "json")
+        return
+    }
     f, derr := json.Decode[WFile](d, json.Root(d))
     assert(derr == nil, "decode")
     mut n := 0

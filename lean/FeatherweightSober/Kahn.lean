@@ -68,7 +68,7 @@ def Op.run : Op → ChanSt → Option (Option Pkt × ChanSt)
           if e.orx = me then
             match e.q with
             | w :: q' => some (some w, K.setEp k { e with q := q' })
-            | [] => if e.closed then some (some ⟨.nil e.ty, [], .opt e.ty⟩, K) else none
+            | [] => if e.closed then some (some ⟨.nil e.ty, [], .opt e.ty, 0⟩, K) else none
           else some (none, K)
       | Option.none => some (none, K)
   | .close me k, K =>
@@ -203,7 +203,7 @@ def Mini.f : Mini → Option EpEnt → Option (Option Pkt × Option EpEnt)
       if e.orx = me then
         match e.q with
         | w :: q' => some (some w, some { e with q := q' })
-        | [] => if e.closed then some (some ⟨.nil e.ty, [], .opt e.ty⟩, none) else none
+        | [] => if e.closed then some (some ⟨.nil e.ty, [], .opt e.ty, 0⟩, none) else none
       else some (none, none)
   | .close me _, some e =>
       if e.otx = me ∧ e.closed = false then some (some (Pkt.ofV .triv), some { e with closed := true }) else some (none, none)
@@ -787,7 +787,7 @@ def mainCont (Δ : Defs) (π : List Bool) (id : List Nat) (o n : Nat) (m : State
   | .ret H (.recvK :: S) (epV _ _ false _) =>
       match res with
       | Option.some w =>
-          match xfer (H.length - 1) (w.ty.relocR (H.length - 1)) [w.cs] H w.v with
+          match xfer (H.length - 1) (w.ty.relocD (H.length - 1)) w.hs H w.v with
           | Option.some (H', v') => some (.fam id o n (.ret H' S v') ks)
           | Option.none => some (.fam id o n (.panic H) ks)
       | Option.none => some (.fam id o n (.panic H) ks)
@@ -839,7 +839,7 @@ def mainCont (Δ : Defs) (π : List Bool) (id : List Nat) (o n : Nat) (m : State
   | .ret H (.denterK _ :: S) (domV _ _ _) =>
       match res with
       | Option.some w =>
-          match xfer (H.length - 1) (w.ty.relocR (H.length - 1)) [w.cs] H w.v with
+          match xfer (H.length - 1) (w.ty.relocD (H.length - 1)) w.hs H w.v with
           | Option.some (H', v') => some (.fam id o n (.ret H' S v') ks)
           | Option.none => some (.fam id o n (.panic H) ks)
       | Option.none => some (.fam id o n (.panic H) ks)
@@ -884,7 +884,7 @@ theorem famMain_spec (Δ : Defs) (π : List Bool) (id : List Nat) (o n : Nat) (m
         by_cases h1 : e.orx = id <;> simp only [h1, if_true, if_false, Option.bind_some, Option.map_some]
         · cases e.q with
           | cons w q' => simp only [Option.bind_some, Option.map_some]; cases xfer _ _ _ _ _ <;> rfl
-          | nil => by_cases h0 : e.closed = true <;> simp [h0, xfer_opt_nil, Ty.relocR]
+          | nil => by_cases h0 : e.closed = true <;> simp [h0, xfer_opt_nil, Ty.relocD]
     -- 葉の歩（famMain の最後の腕）
     rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16
     have hop : mainOp id n ks m = .pure := by

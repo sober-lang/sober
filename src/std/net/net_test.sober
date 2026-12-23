@@ -95,7 +95,7 @@ func TestV6Only() {
 func badAddr(e error?) bool {
     return switch e {
     case nil: false
-    case Bad{}: true
+    case MalformedAddr{}: true
     default: false
     }
 }

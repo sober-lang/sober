@@ -4,20 +4,88 @@
 
 `std/http/server` でHTTPのリクエストを受けてレスポンスを返す書き方を、小さな題材で順に見ていきます。題材は「外のAPIを叩いて、ログインの状態を持つ小さなWebアプリ」の、リクエストを受ける側です（外へ出ていく側は [Webクライアント](web-client.ja.md)）。
 
-例はどれも、客の役を同じプロセスの中のtaskが `std/http/client` で務めます。リポジトリの検査が例を走らせて出力を照合するためで、本物のサーバでは客の部分を消し、待ち受ける番地を `"0.0.0.0:8080"` などに替えるだけです。
+例はどれも、クライアントの役を同じプロセスの中のtaskが `std/http/client` で務めます。リポジトリの検査が例を走らせて出力を照合するためで、本物のサーバではクライアントの部分を消し、待ち受ける番地を `"0.0.0.0:8080"` などに替えるだけです。
 
 前提: [言語ツアー](tour.ja.md) の1〜5節と、エラーの扱い（`?` と `catch`）・並列（`task.Run` / `task.Spawn`）。
 
-## 1. 受けて返す — `net.Serve` と `http.server.ServeConn`
+## 1. 受けて返す — `http.server.Serve`
 
-`net.Serve` は待ち受けの番地（`net.Listener`）に来た接続を1本ずつ別のtaskでhandlerに渡します。handlerの中の `http.server.ServeConn` が、その接続に届くリクエストを順に `route` へ渡し、返ったレスポンスを書きます。
+経路の表を作り、`http.server.Serve` に待ち受けの列と一緒に渡します。`Serve` はポートを開き、リクエストごとに表の当たる行の関数を呼び、返ったレスポンスを書きます。止まるまで返りません。
+
+```sober
+// examples/web_server_serve.sober
+package main
+
+// The first web server of the guide: a table of routes, one port, and one line for each way it can fail to start.
+// http.server.Serve opens the port, answers each request with the row of the table that matches, and returns only when it stops
+
+import "std/http/server"
+import "std/net"
+
+func hello(r http.server.Request) http.server.Response {
+    return http.server.Text("hello")
+}
+
+func status(r http.server.Request) http.server.Response {
+    return http.server.Json("{\"ok\":true}")
+}
+
+func main() {
+    t := http.server.NewTable([]http.server.Route{
+        {method: "GET", path: "/", handler: hello},
+        {method: "GET", path: "/api/status", handler: status},
+    })
+    switch http.server.Serve([]http.server.Listen{{addr: ":8080"}}, t) {
+    case nil: {}
+    case net.AddrInUse{addr}: println("${addr} is already in use")
+    case http.server.ListenDenied{addr}: println("no permission to listen on ${addr}")
+    default: println("the server stopped")
+    }
+}
+```
+
+- 行の関数は、`http.server.Request` を受けて `http.server.Response` を返すだけです。どの行にも当たらないリクエストには、表が404か405を返します
+- `Serve` が返るのは、ポートを開けなかったとき・受け付けを続けられなくなったとき・止めたときです。開けない原因は、使用中（`net.AddrInUse`）・権限が無い（`http.server.ListenDenied`）・番地の綴りの誤り（`net.MalformedAddr`）・そのほか（`http.server.ListenFailed`）に分かれ、どれも番地を持ちます
+- 待ち受けは列なので、複数のポートを1つの表で動かせます（`examples/http_serve_ports.sober`）。1つでも開けなければ、1つも受けずに返ります。動き出した後に1つが失敗したら、残りも止めてから返ります
+- 接続の設定（`maxBody`・`compression`・`tls`・`proto`・`conns` など）は、`http.server.Listen` の欄に書きます
+- 同じユーザーの別のSoberのサーバーが使っているポートは、使用中の誤りにならず、両方が受けます（[安全性ガイド](security.ja.md)の「Soberが守らないもの」）
+
+全部のリクエストを1つの関数で受けるときは、行の代わりに `handler:` を渡します。`ready:` は、全部のポートを開いた後に1回だけ呼ばれます。
+
+```sober
+// examples/web_server_handle.sober
+package main
+
+// One function answers every request: a table with no rows and a handler. ready: runs once, after every port is open
+
+import "std/http/server"
+
+func handle(r http.server.Request) http.server.Response {
+    return http.server.Text("${r.method} ${r.path}\n")
+}
+
+func main() {
+    t := http.server.NewTable(handler: handle)
+    ls := []http.server.Listen{{addr: ":8080"}}
+    e := http.server.Serve(ls, t, ready: (open) => println("listening on port ${open[0].port}"))
+    if e != nil {
+        println("the server stopped")
+    }
+}
+```
+
+### 接続を自分で受ける
+
+接続の受け方を自分で決めるときは、`net.Serve` と `http.server.ServeConn` を使います。
+
+`net.Serve` は待ち受けの番地（`net.Listener`）に来た接続を1本ずつ別のtaskでhandlerに渡します。handlerの中の `http.server.ServeConn` が、その接続に届くリクエストを順に `route` へ渡し、返ったレスポンスを書きます。`ServeConn` が受けるのは経路の表（`http.server.Table`）です。`http.server.NewTable(handler: route)` は、全部のリクエストを1つの関数で受ける表を作ります。表は接続を受ける前に1回だけ作ります。
 
 ```sober
 // examples/web_server_hello.sober
 package main
 
 // Web サーバのガイド 1 節: net.Serve が接続 1 本 = task 1 本で受け、http.server.ServeConn がその接続のリクエストを順に route へ渡す。
-// 客（http.client.Request）は同じプロセスの task。Serve は包む scope の期限で accept を止め、走っている接続の決着を待ってから返す
+// クライアント（http.client.Request）は同じプロセスの task。Serve は包む scope の期限で accept を止め、走っている接続の決着を待ってから返す
 
 import "std/http/client"
 import "std/http/server"
@@ -35,8 +103,8 @@ func route(r http.server.Request) http.server.Response {
 }
 
 // 接続 1 本の handler（net.Serve がこれを接続ごとの task で走らせる）
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route)
+func app(c net.Conn, t http.server.Table) error? {
+    return http.server.ServeConn(c, t)
 }
 
 func get(base string, path string) string {
@@ -57,8 +125,9 @@ func main() {
         base := "http://127.0.0.1:${net.Port(l)}"
         got, _ := task.Run((s) => {
             h := task.Spawn(s, () => visit(base))
+            t := http.server.NewTable(handler: route)
             // この例では 2 秒で受けを止める（本番の Serve は期限で包まない — 止めるのは SIGTERM）
-            _, _ = task.Run((s2) => net.Serve(l, app), deadline: 2000 * task.MS)
+            _, _ = task.Run((s2) => net.Serve(l, (c) => app(c, t)), deadline: 2000 * task.MS)
             task.Join(h)
         })
         for line <- got {
@@ -81,20 +150,20 @@ GET /nope -> 404
 
 - `route` は `http.server.Request` を受けて `http.server.Response` を返すだけの関数です。`http.server.Text` / `http.server.Json` / `http.server.Status` が短いレスポンスを作ります
 - 接続1本 = task 1本です。handlerが失敗を返しても、panicで死んでも、`net.Serve` はその接続を閉じて受け続けます。数は `task.Ledger()` のpoolの行（`fail` / `died`）で見られます
-- `ServeConn` はkeep-aliveとパイプライン（1回の受けに入った複数のリクエスト）を扱います。頭が上限（`maxHead:` 既定8 KiB）を超えたら431、本文が上限（`maxBody:` 既定16 KiB）を超えたら413を返して閉じます
-- 相手を待つ時間にも既定で上限があります。頭が揃うまで（keep-aliveの待ちを含む）は `headWait:` 既定30秒、本文を受け終えるまでは `bodyWait:` 既定60秒、送りが進まない間隔は `sendWait:` 既定60秒です。期限が来たら、何も送らずに閉じます
+- `ServeConn` はkeep-aliveとパイプライン（1回の受けに入った複数のリクエスト）を扱います。ヘッダ部が上限（`maxHead:` 既定8 KiB）を超えたら431、本文が上限（`maxBody:` 既定16 KiB）を超えたら413を返して閉じます
+- 相手を待つ時間にも既定で上限があります。ヘッダ部が揃うまで（keep-aliveの待ちを含む）は `headWait:` 既定30秒、本文を受け終えるまでは `bodyWait:` 既定60秒、送りが進まない間隔は `sendWait:` 既定60秒です。期限が来たら、何も送らずに閉じます
 - `Request` の値（`path`・`body` など）はリクエスト1件の間だけ生きます。`route` が返ったら消えるので、リクエストをまたいで残すならコピーします
 - 例は検査の都合で `net.Serve` を2秒の期限で包んで止めています。本番では包まずに走らせ続け、止めるのはSIGTERMです（11・12節）
 
-## 2. ルーティング — `Route` と `Dispatch`
+## 2. ルーティング — `Route` と `NewTable`
 
-ルートの表は `[]http.server.Route` の値（ただのデータ）です。`Mount` がpathの前置きとmiddlewareを足し、`Merge` が表をつなぎ、`Dispatch` がリクエストに合う行のハンドラを呼びます。
+ルートの表は `[]http.server.Route` の値（ただのデータ）です。`Mount` がpathの前置きとmiddlewareを足し、`Merge` が表をつなぎます。`NewTable` で作った `Table` を `ServeConn` に渡すと、リクエストに合う行のハンドラが呼ばれます。
 
 ```sober
 // examples/web_server_route.sober
 package main
 
-// Web サーバのガイド 2 節: ルートの表（[]http.server.Route — ただのデータ）を Mount / Merge で合成し、Dispatch で引く。
+// Web サーバのガイド 2 節: ルートの表（[]http.server.Route — ただのデータ）を Mount / Merge で合成し、NewTable で表にして ServeConn に渡す。
 // /users の下には X-Token を見る middleware（before がレスポンスを返すとハンドラは走らない）。:id は Param で読む。
 // 一致しない path は 404・path は合うが method が違えば 405（Allow つき）
 
@@ -162,7 +231,7 @@ func serve(l net.Listener, n int) error? {
     t := http.server.NewTable(rs)
     mut k := 0
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))?
+        http.server.ServeConn(c, t)?
         k = k + 1
         if k == n {
             break
@@ -209,14 +278,47 @@ GET /nope -> 404
 - パターンは `/` で区切ったセグメントの列で、静的（`users`）・`:name`（1セグメント）・`*name`（末尾だけ — 残り全部）の3種です。値は `http.server.Param(r, "id")` で読みます
 - どの行が勝つかは表の並びに依りません（静的 > `:name` > `*name`）。表を組み替えても振る舞いは変わりません
 - `Middleware` は `before` と `after` の組で、どちらも省けます。`before` がレスポンスを返すと、ハンドラは走らずにそのレスポンスが返ります（例の401）。チェーンの順は外から内です（`before` は外→内、`after` は内→外）
-- pathは合うがmethodが違えば405で、`Allow` の頭が付きます。HEADはGETの行で答えます（本文は送らない）
+- pathは合うがmethodが違えば405で、`Allow` ヘッダが付きます。HEADはGETの行で答えます（本文は送らない）
 - 表は値なので、`for x <- routes()` で全部のルートを歩けます（例の最初の3行）
+
+### ファイルを受ける — `http.server.Multipart`
+
+ファイルを含むフォーム（`multipart/form-data`）は、`http.server.Multipart(r)` が部分の列に分けます。失敗は4つのラベルに分かれ、それぞれに合う状態があります。
+
+| ラベル | 原因 | 返す状態 |
+|---|---|---|
+| `NotMultipart` | Content-Typeが無いか、`multipart/form-data` でない | 415 |
+| `TooManyParts{limit}` | 部分の数が上限（1000）を越えた | 413 |
+| `PartHeaderTooLarge{limit}` | 部分のヘッダが上限（8192バイト）を越えた | 413 |
+| `MalformedMultipart` | 境界の行や部分のヘッダの形が違う・途中で終わっている | 400 |
+
+```sober
+// examples/web_server_upload.sober（抜粋）
+func upload(r http.server.Request) http.server.Response {
+    parts, e := http.server.Multipart(r)
+    switch e {
+    case nil: {
+        mut names := mut []string{}
+        for p <- parts {
+            names = append(names, "${p.name} (${len(p.body)} bytes)")
+        }
+        return http.server.Text(strings.Join(freeze(names), ", "))
+    }
+    case http.server.NotMultipart{}: return http.server.Status(http.UnsupportedMediaType)
+    case http.server.TooManyParts{limit}: return refuse(http.ContentTooLarge, "more than ${limit} parts")
+    case http.server.PartHeaderTooLarge{limit}: return refuse(http.ContentTooLarge, "a part header is over ${limit} bytes")
+    case http.server.MalformedMultipart{}: return http.server.Status(http.BadRequest)
+    }
+}
+```
+
+本文の全体の大きさは、行の `maxBody`（無ければ接続の `maxBody`）が先に見ます。越えたリクエストには413が返り、ハンドラは走りません。
 
 ## 3. 状態の置き場所 — domainか、外の保存先か
 
 ユーザーの表のように、リクエストをまたいで変わる状態は、domainか外の保存先（DBなど）に置きます。
 
-`net.Serve` のhandlerは、接続ごとに別のtaskで同時に走ります。`ServeConn` のrouteも、HTTP/2ではストリームごとに別のtaskで走ります。そのため、handlerとrouteは `mut` の束縛も `mut` の中身も捕まえられません。これは `proto:` によらない規則で、checkとbuildが呼び出し点で拒否します。同じ表を2本のtaskが同時に書く形（データ競合）は、言語の約束として書けない形です。
+`net.Serve` のhandlerは、接続ごとに別のtaskで同時に走ります。表のハンドラも、HTTP/2ではストリームごとに別のtaskで走ります。そのため、net.Serveのhandlerと表のハンドラは `mut` の束縛も `mut` の中身も捕まえられません。これは `proto:` によらない規則で、checkとbuildが呼び出し点で拒否します。同じ表を2本のtaskが同時に書く形（データ競合）は、言語の約束として書けない形です。
 
 - プロセスの中に持つなら、domainに置く。`ServeConn` を呼ぶscopeで `task.NewDomain(s, 初期値)` を作ってhandlerに捕まえさせ、読むのは `task.Read(d, (st T) => …)`、書くのは `task.Update(d, (st mut T) => …)` です。domainの本体は待たずioもしない短い更新です（カウンタ・小さな表・接続のプールの空き）。本体が書けるのは、先に確保した列の要素と、領域を伸ばさない値だけです
 - 大きい表や永続させたい状態は、外の保存先に問い合わせます
@@ -242,7 +344,7 @@ func serve(l net.Listener, n int) error? {
         }
         users := task.NewDomain(s, u)
         k := session.KeyNew()
-        serveWith(l, n, (r) => route(users, k, r)) catch 1
+        serveWith(l, n, http.server.NewTable(handler: (r) => route(users, k, r))) catch 1
     })
     return e
 }
@@ -273,18 +375,62 @@ func route(users task.Domain[Users], k session.Key, r http.server.Request) http.
 
 ハンドラはdomainの `users` を受ける普通の関数です。domainは値として渡し、読み書きは全部 `task.Read` と `task.Update` を通します（`rowOf` は表の写しを読み、写しの上で名前を探します）。
 
+### データベースのプールをハンドラに渡す
+
+行のハンドラは、外側の値を捕まえられます。`pg.OpenPool` が渡すプール `p` を捕まえるには、プールの中で表を作り、`handler: (r) => item(p, r)` と書きます。
+
+```sober
+// examples/web_server_pool.sober（抜粋）
+func item(p pg.Pool, r http.server.Request) http.server.Response {
+    q := http.server.Param(r, "id")
+    id := if q == nil { -1 } else { convert.ParseInt(q) catch -1 }
+    mut name := ""
+    e := pg.With(p, (c) => {
+        name = nameOf(c, id) catch ""
+    })
+    if e != nil {
+        return http.server.Status(http.ServiceUnavailable)
+    }
+    return if name == "" { http.server.Status(http.NotFound) } else { http.server.Text(name) }
+}
+```
+
+```sober
+// examples/web_server_pool.sober（抜粋）
+func main() int {
+    // 例: postgres://app@127.0.0.1:5432/shop
+    url := os.Getenv("PG_URL") catch nil
+    if url == nil {
+        println("PG_URL is not set")
+        return 1
+    }
+    mut code := 0
+    e := pg.OpenPool(url, (p) => {
+        t := http.server.NewTable([]http.server.Route{{method: "GET", path: "/items/:id", handler: (r) => item(p, r)}})
+        if http.server.Serve([]http.server.Listen{{addr: "127.0.0.1:8080"}}, t) != nil {
+            code = 1
+        }
+    }, size: 16)
+    return if e != nil { 1 } else { code }
+}
+```
+
+- プールは `pg.OpenPool` の中だけで生きます。表もサーバーもその中で作ります
+- リクエストは並行に走ります。それぞれが `pg.With` で接続を1本借り、終わったら返します
+- 接続を借りられないときは、`pg.With` が誤りを返します。この例では503を返しています
+
 ## 4. 本文を流す — `Response.stream`
 
-大きなファイルや、少しずつ作る本文は、`body` の代わりに `stream` に関数を渡して送ります。`ServeConn` は頭を送ってから `stream` を呼び、`stream` が `emit` に渡したバイト列をそのまま送ります。
+大きなファイルや、少しずつ作る本文は、`body` の代わりに `stream` に関数を渡して送ります。`ServeConn` は `stream` を呼び、`stream` が `emit` に渡したバイト列をそのまま送ります。レスポンスヘッダは、`stream` が最初に待つか走り終えた時までに送ります。待たずに長く計算する `stream` では、ヘッダの到着が遅れます。SSEや `os.Sleep`・I/Oで待つ `stream` は、最初の待ちでヘッダが出ます。
 
 ```sober
 // examples/http_stream.sober
 package main
 
 // std/http/server のレスポンスの stream（language.md 28 節 w2）: route が返す Response の stream はリクエストの path を
-// 捕捉したクロージャで、ServeConn が頭（Content-Length = length）を送ってから呼ぶ。File はクロージャに捕捉させず、path を受けて stream の中で開く
-// （sendFile — emit は借り: 文形 for の本体が捕捉して呼ぶ）。loopback で客の子の task が Dial → リクエストを送る → レスポンスを受け続け、親の task が Accept して ServeConn に渡す。
-// 客はサーバーと並行に読む: 読まずにサーバーの終わりを待つ形は、応答の全部がカーネルのソケットのバッファに収まることを前提にしてしまう
+// 捕捉したクロージャで、ServeConn が呼ぶ（レスポンスヘッダ〔Content-Length = length〕は、stream が最初に待つか走り終えた時までに送る）。File はクロージャに捕捉させず、path を受けて stream の中で開く
+// （sendFile — emit は借り: 文形 for の本体が捕捉して呼ぶ）。loopback でクライアントの子の task が Dial → リクエストを送る → レスポンスを受け続け、親の task が Accept して ServeConn に渡す。
+// クライアントはサーバーと並行に読む: 読まずにサーバーの終わりを待つ形は、応答の全部がカーネルのソケットのバッファに収まることを前提にしてしまう
 
 import "std/http/server"
 import "std/io"
@@ -317,7 +463,7 @@ func run(dir string) error? {
     io.WriteFile(dir + "/http_stream.tmp", bytes(body()))?
     for l <- net.Listen("127.0.0.1:0")? {
         port := net.Port(l)
-        // パイプライン 3 本: HEAD（頭だけ — stream は呼ばない）・GET（stream）・その後ろのリクエスト（stream の後も同じ切片の残りを続けて処理する）
+        // パイプライン 3 本: HEAD（ヘッダだけ — stream は呼ばない）・GET（stream）・その後ろのリクエスト（stream の後も同じ切片の残りを続けて処理する）
         all := "HEAD /file/http_stream.tmp HTTP/1.1\r\nHost: x\r\n\r\nGET /file/http_stream.tmp HTTP/1.1\r\nHost: x\r\n\r\nGET /none HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
         got, e := task.Run((s task.Scope) => {
             x := task.Spawn(s, () => fetch(port, all))
@@ -333,13 +479,13 @@ func run(dir string) error? {
 }
 
 // 1 本だけ受けて ServeConn に渡す（Connection: close で返る）
-// 客の側（子のtask）: port へ繋いで rq を送り、閉じられるまでに受けた全部。誤りは中身の1語を出力に出す（飲み込まない）
+// クライアントの側（子のtask）: port へ繋いで rq を送り、閉じられるまでに受けた全部。誤りは中身の1語を出力に出す（飲み込まない）
 func fetch(port int, rq string) []byte {
     got, e := fetchAll(port, rq)
     return if e == nil { got } else { bytes("fetch failed: ${errText(e)}\n") }
 }
 
-@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired, io.Closed, net.Bad, net.NoHost, net.NonASCIIHost)
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired, io.Closed, net.MalformedAddr, net.MalformedHostName, net.NoHost, net.NonASCIIHost)
 func fetchAll(port int, rq string) ([]byte, error?) {
     mut got := mut []byte{}
     for c <- net.Dial("127.0.0.1:${port}")? {
@@ -379,8 +525,9 @@ func errText(e error) string {
 }
 
 func serveOne(l net.Listener, dir string) (int, error?) {
+    t := http.server.NewTable(handler: (r http.server.Request) => route(dir, r))
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, (r http.server.Request) => route(dir, r))?
+        http.server.ServeConn(c, t)?
         break
     }
     return 0, nil
@@ -434,7 +581,7 @@ package main
 // Server-Sent Events（language.md 28 節の「SSE」）: レスポンスの stream で text/event-stream を送る。長さ不定の stream なので chunked で、
 // emit 1 回 = chunk 1 つ = 送り 1 回（std は emit をまたいでバッファリングしない — イベントは組んだ順にすぐ届く）。イベントの行は http.server.FormatEvent で組む
 // （data の改行は行ごとの `data:` に割る・event / id の改行は panic(BadEvent) — examples/http_sse_bad）。保存させない（cache: NoStore）。
-// text/event-stream は compression: の対象外（ServeConn に compression: を渡しても圧縮しない — 頭に Content-Encoding も Vary も無い）。
+// text/event-stream は compression: の対象外（ServeConn に compression: を渡しても圧縮しない — ヘッダに Content-Encoding も Vary も無い）。
 // 繋ぎ直した受け手は最後に受けた id を Last-Event-ID で返す（http.server.Header で読む — ここではその続きから送る）。
 // 長命の接続は scope の deadline の外に置く（ServeConn を deadline つきの task.Run で包むと流れが切れる）。
 // ネットの代わりに recv が決まったリクエストの列を渡し、send が送りの 1 回ずつを印字する（行末の CR は外す・送りの区切りに `--`）
@@ -480,7 +627,8 @@ func route(r http.server.Request) http.server.Response {
 func main() {
     reqs := "GET /events HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\nAccept-Encoding: gzip\r\n\r\n" +
         "GET /events HTTP/1.1\r\nHost: x\r\nLast-Event-ID: 41\r\nConnection: close\r\n\r\n"
-    e := net.Pair((c) => http.server.ServeConn(c, route, compression: http.server.Gzip{}), (c) => {
+    t := http.server.NewTable(handler: route)
+    e := net.Pair((c) => http.server.ServeConn(c, t, compression: http.server.Gzip{}), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })
@@ -586,7 +734,7 @@ true
 - `data` の改行は行ごとの `data:` に割ります。`event` と `id` に改行があるとpanic（`BadEvent`）です
 - `emit` 1回がchunk 1つで、イベントは組んだ順にすぐ届きます
 - 保存させないので `cache: http.server.NoStore{}` を付けます。`text/event-stream` は `compression:` の対象外です（`ServeConn` に `compression:` を渡しても圧縮しません）
-- 繋ぎ直した受け手は、最後に受けた `id` を `Last-Event-ID` の頭で返します（`http.server.Header` で読み、続きから送る）
+- 繋ぎ直した受け手は、最後に受けた `id` を `Last-Event-ID` ヘッダで返します（`http.server.Header` で読み、続きから送る）
 - 長く流す接続は期限つきのscopeの外に置きます。期限で包むと流れが期限で切れます
 
 ## 6. cookie — `SetCookie` の安全な既定
@@ -633,7 +781,7 @@ func logout() http.server.Response {
 
 1. `signup`: パスワードを `crypto.password.Argon2id` でハッシュにし、ユーザーの行（`User{hash, gen}`）に世代0で置きます
 2. `logIn`: `crypto.password.Verify` で検証し、`issue` が `session.Mint`（持ち主・世代・期限のトークン）を `session.Seal` で文字列にしてcookieに載せます
-3. `whoami`（リクエストごとの照合）: `session.Open` が形・署名・期限を見て、`session.Subject` で持ち主の行を引き、`session.Check` にその行の今の世代を渡します。持ち主を名乗る値（`Claims`）の中身は `Check` だけが入れるので、今の世代を引かずに持ち主の名前は読めません。名前は `session.Who` で読みます — ゼロ値の `session.Claims{}` は外でも書けますが、中身が無いので `Who` はfalseを返します
+3. `whoami`（リクエストごとの照合）: `session.Open` が形・署名・期限を見て、`session.Subject` で持ち主の行を引き、`session.Check` にその行の今の世代を渡します。持ち主を名乗る値（`Claims`）の中身は `Check` だけが入れるので、今の世代を引かずに持ち主の名前は読めません。`Claims` の値は、ゼロ値の `session.Claims{}` も含めて、packageの外では書けません。名前は `session.Who` で読みます
 4. `changePassword`: 新しいハッシュに替えると同時に世代を1つ進めます。それまでに発行したトークンは、他の端末の分も全部 `Stale` になります。この端末には新しい世代のトークンを渡し直します
 5. `logout`: この端末のcookieを消すだけです。トークンそのものは期限まで有効で、全部の端末を切るのは世代を進めることです
 
@@ -676,7 +824,7 @@ func changePassword(users task.Domain[Users], k session.Key, r http.server.Reque
 }
 ```
 
-全体（後半は2台の端末の代役の客で、12本のリクエストを送ります）:
+全体（後半は2台の端末の代わりのクライアントで、12本のリクエストを送ります）:
 
 ```sober
 // examples/web_login.sober
@@ -686,7 +834,7 @@ package main
 // ユーザーの行はハッシュの隣に世代を持ち、パスワードを変えると世代が進んで、それまでに発行したトークンは全部切れる（他の端末の古い cookie も）。
 // ユーザーの表はdomain（task.NewDomain）に置く: ServeConnのrouteは並行に呼ばれうる（HTTP/2のストリームごとの子task）ので、可変の表を捕獲できない。
 // domainの本体は先に確保した列の要素だけを書く（名前とハッシュのバイト・長さ・世代 — 表を伸ばさない。行の数の上限はmaxUsers）。
-// 後半の客は 2 台の端末（laptop / phone）の代役で、cookie は値として各端末が持つ（レスポンスから http.client.CookieValue で取り出し、次のリクエストの cookies: に載せる）
+// 後半のクライアントは 2 台の端末（laptop / phone）の代役で、cookie は値として各端末が持つ（レスポンスから http.client.CookieValue で取り出し、次のリクエストの cookies: に載せる）
 
 import "std/crypto/password"
 import "std/http"
@@ -852,7 +1000,9 @@ func opened(k session.Key, r http.server.Request) (session.Unchecked?, string) {
     u, e := session.Open(k, raw, time.Now())
     if e != nil {
         return nil, switch e {
-            case session.Bad{}: "invalid session: log in"
+            case session.Malformed{}: "invalid session: log in"
+            case session.TagMismatch{}: "invalid session: log in"
+            case session.UnknownVersion{}: "invalid session: log in"
             case session.Expired{}: "session expired: log in again"
         }
     }
@@ -864,10 +1014,7 @@ func checked(u session.Unchecked, row Row) (string, string) {
     if !row.found {
         return "", "unknown user: log in"
     }
-    c, es := session.Check(u, row.gen)
-    if es != nil {
-        return "", "session revoked (the password was changed): log in again"
-    }
+    c := session.Check(u, row.gen) catch return "", "session revoked (the password was changed): log in again"
     who, _ := session.Who(c)
     return who, ""
 }
@@ -878,9 +1025,14 @@ func logout() http.server.Response {
     return http.server.Response{status: 200, contentType: "text/plain", body: bytes("bye"), cookies: []http.server.SetCookie{c}}
 }
 
-// 保存したハッシュとパスワードの照合（失敗は偽）
+// 保存したハッシュとパスワードの照合。保存した値が読めないときも偽（パスワードの不一致とは別のラベルなので、運用ではここでログに出せる）
 func verifyPw(stored string, pw string) bool {
-    return crypto.password.Verify(stored, pw) catch false
+    ok, e := crypto.password.Verify(stored, pw)
+    return switch e {
+    case nil: ok
+    case crypto.password.MalformedHash{}: false
+    case crypto.password.UnknownScheme{}: false
+    }
 }
 
 // nbの行（task.Readで表の写しを取り、写しの上で探す）
@@ -993,15 +1145,15 @@ func serve(l net.Listener, n int) error? {
         }
         users := task.NewDomain(s, u)
         k := session.KeyNew()
-        serveWith(l, n, (r) => route(users, k, r)) catch 1
+        serveWith(l, n, http.server.NewTable(handler: (r) => route(users, k, r))) catch 1
     })
     return e
 }
 
-func serveWith(l net.Listener, n int, rt func(http.server.Request) http.server.Response) (int, error?) {
+func serveWith(l net.Listener, n int, table http.server.Table) (int, error?) {
     mut i := 0
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, rt)?
+        http.server.ServeConn(c, table)?
         i = i + 1
         if i == n {
             break
@@ -1010,7 +1162,7 @@ func serveWith(l net.Listener, n int, rt func(http.server.Request) http.server.R
     return 0, nil
 }
 
-// --- ここから客（端末の代役） ---
+// --- ここからクライアント（端末の代役） ---
 
 // リクエスト 1 本の結果（レスポンスの行と、Set-Cookie で渡された cookie の値 — 無ければ nil）
 type Reply struct {
@@ -1101,7 +1253,7 @@ phone: GET /me -> 401 not logged in
 
 出力の6〜7行目が世代の効き目です。laptopでパスワードを変えた後は、phoneのcookieもlaptopの古いcookieも `Stale` で断られます。
 
-トークンが何に備え、何に備えないか（同じ世代の中で盗まれたトークン・端末ごとの失効・鍵の漏れ・再送）は [std/session](../std/session.ja.md) の脅威モデルの箇条にあります。端末ごとに失効させたいときは、`session.Of` で読んだ `id` をアプリの表に持つ形がそこに書いてあります（`Of` は `Claims` の全フィールド — 世代・id・発行と期限の時刻 — を返し、`Who` と同じくゼロ値ではfalse）。
+トークンが何に備え、何に備えないか（同じ世代の中で盗まれたトークン・端末ごとの失効・鍵の漏れ・再送）は [std/session](../std/session.ja.md) の脅威モデルの箇条にあります。端末ごとに失効させたいときは、`session.Of` で読んだ `id` をアプリの表に持つ形がそこに書いてあります（`Of` は `Claims` の全フィールド — 世代・id・発行と期限の時刻 — を返します。packageの外にある `Claims` はどれも `Check` が作った値なので、`Who` と `Of` の2つ目の値はいつもtrueです）。
 
 ## 8. 注意点
 
@@ -1124,10 +1276,10 @@ func field(r http.server.Request, key string) string? {
 }
 ```
 
-- `__Host-` のcookieはhttpsが前提です。ブラウザは `Secure` のcookieをhttpのレスポンスから受けないので、7節の例（loopbackのhttp）はブラウザでは試せません。例の客（`std/http/client`）はcookieを値として持ち、`http.client.CookieValue` で取り出して次のリクエストの `cookies:` に載せます（`send`）— クライアントがcookieを運ぶ正道の形で、httpsで公開したサーバ（9節）にもそのまま使えます
+- `__Host-` のcookieはhttpsが前提です。ブラウザは `Secure` のcookieをhttpのレスポンスから受けないので、7節の例（loopbackのhttp）はブラウザでは試せません。例のクライアント（`std/http/client`）はcookieを値として持ち、`http.client.CookieValue` で取り出して次のリクエストの `cookies:` に載せます（`send`）。クライアントがcookieを運ぶふつうの形で、httpsで公開したサーバ（9節）にもそのまま使えます
 - `Request` の値はリクエスト1件の間だけ生きます（1節）。リクエストをまたぐ表に入れるならコピーします
 
-- 待ってから返すなら、ハンドラの中で `os.Sleep` せずに `http.server.Delayed(ms, 応答)` を返します。送る時刻は同じか少し早く（待ちが明けた後の実行待ちを待たない）、待つ間ハンドラのスタックとリクエストのregionを持たないので、待つ接続が多いときの常駐がkeep-aliveの接続と同じに収まります。待つのはそのレスポンスの頭の直前で、同じ接続の前のレスポンスは先に出ます
+- 待ってから返すなら、ハンドラの中で `os.Sleep` せずに `http.server.Delayed(ms, 応答)` を返します。送る時刻は同じか少し早く（待ちが明けた後の実行待ちを待たない）、待つ間ハンドラのスタックとリクエストのregionを持たないので、待つ接続が多いときの常駐がkeep-aliveの接続と同じに収まります。待つのはそのレスポンスヘッダの直前で、同じ接続の前のレスポンスは先に出ます
 
 ```sober
 // examples/http_delayed.sober（抜粋）
@@ -1140,6 +1292,8 @@ func route(r http.server.Request) http.server.Response {
 ```
 
 ## 9. TLSで公開する — `tls.Serve`
+
+`http.server.Serve` で動かすなら、`http.server.Listen` の `tls:` に `tls.Load` で読んだ設定を渡すだけです。申し出るプロトコル（ALPN）は `proto:` から決まります。下は、接続を自分で受ける `tls.Serve` の形です。
 
 httpsで公開するには `std/tls` を使います。`tls.Serve` は接続ごとにhandshakeを済ませてからhandlerを呼び、handlerが受ける接続はTLSの状態を持つ `net.Conn` で、平文の接続と同じに `http.server.ServeConn` へ渡せます（`net.Recv` / `net.Send` も暗号化して読み書きします）。
 
@@ -1169,8 +1323,7 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func main() int {
-    cfg, e := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key"))
-    if e != nil {
+    cfg := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key")) catch {
         println("bad certificate or key")
         return 1
     }
@@ -1178,7 +1331,8 @@ func main() int {
     args, _ := os.Args()
     if len(args) >= 3 && args[1] == "live" {
         // kのラムダの中にServeConnを直に書く（handshakeは済んでいる — cは復号した後の読み書きのインターフェース）
-        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), (c) => http.server.ServeConn(c, route))
+        t := http.server.NewTable(handler: route)
+        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), (c) => http.server.ServeConn(c, t))
         return if e2 == nil { 0 } else { 1 }
     }
     return 0
@@ -1191,12 +1345,12 @@ func main() int {
 certificate and key: ok
 ```
 
-- `tls.Serve` はTLS 1.3のサーバです（X25519・AES-128-GCM / ChaCha20-Poly1305・RSAの証明書）。古い版へ降りる設定はありません
+- `tls.Serve` はTLS 1.3のサーバです（X25519・AES-128-GCM / ChaCha20-Poly1305・証明書の鍵はRSAかP-256のECDSA）。既定ではTLS 1.3だけを受けます。TLS 1.2のクライアントも受けるには、`Config` を `tls.DangerouslyAllowTls12` に通します
 - `tls.Serve` は `addr` で自分で待ち受けます（`net.Listen` を挟まない）。接続1本 = task 1本で、受けの約束（失敗と死の吸収・期限）は `net.Serve` と同じです
 - `tls.Serve` の3つ目の引数には、`ServeConn` を直に書いたラムダを渡します。こう書くと、次の要求を待っている接続はスタックを持たずに眠り、接続1本のメモリが小さく保たれます。`ServeConn` を呼ぶだけの名前つきの関数を渡しても動作は同じですが、待っている接続ごとにスタックのページが残ります
 - 証明書チェーンと鍵はPEMの文字列で `tls.Parse` に渡します。例は `@embed` で実行ファイルに焼き込んでいます。起動時にファイルから読むなら `tls.Load(certPath, keyPath)` です
 - `tls.Alpn(cfg, []string{"http/1.1"})` で、ALPNで選ぶプロトコルを設定します
-- TLSの接続では、`ServeConn` は受けた切片1つ分のレスポンスを積んで、次の受けの前にまとめて送ります（`net.Put` / `net.Flush`）。任意の引数の全部は [std/http/server](../std/http-server.ja.md) のリファレンスにあります
+- TLSの接続では、`ServeConn` は受けたチャンク1つ分のレスポンスを積んで、次の受けの前にまとめて送ります（`net.Put` / `net.Flush`）。任意の引数の全部は [std/http/server](../std/http-server.ja.md) のリファレンスにあります
 - 例は検査一式では設定を確認するだけで、`live <port>` で実際に待ち受けます（試し方は例の冒頭のコメント）
 
 ## 10. HTTP/2: `proto:` とALPN
@@ -1239,21 +1393,15 @@ func route(r http.server.Request) http.server.Response {
     return http.server.Text("hello ${r.path}\n")
 }
 
-func both(c net.Conn) error? {
-    return http.server.ServeConn(c, route, proto: http.server.Both)
-}
-
-func only(c net.Conn) error? {
-    return http.server.ServeConn(c, route, proto: http.server.H2)
+// p = 応じるプロトコル: Both は前置きを見て HTTP/2 と HTTP/1.1 を選び、H2 は HTTP/2 だけに応じる
+func app(c net.Conn, t http.server.Table, p http.server.Proto) error? {
+    return http.server.ServeConn(c, t, proto: p)
 }
 
 func serve(port string, h2only bool) error? {
+    t := http.server.NewTable(handler: route)
     for l <- net.Listen("127.0.0.1:${port}")? {
-        if h2only {
-            net.Serve(l, only)?
-        } else {
-            net.Serve(l, both)?
-        }
+        net.Serve(l, (c) => app(c, t, if h2only { http.server.H2 } else { http.server.Both }))?
     }
     return nil
 }
@@ -1274,7 +1422,7 @@ func main() int {
 h2c server: run with live <port>
 ```
 
-- `both` は `proto: http.server.Both` で、同じportでHTTP/2とHTTP/1.1の両方に応じます。`only` は `proto: http.server.H2` で、HTTP/2だけに応じます
+- `proto: http.server.Both` は、同じportでHTTP/2とHTTP/1.1の両方に応じます。`proto: http.server.H2` は、HTTP/2だけに応じます
 - 平文のHTTP/2は、相手が最初からHTTP/2で話す形（事前知識）だけです。HTTP/1.1のリクエストの `Upgrade: h2c` では切り替えず、HTTP/1.1のまま応じます
 - 例は検査一式では何もせず、`live <port>` で実際に待ち受けます（試し方は例の冒頭のコメント）
 
@@ -1307,12 +1455,11 @@ func file(p string) string {
 // 接続1本のhandler: ALPN で決まったプロトコルを読み、route がそれを返す（route は p を捕まえるだけで、可変は捕まえない）
 func app(c net.Conn) error? {
     p := tls.Protocol(c)
-    return http.server.ServeConn(c, (r http.server.Request) => http.server.Text("hello over ${p}\n"), proto: http.server.Both)
+    return http.server.ServeConn(c, http.server.NewTable(handler: (r) => http.server.Text("hello over ${p}\n")), proto: http.server.Both)
 }
 
 func main() int {
-    cfg, e := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key"))
-    if e != nil {
+    cfg := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key")) catch {
         println("bad certificate or key")
         return 1
     }
@@ -1365,10 +1512,10 @@ std/net（したがって `std/http/server` と `std/tls`）を使うプログ�
 |---|---|---|
 | `budget:` | 64 KiB | 接続1本の予約（入場はこれに `task.Fixed()` を足した量で数える。越えた分は天井の空きから借り、天井が埋まっていればその接続のtaskが死ぬ） |
 | `conns:` | なし | 同時の接続の数の上限（書けば `conns × 2 × (budget + task.Fixed())` が受け入れの天井。2倍のうち1つ分は接続の子〔HTTP/2のストリームなど〕の余白。省くと本数の上限は無く、根の天井の残りから導いたバイトの天井で入場を決める） |
-| `reject:` | なし | 天井に達したときに、受け付けた接続に1回だけ送って閉じるバイト列（省くと、受けた接続をランタイムの列で待たせ、入場済みの接続のうち受けの無い接続と遅い接続から切って枠を空ける） |
+| `reject:` | なし | 天井に達したときに、受け付けた接続に1回だけ送って閉じるバイト列（省くと、受けた接続をランタイムの列で待たせ、入場済みの接続のうち受けの無い接続と遅い接続から切って空きを作る） |
 | `region:` | 128 MiB | 接続のtaskのregion 1つの上限（超えるとその接続のtaskが死ぬ） |
 
-根の天井は、メモリ制限（cgroupのmemory.max、無ければ物理メモリ）から常時確保している分と余白を引いた残りで、受け入れの判定はこの値と比べます。メモリが足りないときに何が起きるかは [メモリのガイド](memory.ja.md) にあります。入場を待っている接続の数は `net.Waiting()` で読めます。io_uringを使えない構成（epollの経路）でも、ランタイムの列と枠の取り戻しは同じです。詳しくは [安全性ガイド](security.ja.md#9-資源の枯渇サービス拒否) の9節にあります。
+根の天井は、メモリ制限（cgroupのmemory.max、無ければ物理メモリ）から常時確保している分と余白を引いた残りで、受け入れの判定はこの値と比べます。メモリが足りないときに何が起きるかは [メモリのガイド](memory.ja.md) にあります。入場を待っている接続の数は `net.Waiting()` で読めます。io_uringを使えない構成（epollの経路）でも、ランタイムの列と、接続を切って空きを作る動きは同じです。詳しくは [安全性ガイド](security.ja.md#9-資源の枯渇サービス拒否) の9節にあります。
 
 根の天井が埋まっているときに来た新しい接続は、待たせずにすぐ閉じ、`task.Ledger()` のプールの `shed` に数えます。読まないハンドラが受信のデータを持ち続ける間は、その接続が天井を占めます。相手が送り続けるのに応答の前で長く止まるハンドラ（長い眠りや、外の呼び出しの待ち）では、カーネルの受信バッファに溜まった分が数えに入ります。そういう接続が並ぶと天井が埋まり、新しい接続は断られ続けます。ハンドラの処理には期限を置きます（`task.Run` の `deadline:` で包む）。合わせて16 KiBを越える応答を送り、相手がまだ読み切っていない接続は、送信バッファの上限（カーネルの設定 tcp_wmem の上限 + 64 KiB。既定の設定で約4.1 MiB）で天井に数えます。次のリクエストを待ち始める時点で相手が読み切っていれば数えから外れ、読み切っていなければ次に待ち始めるときか閉じるまで数えたままです。
 
@@ -1378,16 +1525,41 @@ std/net（したがって `std/http/server` と `std/tls`）を使うプログ�
 
 新しい版のバイナリへ入れ替えるときに、今できることは次の2つです。
 
-- SIGTERM / SIGINTで即座に止まる。コンテナのinit（PID 1）として走らせても止まります（終了コード143 / 130）。止まるのは即座で、処理中の接続は切れます
-- 新旧を同じportに重ねて立てられる。`net.Listen` はSO_REUSEPORTを立てるので、同じuidの新しいプロセスは、古いプロセスが走っている間に同じ番地で待ち受けられます。届く接続はカーネルが両方に振り分けます。新しい版を立ててから古い版を止めれば、切れるのは古い版で処理中だった接続だけです。この性質の裏側（同じuidの別のプロセスも同じ番地に入れる）は [安全性ガイド](security.ja.md#12-soberが守らないもの) にあります
+- SIGTERM / SIGINTで、処理中の要求に答え終えてから止まる。何も書かなくてもこう動きます。コンテナのinit（PID 1）として走らせても止まります（終了コード143 / 130）
+- 新旧を同じportに重ねて立てられる。`net.Listen` はSO_REUSEPORTを立てるので、同じuidの新しいプロセスは、古いプロセスが走っている間に同じ番地で待ち受けられます。届く接続はカーネルが両方に振り分けます。新しい版を立ててから古い版を止めれば、いつもどちらかが受け付けています。古い版を止めた時にカーネルの待ち行列でまだ待っていた接続は、切れることがあります。この性質の裏側（同じuidの別のプロセスも同じ番地に入れる）は [安全性ガイド](security.ja.md#12-soberが守らないもの) にあります
 
-まだ無いもの: 古い版に「受けるのをやめて、処理中の接続を流し切ってから終わる」と外から合図するAPI（graceful drain）はありません。`net.Serve` は包むscopeの期限で受けを止め、走っている接続の決着を待ってから返しますが、期限は起動のときに決める値で、外からの合図では発火しません。
+止まるときの段階は3つです。前の段階が済めば、次を待たずに終わります。
+
+1. 新しい接続を断る
+2. 処理中の要求に最後まで答える。要求を待っているだけの接続は閉じます。HTTP/1.1の応答には `Connection: close` を付け、HTTP/2にはGOAWAYを送ります
+3. 8秒たっても残っている接続を切る
+
+待つ時間は `drain:` で変えられます。`drain: 0` は待ちません。期限なしは書けません。2回目のシグナルでは、すぐ終わります。
+
+```
+net.Serve(l, app, drain: 20000 * task.MS)
+```
+
+止まった後に自分の後始末を走らせるなら、`stop: os.Terminated` を書きます。`os.Terminated` はシグナルが届くまで待つ関数で、`net.Serve` は `stop:` の関数が返ると同じ段階を踏み、`nil` を返します。プロセスは `main` が返ったときに終わります。
+
+```
+e := net.Serve(l, app, stop: os.Terminated)
+// ここに後始末を書く
+```
+
+`stop:` には、自分の条件を待つラムダも書けます（[`examples/net_serve_stop.sober`](../../examples/net_serve_stop.sober)）。
+
+知っておくこと:
+
+- 計算を続けているハンドラは、3つ目の段階でも切れません。シグナルで止まるときは、期限でプロセスごと終わります
+- `http.server.ServeConn` を使わない生のTCPのハンドラは、待っていても処理中と数え、期限まで待ちます
+- 終わらないstreamの応答（SSEなど）は、期限まで続いてから切れます
 
 ## 13. 何を守っているか
 
-- リクエストの頭と本文には既定で上限がある（431 / 413）・相手を待つ時間にも既定で上限がある（`headWait:` / `bodyWait:` / `sendWait:`）・接続ごとの予約と、受け入れのメモリの合計にも上限がある
+- リクエストのヘッダ部と本文には既定で上限がある（431 / 413）・相手を待つ時間にも既定で上限がある（`headWait:` / `bodyWait:` / `sendWait:`）・接続ごとの予約と、受け入れのメモリの合計にも上限がある
 - `Set-Cookie` は型のフィールドでだけ書け、省いたフィールドは安全な側（`Secure`・`HttpOnly`・`SameSite=Lax`・host-only）。緩めるフィールドは `dangerously` の綴りでgrepで拾える
-- レスポンスの頭にCR / LFを混ぜられない（レスポンスの分割はpanic）・stdが書く頭（`Content-Length` など）は書けない
+- レスポンスヘッダにCR / LFを混ぜられない（レスポンスの分割はpanic）・stdが書くヘッダ（`Content-Length` など）は書けない
 - 保存の方針の既定は `Cache-Control: private`（共有キャッシュに認証つきのレスポンスを置かせない）
 - 並行のhandlerどうしで `mut` の状態を共有できない（データ競合を書けない）
 - セッションのトークンは署名と期限つき・世代を引かずに持ち主の値を作れない

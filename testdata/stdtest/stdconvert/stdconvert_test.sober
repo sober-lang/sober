@@ -1,0 +1,51 @@
+package stdconvert
+
+// std/convert の black-box テスト: 綴りの誤りのラベルと pos
+
+import "std/convert"
+
+func ilab(s string) string {
+    _, e := convert.ParseInt(s)
+    return switch e {
+    case nil: "nil"
+    case convert.MalformedInt{pos}: "MalformedInt ${pos}"
+    case convert.IntOutOfRange{}: "IntOutOfRange"
+    }
+}
+
+func flab(s string) string {
+    _, e := convert.ParseFloat(s)
+    return switch e {
+    case nil: "nil"
+    case convert.MalformedFloat{pos}: "MalformedFloat ${pos}"
+    case convert.FloatOutOfRange{}: "FloatOutOfRange"
+    }
+}
+
+func TestIntLabels() {
+    assert(ilab("") == "MalformedInt 0")
+    assert(ilab("-") == "MalformedInt 1")
+    assert(ilab("12a4") == "MalformedInt 2")
+    assert(ilab("1234567890123456789x") == "MalformedInt 19")
+    assert(ilab("99999999999999999999") == "IntOutOfRange")
+    assert(ilab("-42") == "nil")
+}
+
+func TestFloatLabels() {
+    assert(flab("") == "MalformedFloat 0")
+    assert(flab("1.5x") == "MalformedFloat 3")
+    assert(flab("1e") == "MalformedFloat 2")
+    assert(flab("-.") == "MalformedFloat 2")
+    assert(flab("infx") == "MalformedFloat 0")
+    assert(flab("1e400") == "FloatOutOfRange")
+    assert(flab("2.5") == "nil")
+}
+
+func TestBoolLabel() {
+    _, e := convert.ParseBool("yes")
+    bad := switch e {
+    case nil: false
+    case convert.MalformedBool{}: true
+    }
+    assert(bad)
+}

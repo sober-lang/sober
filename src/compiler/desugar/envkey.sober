@@ -1,0 +1,57 @@
+package desugar
+
+// 束の鍵の材料のうち、プログラムの読み込みの順に依らない名前（lower の closEnvKey が使う）
+
+import "std/iter"
+
+// 型宣言nの安定な名前 [h1, h2]（packageのパスと宣言の名前 — 節の番号はロードの順に依る）
+func DeclKey(st mut S, n NodeRef) []int {
+    mut a := 0
+    mut b := 0
+    s := PkgPath(mut st, FilePkg(mut st, refFile(int(n))))
+    for q <- iter.Range(0, slen(mut st, s)) {
+        a = cpkM(a, sat(mut st, s, q), CPK_M1)
+        b = cpkM(b, sat(mut st, s, q), CPK_M2)
+    }
+    a = cpkM(a, -1, CPK_M1)
+    b = cpkM(b, -1, CPK_M2)
+    nm := StrRef(nodeOf(mut st, n).a)
+    for q <- iter.Range(0, slen(mut st, nm)) {
+        a = cpkM(a, sat(mut st, nm, q), CPK_M1)
+        b = cpkM(b, sat(mut st, nm, q), CPK_M2)
+    }
+    return []int{a, b}
+}
+
+// package k とその import の閉包の、宣言の要約（TyPkgKeys の5・6語目）の和 [h1, h2]。型の語数は宣言で決まり、宣言は閉包の宣言を引くので、
+// これが同じなら k の struct の形も同じ。鍵のインターフェースが開いていなければ（格納場所を使わない build）空
+func DeclClosKey(st mut S, k int) []int {
+    if st.ty.kst == 0 || k < 0 || k >= st.npkg {
+        return []int{}
+    }
+    np := st.npkg
+    po := hget(mut st, ksB(mut st) + KSPO)
+    mut a := 0
+    mut b := 0
+    for q <- iter.Range(0, np) {
+        d := hget(mut st, po + 1 + q)
+        if d == k || hget(mut st, st.ty.cclo + 1 + k * np + d) != 0 {
+            s := PkgPath(mut st, d)
+            for i <- iter.Range(0, slen(mut st, s)) {
+                a = cpkM(a, sat(mut st, s, i), CPK_M1)
+                b = cpkM(b, sat(mut st, s, i), CPK_M2)
+            }
+            a = cpkM(cpkM(a, ksAt(mut st, KSKD, d * 2), CPK_M1), ksAt(mut st, KSKD, d * 2 + 1), CPK_M1)
+            b = cpkM(cpkM(b, ksAt(mut st, KSKD, d * 2), CPK_M2), ksAt(mut st, KSKD, d * 2 + 1), CPK_M2)
+        }
+    }
+    return []int{a, b}
+}
+
+// 型宣言nの本体（欄の並びと型の綴り）の要約 [h1, h2]。欄を足す・型を変える・順を入れ替えると変わる（宣言の名前だけの DeclKey と違う）
+func DeclBodyKey(st mut S, n NodeRef) []int {
+    f := refFile(int(n))
+    mut rs := mut []int{}
+    r := cpkSub(st.trees[f], st.descs, f, refIdx(int(n)), 0, 0, mut rs)
+    return []int{r[0], r[1]}
+}

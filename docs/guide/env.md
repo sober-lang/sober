@@ -22,6 +22,7 @@ Declare the variables your own program reads in a [std/env](../std/env.ja.md) ta
 | `SOBER_MADV_MB` | when returning the pages of a dropped region to the OS, the amount kept touched from the start (MiB, 0 = return all) |
 | `SOBER_COVER` | the file a coverage-instrumented executable (`sober build --cover`) writes its marks to when it ends (nothing is written without it) |
 | `SOBER_BUDGET_MB` | fix the memory ceiling (for tests — by default from the cgroup's memory.max and the installed memory) |
+| `SOBER_SMALL_LOCAL` | the maximum number of returned small regions (of connection tasks) each worker keeps for itself (1 to 256, for tests — by default decided from the number of workers; the excess moves to a list shared between workers) |
 | `SOBER_HASH_SEED` | the hash seed of maps (decimal — for reproduction) |
 | `SOBER_IO` | choose the io path (1 / 2 read synchronously without io_uring — for comparison) |
 | `SOBER_NET` | 1 fixes the network to the epoll path (for comparison) |

@@ -34,6 +34,7 @@ type Src struct {
     nth int
     logTo string
     tail bool
+    seal srcSeal
 }
 ```
 

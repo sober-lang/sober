@@ -1,0 +1,11 @@
+@@full	097342909dd022f1	2602	76225
+@head	cd6d2256bed665ba	0	141
+func main	e67d8ea6c969765b	12	462
+func run	bedf1cbfa694161a	365	13785
+type Body	25ffe5a2f6c3be33	13	544
+type Empty	3455692ca0d08a94	1	67
+type Flag	7235700610c76a93	4	200
+type Item	afff61d5574bfb97	8	377
+type Rating	532018623df87266	3	167
+type Total	adb79a6f781033cd	2	116
+type Tree	f388f76f205b4025	3	139

@@ -5,7 +5,7 @@
 # 抽出が取れない入力は手で足す（行末のコメントに理由）。@nondet = 判定が時間・負荷・スケジュールに依る札（HIT の行に印）・@always = 記録しない札
 
 zigtest: examples lean src/stage1 testdata   # zig build test が stage1 のソースと examples / std / Lean の判定を読む（スクリプトが無い札）
-stages: bench/ratchet.txt examples lean testdata/errnonint scripts/inst/README.md scripts/rawcheck.sh scripts/selfhost_cli.sh src/stage1 testdata/checkneg testdata/errpkg testdata/frozen_src testdata/iface testdata/lltext testdata/loader_neg testdata/minic testdata/pkgdemo testdata/selfhost_fmt testdata/selfhost_lex testdata/sobertest
+stages: bench/ratchet.txt examples lean testdata/errnonint scripts/inst/README.md scripts/boot.commit scripts/bootcheck.sh ~scripts scripts/rawcheck.sh scripts/selfhost_cli.sh src/stage1 testdata/checkneg testdata/errpkg testdata/frozen_src testdata/iface testdata/lltext testdata/loader_neg testdata/minic testdata/pkgdemo testdata/selfhost_fmt testdata/selfhost_lex testdata/sobertest   # ~scripts = bootcheck.shが木の写しを作るときにscripts/ を丸ごと写すだけ（効くのはstage2.shの閉包で、共通の成分）
 incrmut: bench examples scripts/checkverdict.sh scripts/incrbuild.sh scripts/incrcheck.sh scripts/irtext.sh src/stage1 testdata scripts/omit/incrbuild.list
 incrcheck_self: src/stage1 ~examples ~scripts/checkverdict.sh ~scripts/irtext.sh ~testdata   # 本文の例題の相（--ex のときだけ）が言及する — --self は読まない
 axes: bench/ratchet.txt scripts/platmeasure.ts src/compiler src/std testdata/astjson testdata/corejson testdata/irtext testdata/lltext ~testdata   # testdata/<種類> は ratchet.txt の golden/ の行の種類だけ
@@ -22,17 +22,18 @@ guidetest: examples testdata/guide ~testdata   # 本文の testdata/fuzz は写�
 testreplay: src/stage1 ~testdata   # 本文の testdata は一時の package の中の名前（木の testdata は読まない）
 incrbuild_self: src/stage1 ~bench ~examples ~fuzz/progen ~scripts/omit/incrbuild.list ~testdata   # --self は自己のチェーンだけ（題材 = src/compiler + src/std の写し — 共通の成分）。本文の例題・bench・progen・omit の言及は --ex の相
 incrbuild_ex: bench examples fuzz/progen src/stage1 scripts/omit/incrbuild.list testdata   # fuzz/progen = 鎖の題材の生成器（抽出が拾わない — 手で足す）
+incrwedit: examples src/stage1 testdata scripts/incrwedit.list   # 題材 = scripts/incrwedit.list（穴の形）+ checkverdict が受理の examples（種は木から）。incrbuild_ex の段にしないのは、所要（3〜4分）と、例題の並びが木で変わる網を level 1 の incrbuild_ex に足さないため（nightly に置く）
 incrrace: examples src/stage1
 cacheaudit: bench examples src/stage1
 tyorder: bench examples src/stage1
-selfpar: bench/ratchet.txt testdata/selfpar examples testdata/checkverdict ~scripts/checkstats.sh ~src/stage1   # FAIL の文面が段ごとの見方として checkstats.sh を名指すだけ（読まない — src/stage1 はその checkstats.sh の言及）
+selfpar: bench/httparena bench/ratchet.txt scripts/bake.list testdata/selfpar examples testdata/checkverdict ~scripts/checkstats.sh ~src/stage1   # FAIL の文面が段ごとの見方として checkstats.sh を名指すだけ（読まない — src/stage1 はその checkstats.sh の言及）
 nextgen: 
 buildcwd: examples   # 題材 = examples/hello.sober
 selfhost_ll: examples src/stage1 testdata/checkneg testdata/errpkg testdata/frozen_src testdata/iface testdata/loader_neg testdata/pkgdemo testdata/selfhost_fmt testdata/selfhost_lex
 selfhost_e2e: examples lean src/stage1 testdata/checkneg testdata/errpkg testdata/frozen_src testdata/iface testdata/loader_neg testdata/pkgdemo testdata/selfhost_fmt testdata/selfhost_lex
-leanbatch: examples lean scripts/checkmut.ts scripts/corejson.sh scripts/leanbatch_skip.txt scripts/selfhost_check_tools.txt testdata testdata/corevec.jsonl   # コアの全文（out/gold/core）を corejson.sh --gen で作ってから読む
+leanbatch: examples lean scripts/checkmut.ts scripts/corejson.sh scripts/tyrefexpand.ts scripts/leanbatch_skip.txt scripts/selfhost_check_tools.txt testdata testdata/corevec.jsonl   # コアの全文（out/gold/core）を corejson.sh --gen で作ってから読む
 sobi: examples lean src/stage1 testdata
-selfhost_check: examples lean lean/.lake/build/bin/sober-gen scripts/checkmut.ts scripts/corejson.sh scripts/selfhost_check_tools.txt src/stage1 testdata testdata/checkneg testdata/corejson testdata/corevec.jsonl testdata/corevec_byte testdata/corevec_copyto testdata/corevec_float testdata/corevec_par testdata/corevec_narrow testdata/corevec_shape testdata/errpkg testdata/frozen_src testdata/iface testdata/pkgdemo
+selfhost_check: examples lean lean/.lake/build/bin/sober-gen scripts/checkmut.ts scripts/corejson.sh scripts/tyrefexpand.ts scripts/selfhost_check_tools.txt src/stage1 testdata testdata/checkneg testdata/checktref testdata/corejson testdata/corevec.jsonl testdata/corevec_byte testdata/corevec_copyto testdata/corevec_float testdata/corevec_par testdata/corevec_narrow testdata/corevec_shape testdata/errpkg testdata/frozen_src testdata/iface testdata/pkgdemo
 selfhost_lower: examples src/stage1 testdata/checkneg testdata/errpkg testdata/frozen_src testdata/iface testdata/loader_neg testdata/pkgdemo testdata/selfhost_fmt testdata/selfhost_lex
 selfhost_fmt: README.ja.md README.md bench docs examples lean scripts src/stage1 testdata/checkneg testdata/errpkg testdata/frozen_src testdata/iface testdata/loader_neg testdata/pkgdemo testdata/selfhost_fmt ~testdata   # testdata は監査（report-1222）で読む単位に詰めた — M2 で確認
 selfhost_load: README.ja.md README.md bench docs examples lean scripts src/stage1 testdata
@@ -45,7 +46,7 @@ elfeq: examples scripts/elfeq.list scripts/obs.sh src/stage1 testdata
 io_args: examples
 errtrace: examples src/stage1 testdata scripts/omit/errtrace.list
 passes: examples scripts/irtext.sh src/stage1 testdata
-regionbound: examples scripts/irtext.sh testdata scripts/noopt-excluded.list scripts/regionbound-known.list
+regionbound: examples scripts/irtext.sh scripts/regionbound.ts testdata scripts/noopt-excluded.list scripts/regionbound-known.list scripts/omit/regionbound.list
 checkverdict: examples scripts/irtext.sh testdata
 checksplit: examples scripts/irtext.sh testdata
 checkpos: examples scripts/checkpos.ts testdata   # 変異の題材の生成（node）と黄金の検査器の拒否の entry
@@ -54,9 +55,9 @@ pkgfin: examples src/stage1 testdata
 splitcache: examples scripts/checkverdict.sh scripts/irtext.sh testdata   # リリースの組（gates.sh --release）— cachesplit のキャッシュの冷・温・検証の部分
 cachekey: examples testdata scripts/omit/cachekey.list scripts/omit/cachekey-gh.list
 panicmsg: examples testdata
-optdiff: bench examples fuzz/progen src/stage1 testdata scripts/noopt-excluded.list   # fuzz/progen = 乱択の母集団の生成器（抽出が拾わない — 手で足す）・testdata は毒の自己検査の題材 testdata/rpoison を含む
-typerdiff: examples scripts/irtext.sh src/stage1 testdata
-corejson: examples scripts/goldtab.ts testdata testdata/golden_skip.txt
+optdiff: bench examples fuzz/progen src/stage1 testdata scripts/noopt-excluded.list   # fuzz/progen = 乱択の母集団の生成器（抽出が拾わない — 手で足す）・testdata は毒の自己検査の題材 testdata/rpoison と、展開だけを外した照合の自己検査の題材 testdata/ilneg を含む
+typerdiff: examples scripts/irtext.sh scripts/omit/typerdiff.list src/stage1 testdata
+corejson: examples scripts/goldtab.ts scripts/tyrefexpand.ts testdata testdata/golden_skip.txt
 irtext: examples scripts/goldtab.ts testdata testdata/golden_skip.txt
 lltext: examples scripts/goldtab.ts testdata testdata/golden_skip.txt
 llcheck: examples testdata testdata/golden_skip.txt scripts/lltext.sh   # 全文（out/gold/ll）を lltext.sh --gen で作ってから読む
@@ -66,6 +67,7 @@ selfhost_lex: README.ja.md README.md bench docs examples lean scripts src/stage1
 pool_oracle: lean src/stage1 testdata
 analyzer_neg: testdata/analyzer_neg testdata/fieldpkg   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
 secretdump: examples src/stage1 testdata/secretdump
+semdump: examples src/stage1 testdata/semdump testdata/secretdump testdata/effectsdump scripts/secretdump.sh scripts/effectsdump.sh   # 2つの台本を --sem で呼ぶ
 effectsdump: examples src/stage1 testdata/effectsdump
 efftrace: examples scripts/efftrace.ts src/stage1 testdata scripts/omit/efftrace.list
 fixcheck: src/stage1 testdata/fix testdata/fixgold ~testdata   # testdata は監査（report-1222）で読む単位に詰めた — M2 で確認
@@ -73,8 +75,10 @@ uniqfreeze: bench examples lean scripts/uniqfreeze.list testdata/analyzer_neg te
 implicitfreeze: bench examples scripts/implicitfreeze.ts testdata scripts/omit/implicitfreeze.list
 sobertest: testdata/sobertest ~testdata
 doubles: testdata/cells testdata/cells.expect testdata/celldie testdata/cellneg testdata/doubles ~testdata   # 本文の testdata は一時の場所に写した木の中の名前（木の testdata は doubles の下だけ読む）   # 本文の propsfuzz/testdata は一時の場所に写した package の中の名前（木の testdata は読まない）
-jsonsuite: scripts/oracles testdata/jsonfast testdata/jsonpkg testdata/jsontestsuite
-unittest: scripts/dnjoin.ts scripts/dvmeter.sh src/stage1 testdata/crypto testdata/dvmeter testdata/ydscope testdata/pg testdata/stdtest testdata/tls testdata/tz testdata/wycheproof testdata/x509   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
+jsonsuite: scripts/oracles testdata/jsondup testdata/jsonfast testdata/jsonpkg testdata/jsontestsuite src/stage1
+unittest: scripts/dnjoin.ts scripts/dvmeter.sh src/stage1 testdata/crypto testdata/dvmeter testdata/ydscope testdata/pg testdata/stdtest testdata/tls testdata/tz testdata/wycheproof testdata/x509 examples   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
+unittest_mut: scripts/unittest_mut.sh scripts/unittest.sh scripts/dnjoin.ts scripts/dvmeter.sh src/stage1 testdata/crypto testdata/dvmeter testdata/ydscope testdata/pg testdata/stdtest testdata/tls testdata/tz testdata/wycheproof testdata/x509 examples   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
+unittest_mut2: scripts/unittest_mut2.sh scripts/unittest.sh scripts/dnjoin.ts scripts/dvmeter.sh src/stage1 testdata/crypto testdata/dvmeter testdata/ydscope testdata/pg testdata/stdtest testdata/tls testdata/tz testdata/wycheproof testdata/x509 examples   # M2（report-1222）が名指し: Sober のプログラムが実行時に読む・import する入力（本文の抽出では見えない）。src/stage1 = dvmeter.sh が呼ぶ stage2.sh の言及
 x86enc: ~examples examples/alias.sober examples/alias.out scripts/mirgen.ts   # mirgen.ts = 生成物（lower/mirop.sober）の鮮度の照合・aliasはミュータント212の題材
 r11lint:    # src/compiler/lower/x86.sober だけを読む（鍵の lower の成分）
 trapprobe: testdata/trapprobe
@@ -93,7 +97,7 @@ outline: examples src/stage1 testdata/outline
 doclead: examples scripts/doclead.ts src/stage1
 docsync: README.ja.md README.md docs examples scripts/docsync.ts testdata/checkverdict testdata/guide testdata/mod ~testdata   # 本文の testdata/mod/${…} は規則の参照の題材の黄金（宣言の testdata/mod の中）
 confsync: docs/conformance examples testdata/conformance testdata/crypto testdata/pg testdata/ctcheck testdata/httpcheck testdata/stdtest testdata/tls testdata/wycheproof testdata/x509 scripts/confsync.ts ~scripts ~testdata/tls12   # std の _test.sober が @embed で読む testdata と主張の証拠の黄金・~scripts = 文書と道具の注が名指す相互接続の道具（読まない — 記録は testdata/conformance）・~testdata/tls12: 本文が言及するのは相互接続の記録の名前 tls12（testdata/conformance/interop/tls12.txt）で、testdata/tls12は読まない
-benchsync: README.ja.md README.md bench docs scripts/bench.sh scripts/benchchart.ts scripts/benchfetch.sh scripts/benchsync.ts scripts/benchmatrix.ts scripts/benchok.ts scripts/benchruns.ts scripts/resruns.ts
+benchsync: README.ja.md README.md bench docs scripts/bench.sh scripts/benchchart.ts scripts/benchfetch.sh scripts/benchsync.ts scripts/benchmatrix.ts scripts/benchok.ts scripts/benchvals.ts scripts/resruns.ts
 maprepr: bench examples testdata ?out/bench/measurements-1000000.txt ?out/bench/fasta-250000.txt scripts/omit/maprepr.list   # out/bench の入力は有るときだけ題材に足す（木によって有無が違う）
 streq: bench examples testdata ?out/bench/logagg-500000.txt ?out/bench/routing-500000.txt ?out/bench/jsonapi-100000.ndjson scripts/omit/streq.list   # out/bench の入力は有るときだけ題材に足す（木によって有無が違う）
 strix: examples src/stage1
@@ -101,7 +105,8 @@ ubfstat: bench/1brc examples scripts/ubfstat.list
 framestat: bench/httparena testdata/framestat scripts/framestat.list
 racheck: bench examples
 ragap: bench/fannkuch bench/knucleotide bench/1brc bench/nbody bench/mandelbrot bench/revcomp bench/httparena scripts/ragap.list scripts/ragap ~bench   # ~bench = 題材のパスの組み立て（bench/<題材>/main.sober）が lint にパスと読まれるだけ。題材はlistの @fn の題材で、上に並べたもの
-reqinst: bench/httparena bench/asyncdb bench/pgstub bench/ratchet.txt scripts/reqinst.ts testdata/crypto testdata/reqinst ~bench ~src/stage1   # testdata/reqinst = 段 seal の題材・testdata/crypto = 題材 tlsrecv の証明書（本家と同じ対）・~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及（stage1は全ゲートに共通の成分）・~bench = DATABASE_URL の user 名（postgres://bench:bench@…）が lint にパスと読まれるだけ
+reqinst: bench/httparena bench/asyncdb bench/pgstub bench/ratchet.txt scripts/reqinst.ts testdata/crypto testdata/httpcheck testdata/reqinst ~bench ~src/stage1   # testdata/reqinst = 段 seal の題材・testdata/crypto = 題材 tlsrecv の証明書（本家と同じ対）・testdata/httpcheck = 題材 json の表（dataset.json）・~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及（stage1は全ゲートに共通の成分）・~bench = DATABASE_URL の user 名（postgres://bench:bench@…）が lint にパスと読まれるだけ
+reqinstmut: scripts/reqinst.sh bench/httparena bench/asyncdb bench/pgstub bench/ratchet.txt scripts/reqinst.ts testdata/crypto testdata/httpcheck testdata/reqinst ~bench ~src/stage1   # reqinst.sh --mut（変異のコンパイラを4本建てて、線が鳴ることを見る）
 ringinst: bench/httparena bench/ratchet.txt scripts/reqinst.ts ~src/stage1   # ~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及（stage1は全ゲートに共通の成分）
 sortcheck: testdata/sortcheck
 matchlencheck: testdata/matchlen
@@ -115,10 +120,10 @@ tlsfsm: lean lean/.lake/build/bin/sober-gen testdata/tls
 tlsfuzz: examples testdata/crypto testdata/tlsfuzz scripts/tlsfuzz-fetch.sh ~scripts   # ~scripts: 本文のscripts/〈名前〉.pyはtlsfuzzerの中のパス。tlsfuzzerの取得物（out/tlsfuzz）は、取得のスクリプトの固定のcommitと版で決まる
 tls12interop: testdata/crypto testdata/tls12   # opensslのs_client（環境の道具の版）と、testdata/tls12/srv.soberのサーバー
 h2spec: examples testdata/h2spec testdata/h2flood testdata/httpcheck scripts/flight.ts scripts/h2spec-fetch.sh   # h2specの取得物（out/h2spec）は、取得のスクリプトの固定のURLとsha256で決まる（使う時点でもsha256を照合）
-iterregion: examples testdata/growgeo testdata/growmany testdata/jsondup
+iterregion: examples testdata/growgeo testdata/growmany testdata/jsondup testdata/errinline
 rflowmeter: bench/httparena testdata/rflowmeter   # ゴミ計つきのコンパイラで build する題材・ゴミ計つきで build して走らせる小さい題材（std は stage2 の鍵に入る）
 fitcheck: bench examples src/stage1 testdata
-profcov: bench/httparena bin/sober ~scripts/profgen.sh ~scripts/profgen.ts ~scripts/reqinst.ts ~testdata/httpcheck ~src/stage1   # main.prof（プロファイル）と main.sober（題材）。~ = 取り直しの手順として profgen.sh を名指すだけ（profgen.sh が読む reqinst.ts・testdata/httpcheck も同じ）・~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及
+profcov: bench/httparena bin/sober ~scripts/profgen.sh ~scripts/profgen.ts ~scripts/reqinst.ts testdata/httpcheck scripts/pfresp.ts scripts/pfmiss.ts ~src/stage1   # main.prof（プロファイル）と main.sober（題材）。~ = 取り直しの手順として profgen.sh を名指すだけ（profgen.sh が読む reqinst.ts・testdata/httpcheck も同じ）・~src/stage1 = 冒頭で呼ぶ scripts/stage2.sh の言及・testdata/httpcheck と scripts/pfresp.ts は実行の照合の相が読む（dataset.json と要求の列）・pfmiss.ts は外れの重みの相が読む（重みの表 = bench/httparena/main.prof.w）
 numpert: bench examples src/stage1
 fnhash: 
 tyhash: 
@@ -136,11 +141,12 @@ fusecheck: scripts/flight.ts testdata/httpcheck
 wincheck: testdata/wincheck testdata/httpcheck/dataset.json
 stackcheck: bench/httparena scripts/flight.ts scripts/stackcheck.ts testdata/httpcheck testdata/crypto
 segvcheck: testdata/segvcheck
-areacheck: scripts/areacheck.ts testdata/areacheck examples   # examples = net_area_window（区画の窓の答えの黄金照合）
+areacheck: scripts/areacheck.ts scripts/flight.ts testdata/areacheck examples   # examples = net_area_window（区画の窓の答えの黄金照合）
 pincheck: testdata/pin
 oversub: testdata/oversub
 laypin: bench/httparena examples scripts/laypin.ts src/stage1
 pid1stop: scripts/pid1stop.ts testdata/pid1stop
+stopcheck: ~examples scripts/stopcheck.ts testdata/stopcheck testdata/crypto examples/web_server_handle.sober examples/web_server_pool.sober examples/web_server_serve.sober
 logcheck: scripts/logcheck.ts testdata/logcheck
 mdwecheck: testdata/mdwe
 vaslot: testdata/vaslot
@@ -154,7 +160,7 @@ kindwit: examples lean lean/.lake/build/bin/sober-check   # 推論した kind �
 kindbuild: examples   # build と check が同じ kind を使い、同じ型引数を拒否する
 kindexpand: examples lean lean/.lake/build/bin/sober-check testdata/kindexpand   # 総称の呼び出しと、型引数を代入した単相の Def の判定の照合
 writeform: scripts/writeform.ts testdata/writeform   # 同じ意味の書き方（総称と単相を含む）で判定が揃うことの検査
-kindinfer: examples lean lean/.lake/build/bin/sober-check   # コンパイラの kind の推論と、Lean の推論の手順（inferTc）の照合
+kindinfer: examples lean lean/.lake/build/bin/sober-check scripts/kindshape.ts   # コンパイラの kind の推論と、Lean の推論の手順（inferTc）の照合
 genmono: testdata/genmono scripts/genmono.ts   # lower の単相コピーと、型引数を手で代入した単相の関数の IR と実行の照合
 extract: lean lean/.lake/build/bin/sober-extract lean/.lake/build/bin/sober-gen   # 道具のファイルは中身で数える（宣言の lean は .lake の下を数えない — ソースが同じで道具だけ古い / 無い木で HIT しないように）
 obs_zig: examples src/stage1 testdata
@@ -163,10 +169,14 @@ ir_roundtrip: examples src/stage1
 gatememo: scripts   # 本体は全部の宣言のパスと本文を読む — @always で毎回走る
 gateenv: scripts   # lintはORDERの全部のゲートのスクリプトを読む。1秒なので@alwaysで毎回走らせる
 
-@nondet: h2spec stages selfpar incrrace seqpar schedvec schedfuzz parbudget iouring httpcheck slowcheck acceptretry signprobe starve tschain fusecheck wincheck stackcheck areacheck pincheck oversub pid1stop logcheck
+@nondet: h2spec stages selfpar incrrace seqpar schedvec schedfuzz parbudget iouring httpcheck slowcheck acceptretry signprobe starve tschain fusecheck wincheck stackcheck areacheck pincheck oversub pid1stop stopcheck logcheck
 @always: gatememo refs gateenv   # refsは .gitを読むのでM2の写し（.gitなし）で確かめられないので、毎回走らせる（29 s）。M1とlintは全部の宣言と本文を読む（数秒）ので、記録せず毎回走らせる
-@local: stages selfpar reqinst ringinst axes   # 実行時の命令数・RSS を bench/ratchet.txt の上限値と比べる — パスの長さで値が動くので、記録を木の間で共有しない（キーに木のルートを入れる）
-@mutants: fusecheck logcheck stackcheck starve wincheck   # ミュータントを --mutants の回でだけ走らせるゲート（既定の回の時間を抑える）。--memo の回ごとに1本を抜き打ちで --mutants つきで走らせる（gatememo.ts pickmut — 最も長く走らせていないもの）
+@local: stages selfpar reqinst reqinstmut ringinst axes   # 実行時の命令数・RSS を bench/ratchet.txt の上限値と比べる — パスの長さで値が動くので、記録を木の間で共有しない（キーに木のルートを入れる）
+@mutants: fusecheck logcheck stackcheck starve stopcheck wincheck   # ミュータントを --mutants の回でだけ走らせるゲート（既定の回の時間を抑える）。--memo の回ごとに1本を抜き打ちで --mutants つきで走らせる（gatememo.ts pickmut — 最も長く走らせていないもの）
+@treeseed: incrwedit   # 種を木（HEAD の tree）から導くゲート: 木ごとに題材の組が変わり、所要の命令数が木の間で動く（同じ build の数で記録の ×1.42 の実測）。所要の WARN は記録の ×2 で比べる
+@jobmem 1500: selfpar   # 中の並列1本あたりのメモリの見込み（MB）: 32本でピーク 48 GB。gates.sh が、始める時の空きメモリの半分に入る本数まで --jobs を下げる（下限4本）
+@solo: stages framestat reqinst reqinstmut ringinst axes   # 独りの段（gates.sh — 並列の段の後に1本ずつ）: 実測を線と比べる計測（命令数・RSS・hot64）。並べると値が動く
+@quiet: h2spec slowcheck mapcap httpcheck tlsfuzz areacheck   # 静かな段（並列の段の後に全部を同時に・独りの段と並べる）: 待ちが主でCPUを使わないサーバーと接続の検査。重い並列の段と並べると待ちが時間切れになる
 @lines: stages selfpar axes reqinst ringinst framestat ragap   # 線（bench/ratchet.txt・scripts/framestat.list・scripts/ragap.list）と実測を比べる — 線の値とコメントは鍵に入らない（形だけ）。比較は gatelib.sh の ratchet_cmp で、実測を記録に残し、鍵が当たったら記録の実測をいまの線で判定し直す（gatememo.ts checkOne）
 
 # 置き場所の表（検証の増分化 — .pair設計 design-gateincr-2）: 保証ごとに確かめる場所を1か所に決める。場所はチェックレベル（gates.sh --level N — 数字が大きいほど網が細かい）と一対一:
@@ -175,8 +185,46 @@ gateenv: scripts   # lintはORDERの全部のゲートのスクリプトを読�
 #   レベル3 nightly（@place nightly） = 包括の網: 全部を冷で・実行時間の線の FAIL。1日1回
 #   レベル4 release = リリース: レベル3 + タグ release のゲート
 # 2か所目で確かめるのは @recheck の行だけ（理由のコメントは必須）。@regen = 取り直しの道具（regen.sh・上限値の取り直し）が書くパス（列車の上で merge 以外に変えてよいパス）
-@place train: astjson corejson irtext lltext loaderjson effectsdump secretdump ctcheck stdref clidoc docsync stages selfpar framestat ragap ringinst reqinst lparcfg memcheck profcov   # 合成で初めて値が決まる（出力の照合・上限値）
-@place nightly: incrmut signprobe   # signprobe = 壁時計の応答の線（全件の負荷の下で越える揺れがある。保証は slowcheck の検査のビルドが持つ）。incrmut = 枝の全件の臨界が 936 → 505 秒で一番効く。守るのは開発のキャッシュの正しさで、利用者に出る出力は train の照合と release の冷が持つ。穴の窓は最大1日
+@place train: astjson corejson irtext lltext loaderjson effectsdump secretdump semdump ctcheck stdref clidoc docsync stages selfpar framestat ragap ringinst reqinst lparcfg memcheck profcov   # 合成で初めて値が決まる（出力の照合・上限値）
+@place train heavy: unittest_mut unittest_mut2 incrbuild_self incrcheck_self selfhost_check sobi kindexpand implicitfreeze incrcheck_ex mapcap slowcheck httpcheck strix   # 重い組と時間に依る組（ユーザー決定 2026-12-19 20:05）: 枝では level 1（数分の組）だけを通し、列車の level 2 でだけ回す。枝の変更が関係する物は作者が候補の前に名前で回す
+@place nightly: incrmut incrwedit signprobe reqinstmut   # signprobe = 壁時計の応答の線（全件の負荷の下で越える揺れがある。保証は slowcheck の検査のビルドが持つ）。incrmut = 枝の全件の臨界が 936 → 505 秒で一番効く。守るのは開発のキャッシュの正しさで、利用者に出る出力は train の照合と release の冷が持つ。穴の窓は最大1日
+# 見る物の表（gatememo.ts related が読む — 枝の作者が候補の前に回す重いゲート）: 重いゲートごとに、ゲートの目的が見ている物のパス。鍵には使わない（鍵は上の宣言）。
+# 入力の閉包ではなく目的で書く（ナビ決定 2026-12-19 22:09）。ゲートの台本の変更は宣言なしで数える。ここに当たらない変更は列車の level 2 が見る
+@watch incrbuild_self: src/compiler/lower/bcache.sober src/compiler/lower/bundle.sober src/compiler/lower/ckey.sober src/compiler/lower/envkey.sober src/compiler/desugar/copykey.sober src/compiler/desugar/defcache.sober src/compiler/desugar/defkey.sober src/compiler/desugar/envkey.sober src/compiler/desugar/tycache.sober src/compiler/checker/defcache.sober src/compiler/loader/pcache.sober src/compiler/loader/fastload.sober src/compiler/app/bigbuild.sober src/compiler/app/cmd_build.sober src/compiler/app/cmd_cache.sober src/compiler/selfkey src/std/internal/fcache   # 束とキャッシュと鍵
+@watch incrcheck_self: src/compiler/lower/bcache.sober src/compiler/lower/bundle.sober src/compiler/lower/ckey.sober src/compiler/lower/envkey.sober src/compiler/desugar/copykey.sober src/compiler/desugar/defcache.sober src/compiler/desugar/defkey.sober src/compiler/desugar/envkey.sober src/compiler/desugar/tycache.sober src/compiler/checker/defcache.sober src/compiler/loader/pcache.sober src/compiler/loader/fastload.sober src/compiler/app/cmd_check.sober src/compiler/app/cmd_cache.sober src/compiler/selfkey src/std/internal/fcache   # 検査のキャッシュと鍵
+@watch incrcheck_ex: src/compiler/lower src/compiler/lower/bcache.sober src/compiler/lower/bundle.sober src/compiler/lower/ckey.sober src/compiler/lower/envkey.sober src/compiler/desugar/copykey.sober src/compiler/desugar/defcache.sober src/compiler/desugar/defkey.sober src/compiler/desugar/envkey.sober src/compiler/desugar/tycache.sober src/compiler/checker/defcache.sober src/compiler/loader/pcache.sober src/compiler/loader/fastload.sober src/compiler/app/cmd_check.sober src/compiler/app/cmd_cache.sober src/std/internal/fcache testdata/domkeep testdata/checkverdict   # 例題の検査のキャッシュと鍵・lower（12月に lower の変更で4回落ちた）
+@watch sobi: src/compiler/iface src/compiler/app/cmd_iface.sober src/compiler/loader/pcache.sober src/compiler/loader/pkgval.sober src/compiler/desugar/envkey.sober src/compiler/lower/envkey.sober testdata/iface   # 公開インターフェース（.sobi）と、それを読む鍵
+@watch selfhost_check: src/compiler/checker src/compiler/desugar src/compiler/analyzer src/compiler/loader lean testdata/checkneg testdata/checktref testdata/corevec*   # 検査器・型付け・脱糖と Lean の照合（loader = 12-17 の jc3-merged-old で落ちた）
+@watch kindexpand: src/compiler/checker src/compiler/desugar src/compiler/analyzer src/compiler/loader lean testdata/kindexpand   # 総称の展開と型付け（loader = 12-17 の jc3-merged-old で落ちた）
+@watch implicitfreeze: src/compiler/lower src/compiler/checker src/compiler/desugar src/compiler/analyzer lean testdata/implicitfreeze scripts/omit/implicitfreeze.list   # 暗黙の freeze の推論・lower（12月に lower の変更で2回落ちた）
+@watch strix: src/compiler/lower src/compiler/x86 src/compiler/elf   # バックエンド（lower・x86・rt）
+@watch mapcap: src/std/http src/std/net src/std/tls src/std/internal/conn src/std/internal/mux src/std/internal/sock src/std/internal/h2frame src/std/internal/hpack src/std/internal/hs src/std/internal/hsc src/std/internal/lot src/std/internal/record src/std/internal/rec12 src/std/internal/sec src/std/internal/ip src/compiler/lower/netpoll.sober src/compiler/lower/netring.sober src/compiler/lower/uring.sober src/compiler/lower/rt*.sober src/compiler/lower/mn.sober src/compiler/lower/memrep.sober src/compiler/lower/memval.sober testdata/mapcap   # ネットワークとメモリの口
+@watch slowcheck: src/std/http src/std/net src/std/tls src/std/internal/conn src/std/internal/mux src/std/internal/sock src/std/internal/h2frame src/std/internal/hpack src/std/internal/hs src/std/internal/hsc src/std/internal/lot src/std/internal/record src/std/internal/rec12 src/std/internal/sec src/std/internal/ip src/compiler/lower/netpoll.sober src/compiler/lower/netring.sober src/compiler/lower/uring.sober src/compiler/lower/rt*.sober src/compiler/lower/mn.sober testdata/slowcheck   # ネットワークの口と遅いクライアント
+@watch httpcheck: src/std/http src/std/net src/std/tls src/std/internal/conn src/std/internal/mux src/std/internal/sock src/std/internal/h2frame src/std/internal/hpack src/std/internal/hs src/std/internal/hsc src/std/internal/lot src/std/internal/record src/std/internal/rec12 src/std/internal/sec src/std/internal/ip src/compiler/lower/netpoll.sober src/compiler/lower/netring.sober src/compiler/lower/uring.sober src/compiler/lower/rt*.sober src/compiler/lower/mn.sober testdata/httpcheck testdata/tlserr   # HTTP の応答の形
+@watch unittest_mut: src/std/**_test.sober src/std/http/server src/std/internal/mux src/std/tls src/std/net src/std/internal/fcache src/std/internal/conn testdata/stdtest testdata/dvmeter   # ミュータントの試験と、その試験が見る std の package（scripts/unittest.sh の mut の部）
+@watch unittest_mut2: src/std/**_test.sober src/std/http/server src/std/internal/mux src/std/tls src/std/net src/std/internal/fcache src/std/internal/conn testdata/stdtest testdata/dvmeter
 @recheck nightly: all   # branch の結果の持ち越し（train）は合成の相互作用を見ない。外れを1日以内に捕まえる
 @recheck release: all   # 最後の砦（冷・記録の再利用なし）
 @regen: testdata/astjson testdata/checkverdict testdata/corejson testdata/irtext testdata/lltext testdata/effectsdump testdata/cutstat testdata/secretdump testdata/ctcheck testdata/outline testdata/stdref docs/std bench/ratchet.txt scripts/framestat.list scripts/ragap.list
+# 列車の側の計測（上限値と比べる命令数）: 枝の変更が、題材のサーバーの生成コードに当たるか。見る物 = コード生成（lower・x86・elf）と、題材が import で届く std と題材の package
+@watch reqinst: src/compiler/lower src/compiler/x86 src/compiler/elf bench/pgstub testdata/reqinst testdata/httpcheck
+@watch-imports reqinst: bench/httparena/main.sober bench/asyncdb/main.sober
+@watch ringinst: src/compiler/lower src/compiler/x86 src/compiler/elf
+@watch-imports ringinst: bench/httparena/main.sober
+# 列車だけの期待値のゲート（取り直しの道具が直さない物）: 枝の変更が期待値や上限を動かしうる所を見る物にする
+@watch memcheck: src/compiler/analyzer src/compiler/lower src/std testdata/memcheck examples testdata/alias testdata/specpkg   # 上界（H・S）は検査器の解析と下ろし方と、題材〔.out を持つ例の全部〕が届く std で決まる（題材の閉包の和は std のほぼ全部 — 所要は数秒なので std の全部で出す。12-20 train181: std の誤りのラベルの欄で cover_basic の H 24 → 120）
+@watch stages: src/compiler src/std   # 自己 build の命令数（上限値）は、コンパイラの閉包のどこが変わっても動く（2% を越えると列車の retake が止まる）
+@watch framestat: src/compiler/lower src/compiler/x86 testdata/framestat   # フレームの大きさの上限
+@watch ragap: src/compiler/lower src/compiler/x86 bench/fannkuch bench/knucleotide bench/1brc bench/nbody bench/mandelbrot bench/revcomp   # 割り当ての費用の上限
+@watch-imports ragap: bench/httparena/main.sober
+@watch lparcfg: src/compiler/lower   # lower の束の関数が読む St のフィールドの許しの表
+@watch profcov: src/compiler/lower src/compiler/desugar   # main.prof の関数の鍵と指紋の一致の割合（列車の regen が main.prof を作り直す — 出るのは割合が下がる見込みの変更）
+@watch-imports profcov: bench/httparena/main.sober
+@watch ctcheck: src/compiler/lower src/compiler/x86 testdata/ctcheck   # 定数時間の関数の分岐の列（下ろし方・x86 の最適化で変わる。12-21 train184 の jc3-errinline で9関数が変わった — 変える枝は差の説明を先に出す）
+@watch-imports ctcheck: testdata/ctcheck/app.sober   # 照合する関数（funcs.txt）は app から届く std の package にある
+@watch semdump: src/compiler/analyzer src/std examples testdata/semdump   # 秘密の値の流れとエフェクトの表の意味（位置は外す）。変わったら作者が差を説明して scripts/semdump.sh --regen（列車の regen は作り直さない）
+@watch-imports framestat: bench/httparena/main.sober   # 上限を見る関数は httparena の main から届く std にある
+@watch docsync: README.md README.ja.md docs examples testdata/guide testdata/mod   # 文書のコードのチャンクと examples の実物の一致。列車の regen は文書を作り直さない（train190 の jc3-pglabels は列車で初めて落ちた）
+@watch stdref: src/std src/compiler/tools/docgen scripts/stdref testdata/stdref   # ② doc コメントの lint は regen で直らない（docs/std の生成物の一致は regen が持つ）
+@watch clidoc: src/compiler src/std bin/sober docs/cli docs/guide/env.ja.md testdata/clidoc   # ②③④ 環境変数の綴り・フラグ・rt のミュータントの一覧と表の一致は regen で直らない
+@watch selfpar: src/compiler/analyzer src/compiler/checker src/compiler/desugar testdata/selfpar bench/httparena/main.sober   # 検査器の並列が逐次と同じバイトを出すこと（区間の割り方は checker と desugar）・利用者のプログラムのcheckの命令数の線（analyzer・checker・desugar とサーバーのソースで動く）

@@ -1,0 +1,1 @@
+sober: load error at testdata/analyzer_neg/task_neg_deep_dom.sober:44:26: the result of task.Run cannot hold a task.Scope, task.Handle or task.Domain (it would outlive the scope)

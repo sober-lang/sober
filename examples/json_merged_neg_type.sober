@@ -1,0 +1,17 @@
+package main
+
+import "std/json"
+
+// 負例: json.Mergedの型引数がstructでない（diag.JsonShape）
+
+type Item struct {
+    id int
+}
+
+type Body struct {
+    item json.Merged[Item, []int]
+}
+
+func main() {
+    println(json.Encode(Body{item: json.Merged[Item, []int]{a: Item{id: 1}, b: []int{1}}}))
+}

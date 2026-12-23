@@ -561,7 +561,8 @@ func DefKeys(p loader.Program, excl []int, trust bool, self []byte, graph bool) 
     for i <- iter.Range(0, nfn) {
         dx := fnDef(mut st, i)
         if dx >= 0 && int(fnBody(mut st, i)) >= 0 && !(trust && IsStdPkg(mut st, fnPkg(mut st, i))) {
-            k, nr, nb := dkKey(g, nfn, i, base, mut mark, mut stk)
+            k0, nr, nb := dkKey(g, nfn, i, base, mut mark, mut stk)
+            k := dkDom(mut st, i, k0)
             obuf.Lit(mut out, "K ")
             vs := []int{i, k.a, k.b, nr, nb}
             for j <- iter.Range(0, len(vs)) {
@@ -573,6 +574,11 @@ func DefKeys(p loader.Program, excl []int, trust bool, self []byte, graph bool) 
         }
     }
     return freeze(out), nil
+}
+
+// 関数iの鍵に、本体の脱糖が読む package の domOn（pkgDomOn — package と import の閉包で決まる。d から届く項目の外の木で変わりうる）を混ぜる
+func dkDom(st mut S, i int, k DkH) DkH {
+    return if pkgDomOn(mut st, fnPkg(mut st, i), -1) { DkH{dkMix(k.a, 1), dkMix(k.b, 1)} } else { k }
 }
 
 // `論理パス.名前`

@@ -1,0 +1,24 @@
+package main
+
+// 負例: mutのsliceを持つunionの値を、子のtaskが捕捉する
+
+import "std/task"
+
+type U union {
+    A{v mut []int}
+    B{}
+}
+
+func main() {
+    m := mut []int{1}
+    x := A{v: m}
+    r, _ := task.Run((s) => {
+        h := task.Spawn(s, () => switch x {
+        case A{v}: v[0]
+        case B{}: 0
+        })
+        m[0] = 2
+        task.Join(h)
+    })
+    println(r)
+}

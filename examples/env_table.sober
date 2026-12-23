@@ -22,20 +22,24 @@ func show(e env.Values) {
 }
 
 func try(pairs []string) {
-    e, err := env.Parse(Vars, pairs)
-    if err != nil {
+    e := switch env.Parse(Vars, pairs) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return
+    }
     }
     show(e)
 }
 
 func main() int {
     // the process environment (none of these are set when the example runs)
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     show(e)
     try([]string{"ENV_TABLE_EXAMPLE_PORT=443", "ENV_TABLE_EXAMPLE_TOKEN=abc", "ENV_TABLE_EXAMPLE_DEBUG=1"})

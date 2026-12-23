@@ -147,7 +147,7 @@ def recordTypes : List Name := [``FS.Ty]
 def targets : List Name :=
   [ ``FS.Ty.regionsBelow, ``FS.Ty.mutFree, ``FS.Ty.keyOk, ``FS.Ty.keyCompat, ``FS.Ty.shiftR, ``FS.Ty.relocR,
     ``FS.rmap, ``FS.Ty.renR, ``FS.Ty.relocA, ``FS.Ty.clampR, ``FS.Ty.noClamp, ``FS.Ty.annFree,
-    ``FS.Ty.isMut0, ``FS.Ty.mutTop, ``FS.Ty.anchorOf, ``FS.Ty.sub, ``FS.Ty.chanFree, ``FS.Ty.clampOk, ``FS.Ty.jumpRel,
+    ``FS.Ty.isMut0, ``FS.Ty.mutTop, ``FS.Ty.anchorOf, ``FS.Ty.sub, ``FS.Ty.chanFree, ``FS.Ty.payFree, ``FS.Ty.homesBelow, ``FS.Ty.relocD, ``FS.Ty.clampOk, ``FS.Ty.jumpRel,
     ``FS.Ty.readAs, ``FS.Kind.imm, ``FS.Kind.le, ``FS.Kind.isNorm, ``FS.Kind.place, ``FS.Ty.atR, ``FS.kindOk, ``FS.Ty.tvWf, ``FS.Ty.raisedOk, ``FS.Ty.tsubst, ``FS.Ty.tvarsBelow,
     ``FS.Ty.argFree, ``FS.Ty.paramOk, ``FS.Ty.retOk, ``FS.Ty.givable, ``FS.Ty.rehome, ``FS.Ty.payOk,
     ``FS.Ty.rsubst, ``FS.Ty.rfree, ``FS.Ty.isFn, ``FS.Ty.unfold,

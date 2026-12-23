@@ -16,6 +16,11 @@ import "std/arg"
 // シードの拡散は SplitMix32（Murmur3 の fmix32 の定数 — 積は 16 bit の桁に割る mul32）。暗号用途には使わない
 type Rand struct {
     s0, s1, s2, s3 int
+    seal randSeal
+}
+
+// Randの封（Newだけが作る。全部0の状態は0だけを返し続ける）
+type randSeal struct {
 }
 
 const mask32 = 0xffffffff
@@ -30,7 +35,7 @@ func New(seed int) Rand {
     b := fmix32(((lo + 2 * 0x9e3779b9) & mask32) ^ hi)
     c := fmix32((lo + 3 * 0x9e3779b9) & mask32)
     d := fmix32(((lo + 4 * 0x9e3779b9) & mask32) ^ fmix32(hi))
-    return if a | b | c | d == 0 { Rand{1, 0, 0, 0} } else { Rand{a, b, c, d} }
+    return if a | b | c | d == 0 { Rand{1, 0, 0, 0, randSeal{}} } else { Rand{a, b, c, d, randSeal{}} }
 }
 
 // 次の 32 bit の値（[0, 2^32)）

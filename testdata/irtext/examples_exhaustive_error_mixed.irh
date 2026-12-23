@@ -1,8 +1,8 @@
-@@full	7e8c89fcf121df1c	3564	65216
+@@full	9827f3881ab9428b	3558	65087
 @globals	c0ada2a7202da9ae	48	182
 main.main	41e3df7088e4fe67	83	1832
 main.name	c452bef8ecb9949d	94	1762
-main.open	6bb88e3ec242cab1	230	4303
+main.open	9983f17bee01646f	229	4285
 rt.cat8	d7763d59e08dbc55	20	361
 rt.close	b599f53a89f2e17f	19	295
 rt.copy	17b32315347f22b4	18	269
@@ -41,4 +41,4 @@ rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	017a210055670993	968	18950
 std/io.Close	f2a4210f29b60944	12	196
 std/io.Open	443a68c0c80c411c	181	3343
-std/io.errOf	8b38b423d39a43b7	134	2354
+std/io.errOf	0c124fdff4ce34d4	129	2243

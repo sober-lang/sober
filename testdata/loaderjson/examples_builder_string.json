@@ -226,6 +226,7 @@
           "callees": [
             "bytes",
             "fastFloat",
+            "floatMalformedAt",
             "internal.floatfmt.ParseBits",
             "sysFFromBits"
           ]
@@ -294,6 +295,15 @@
           "mut_def": false,
           "has_try": false,
           "callees": []
+        },
+        {
+          "name": "floatMalformedAt",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len"
+          ]
         }
       ],
       "consts": []
@@ -1165,7 +1175,7 @@
   ],
   "errors": [
     {
-      "name": "BadFloat",
+      "name": "MalformedFloat",
       "pkg": "std/convert"
     },
     {
@@ -1173,7 +1183,7 @@
       "pkg": "std/convert"
     },
     {
-      "name": "BadInt",
+      "name": "MalformedInt",
       "pkg": "std/convert"
     },
     {
@@ -1181,11 +1191,11 @@
       "pkg": "std/convert"
     },
     {
-      "name": "BadBool",
+      "name": "MalformedBool",
       "pkg": "std/convert"
     },
     {
-      "name": "BadUtf8",
+      "name": "MalformedUtf8",
       "pkg": "std/strings"
     },
     {

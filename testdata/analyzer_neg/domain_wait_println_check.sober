@@ -1,0 +1,28 @@
+package main
+
+// domainの本体から呼ぶ関数がprintlnを使う: checkだけが拒否し、buildは受理する（持ったまま待たない）
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+func say(n int) int {
+    println("in ${n}")
+    return n
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n = say(st.n)
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

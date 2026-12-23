@@ -1,4 +1,4 @@
-@@full	17a7224184498d84	3416	87020
+@@full	f075d5b52577d310	3438	87432
 @head	30d8a82a2c7bd1f8	2	192
 const Hour	1b6642fbd5fc2580	1	56
 const Microsecond	ef5cec949dff95e1	1	54
@@ -25,7 +25,8 @@ func floorDiv	50903f7bff6ee7aa	29	1009
 func floorMod	70cd53f9accfaa5d	12	503
 func isLeap	add2fdedc0ed7605	20	709
 func monthDays	3ca4d890b7bee6f6	40	1287
-type Bad	c46bc68f4fa91a27	1	64
 type Civil	bb9e312ab791cdf4	9	465
+type FieldOutOfRange	5d78175759dc2670	1	76
 type Instant	e710ae7c20b59f1b	2	115
+type Malformed	171891c55b236a36	2	117
 type Time	3810dabe62a1ac7f	3	162

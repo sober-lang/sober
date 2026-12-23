@@ -19,6 +19,7 @@ Soberにはinterfaceもクラスもメソッドもありません。振る舞い
 std/http/serverのハンドラはinterfaceではなく、名前付きの関数型です。
 
 ```sober
+@scoped
 type Handler func(r Request) Response
 ```
 
@@ -59,7 +60,7 @@ func main() {
         "GET /hello/eve HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
     rs := routes()
     t := http.server.NewTable(rs)
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })
@@ -119,7 +120,7 @@ true
 
 - `greeter` は `http.server.Handler` を返す関数です。返すクロージャが `word` を捕まえていて、何を捕まえたかは `return` の行を見れば分かります。`greeter("hello")` と `greeter("see you")` は、同じ形の別のハンドラです。
 - `Auth` は2節の形（関数のフィールドを持つstruct）で、`before` だけを書いて `after` を省いています。
-- レスポンスを印字するために、ネットワークの代わりにリクエストを文字列から流しています（`feed` / `show`）。実際のサーバーでは、`net.Serve` のhandlerで `http.server.ServeConn` に同じ `Dispatch` を渡します（[Webサーバ](web-server.ja.md) の1節）。
+- レスポンスを印字するために、ネットワークの代わりにリクエストを文字列から流しています（`feed` / `show`）。実際のサーバーでは、`net.Serve` のhandlerで `http.server.ServeConn` に同じ `Table` を渡します（[Webサーバ](web-server.ja.md) の1節）。
 
 ## 2. 関数の組 — 関数のフィールドを持つstruct（辞書）
 
@@ -285,7 +286,7 @@ sober: error at examples/abstraction_union_neg.sober:12:12 (NonExhaustive): swit
 
 | 言語 | そこで書いていたもの | Sober |
 | --- | --- | --- |
-| Go | メソッド1本のinterface（`http.server.Handler`） | 名前付き関数型（`http.server.Handler` は関数型） |
+| Go | メソッド1本のinterface（`http.Handler`） | 名前付き関数型（`http.server.Handler` は関数型） |
 | Go | メソッドが複数のinterface（`sort.Interface`） | 関数のフィールドを持つstructを渡す（`Ord[T]{less: …}`） |
 | Rust | traitと `impl Trait for T`・`dyn Trait` | 関数のフィールドを持つstruct（辞書）を値として渡す |
 | Rust | `enum` と `match` | unionとswitch |

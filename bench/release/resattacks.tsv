@@ -1,0 +1,42 @@
+# 本家（HttpArena）の resilience の攻撃のうち、soberが受ける39種類（scripts/resilience.sh 295〜303行・origin/main e5ffc4429 の写し）。scripts/resruns.ts が記録の正の一覧に使い、releaseok.sh が前の版と並べる
+# group: h1 = 既定の組（295〜299行・29種類）・tls = has_tls（303行・soberはbaseline-h2とstatic-h2を受ける）・h2 = has_h2（301行）。has_ws（302行）はsoberがecho-wsを受けないので入らない
+# attack	group
+slow-body	h1
+slow-headers	h1
+slow-read	h1
+huge-chunk	h1
+tiny-chunk-flood	h1
+chunk-extension-flood	h1
+chunk-size-overflow	h1
+content-length-prealloc	h1
+large-upload	h1
+expect-100-continue	h1
+keepalive-hoard	h1
+header-bomb	h1
+header-count-flood	h1
+duplicate-header-merge	h1
+pipelining-flood	h1
+trailer-flood	h1
+decompression-bomb	h1
+decomp-codec-bypass	h1
+hashdos	h1
+json-nesting-bomb	h1
+multipart-flood	h1
+redos-headers	h1
+qvalue-cpu-bomb	h1
+cookie-flood	h1
+percent-decode-quadratic	h1
+range-bomb	h1
+json-bignum	h1
+abort-storm	h1
+fd-exhaustion	h1
+tls-handshake-flood	tls
+dheat	tls
+continuation-flood	h2
+hpack-bomb	h2
+rapid-reset	h2
+madeyoureset	h2
+settings-flood	h2
+ping-flood	h2
+empty-frame-flood	h2
+window-stall	h2

@@ -61,7 +61,8 @@ func main() {
         _, _ = task.Run((s task.Scope) => {
             e := net.Listen("127.0.0.1:0", (l) => {
                 _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
-                _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route), conns: conns())
+                t := http.server.NewTable(handler: route)
+                _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, t), conns: conns())
             })
             if e != nil {
                 println("listen failed")
@@ -74,7 +75,8 @@ func main() {
         _ = task.Spawn(s, () => report())
         e := net.Listen("127.0.0.1:0", (l) => {
             _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
-            _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route), conns: conns())
+            t := http.server.NewTable(handler: route)
+            _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, t), conns: conns())
         })
         if e != nil {
             println("listen failed")

@@ -1,0 +1,36 @@
+package main
+
+// incrbuild の列 testdata/incrval: 経路の表に置くハンドラ（値の位置のラムダ）がmainのstructを値で捕捉する（Handlerの環境の語数がConfの欄で決まる）。
+// a → b（欄を足す）・b → c（欄の型を変える）・c → d（欄の順を入れ替える）・a → e（mainに関数を足すだけ — 束が当たる側）
+
+import "std/http/server"
+import "std/io"
+import "std/net"
+import "std/os"
+
+type Conf struct {
+    a int
+    s string
+    n int
+}
+
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired, io.Closed, net.MalformedAddr, net.AddrInUse, net.MalformedHostName, net.NoHost, net.NonASCIIHost)
+func run() error? {
+    cf := Conf{a: 7, s: "x", n: 3}
+    for l <- net.Listen("127.0.0.1:0")? {
+        for c <- net.Accept(l)? {
+            none := []http.server.Middleware{}
+            t := http.server.NewTable([]http.server.Route{http.server.Route{method: "GET", path: "/", handler: (r) => http.server.Text("${cf.a} ${cf.s} ${cf.n}\n"), middleware: none}})
+            _ = http.server.ServeConn(c, t)
+            break
+        }
+    }
+    return nil
+}
+
+func main() {
+    if (os.Getenv("SOBER_INCRVAL_RUN") catch nil) != nil {
+        _ = run()
+    }
+    println("ok")
+}

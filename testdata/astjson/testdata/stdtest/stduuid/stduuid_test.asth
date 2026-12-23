@@ -1,8 +1,8 @@
-@@full	63f0d74132abc7e8	3040	93315
+@@full	03cdc000ebc1de20	3136	96325
 @head	5fd02cb284be154f	0	254
 func TestNewV4	b47580694a88a0a4	116	3618
 func TestNewV7	7e7cb91cd4d8e3c1	94	2975
-func TestParseRejects	d17ccf807de193d7	42	1743
+func TestParseRejects	c9f05360fbb7b27b	59	2247
 func TestRandIntn	123ff9898cf5e3ed	91	2832
 func TestRfcExample	af01fd250794764f	81	2792
 func bytesToStringOf	581d6ba1b9075a95	28	1083

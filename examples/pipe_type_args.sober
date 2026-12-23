@@ -1,0 +1,54 @@
+package main
+
+// パイプの段の呼び先にも、明示の型引数を書ける: `x |> f[T](a)` は `f[T](x, a)`。角括弧の中の読みは、ふつうの呼び出しと同じ
+
+import "std/json"
+
+type Op func(x int) int
+
+type Item struct {
+    id int
+}
+
+func count[A, B](a A, xs []B) int {
+    return len(xs)
+}
+
+func none[T](n int) T? {
+    return nil
+}
+
+func same[T](x T) T {
+    return x
+}
+
+func add[T](n int, x T, m int) int {
+    return n + m
+}
+
+func items() (int, error?) {
+    d := json.Parse(bytes("[{\"id\":1},{\"id\":2}]"))?
+    xs := (d |> json.Decode[[]Item](json.Root(d)))?
+    return len(xs), nil
+}
+
+func split(n int) (int, int) {
+    return n / 2, n - n / 2
+}
+
+func main() {
+    // 修飾名・sliceの型引数・段の連なり
+    println(items() catch -1)
+    println(3 |> same[int] |> same[int]())
+    // 2つ以上の型引数と、型の位置でだけ書ける型
+    println("k" |> count[string, map[string]int]([]map[string]int{}))
+    v := 1 |> none[[]int]()
+    println(if v == nil { "nil" } else { "some" })
+    // 穴と組み合わせる
+    println([]int{1} |> add[[]int](10, _, 5))
+    // 左が多値: 値の数だけ穴を書く
+    println(split(7) |> add[string](_, "x", _))
+    // 値の添字の呼び先
+    ops := []Op{(x) => x + 1, (x) => x * 2}
+    println(10 |> ops[1])
+}

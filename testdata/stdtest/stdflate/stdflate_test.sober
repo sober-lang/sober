@@ -57,8 +57,19 @@ func badFlate(b []byte) bool {
     _, e := compress.flate.Decode(b)
     return switch e {
     case nil: false
-    case compress.flate.Bad{}: true
+    case compress.flate.Malformed{}: true
+    case compress.flate.Truncated{}: true
     case compress.flate.TooLarge{}: false
+    }
+}
+
+func flateLabel(b []byte) string {
+    _, e := compress.flate.Decode(b)
+    return switch e {
+    case nil: "nil"
+    case compress.flate.Malformed{}: "flate.Malformed"
+    case compress.flate.Truncated{}: "flate.Truncated"
+    case compress.flate.TooLarge{}: "flate.TooLarge"
     }
 }
 
@@ -71,36 +82,41 @@ func gzipLabel(b []byte) string {
     _, e := compress.gzip.Decode(b)
     return switch e {
     case nil: "nil"
-    case compress.gzip.Bad{}: "gzip.Bad"
-    case compress.flate.Bad{}: "flate.Bad"
+    case compress.gzip.MalformedHeader{}: "gzip.MalformedHeader"
+    case compress.gzip.Truncated{}: "gzip.Truncated"
+    case compress.gzip.ChecksumMismatch{}: "gzip.ChecksumMismatch"
+    case compress.flate.Malformed{}: "flate.Malformed"
+    case compress.flate.Truncated{}: "flate.Truncated"
     case compress.flate.TooLarge{}: "flate.TooLarge"
     }
 }
 
-// 全部の接頭辞は Bad（最後のブロックの前で尽きる）— stored・固定・動的の各 level
+// 全部の接頭辞は Truncated（最後のブロックの前で尽きる）— stored・固定・動的の各 level
 func TestTruncated() {
     src := text(3000)
     for lv <- iter.Range(0, 10) {
         z := compress.flate.Encode(src, lv)
         for n <- iter.Range(0, len(z)) {
-            assert(badFlate(cut(z, n)))
+            assert(flateLabel(cut(z, n)) == "flate.Truncated")
         }
     }
     g := compress.gzip.Encode(src, 6)
     for n <- iter.Range(0, len(g)) {
-        assert(badGzip(cut(g, n)))
+        l := gzipLabel(cut(g, n))
+        // gzipヘッダの途中 = MalformedHeader・中身の途中 = flate.Truncated・末尾の 8 バイトの途中 = gzip.Truncated
+        assert(l == (if n < 10 { "gzip.MalformedHeader" } else if n < len(g) - 8 { "flate.Truncated" } else { "gzip.Truncated" }))
     }
     // 空の入力
     assert(badFlate([]byte{}))
-    assert(gzipLabel([]byte{}) == "gzip.Bad")
+    assert(gzipLabel([]byte{}) == "gzip.MalformedHeader")
 }
 
 func TestTrailing() {
     z := compress.flate.Encode(text(100), 6)
     assert(badFlate(plus(z, []byte{0})))
     g := compress.gzip.Encode(text(100), 6)
-    assert(gzipLabel(plus(g, []byte{0x1f})) == "gzip.Bad")
-    assert(gzipLabel(plus(g, []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})) == "gzip.Bad")
+    assert(gzipLabel(plus(g, []byte{0x1f})) == "gzip.MalformedHeader")
+    assert(gzipLabel(plus(g, []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})) == "gzip.MalformedHeader")
 }
 
 // bw は LSB から詰めるビットの書き手（手で組む列）
@@ -261,23 +277,23 @@ func lensBlock(complete bool) []byte {
 func TestGzipWrapper() {
     g := compress.gzip.Encode(text(500), 6)
     assert(gzipLabel(g) == "nil")
-    assert(gzipLabel(at(g, 0, 0x1e)) == "gzip.Bad")
-    assert(gzipLabel(at(g, 1, 0x8c)) == "gzip.Bad")
-    assert(gzipLabel(at(g, 2, 7)) == "gzip.Bad")
+    assert(gzipLabel(at(g, 0, 0x1e)) == "gzip.MalformedHeader")
+    assert(gzipLabel(at(g, 1, 0x8c)) == "gzip.MalformedHeader")
+    assert(gzipLabel(at(g, 2, 7)) == "gzip.MalformedHeader")
     // FLG の予約ビット
-    assert(gzipLabel(at(g, 3, 0x20)) == "gzip.Bad")
+    assert(gzipLabel(at(g, 3, 0x20)) == "gzip.MalformedHeader")
     // FHCRC を立てたのに頭の CRC が無い（中身の頭のバイトを CRC として読んで不一致）
-    assert(gzipLabel(at(g, 3, 2)) == "gzip.Bad")
+    assert(gzipLabel(at(g, 3, 2)) == "gzip.MalformedHeader")
     // FNAME を立てたのに 0 が無い（終わりまで探して尽きる — または中身を名前として読む）
     assert(badGzip(at(g, 3, 8)))
     // 末尾の CRC-32・長さ
     n := len(g)
-    assert(gzipLabel(at(g, n - 8, int(g[n - 8]) ^ 1)) == "gzip.Bad")
-    assert(gzipLabel(at(g, n - 1, int(g[n - 1]) ^ 0x80)) == "gzip.Bad")
-    // 中身の誤りは compress.flate.Bad（ブロックの型 3 にする — 頭 10 バイトの直後の 1 バイト目の bit 1〜2）
-    assert(gzipLabel(at(g, 10, int(g[10]) | 6)) == "flate.Bad")
+    assert(gzipLabel(at(g, n - 8, int(g[n - 8]) ^ 1)) == "gzip.ChecksumMismatch")
+    assert(gzipLabel(at(g, n - 1, int(g[n - 1]) ^ 0x80)) == "gzip.ChecksumMismatch")
+    // 中身の誤りは compress.flate.Malformed（ブロックの型 3 にする — 頭 10 バイトの直後の 1 バイト目の bit 1〜2）
+    assert(gzipLabel(at(g, 10, int(g[10]) | 6)) == "flate.Malformed")
     // 頭の途中で尽きる
-    assert(gzipLabel(cut(g, 9)) == "gzip.Bad")
+    assert(gzipLabel(cut(g, 9)) == "gzip.MalformedHeader")
     // MTIME・XFL・OS・FTEXT は見ない
     assert(gzipLabel(at(at(at(g, 4, 0x55), 8, 9), 9, 3)) == "nil")
     assert(gzipLabel(at(g, 3, 1)) == "nil")
@@ -296,7 +312,8 @@ func TestMaxSize() {
     big := switch e {
     case nil: false
     case compress.flate.TooLarge{}: true
-    case compress.flate.Bad{}: false
+    case compress.flate.Malformed{}: false
+    case compress.flate.Truncated{}: false
     }
     assert(big)
     full := compress.flate.Decode(z, maxSize: 1 << 20) catch []byte{}
@@ -309,8 +326,11 @@ func TestMaxSize() {
     big2 := switch e2 {
     case nil: false
     case compress.flate.TooLarge{}: true
-    case compress.flate.Bad{}: false
-    case compress.gzip.Bad{}: false
+    case compress.flate.Malformed{}: false
+    case compress.flate.Truncated{}: false
+    case compress.gzip.MalformedHeader{}: false
+    case compress.gzip.Truncated{}: false
+    case compress.gzip.ChecksumMismatch{}: false
     }
     assert(big2)
     both := compress.gzip.Decode(two, maxSize: 1 << 21) catch []byte{}

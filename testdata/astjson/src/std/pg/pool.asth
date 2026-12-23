@@ -1,11 +1,11 @@
-@@full	73f533ab5106494c	3434	103882
+@@full	ab67868400c37ee1	3437	103894
 @head	d42e9c42e7e10d50	0	441
 const defaultPoolSize	07ae429f5e48f18b	1	56
 const defaultPoolWait	e82b3c74ce4f435e	6	218
-func OpenPool	b683c3c666645d47	161	5677
-func With	d7a4fa3352d09b11	235	7840
+func OpenPool	afbbd24be643d60d	162	5654
+func With	cec97e89f5a6daaf	235	7797
 func abandon	d49a00b6e8c0264e	20	794
-func dialInto	75702a7a9691e085	71	2537
+func dialInto	c5c6b636feee0804	72	2532
 func giveBack	499ee336822aa1b3	28	1066
 func reusable	52435d6cde168700	46	1540
 type Pool	caf7f8190e954430	6	331

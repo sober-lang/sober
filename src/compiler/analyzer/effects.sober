@@ -36,8 +36,15 @@ const EN_AU = 4
 
 const EF_DEPTH = 8  // 型の名前の項を辿る深さ（循環の止め）
 
-// エフェクトの導出の状態（節の表・辺・歩きの文脈・違反）
+// 別のdomainに入るマーク（Ef.holdの導出だけが立てる）。nondetには待たないもの（時計・乱数）も入るので、待つ形だけを断るには分けて数える
+const EF_DOM = 32
+
+// エフェクトの導出の状態（節の表・辺・歩きの文脈・違反）。表層型の表（desugar.S）は別の引数で通す（buildはlowerの表の上で走らせる）
 type Ef struct {
+    hold bool               // domainの本体が待つ形だけを断る導出（HoldCount）: 名前付き関数型の契約を信用せず、値の合併を使う（契約の違反はcheckだけが断る）
+    pk int                  // 今歩いている関数のpackage
+    nfn int                 // 関数の数
+    out table.Table[int]    // 指摘 [種類, 節, 付帯]…
     n int                   // 節の数（関数 [0, nfn)・ANY = nfn・AU = nfn + 1・以降はラムダと F の合併）
     nk table.Table[int]     // 節の種類
     nref table.Table[int]   // 節の参照（関数の添字・ラムダの節・型宣言）
@@ -70,89 +77,89 @@ const EF_TMAX = 62  // 型の名前の項の番号の上限
 
 // ── 節と辺 ──
 
-func efNode(az mut Az, k int, ref int) int {
-    table.Push(mut az.ef.nk, k)
-    table.Push(mut az.ef.nref, ref)
-    table.Push(mut az.ef.bits, 0)
-    az.ef.n += 1
-    return az.ef.n - 1
+func efNode(ef mut Ef, ds mut desugar.S, k int, ref int) int {
+    table.Push(mut ef.nk, k)
+    table.Push(mut ef.nref, ref)
+    table.Push(mut ef.bits, 0)
+    ef.n += 1
+    return ef.n - 1
 }
 
-func efEdge(az mut Az, to int, src int, at int) {
-    table.Push(mut az.ef.e, to)
-    table.Push(mut az.ef.e, src)
-    table.Push(mut az.ef.e, at)
-    table.Push(mut az.ef.ek, az.ef.ekind)
+func efEdge(ef mut Ef, ds mut desugar.S, to int, src int, at int) {
+    table.Push(mut ef.e, to)
+    table.Push(mut ef.e, src)
+    table.Push(mut ef.e, at)
+    table.Push(mut ef.ek, ef.ekind)
 }
 
 // 節toが名前付き関数型dの値を呼ぶマーク（型の名前の項 — 正規形の宣言に書く。契約の無いdだけ — efTermOrWords。番号の上限を越えたらANYと同じ「書けない」）
-func efTerm(az mut Az, to int, d int) {
+func efTerm(ef mut Ef, ds mut desugar.S, to int, d int) {
     mut i := 0
-    while i < table.Len(mut az.ef.tdecl) && table.Get(mut az.ef.tdecl, i) != d {
+    while i < table.Len(mut ef.tdecl) && table.Get(mut ef.tdecl, i) != d {
         i += 1
     }
-    if i == table.Len(mut az.ef.tdecl) {
-        table.Push(mut az.ef.tdecl, d)
+    if i == table.Len(mut ef.tdecl) {
+        table.Push(mut ef.tdecl, d)
     }
-    table.Push(mut az.ef.te, to)
-    table.Push(mut az.ef.te, if i < EF_TMAX { i } else { EF_TANY })
+    table.Push(mut ef.te, to)
+    table.Push(mut ef.te, if i < EF_TMAX { i } else { EF_TANY })
 }
 
 // 名前付き関数型dの値の呼び出しの、正規形への寄与（自前の語か型の名前の項）。契約があれば契約の語を自前の語に（種類0の辺）、契約の中の型の名前の項は
 // 同じ規則で辿る。契約の無いdだけが型の名前の項になる（値の合併は宣言に書けないので、型の名前で言う）
-func efTermOrWords(az mut Az, to int, d int, at int, depth int) {
-    l, t, pk := desugar.FnTypeEffects(mut az.d, desugar.NodeRef(d))
-    if l == -1 || efBad(mut az, pk, l) != -1 || depth > EF_DEPTH {
-        efTerm(mut az, to, d)
+func efTermOrWords(ef mut Ef, ds mut desugar.S, to int, d int, at int, depth int) {
+    l, t, pk := desugar.FnTypeEffects(mut ds, desugar.NodeRef(d))
+    if l == -1 || efBad(mut ef, mut ds, pk, l) != -1 || depth > EF_DEPTH {
+        efTerm(mut ef, mut ds, to, d)
         return
     }
-    k0 := az.ef.ekind
-    az.ef.ekind = 0
-    efConst(mut az, to, if efNeg(mut az, l) { loader.EffAll & ^efWords(mut az, l) } else { efWords(mut az, l) }, at)
-    az.ef.ekind = k0
-    if !efNeg(mut az, l) {
-        for j <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-            T := efTypeTerm(mut az, pk, desugar.StrRef(desugar.LatI(mut az.d, l, j)))
+    k0 := ef.ekind
+    ef.ekind = 0
+    efConst(mut ef, mut ds, to, if efNeg(mut ef, mut ds, l) { loader.EffAll & ^efWords(mut ef, mut ds, l) } else { efWords(mut ef, mut ds, l) }, at)
+    ef.ekind = k0
+    if !efNeg(mut ef, mut ds, l) {
+        for j <- iter.Range(0, desugar.LenL(mut ds, l)) {
+            T := efTypeTerm(mut ef, mut ds, pk, desugar.StrRef(desugar.LatI(mut ds, l, j)))
             if T != -1 {
-                efTermOrWords(mut az, to, T, at, depth + 1)
+                efTermOrWords(mut ef, mut ds, to, T, at, depth + 1)
             }
         }
     }
 }
 
 // to に定数のビット b を足す（0 は積まない）
-func efConst(az mut Az, to int, b int, at int) {
+func efConst(ef mut Ef, ds mut desugar.S, to int, b int, at int) {
     if b != 0 {
-        efEdge(mut az, to, -b - 1, at)
+        efEdge(mut ef, mut ds, to, -b - 1, at)
     }
 }
 
-func efAny(az mut Az) int {
-    return az.nfn
+func efAny(ef mut Ef, ds mut desugar.S) int {
+    return ef.nfn
 }
 
-func efAU(az mut Az) int {
-    return az.nfn + 1
+func efAU(ef mut Ef, ds mut desugar.S) int {
+    return ef.nfn + 1
 }
 
 // 名前付き関数型の型宣言 d の合併の節（初めてなら作り、AU を要素に足す）
-func efFNode(az mut Az, d int) int {
-    u := efFNodeOf(mut az, d)
+func efFNode(ef mut Ef, ds mut desugar.S, d int) int {
+    u := efFNodeOf(mut ef, mut ds, d)
     if u != -1 {
         return u
     }
-    id := efNode(mut az, EN_F, d)
-    table.Push(mut az.ef.fnodes, d)
-    table.Push(mut az.ef.fnodes, id)
-    efEdge(mut az, id, efAU(mut az), d)
+    id := efNode(mut ef, mut ds, EN_F, d)
+    table.Push(mut ef.fnodes, d)
+    table.Push(mut ef.fnodes, id)
+    efEdge(mut ef, mut ds, id, efAU(mut ef, mut ds), d)
     return id
 }
 
 // 名前付き関数型の型宣言 d の合併の節。無ければ作らずに -1
-func efFNodeOf(az mut Az, d int) int {
-    for i <- iter.Range(0, table.Len(mut az.ef.fnodes) / 2) {
-        if table.Get(mut az.ef.fnodes, i * 2) == d {
-            return table.Get(mut az.ef.fnodes, i * 2 + 1)
+func efFNodeOf(ef mut Ef, ds mut desugar.S, d int) int {
+    for i <- iter.Range(0, table.Len(mut ef.fnodes) / 2) {
+        if table.Get(mut ef.fnodes, i * 2) == d {
+            return table.Get(mut ef.fnodes, i * 2 + 1)
         }
     }
     return -1
@@ -161,38 +168,38 @@ func efFNodeOf(az mut Az, d int) int {
 // ── 宣言の項 ──
 
 // 項の綴り s の語のビット（否定の `!` は読み飛ばす — 語でなければ 0）
-func efWord(az mut Az, s desugar.StrRef) int {
-    w := str(mut az, s)
+func efWord(ef mut Ef, ds mut desugar.S, s desugar.StrRef) int {
+    w := efStr(mut ds, s)
     return if w == "block" || w == "!block" { loader.EffBlock } else if w == "io" || w == "!io" { loader.EffIo } else if w == "panic" || w == "!panic" { loader.EffPanic } else if w == "nondet" || w == "!nondet" { loader.EffNondet } else if w == "obs" || w == "!obs" { loader.EffObs } else { 0 }
 }
 
 // 項の綴り s（package pk の文脈）の名前付き関数型の型宣言（でなければ -1）
-func efTypeTerm(az mut Az, pk int, s desugar.StrRef) int {
-    r := desugar.ResolveType(mut az.d, pk, s)
-    if r.kind != desugar.TopType || kind(mut az, desugar.NodeRef(node(mut az, desugar.NodeRef(r.idx)).c)) != ast.BFunc {
+func efTypeTerm(ef mut Ef, ds mut desugar.S, pk int, s desugar.StrRef) int {
+    r := desugar.ResolveType(mut ds, pk, s)
+    if r.kind != desugar.TopType || efKd(mut ds, desugar.NodeRef(efNd(mut ds, desugar.NodeRef(r.idx)).c)) != ast.BFunc {
         return -1
     }
     return r.idx
 }
 
 // 項の列 l（package pk の文脈）の最初の読めない項（項の添字 + 種類 * 4096 — 0 = 語でも型でもない・1 = 正と否定の混在・2 = 語でないものの否定・-1 = 無し）
-func efBad(az mut Az, pk int, l desugar.ListRef) int {
+func efBad(ef mut Ef, ds mut desugar.S, pk int, l desugar.ListRef) int {
     mut pos := 0
     mut neg := 0
-    for j <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-        s := desugar.StrRef(desugar.LatI(mut az.d, l, j))
-        c := desugar.Dat(mut az.d, int(s) + 1)
+    for j <- iter.Range(0, desugar.LenL(mut ds, l)) {
+        s := desugar.StrRef(desugar.LatI(mut ds, l, j))
+        c := desugar.Dat(mut ds, int(s) + 1)
         if c == '?' {
             return j
         }
         if c == '!' {
             neg += 1
-            if efWord(mut az, s) == 0 {
+            if efWord(mut ef, mut ds, s) == 0 {
                 return j + 2 * 4096
             }
         } else {
             pos += 1
-            if efWord(mut az, s) == 0 && efTypeTerm(mut az, pk, s) == -1 {
+            if efWord(mut ef, mut ds, s) == 0 && efTypeTerm(mut ef, mut ds, pk, s) == -1 {
                 return j
             }
         }
@@ -204,473 +211,476 @@ func efBad(az mut Az, pk int, l desugar.ListRef) int {
 }
 
 // 項の列が否定形か（最初の項で決まる — 混在は efBad が拒否）
-func efNeg(az mut Az, l desugar.ListRef) bool {
-    return desugar.LenL(mut az.d, l) > 0 && desugar.Dat(mut az.d, desugar.LatI(mut az.d, l, 0) + 1) == '!'
+func efNeg(ef mut Ef, ds mut desugar.S, l desugar.ListRef) bool {
+    return desugar.LenL(mut ds, l) > 0 && desugar.Dat(mut ds, desugar.LatI(mut ds, l, 0) + 1) == '!'
 }
 
 // 項の列の語のビット（否定形なら否定した語）
-func efWords(az mut Az, l desugar.ListRef) int {
+func efWords(ef mut Ef, ds mut desugar.S, l desugar.ListRef) int {
     mut b := 0
-    for j <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-        b = b | efWord(mut az, desugar.StrRef(desugar.LatI(mut az.d, l, j)))
+    for j <- iter.Range(0, desugar.LenL(mut ds, l)) {
+        b = b | efWord(mut ef, mut ds, desugar.StrRef(desugar.LatI(mut ds, l, j)))
     }
     return b
 }
 
 // 名前付き関数型dの値の呼び出しのエフェクトをtoに足す（契約があれば語と型の名前の項・無ければ合併の節。どちらにもAU）
-func efCallF(az mut Az, to int, d int, at int, depth int) {
+func efCallF(ef mut Ef, ds mut desugar.S, to int, d int, at int, depth int) {
     if depth == 0 {
-        efTermOrWords(mut az, to, d, at, 0)
+        efTermOrWords(mut ef, mut ds, to, d, at, 0)
     }
-    k0 := az.ef.ekind
-    az.ef.ekind = 1
-    efCallF1(mut az, to, d, at, depth)
-    az.ef.ekind = k0
+    k0 := ef.ekind
+    ef.ekind = 1
+    efCallF1(mut ef, mut ds, to, d, at, depth)
+    ef.ekind = k0
 }
 
-func efCallF1(az mut Az, to int, d int, at int, depth int) {
-    l, t, pk := desugar.FnTypeEffects(mut az.d, desugar.NodeRef(d))
-    if l == -1 || efBad(mut az, pk, l) != -1 {
-        efEdge(mut az, to, efFNode(mut az, d), at)
+func efCallF1(ef mut Ef, ds mut desugar.S, to int, d int, at int, depth int) {
+    l, t, pk := desugar.FnTypeEffects(mut ds, desugar.NodeRef(d))
+    if ef.hold || l == -1 || efBad(mut ef, mut ds, pk, l) != -1 {
+        efEdge(mut ef, mut ds, to, efFNode(mut ef, mut ds, d), at)
         return
     }
-    if efNeg(mut az, l) {
-        efConst(mut az, to, loader.EffAll & ^efWords(mut az, l), at)
+    if efNeg(mut ef, mut ds, l) {
+        efConst(mut ef, mut ds, to, loader.EffAll & ^efWords(mut ef, mut ds, l), at)
         return
     }
-    efConst(mut az, to, efWords(mut az, l), at)
-    efEdge(mut az, to, efAU(mut az), at)
-    table.Push(mut az.ef.fcall, to)
-    table.Push(mut az.ef.fcall, d)
-    table.Push(mut az.ef.fcall, at)
+    efConst(mut ef, mut ds, to, efWords(mut ef, mut ds, l), at)
+    efEdge(mut ef, mut ds, to, efAU(mut ef, mut ds), at)
+    table.Push(mut ef.fcall, to)
+    table.Push(mut ef.fcall, d)
+    table.Push(mut ef.fcall, at)
     if depth < EF_DEPTH {
-        for j <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-            T := efTypeTerm(mut az, pk, desugar.StrRef(desugar.LatI(mut az.d, l, j)))
+        for j <- iter.Range(0, desugar.LenL(mut ds, l)) {
+            T := efTypeTerm(mut ef, mut ds, pk, desugar.StrRef(desugar.LatI(mut ds, l, j)))
             if T != -1 {
-                efCallF1(mut az, to, T, at, depth + 1)
+                efCallF1(mut ef, mut ds, to, T, at, depth + 1)
             }
         }
     }
 }
 
 // 項の列l（package pkの文脈・読める列）の許容のビット（解いた後に読む — 型の名前の項は契約か合併の節のエフェクト）
-func efAllowed(az mut Az, pk int, l desugar.ListRef, depth int) int {
-    if efNeg(mut az, l) {
-        return loader.EffAll & ^efWords(mut az, l)
+func efAllowed(ef mut Ef, ds mut desugar.S, pk int, l desugar.ListRef, depth int) int {
+    if efNeg(mut ef, mut ds, l) {
+        return loader.EffAll & ^efWords(mut ef, mut ds, l)
     }
-    mut b := efWords(mut az, l) | loader.EffObs
-    for j <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-        T := efTypeTerm(mut az, pk, desugar.StrRef(desugar.LatI(mut az.d, l, j)))
+    mut b := efWords(mut ef, mut ds, l) | loader.EffObs
+    for j <- iter.Range(0, desugar.LenL(mut ds, l)) {
+        T := efTypeTerm(mut ef, mut ds, pk, desugar.StrRef(desugar.LatI(mut ds, l, j)))
         if T != -1 {
-            b = b | efTypeVal(mut az, T, depth + 1)
+            b = b | efTypeVal(mut ef, mut ds, T, depth + 1)
         }
     }
     return b
 }
 
 // 名前付き関数型dの値の呼び出しのエフェクト（解いた後に読む）
-func efTypeVal(az mut Az, d int, depth int) int {
-    l, t, pk := desugar.FnTypeEffects(mut az.d, desugar.NodeRef(d))
-    if l == -1 || efBad(mut az, pk, l) != -1 || depth > EF_DEPTH {
-        return table.Get(mut az.ef.bits, efFNode(mut az, d))
+func efTypeVal(ef mut Ef, ds mut desugar.S, d int, depth int) int {
+    l, t, pk := desugar.FnTypeEffects(mut ds, desugar.NodeRef(d))
+    if l == -1 || efBad(mut ef, mut ds, pk, l) != -1 || depth > EF_DEPTH {
+        return table.Get(mut ef.bits, efFNode(mut ef, mut ds, d))
     }
-    return efAllowed(mut az, pk, l, depth) | table.Get(mut az.ef.bits, efAU(mut az))
+    return efAllowed(mut ef, mut ds, pk, l, depth) | table.Get(mut ef.bits, efAU(mut ef, mut ds))
 }
 
 // ── 歩き ──
 
 // 導出（節を立て・本体を歩き・型の名前の項の節を作り・解く）
-func efRun(az mut Az, p loader.Program) {
+func efRun(ef mut Ef, ds mut desugar.S, p loader.Program) {
     for f <- iter.Range(0, len(p.file_path)) {
-        table.Push(mut az.ef.tst, if strings.HasSuffix(p.file_path[f], "_test.sober") { 1 } else { 0 })
+        table.Push(mut ef.tst, if strings.HasSuffix(p.file_path[f], "_test.sober") { 1 } else { 0 })
     }
-    az.nfn = desugar.Nfn(mut az.d)
-    for fi <- iter.Range(0, az.nfn) {
-        efNode(mut az, EN_FN, fi)
+    ef.nfn = desugar.Nfn(mut ds)
+    for fi <- iter.Range(0, ef.nfn) {
+        efNode(mut ef, mut ds, EN_FN, fi)
     }
-    efNode(mut az, EN_ANY, 0)
-    efNode(mut az, EN_AU, 0)
-    efEdge(mut az, efAny(mut az), efAU(mut az), 0)
-    for fi <- iter.Range(0, az.nfn) {
-        efWalkFn(mut az, fi)
+    efNode(mut ef, mut ds, EN_ANY, 0)
+    efNode(mut ef, mut ds, EN_AU, 0)
+    efEdge(mut ef, mut ds, efAny(mut ef, mut ds), efAU(mut ef, mut ds), 0)
+    for fi <- iter.Range(0, ef.nfn) {
+        efWalkFn(mut ef, mut ds, fi)
     }
     // 宣言の型の名前の項の合併の節（解く前に作る — 要素の辺は AU だけで、ラムダの要素は歩きの中で足してある）
-    for fi <- iter.Range(0, az.nfn) {
-        l, t := desugar.FuncEffects(mut az.d, fnDecl(mut az, fi))
+    for fi <- iter.Range(0, ef.nfn) {
+        l, t := desugar.FuncEffects(mut ds, efDecl(mut ds, fi))
         if l != -1 {
-            efTermNodes(mut az, desugar.FnAt(mut az.d, fi).pkg, l)
+            efTermNodes(mut ef, mut ds, desugar.FnAt(mut ds, fi).pkg, l)
         }
     }
-    for f <- iter.Range(0, desugar.Nfile(mut az.d)) {
-        ts := desugar.ListRef(desugar.NodeOf(mut az.d, desugar.FileRoot(mut az.d, f)).c)
-        for i <- iter.Range(0, desugar.LenL(mut az.d, ts)) {
-            td := nat(mut az, ts, i)
-            if kind(mut az, desugar.NodeRef(node(mut az, td).c)) == ast.BFunc {
-                l, t, pk := desugar.FnTypeEffects(mut az.d, td)
+    for f <- iter.Range(0, desugar.Nfile(mut ds)) {
+        ts := desugar.ListRef(desugar.NodeOf(mut ds, desugar.FileRoot(mut ds, f)).c)
+        for i <- iter.Range(0, desugar.LenL(mut ds, ts)) {
+            td := efNat(mut ds, ts, i)
+            if efKd(mut ds, desugar.NodeRef(efNd(mut ds, td).c)) == ast.BFunc {
+                l, t, pk := desugar.FnTypeEffects(mut ds, td)
                 if l != -1 {
-                    efTermNodes(mut az, pk, l)
+                    efTermNodes(mut ef, mut ds, pk, l)
                 }
             }
         }
     }
-    efSolve(mut az)
-    while efObsCalls(mut az) {
-        efSolve(mut az)
+    efSolve(mut ef, mut ds)
+    if ef.hold {
+        return
     }
-    efSolveOwn(mut az)
+    while efObsCalls(mut ef, mut ds) {
+        efSolve(mut ef, mut ds)
+    }
+    efSolveOwn(mut ef, mut ds)
 }
 
 // 正の契約のFの値の呼び出しに、Fの値のどれかが持つobsを足す。足したか。
 // 契約はobsを常に許すので、契約の語だけを足すと `!obs` の主張がFの値のログを見落とす。
 // obsの葉に届かないプログラムでは何も足さない（辺も解き直しも増えない）
-func efObsCalls(az mut Az) bool {
+func efObsCalls(ef mut Ef, ds mut desugar.S) bool {
     mut changed := false
-    k0 := az.ef.ekind
-    az.ef.ekind = 1
-    for i <- iter.Range(0, table.Len(mut az.ef.fcall) / 3) {
-        to := table.Get(mut az.ef.fcall, i * 3)
-        u := efFNodeOf(mut az, table.Get(mut az.ef.fcall, i * 3 + 1))
-        if u != -1 && (table.Get(mut az.ef.bits, u) & loader.EffObs) != 0 && (table.Get(mut az.ef.bits, to) & loader.EffObs) == 0 {
-            efConst(mut az, to, loader.EffObs, table.Get(mut az.ef.fcall, i * 3 + 2))
+    k0 := ef.ekind
+    ef.ekind = 1
+    for i <- iter.Range(0, table.Len(mut ef.fcall) / 3) {
+        to := table.Get(mut ef.fcall, i * 3)
+        u := efFNodeOf(mut ef, mut ds, table.Get(mut ef.fcall, i * 3 + 1))
+        if u != -1 && (table.Get(mut ef.bits, u) & loader.EffObs) != 0 && (table.Get(mut ef.bits, to) & loader.EffObs) == 0 {
+            efConst(mut ef, mut ds, to, loader.EffObs, table.Get(mut ef.fcall, i * 3 + 2))
             changed = true
         }
     }
-    az.ef.ekind = k0
+    ef.ekind = k0
     return changed
 }
 
 // 項の列の型の名前の項（契約の無い型）の合併の節を作る
-func efTermNodes(az mut Az, pk int, l desugar.ListRef) {
-    if efBad(mut az, pk, l) != -1 || efNeg(mut az, l) {
+func efTermNodes(ef mut Ef, ds mut desugar.S, pk int, l desugar.ListRef) {
+    if efBad(mut ef, mut ds, pk, l) != -1 || efNeg(mut ef, mut ds, l) {
         return
     }
-    for j <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-        T := efTypeTerm(mut az, pk, desugar.StrRef(desugar.LatI(mut az.d, l, j)))
+    for j <- iter.Range(0, desugar.LenL(mut ds, l)) {
+        T := efTypeTerm(mut ef, mut ds, pk, desugar.StrRef(desugar.LatI(mut ds, l, j)))
         if T != -1 {
-            efFNode(mut az, T)
+            efFNode(mut ef, mut ds, T)
         }
     }
 }
 
 // 関数fiの本体を歩いて辺を積む（std/taskの柵のAPIは鍵の表・本体の無い関数は宣言）
-func efWalkFn(az mut Az, fi int) {
-    fd := fnDecl(mut az, fi)
-    pk := desugar.FnAt(mut az.d, fi).pkg
-    key := desugar.ParKey(mut az.d, fi)
+func efWalkFn(ef mut Ef, ds mut desugar.S, fi int) {
+    fd := efDecl(mut ds, fi)
+    pk := desugar.FnAt(mut ds, fi).pkg
+    key := desugar.ParKey(mut ds, fi)
     if key != 0 {
         // domainの入りは他のtaskの更新が見える（nondet）・作る / 出る / 到達しない分岐はエフェクトなし
-        efConst(mut az, fi, if key == desugar.PAR_DENTER { loader.EffNondet } else if key == desugar.PAR_SCOPE || key == desugar.PAR_JOIN || key == desugar.PAR_TRY || key == desugar.PAR_SEND || key == desugar.PAR_RECV { loader.EffBlock } else { 0 }, int(desugar.FnAt(mut az.d, fi).node))
+        efConst(mut ef, mut ds, fi, if key == desugar.PAR_DENTER { if ef.hold { loader.EffNondet | EF_DOM } else { loader.EffNondet } } else if key == desugar.PAR_SCOPE || key == desugar.PAR_JOIN || key == desugar.PAR_TRY || key == desugar.PAR_SEND || key == desugar.PAR_RECV { loader.EffBlock } else { 0 }, int(desugar.FnAt(mut ds, fi).node))
         return
     }
-    ck := desugar.CellKey(mut az.d, fi)
+    ck := desugar.CellKey(mut ds, fi)
     if ck != 0 {
-        efConst(mut az, fi, if ck == desugar.CELL_GET { loader.EffIo | loader.EffNondet } else { loader.EffIo }, int(desugar.FnAt(mut az.d, fi).node))
+        efConst(mut ef, mut ds, fi, if ck == desugar.CELL_GET { loader.EffIo | loader.EffNondet } else { loader.EffIo }, int(desugar.FnAt(mut ds, fi).node))
         return
     }
     body := desugar.NodeRef(fd.e)
     if body == -1 {
-        l, t := desugar.FuncEffects(mut az.d, fd)
-        at := int(desugar.FnAt(mut az.d, fi).node)
-        if l == -1 || efBad(mut az, pk, l) != -1 {
-            efConst(mut az, fi, loader.EffAll, at)
-        } else if efNeg(mut az, l) {
-            efConst(mut az, fi, loader.EffAll & ^efWords(mut az, l), at)
+        l, t := desugar.FuncEffects(mut ds, fd)
+        at := int(desugar.FnAt(mut ds, fi).node)
+        if l == -1 || efBad(mut ef, mut ds, pk, l) != -1 {
+            efConst(mut ef, mut ds, fi, loader.EffAll, at)
+        } else if efNeg(mut ef, mut ds, l) {
+            efConst(mut ef, mut ds, fi, loader.EffAll & ^efWords(mut ef, mut ds, l), at)
         } else {
-            efConst(mut az, fi, efWords(mut az, l), at)
-            for j <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-                T := efTypeTerm(mut az, pk, desugar.StrRef(desugar.LatI(mut az.d, l, j)))
+            efConst(mut ef, mut ds, fi, efWords(mut ef, mut ds, l), at)
+            for j <- iter.Range(0, desugar.LenL(mut ds, l)) {
+                T := efTypeTerm(mut ef, mut ds, pk, desugar.StrRef(desugar.LatI(mut ds, l, j)))
                 if T != -1 {
-                    efCallF(mut az, fi, T, at, 0)
+                    efCallF(mut ef, mut ds, fi, T, at, 0)
                 }
             }
         }
         return
     }
-    az.pk = pk
-    az.ef.fn = fi
-    az.ef.cur = fi
-    az.ef.lpN = 0
-    az.ef.lbN = 0
-    efBlock(mut az, body)
+    ef.pk = pk
+    ef.fn = fi
+    ef.cur = fi
+    ef.lpN = 0
+    ef.lbN = 0
+    efBlock(mut ef, mut ds, body)
 }
 
-func efBlock(az mut Az, b desugar.NodeRef) {
+func efBlock(ef mut Ef, ds mut desugar.S, b desugar.NodeRef) {
     if b == -1 {
         return
     }
-    l := desugar.ListRef(node(mut az, b).a)
-    for i <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-        efStmt(mut az, nat(mut az, l, i))
+    l := desugar.ListRef(efNd(mut ds, b).a)
+    for i <- iter.Range(0, desugar.LenL(mut ds, l)) {
+        efStmt(mut ef, mut ds, efNat(mut ds, l, i))
     }
 }
 
 // ラムダの本体・ifの分岐（ブロックか式）
-func efBody(az mut Az, b desugar.NodeRef) {
+func efBody(ef mut Ef, ds mut desugar.S, b desugar.NodeRef) {
     if b == -1 {
         return
     }
-    k := kind(mut az, b)
+    k := efKd(mut ds, b)
     if k == ast.EBlock || k == ast.KBlock {
-        efBlock(mut az, b)
+        efBlock(mut ef, mut ds, b)
     } else {
-        efExpr(mut az, b)
+        efExpr(mut ef, mut ds, b)
     }
 }
 
-func efList(az mut Az, l desugar.ListRef) {
+func efList(ef mut Ef, ds mut desugar.S, l desugar.ListRef) {
     if l == -1 {
         return
     }
-    for i <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-        efExpr(mut az, nat(mut az, l, i))
+    for i <- iter.Range(0, desugar.LenL(mut ds, l)) {
+        efExpr(mut ef, mut ds, efNat(mut ds, l, i))
     }
 }
 
-func efStmt(az mut Az, s desugar.NodeRef) {
-    x := node(mut az, s)
+func efStmt(ef mut Ef, ds mut desugar.S, s desugar.NodeRef) {
+    x := efNd(mut ds, s)
     k := x.kind
     if k == ast.SBind {
         vs := desugar.ListRef(x.c)
         ns := desugar.ListRef(x.a)
-        if desugar.LenL(mut az.d, vs) == 1 && desugar.LenL(mut az.d, ns) == 1 && kind(mut az, nat(mut az, vs, 0)) == ast.ELambda {
+        if desugar.LenL(mut ds, vs) == 1 && desugar.LenL(mut ds, ns) == 1 && efKd(mut ds, efNat(mut ds, vs, 0)) == ast.ELambda {
             // ラムダを束ねた局所（呼び出しはそのラムダ — ANY に倒さない）
-            id := efLambda(mut az, nat(mut az, vs, 0))
-            if table.Len(mut az.ef.lb) <= az.ef.lbN * 2 {
-                table.Push(mut az.ef.lb, 0)
-                table.Push(mut az.ef.lb, 0)
+            id := efLambda(mut ef, mut ds, efNat(mut ds, vs, 0))
+            if table.Len(mut ef.lb) <= ef.lbN * 2 {
+                table.Push(mut ef.lb, 0)
+                table.Push(mut ef.lb, 0)
             }
-            table.Set(mut az.ef.lb, az.ef.lbN * 2, desugar.LatI(mut az.d, ns, 0))
-            table.Set(mut az.ef.lb, az.ef.lbN * 2 + 1, id)
-            az.ef.lbN += 1
+            table.Set(mut ef.lb, ef.lbN * 2, desugar.LatI(mut ds, ns, 0))
+            table.Set(mut ef.lb, ef.lbN * 2 + 1, id)
+            ef.lbN += 1
             return
         }
-        efList(mut az, vs)
+        efList(mut ef, mut ds, vs)
     } else if k == ast.SAssign {
-        efList(mut az, desugar.ListRef(x.a))
-        efList(mut az, desugar.ListRef(x.c))
+        efList(mut ef, mut ds, desugar.ListRef(x.a))
+        efList(mut ef, mut ds, desugar.ListRef(x.c))
     } else if k == ast.SRet {
-        efList(mut az, desugar.ListRef(x.a))
+        efList(mut ef, mut ds, desugar.ListRef(x.a))
     } else if k == ast.SExpr || k == ast.SDefer || k == ast.SYield {
-        efExpr(mut az, desugar.NodeRef(x.a))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
     } else if k == ast.SWhile {
-        efExpr(mut az, desugar.NodeRef(x.a))
-        efBlock(mut az, desugar.NodeRef(x.b))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
+        efBlock(mut ef, mut ds, desugar.NodeRef(x.b))
     }
 }
 
-func efExpr(az mut Az, e desugar.NodeRef) {
+func efExpr(ef mut Ef, ds mut desugar.S, e desugar.NodeRef) {
     if e == -1 {
         return
     }
-    x := node(mut az, e)
+    x := efNd(mut ds, e)
     k := x.kind
     if k == ast.EIdent {
-        efName(mut az, e, -1, false)
+        efName(mut ef, mut ds, e, -1, false)
     } else if k == ast.ESelector {
-        if !efName(mut az, e, -1, false) {
-            efExpr(mut az, desugar.NodeRef(x.a))
+        if !efName(mut ef, mut ds, e, -1, false) {
+            efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
         }
     } else if k == ast.ECall {
-        efCall(mut az, e, desugar.NodeRef(x.a), desugar.ListRef(x.b), desugar.NodeRef(-1))
+        efCall(mut ef, mut ds, e, desugar.NodeRef(x.a), desugar.ListRef(x.b), desugar.NodeRef(-1))
     } else if k == ast.EPipe {
-        efCall(mut az, e, desugar.NodeRef(x.b), desugar.ListRef(x.c), desugar.NodeRef(x.a))
+        efCall(mut ef, mut ds, e, desugar.NodeRef(x.b), desugar.ListRef(x.c), desugar.NodeRef(x.a))
     } else if k == ast.ELambda {
-        efLambda(mut az, e)
+        efLambda(mut ef, mut ds, e)
     } else if k == ast.EBinary {
-        efExpr(mut az, desugar.NodeRef(x.b))
-        efExpr(mut az, desugar.NodeRef(x.c))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.b))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.c))
     } else if k == ast.EUnary {
-        efExpr(mut az, desugar.NodeRef(x.b))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.b))
     } else if k == ast.EIndex {
-        efExpr(mut az, desugar.NodeRef(x.a))
-        efExpr(mut az, desugar.NodeRef(x.b))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.b))
     } else if k == ast.EParen {
-        efExpr(mut az, desugar.NodeRef(x.a))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
     } else if k == ast.ESlice3 {
-        efExpr(mut az, desugar.NodeRef(x.a))
-        efExpr(mut az, desugar.NodeRef(x.b))
-        efExpr(mut az, desugar.NodeRef(x.c))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.b))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.c))
     } else if k == ast.EInterp || k == ast.ESlicelit {
-        efList(mut az, desugar.ListRef(x.b))
+        efList(mut ef, mut ds, desugar.ListRef(x.b))
     } else if k == ast.EMaplit {
         es := desugar.ListRef(x.c)
-        for i <- iter.Range(0, desugar.LenL(mut az.d, es)) {
-            en := node(mut az, nat(mut az, es, i))
-            efExpr(mut az, desugar.NodeRef(en.a))
-            efExpr(mut az, desugar.NodeRef(en.b))
+        for i <- iter.Range(0, desugar.LenL(mut ds, es)) {
+            en := efNd(mut ds, efNat(mut ds, es, i))
+            efExpr(mut ef, mut ds, desugar.NodeRef(en.a))
+            efExpr(mut ef, mut ds, desugar.NodeRef(en.b))
         }
     } else if k == ast.EComposite {
-        efComposite(mut az, x)
+        efComposite(mut ef, mut ds, x)
     } else if k == ast.EIf {
-        efExpr(mut az, desugar.NodeRef(x.a))
-        efBody(mut az, desugar.NodeRef(x.b))
-        efBody(mut az, desugar.NodeRef(x.c))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
+        efBody(mut ef, mut ds, desugar.NodeRef(x.b))
+        efBody(mut ef, mut ds, desugar.NodeRef(x.c))
     } else if k == ast.ESwitch {
-        efList(mut az, desugar.ListRef(x.a))
+        efList(mut ef, mut ds, desugar.ListRef(x.a))
         cs := desugar.ListRef(x.b)
-        for i <- iter.Range(0, desugar.LenL(mut az.d, cs)) {
-            c := node(mut az, nat(mut az, cs, i))
+        for i <- iter.Range(0, desugar.LenL(mut ds, cs)) {
+            c := efNd(mut ds, efNat(mut ds, cs, i))
             ps := desugar.ListRef(c.a)
-            for j <- iter.Range(0, desugar.LenL(mut az.d, ps)) {
-                p := nat(mut az, ps, j)
-                if kind(mut az, p) == ast.KPConst {
-                    efList(mut az, desugar.ListRef(node(mut az, p).a))
+            for j <- iter.Range(0, desugar.LenL(mut ds, ps)) {
+                p := efNat(mut ds, ps, j)
+                if efKd(mut ds, p) == ast.KPConst {
+                    efList(mut ef, mut ds, desugar.ListRef(efNd(mut ds, p).a))
                 }
             }
-            efBody(mut az, desugar.NodeRef(c.b))
+            efBody(mut ef, mut ds, desugar.NodeRef(c.b))
         }
-        efBody(mut az, desugar.NodeRef(x.c))
+        efBody(mut ef, mut ds, desugar.NodeRef(x.c))
     } else if k == ast.EBlock || k == ast.KBlock {
-        efBlock(mut az, e)
+        efBlock(mut ef, mut ds, e)
     } else if k == ast.EFor {
         gs := desugar.ListRef(x.a)
-        for i <- iter.Range(0, desugar.LenL(mut az.d, gs)) {
-            g := node(mut az, nat(mut az, gs, i))
-            efExpr(mut az, desugar.NodeRef(g.b))
-            efList(mut az, desugar.ListRef(g.c))
+        for i <- iter.Range(0, desugar.LenL(mut ds, gs)) {
+            g := efNd(mut ds, efNat(mut ds, gs, i))
+            efExpr(mut ef, mut ds, desugar.NodeRef(g.b))
+            efList(mut ef, mut ds, desugar.ListRef(g.c))
         }
         if x.b == 0 {
-            efExpr(mut az, desugar.NodeRef(x.c))
+            efExpr(mut ef, mut ds, desugar.NodeRef(x.c))
         } else {
             l := desugar.ListRef(x.c)
-            for i <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-                efStmt(mut az, nat(mut az, l, i))
+            for i <- iter.Range(0, desugar.LenL(mut ds, l)) {
+                efStmt(mut ef, mut ds, efNat(mut ds, l, i))
             }
         }
     } else if k == ast.ETry {
-        efExpr(mut az, desugar.NodeRef(x.a))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
         if x.b != -1 {
-            efComposite(mut az, node(mut az, desugar.NodeRef(x.b)))
+            efComposite(mut ef, mut ds, efNd(mut ds, desugar.NodeRef(x.b)))
         }
     } else if k == ast.ECatch {
-        efExpr(mut az, desugar.NodeRef(x.a))
-        efExpr(mut az, desugar.NodeRef(x.b))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.a))
+        efExpr(mut ef, mut ds, desugar.NodeRef(x.b))
     }
 }
 
 // リテラルの要素（structの名前付き関数型のフィールドに置いた関数名はFの合併の要素）
-func efComposite(az mut Az, x ast.Node) {
+func efComposite(ef mut Ef, ds mut desugar.S, x ast.Node) {
     els := desugar.ListRef(x.b)
     mut fs := desugar.ListRef(-1)
-    mut fpk := az.pk
-    if desugar.LenL(mut az.d, els) > 0 {
-        r := desugar.ResolveType(mut az.d, az.pk, desugar.StrRef(x.a))
+    mut fpk := ef.pk
+    if desugar.LenL(mut ds, els) > 0 {
+        r := desugar.ResolveType(mut ds, ef.pk, desugar.StrRef(x.a))
         if r.kind == desugar.TopType {
-            body := node(mut az, desugar.NodeRef(node(mut az, desugar.NodeRef(r.idx)).c))
+            body := efNd(mut ds, desugar.NodeRef(efNd(mut ds, desugar.NodeRef(r.idx)).c))
             if body.kind == ast.BStruct {
                 fs = desugar.ListRef(body.a)
                 fpk = r.pkg
             }
         }
     }
-    for i <- iter.Range(0, desugar.LenL(mut az.d, els)) {
-        el := node(mut az, nat(mut az, els, i))
+    for i <- iter.Range(0, desugar.LenL(mut ds, els)) {
+        el := efNd(mut ds, efNat(mut ds, els, i))
         v := desugar.NodeRef(el.b)
-        vk := kind(mut az, v)
+        vk := efKd(mut ds, v)
         if vk == ast.EIdent || vk == ast.ESelector {
             mut d := -1
             if fs != -1 {
-                for j <- iter.Range(0, desugar.LenL(mut az.d, fs)) {
-                    fl := node(mut az, nat(mut az, fs, j))
-                    if (el.a == -1 && j == i) || (el.a != -1 && desugar.StrEq(mut az.d, desugar.StrRef(el.a), desugar.StrRef(fl.a))) {
-                        d = efNamedF(mut az, desugar.NodeRef(fl.b), fpk)
+                for j <- iter.Range(0, desugar.LenL(mut ds, fs)) {
+                    fl := efNd(mut ds, efNat(mut ds, fs, j))
+                    if (el.a == -1 && j == i) || (el.a != -1 && desugar.StrEq(mut ds, desugar.StrRef(el.a), desugar.StrRef(fl.a))) {
+                        d = efNamedF(mut ef, mut ds, desugar.NodeRef(fl.b), fpk)
                     }
                 }
             }
-            if !efName(mut az, v, d, false) && vk == ast.ESelector {
-                efExpr(mut az, desugar.NodeRef(node(mut az, v).a))
+            if !efName(mut ef, mut ds, v, d, false) && vk == ast.ESelector {
+                efExpr(mut ef, mut ds, desugar.NodeRef(efNd(mut ds, v).a))
             }
         } else {
-            efExpr(mut az, v)
+            efExpr(mut ef, mut ds, v)
         }
     }
 }
 
 // 型の式 t（package pk の文脈 — option は中身）が名前付き関数型ならその型宣言（でなければ -1）
-func efNamedF(az mut Az, t0 desugar.NodeRef, pk int) int {
+func efNamedF(ef mut Ef, ds mut desugar.S, t0 desugar.NodeRef, pk int) int {
     mut t := t0
-    while t != -1 && kind(mut az, t) == ast.TOpt {
-        t = desugar.NodeRef(node(mut az, t).a)
+    while t != -1 && efKd(mut ds, t) == ast.TOpt {
+        t = desugar.NodeRef(efNd(mut ds, t).a)
     }
-    if t == -1 || kind(mut az, t) != ast.TName {
+    if t == -1 || efKd(mut ds, t) != ast.TName {
         return -1
     }
-    return efTypeTerm(mut az, pk, desugar.StrRef(node(mut az, t).a))
+    return efTypeTerm(mut ef, mut ds, pk, desugar.StrRef(efNd(mut ds, t).a))
 }
 
 // 式 e（EIdent / ESelector — 値の位置）が名前付き関数ならその添字（でなければ -1）
-func efFnOf(az mut Az, e desugar.NodeRef) int {
-    x := node(mut az, e)
+func efFnOf(ef mut Ef, ds mut desugar.S, e desugar.NodeRef) int {
+    x := efNd(mut ds, e)
     if x.kind == ast.EIdent {
-        return desugar.ResolveFn(mut az.d, az.pk, desugar.StrRef(x.a))
+        return desugar.ResolveFn(mut ds, ef.pk, desugar.StrRef(x.a))
     }
-    if x.kind == ast.ESelector && kind(mut az, desugar.NodeRef(x.a)) == ast.EIdent {
-        return desugar.ResolveSelFn(mut az.d, az.pk, desugar.StrRef(node(mut az, desugar.NodeRef(x.a)).a), desugar.StrRef(x.b))
+    if x.kind == ast.ESelector && efKd(mut ds, desugar.NodeRef(x.a)) == ast.EIdent {
+        return desugar.ResolveSelFn(mut ds, ef.pk, desugar.StrRef(efNd(mut ds, desugar.NodeRef(x.a)).a), desugar.StrRef(x.b))
     }
     return -1
 }
 
 // 値の位置の名前 e が関数名なら記録する（d = 置いた位置の名前付き関数型〔-1 = 分からない〕・arg = 呼び出しの実引数）。関数名だったか
-func efName(az mut Az, e desugar.NodeRef, d int, arg bool) bool {
-    h := efFnOf(mut az, e)
+func efName(ef mut Ef, ds mut desugar.S, e desugar.NodeRef, d int, arg bool) bool {
+    h := efFnOf(mut ef, mut ds, e)
     if h < 0 {
         return false
     }
-    table.Push(mut az.ef.addr, h)
-    table.Push(mut az.ef.addr, d)
-    table.Push(mut az.ef.addr, int(e))
-    efEdge(mut az, efAny(mut az), h, int(e))
+    table.Push(mut ef.addr, h)
+    table.Push(mut ef.addr, d)
+    table.Push(mut ef.addr, int(e))
+    efEdge(mut ef, mut ds, efAny(mut ef, mut ds), h, int(e))
     if d >= 0 {
-        efEdge(mut az, efFNode(mut az, d), h, int(e))
+        efEdge(mut ef, mut ds, efFNode(mut ef, mut ds, d), h, int(e))
     } else {
-        efEdge(mut az, efAU(mut az), h, int(e))
+        efEdge(mut ef, mut ds, efAU(mut ef, mut ds), h, int(e))
         if arg {
-            efEdge(mut az, az.ef.cur, h, int(e))
+            efEdge(mut ef, mut ds, ef.cur, h, int(e))
         }
     }
     return true
 }
 
 // ラムダeの節を作って本体を歩き、格納場所に足す（Fの位置ならFの合併・他は囲む持ち主）。節を返す
-func efLambda(az mut Az, e desugar.NodeRef) int {
-    x := node(mut az, e)
-    id := efNode(mut az, EN_LAM, int(e))
-    owner := az.ef.cur
-    lp0 := az.ef.lpN
+func efLambda(ef mut Ef, ds mut desugar.S, e desugar.NodeRef) int {
+    x := efNd(mut ds, e)
+    id := efNode(mut ef, mut ds, EN_LAM, int(e))
+    owner := ef.cur
+    lp0 := ef.lpN
     ps := desugar.ListRef(x.a)
-    for i <- iter.Range(0, desugar.LenL(mut az.d, ps)) {
-        if table.Len(mut az.ef.lp) <= az.ef.lpN {
-            table.Push(mut az.ef.lp, 0)
+    for i <- iter.Range(0, desugar.LenL(mut ds, ps)) {
+        if table.Len(mut ef.lp) <= ef.lpN {
+            table.Push(mut ef.lp, 0)
         }
-        table.Set(mut az.ef.lp, az.ef.lpN, node(mut az, nat(mut az, ps, i)).a)
-        az.ef.lpN += 1
+        table.Set(mut ef.lp, ef.lpN, efNd(mut ds, efNat(mut ds, ps, i)).a)
+        ef.lpN += 1
     }
-    az.ef.cur = id
-    efBody(mut az, desugar.NodeRef(x.b))
-    az.ef.cur = owner
-    az.ef.lpN = lp0
-    key := desugar.LamKey(mut az.d, e)
+    ef.cur = id
+    efBody(mut ef, mut ds, desugar.NodeRef(x.b))
+    ef.cur = owner
+    ef.lpN = lp0
+    key := desugar.LamKey(mut ds, e)
     if key >= 0 {
-        efEdge(mut az, efFNode(mut az, key), id, int(e))
-        table.Push(mut az.ef.flam, id)
-        table.Push(mut az.ef.flam, key)
+        efEdge(mut ef, mut ds, efFNode(mut ef, mut ds, key), id, int(e))
+        table.Push(mut ef.flam, id)
+        table.Push(mut ef.flam, key)
     } else {
-        efEdge(mut az, owner, id, int(e))
+        efEdge(mut ef, mut ds, owner, id, int(e))
     }
-    efEdge(mut az, efAny(mut az), id, int(e))
+    efEdge(mut ef, mut ds, efAny(mut ef, mut ds), id, int(e))
     return id
 }
 
 // 名前 name が今の関数か囲むラムダの仮引数か
-func efIsParam(az mut Az, name desugar.StrRef) bool {
-    for i <- iter.Range(0, az.ef.lpN) {
-        if desugar.StrEq(mut az.d, desugar.StrRef(table.Get(mut az.ef.lp, i)), name) {
+func efIsParam(ef mut Ef, ds mut desugar.S, name desugar.StrRef) bool {
+    for i <- iter.Range(0, ef.lpN) {
+        if desugar.StrEq(mut ds, desugar.StrRef(table.Get(mut ef.lp, i)), name) {
             return true
         }
     }
-    ps := desugar.ListRef(fnDecl(mut az, az.ef.fn).c)
-    for j <- iter.Range(0, desugar.LenL(mut az.d, ps)) {
-        if desugar.StrEq(mut az.d, desugar.StrRef(node(mut az, nat(mut az, ps, j)).a), name) {
+    ps := desugar.ListRef(efDecl(mut ds, ef.fn).c)
+    for j <- iter.Range(0, desugar.LenL(mut ds, ps)) {
+        if desugar.StrEq(mut ds, desugar.StrRef(efNd(mut ds, efNat(mut ds, ps, j)).a), name) {
             return true
         }
     }
@@ -678,11 +688,11 @@ func efIsParam(az mut Az, name desugar.StrRef) bool {
 }
 
 // 名前 name を束ねたラムダの節（無ければ -1 — 後の束縛が勝つ）
-func efBound(az mut Az, name desugar.StrRef) int {
-    mut i := az.ef.lbN - 1
+func efBound(ef mut Ef, ds mut desugar.S, name desugar.StrRef) int {
+    mut i := ef.lbN - 1
     while i >= 0 {
-        if desugar.StrEq(mut az.d, desugar.StrRef(table.Get(mut az.ef.lb, i * 2)), name) {
-            return table.Get(mut az.ef.lb, i * 2 + 1)
+        if desugar.StrEq(mut ds, desugar.StrRef(table.Get(mut ef.lb, i * 2)), name) {
+            return table.Get(mut ef.lb, i * 2 + 1)
         }
         i -= 1
     }
@@ -690,136 +700,136 @@ func efBound(az mut Az, name desugar.StrRef) int {
 }
 
 // 呼び出しe（callee・実引数の列args・pipeの左辺lhs）のエフェクトを今の持ち主に足し、実引数を歩く
-func efCall(az mut Az, e desugar.NodeRef, callee desugar.NodeRef, args desugar.ListRef, lhs desugar.NodeRef) {
-    c := if kind(mut az, callee) == ast.EIndex { desugar.NodeRef(node(mut az, callee).a) } else { callee }
-    x := node(mut az, c)
-    cur := az.ef.cur
-    g := efFnOf(mut az, c)
+func efCall(ef mut Ef, ds mut desugar.S, e desugar.NodeRef, callee desugar.NodeRef, args desugar.ListRef, lhs desugar.NodeRef) {
+    c := if efKd(mut ds, callee) == ast.EIndex { desugar.NodeRef(efNd(mut ds, callee).a) } else { callee }
+    x := efNd(mut ds, c)
+    cur := ef.cur
+    g := efFnOf(mut ef, mut ds, c)
     if g >= 0 {
-        efEdge(mut az, cur, g, int(e))
+        efEdge(mut ef, mut ds, cur, g, int(e))
     } else {
-        d := desugar.FnTypeOf(mut az.d, callee)
+        d := desugar.FnTypeOf(mut ds, callee)
         if d != -1 {
-            efCallF(mut az, cur, d, int(e), 0)
-        } else if c == callee && x.kind == ast.EIdent && efLeaf(mut az, cur, desugar.StrRef(x.a), e) {
+            efCallF(mut ef, mut ds, cur, d, int(e), 0)
+        } else if c == callee && x.kind == ast.EIdent && efLeaf(mut ef, mut ds, cur, desugar.StrRef(x.a), e) {
             // 葉（組み込み・@intrinsic の鍵）
-        } else if c == callee && x.kind == ast.EIdent && efIsParam(mut az, desugar.StrRef(x.a)) {
+        } else if c == callee && x.kind == ast.EIdent && efIsParam(mut ef, mut ds, desugar.StrRef(x.a)) {
             // 匿名の関数型の仮引数: 透過（実引数は呼び出し点で数える）
-        } else if c == callee && x.kind == ast.EIdent && efBound(mut az, desugar.StrRef(x.a)) != -1 {
-            efEdge(mut az, cur, efBound(mut az, desugar.StrRef(x.a)), int(e))
-        } else if desugar.IsFnValue(mut az.d, callee) {
-            efEdge(mut az, cur, efAny(mut az), int(e))
-            table.Push(mut az.ef.te, cur)
-            table.Push(mut az.ef.te, EF_TANY)
-            az.ef.anyCalls += 1
+        } else if c == callee && x.kind == ast.EIdent && efBound(mut ef, mut ds, desugar.StrRef(x.a)) != -1 {
+            efEdge(mut ef, mut ds, cur, efBound(mut ef, mut ds, desugar.StrRef(x.a)), int(e))
+        } else if desugar.IsFnValue(mut ds, callee) {
+            efEdge(mut ef, mut ds, cur, efAny(mut ef, mut ds), int(e))
+            table.Push(mut ef.te, cur)
+            table.Push(mut ef.te, EF_TANY)
+            ef.anyCalls += 1
         }
         if x.kind != ast.EIdent {
-            efExpr(mut az, c)
+            efExpr(mut ef, mut ds, c)
         }
     }
     // cell.Updateのラムダは格納場所のロックを持ったまま走る: エフェクトなしと照合する（呼び出し点でコピーするので値の位置の表に載らない — 型宣言のマーク -2）
-    if g >= 0 && lhs == -1 && desugar.CellKey(mut az.d, g) == desugar.CELL_UPDATE && desugar.LenL(mut az.d, args) == 2 && kind(mut az, nat(mut az, args, 1)) == ast.ELambda {
-        efExpr(mut az, nat(mut az, args, 0))
-        table.Push(mut az.ef.flam, efLambda(mut az, nat(mut az, args, 1)))
-        table.Push(mut az.ef.flam, -2)
+    if g >= 0 && lhs == -1 && desugar.CellKey(mut ds, g) == desugar.CELL_UPDATE && desugar.LenL(mut ds, args) == 2 && efKd(mut ds, efNat(mut ds, args, 1)) == ast.ELambda {
+        efExpr(mut ef, mut ds, efNat(mut ds, args, 0))
+        table.Push(mut ef.flam, efLambda(mut ef, mut ds, efNat(mut ds, args, 1)))
+        table.Push(mut ef.flam, -2)
         return
     }
     // domainの本体とwhen:（Update / Read / Await — language.md 11 節「domain」）はdomainを持ったまま走る: エフェクトなしと照合する（マーク -3）。
     // 本体の中で別の domain を呼ぶと nondet が出て落ちる — 持ったまま待つ形が書けない
-    dk := if g >= 0 && lhs == -1 { desugar.DomKey(mut az.d, g) } else { 0 }
-    if dk != 0 && desugar.LenL(mut az.d, args) == (if dk == 3 { 4 } else { 2 }) {
-        efExpr(mut az, nat(mut az, args, 0))
-        for i <- iter.Range(1, desugar.LenL(mut az.d, args)) {
-            a := nat(mut az, args, i)
-            if i < 3 && kind(mut az, a) == ast.ELambda {
-                table.Push(mut az.ef.flam, efLambda(mut az, a))
-                table.Push(mut az.ef.flam, -3)
+    dk := if g >= 0 && lhs == -1 { desugar.DomKey(mut ds, g) } else { 0 }
+    if dk != 0 && desugar.LenL(mut ds, args) == (if dk == 3 { 4 } else { 2 }) {
+        efExpr(mut ef, mut ds, efNat(mut ds, args, 0))
+        for i <- iter.Range(1, desugar.LenL(mut ds, args)) {
+            a := efNat(mut ds, args, i)
+            if i < 3 && efKd(mut ds, a) == ast.ELambda {
+                table.Push(mut ef.flam, efLambda(mut ef, mut ds, a))
+                table.Push(mut ef.flam, -3)
             } else {
-                efArg(mut az, a, g, i)
+                efArg(mut ef, mut ds, a, g, i)
             }
         }
         return
     }
     // 実引数（pipe の左辺は穴の位置か先頭）
-    n := desugar.LenL(mut az.d, args)
+    n := desugar.LenL(mut ds, args)
     mut hole := false
     for i <- iter.Range(0, n) {
-        if nat(mut az, args, i) == -1 {
+        if efNat(mut ds, args, i) == -1 {
             hole = true
         }
     }
     mut j := 0
     if lhs != -1 && !hole {
-        efArg(mut az, lhs, g, 0)
+        efArg(mut ef, mut ds, lhs, g, 0)
         j = 1
     }
     for i <- iter.Range(0, n) {
-        a := nat(mut az, args, i)
-        efArg(mut az, if a == -1 { lhs } else { a }, g, j)
+        a := efNat(mut ds, args, i)
+        efArg(mut ef, mut ds, if a == -1 { lhs } else { a }, g, j)
         j += 1
     }
 }
 
 // 呼び出しの名前 name が葉（組み込みの panic / println・今の package の @intrinsic の鍵）なら to に足す
-func efLeaf(az mut Az, to int, name desugar.StrRef, e desugar.NodeRef) bool {
-    if desugar.StrIs(mut az.d, name, "$unreach") {
+func efLeaf(ef mut Ef, ds mut desugar.S, to int, name desugar.StrRef, e desugar.NodeRef) bool {
+    if desugar.StrIs(mut ds, name, "$unreach") {
         // flowxが反映した到達しない点（条件が成り立たせたnil判定の外れ）— panicのエフェクトに数えない
         return true
     }
-    if desugar.StrIs(mut az.d, name, "panic") {
-        efConst(mut az, to, loader.EffPanic, int(e))
+    if desugar.StrIs(mut ds, name, "panic") {
+        efConst(mut ef, mut ds, to, loader.EffPanic, int(e))
         return true
     }
-    if desugar.StrIs(mut az.d, name, "println") {
-        efConst(mut az, to, loader.EffIo, int(e))
-        table.Push(mut az.ef.outs, to)
-        table.Push(mut az.ef.outs, int(e))
+    if desugar.StrIs(mut ds, name, "println") {
+        efConst(mut ef, mut ds, to, loader.EffIo, int(e))
+        table.Push(mut ef.outs, to)
+        table.Push(mut ef.outs, int(e))
         return true
     }
-    code := desugar.SysKey(mut az.d, az.pk, name)
+    code := desugar.SysKey(mut ds, ef.pk, name)
     if code != 0 {
-        efConst(mut az, to, loader.IntrinsicEffects(code), int(e))
+        efConst(mut ef, mut ds, to, loader.IntrinsicEffects(code), int(e))
         return true
     }
     return false
 }
 
 // 呼び出しのj番目の実引数a（呼び先の関数g — 関数値なら -1）を歩く: 関数名なら仮引数の型で格納場所を決める
-func efArg(az mut Az, a desugar.NodeRef, g int, j int) {
-    k := kind(mut az, a)
+func efArg(ef mut Ef, ds mut desugar.S, a desugar.NodeRef, g int, j int) {
+    k := efKd(mut ds, a)
     if k != ast.EIdent && k != ast.ESelector {
-        efExpr(mut az, a)
+        efExpr(mut ef, mut ds, a)
         return
     }
     mut d := -1
     if g >= 0 {
-        ps := desugar.ListRef(fnDecl(mut az, g).c)
-        if j < desugar.LenL(mut az.d, ps) {
-            d = efNamedF(mut az, desugar.NodeRef(node(mut az, nat(mut az, ps, j)).b), desugar.FnAt(mut az.d, g).pkg)
+        ps := desugar.ListRef(efDecl(mut ds, g).c)
+        if j < desugar.LenL(mut ds, ps) {
+            d = efNamedF(mut ef, mut ds, desugar.NodeRef(efNd(mut ds, efNat(mut ds, ps, j)).b), desugar.FnAt(mut ds, g).pkg)
         }
     }
-    if !efName(mut az, a, d, true) && k == ast.ESelector {
-        efExpr(mut az, desugar.NodeRef(node(mut az, a).a))
+    if !efName(mut ef, mut ds, a, d, true) && k == ast.ESelector {
+        efExpr(mut ef, mut ds, desugar.NodeRef(efNd(mut ds, a).a))
     }
 }
 
 // ── 解き ──
 
 // 定数を立て、エフェクトを辺の逆向きに作業の列で伝える（srcのエフェクトが広がったらtoへ）
-func efSolve(az mut Az) {
-    n := az.ef.n
+func efSolve(ef mut Ef, ds mut desugar.S) {
+    n := ef.n
     mut head := table.Table[int]{}
     for i <- iter.Range(0, n) {
         table.Push(mut head, -1)
     }
-    ne := table.Len(mut az.ef.e) / 3
+    ne := table.Len(mut ef.e) / 3
     mut next := table.Table[int]{}
     for i <- iter.Range(0, ne) {
-        to := table.Get(mut az.ef.e, i * 3)
-        src := table.Get(mut az.ef.e, i * 3 + 1)
+        to := table.Get(mut ef.e, i * 3)
+        src := table.Get(mut ef.e, i * 3 + 1)
         table.Push(mut next, -1)
         if src < 0 {
-            table.Set(mut az.ef.bits, to, table.Get(mut az.ef.bits, to) | (-src - 1))
+            table.Set(mut ef.bits, to, table.Get(mut ef.bits, to) | (-src - 1))
         } else {
             table.Set(mut next, i, table.Get(mut head, src))
             table.Set(mut head, src, i)
@@ -828,7 +838,7 @@ func efSolve(az mut Az) {
     mut work := table.Table[int]{}
     mut inq := table.Table[int]{}
     for i <- iter.Range(0, n) {
-        b := table.Get(mut az.ef.bits, i)
+        b := table.Get(mut ef.bits, i)
         table.Push(mut inq, if b != 0 { 1 } else { 0 })
         if b != 0 {
             table.Push(mut work, i)
@@ -839,13 +849,13 @@ func efSolve(az mut Az) {
         s := table.Get(mut work, h)
         h += 1
         table.Set(mut inq, s, 0)
-        b := table.Get(mut az.ef.bits, s)
+        b := table.Get(mut ef.bits, s)
         mut i := table.Get(mut head, s)
         while i != -1 {
-            to := table.Get(mut az.ef.e, i * 3)
-            o := table.Get(mut az.ef.bits, to)
+            to := table.Get(mut ef.e, i * 3)
+            o := table.Get(mut ef.bits, to)
             if (o | b) != o {
-                table.Set(mut az.ef.bits, to, o | b)
+                table.Set(mut ef.bits, to, o | b)
                 if table.Get(mut inq, to) == 0 {
                     table.Set(mut inq, to, 1)
                     table.Push(mut work, to)
@@ -857,31 +867,31 @@ func efSolve(az mut Az) {
 }
 
 // 自前のエフェクトと型の名前の項を解く（本体の辺だけ — 源が関数・ラムダの辺と定数。Fの値の呼び出しの辺〔種類1〕は型の名前の項が受け持つ）
-func efSolveOwn(az mut Az) {
-    n := az.ef.n
+func efSolveOwn(ef mut Ef, ds mut desugar.S) {
+    n := ef.n
     for i <- iter.Range(0, n) {
-        table.Push(mut az.ef.own, 0)
-        table.Push(mut az.ef.tm, 0)
+        table.Push(mut ef.own, 0)
+        table.Push(mut ef.tm, 0)
     }
-    for i <- iter.Range(0, table.Len(mut az.ef.te) / 2) {
-        to := table.Get(mut az.ef.te, i * 2)
-        table.Set(mut az.ef.tm, to, table.Get(mut az.ef.tm, to) | (1 << table.Get(mut az.ef.te, i * 2 + 1)))
+    for i <- iter.Range(0, table.Len(mut ef.te) / 2) {
+        to := table.Get(mut ef.te, i * 2)
+        table.Set(mut ef.tm, to, table.Get(mut ef.tm, to) | (1 << table.Get(mut ef.te, i * 2 + 1)))
     }
     mut head := table.Table[int]{}
     for i <- iter.Range(0, n) {
         table.Push(mut head, -1)
     }
-    ne := table.Len(mut az.ef.e) / 3
+    ne := table.Len(mut ef.e) / 3
     mut next := table.Table[int]{}
     for i <- iter.Range(0, ne) {
-        to := table.Get(mut az.ef.e, i * 3)
-        src := table.Get(mut az.ef.e, i * 3 + 1)
+        to := table.Get(mut ef.e, i * 3)
+        src := table.Get(mut ef.e, i * 3 + 1)
         table.Push(mut next, -1)
-        if table.Get(mut az.ef.ek, i) == 0 {
+        if table.Get(mut ef.ek, i) == 0 {
             if src < 0 {
-                table.Set(mut az.ef.own, to, table.Get(mut az.ef.own, to) | (-src - 1))
+                table.Set(mut ef.own, to, table.Get(mut ef.own, to) | (-src - 1))
             } else {
-                k := table.Get(mut az.ef.nk, src)
+                k := table.Get(mut ef.nk, src)
                 if k == EN_FN || k == EN_LAM {
                     table.Set(mut next, i, table.Get(mut head, src))
                     table.Set(mut head, src, i)
@@ -892,7 +902,7 @@ func efSolveOwn(az mut Az) {
     mut work := table.Table[int]{}
     mut inq := table.Table[int]{}
     for i <- iter.Range(0, n) {
-        nz := table.Get(mut az.ef.own, i) != 0 || table.Get(mut az.ef.tm, i) != 0
+        nz := table.Get(mut ef.own, i) != 0 || table.Get(mut ef.tm, i) != 0
         table.Push(mut inq, if nz { 1 } else { 0 })
         if nz {
             table.Push(mut work, i)
@@ -903,16 +913,16 @@ func efSolveOwn(az mut Az) {
         s := table.Get(mut work, h)
         h += 1
         table.Set(mut inq, s, 0)
-        b := table.Get(mut az.ef.own, s)
-        m := table.Get(mut az.ef.tm, s)
+        b := table.Get(mut ef.own, s)
+        m := table.Get(mut ef.tm, s)
         mut i := table.Get(mut head, s)
         while i != -1 {
-            to := table.Get(mut az.ef.e, i * 3)
-            o := table.Get(mut az.ef.own, to)
-            om := table.Get(mut az.ef.tm, to)
+            to := table.Get(mut ef.e, i * 3)
+            o := table.Get(mut ef.own, to)
+            om := table.Get(mut ef.tm, to)
             if (o | b) != o || (om | m) != om {
-                table.Set(mut az.ef.own, to, o | b)
-                table.Set(mut az.ef.tm, to, om | m)
+                table.Set(mut ef.own, to, o | b)
+                table.Set(mut ef.tm, to, om | m)
                 if table.Get(mut inq, to) == 0 {
                     table.Set(mut inq, to, 1)
                     table.Push(mut work, to)
@@ -924,33 +934,33 @@ func efSolveOwn(az mut Az) {
 }
 
 // 関数 fi が宣言を強制される std の公開関数か（本体あり・std/internal の外・_test.sober の外 — language.md 12 節「関数のエフェクトの宣言」の強制）
-func efEnforced(az mut Az, fi int) bool {
-    fd := fnDecl(mut az, fi)
-    pk := desugar.FnAt(mut az.d, fi).pkg
-    if desugar.NodeRef(fd.e) == -1 || !desugar.IsStdPkg(mut az.d, pk) || !isPublic(mut az, desugar.StrRef(fd.a)) {
+func efEnforced(ef mut Ef, ds mut desugar.S, fi int) bool {
+    fd := efDecl(mut ds, fi)
+    pk := desugar.FnAt(mut ds, fi).pkg
+    if desugar.NodeRef(fd.e) == -1 || !desugar.IsStdPkg(mut ds, pk) || !efPub(mut ds, desugar.StrRef(fd.a)) {
         return false
     }
-    f := desugar.FileOf(mut az.d, desugar.FnAt(mut az.d, fi).node)
-    if f >= 0 && f < table.Len(mut az.ef.tst) && table.Get(mut az.ef.tst, f) == 1 {
+    f := desugar.FileOf(mut ds, desugar.FnAt(mut ds, fi).node)
+    if f >= 0 && f < table.Len(mut ef.tst) && table.Get(mut ef.tst, f) == 1 {
         return false
     }
-    p := str(mut az, desugar.PkgPath(mut az.d, pk))
+    p := efStr(mut ds, desugar.PkgPath(mut ds, pk))
     return !strings.HasPrefix(p, "std/internal/") && !strings.Contains(p, "/internal/") && p != "std/internal"
 }
 
 // 関数fiの正規形の宣言（`@effects(語…, 型…)` — 自前のエフェクトの語〔契約のある型の値の呼び出しは契約の語〕と、届く契約の無い型の名前の項。ANYに届く・項の名前が引けなければ "" = 書けない）
-func efCanon(az mut Az, fi int) string {
-    m := table.Get(mut az.ef.tm, fi)
+func efCanon(ef mut Ef, ds mut desugar.S, fi int) string {
+    m := table.Get(mut ef.tm, fi)
     if (m & (1 << EF_TANY)) != 0 {
         return ""
     }
-    pk := desugar.FnAt(mut az.d, fi).pkg
-    mut s := efWordsStr(table.Get(mut az.ef.own, fi))
-    for i <- iter.Range(0, table.Len(mut az.ef.tdecl)) {
+    pk := desugar.FnAt(mut ds, fi).pkg
+    mut s := efWordsStr(table.Get(mut ef.own, fi))
+    for i <- iter.Range(0, table.Len(mut ef.tdecl)) {
         if i < EF_TMAX && (m & (1 << i)) != 0 {
-            d := table.Get(mut az.ef.tdecl, i)
-            tl, tt, tpk := desugar.FnTypeEffects(mut az.d, desugar.NodeRef(d))
-            nm := if tpk == pk { fnTyName(mut az, d) } else { qualOf(str(mut az, desugar.PkgPath(mut az.d, tpk))) + "." + fnTyName(mut az, d) }
+            d := table.Get(mut ef.tdecl, i)
+            tl, tt, tpk := desugar.FnTypeEffects(mut ds, desugar.NodeRef(d))
+            nm := if tpk == pk { efTyName(mut ds, d) } else { qualOf(efStr(mut ds, desugar.PkgPath(mut ds, tpk))) + "." + efTyName(mut ds, d) }
             s = if s == "" { nm } else { s + ", " + nm }
         }
     }
@@ -958,16 +968,16 @@ func efCanon(az mut Az, fi int) string {
 }
 
 // 項の列 l（package pk の文脈）の型の名前の項の型宣言の集合が、届く型の名前の項 m と同じか
-func efTermsEq(az mut Az, pk int, l desugar.ListRef, m int) bool {
+func efTermsEq(ef mut Ef, ds mut desugar.S, pk int, l desugar.ListRef, m int) bool {
     mut got := 0
-    for j <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-        T := efTypeTerm(mut az, pk, desugar.StrRef(desugar.LatI(mut az.d, l, j)))
+    for j <- iter.Range(0, desugar.LenL(mut ds, l)) {
+        T := efTypeTerm(mut ef, mut ds, pk, desugar.StrRef(desugar.LatI(mut ds, l, j)))
         if T != -1 {
             mut i := 0
-            while i < table.Len(mut az.ef.tdecl) && table.Get(mut az.ef.tdecl, i) != T {
+            while i < table.Len(mut ef.tdecl) && table.Get(mut ef.tdecl, i) != T {
                 i += 1
             }
-            if i >= EF_TMAX || i == table.Len(mut az.ef.tdecl) {
+            if i >= EF_TMAX || i == table.Len(mut ef.tdecl) {
                 return false
             }
             got = got | (1 << i)
@@ -979,84 +989,116 @@ func efTermsEq(az mut Az, pk int, l desugar.ListRef, m int) bool {
 // ── 照合 ──
 
 // 宣言の項・導出 ⊆ 宣言・F の位置の値 ⊆ F の契約を照合する
-func efCheck(az mut Az) {
-    for fi <- iter.Range(0, az.nfn) {
-        fd := fnDecl(mut az, fi)
-        l, t := desugar.FuncEffects(mut az.d, fd)
+func efCheck(ef mut Ef, ds mut desugar.S) {
+    for fi <- iter.Range(0, ef.nfn) {
+        fd := efDecl(mut ds, fi)
+        l, t := desugar.FuncEffects(mut ds, fd)
         if l != -1 {
-            pk := desugar.FnAt(mut az.d, fi).pkg
-            bad := efBad(mut az, pk, l)
-            at := desugar.FnAt(mut az.d, fi).node
+            pk := desugar.FnAt(mut ds, fi).pkg
+            bad := efBad(mut ef, mut ds, pk, l)
+            at := desugar.FnAt(mut ds, fi).node
             if bad != -1 {
-                report(mut az, MEffAnn, at, desugar.NodeRef(bad))
+                efReport(mut ef, MEffAnn, at, desugar.NodeRef(bad))
             } else if desugar.NodeRef(fd.e) != -1 {
-                allow := efAllowed(mut az, pk, l, 0)
-                miss := table.Get(mut az.ef.bits, fi) & ^allow
+                allow := efAllowed(mut ef, mut ds, pk, l, 0)
+                miss := table.Get(mut ef.bits, fi) & ^allow
                 if miss != 0 {
-                    report(mut az, MEffLeak, at, desugar.NodeRef(efViol(mut az, fi, miss, allow, -1)))
-                } else if efEnforced(mut az, fi) && !efNeg(mut az, l) && (efWords(mut az, l) != table.Get(mut az.ef.own, fi) || !efTermsEq(mut az, pk, l, table.Get(mut az.ef.tm, fi))) {
+                    efReport(mut ef, MEffLeak, at, desugar.NodeRef(efViol(mut ef, mut ds, fi, miss, allow, -1)))
+                } else if efEnforced(mut ef, mut ds, fi) && !efNeg(mut ef, mut ds, l) && (efWords(mut ef, mut ds, l) != table.Get(mut ef.own, fi) || !efTermsEq(mut ef, mut ds, pk, l, table.Get(mut ef.tm, fi))) {
                     // 強制の掛かる正の列挙は正規形（自前の語 + 届く契約の無い型の名前の項）と等しい（tightness — 古い宣言は fix が書き直す。契約のある型の名前の項は書けない — 契約の語と冗長）
-                    report(mut az, MEffStale, at, desugar.NodeRef(fi))
+                    efReport(mut ef, MEffStale, at, desugar.NodeRef(fi))
                 }
             }
-        } else if efEnforced(mut az, fi) {
-            report(mut az, MEffMissing, desugar.FnAt(mut az.d, fi).node, desugar.NodeRef(fi))
+        } else if efEnforced(mut ef, mut ds, fi) {
+            efReport(mut ef, MEffMissing, desugar.FnAt(mut ds, fi).node, desugar.NodeRef(fi))
         }
     }
-    for f <- iter.Range(0, desugar.Nfile(mut az.d)) {
-        ts := desugar.ListRef(desugar.NodeOf(mut az.d, desugar.FileRoot(mut az.d, f)).c)
-        for i <- iter.Range(0, desugar.LenL(mut az.d, ts)) {
-            td := nat(mut az, ts, i)
-            if kind(mut az, desugar.NodeRef(node(mut az, td).c)) == ast.BFunc {
-                l, t, pk := desugar.FnTypeEffects(mut az.d, td)
-                bad := if l == -1 { -1 } else { efBad(mut az, pk, l) }
+    for f <- iter.Range(0, desugar.Nfile(mut ds)) {
+        ts := desugar.ListRef(desugar.NodeOf(mut ds, desugar.FileRoot(mut ds, f)).c)
+        for i <- iter.Range(0, desugar.LenL(mut ds, ts)) {
+            td := efNat(mut ds, ts, i)
+            if efKd(mut ds, desugar.NodeRef(efNd(mut ds, td).c)) == ast.BFunc {
+                l, t, pk := desugar.FnTypeEffects(mut ds, td)
+                bad := if l == -1 { -1 } else { efBad(mut ef, mut ds, pk, l) }
                 if bad != -1 {
-                    report(mut az, MEffAnn, td, desugar.NodeRef(bad))
+                    efReport(mut ef, MEffAnn, td, desugar.NodeRef(bad))
                 }
             }
         }
     }
     // F の位置のラムダ・関数名（契約のある F だけ）
-    for i <- iter.Range(0, table.Len(mut az.ef.flam) / 2) {
-        id := table.Get(mut az.ef.flam, i * 2)
-        efFnCheck(mut az, id, table.Get(mut az.ef.flam, i * 2 + 1), table.Get(mut az.ef.nref, id))
+    for i <- iter.Range(0, table.Len(mut ef.flam) / 2) {
+        id := table.Get(mut ef.flam, i * 2)
+        efFnCheck(mut ef, mut ds, id, table.Get(mut ef.flam, i * 2 + 1), table.Get(mut ef.nref, id))
     }
-    for i <- iter.Range(0, table.Len(mut az.ef.addr) / 3) {
-        d := table.Get(mut az.ef.addr, i * 3 + 1)
+    for i <- iter.Range(0, table.Len(mut ef.addr) / 3) {
+        d := table.Get(mut ef.addr, i * 3 + 1)
         if d >= 0 {
-            efFnCheck(mut az, table.Get(mut az.ef.addr, i * 3), d, table.Get(mut az.ef.addr, i * 3 + 2))
+            efFnCheck(mut ef, mut ds, table.Get(mut ef.addr, i * 3), d, table.Get(mut ef.addr, i * 3 + 2))
         }
     }
 }
 
+// domainの本体（とwhen:）が待ちうるなら断る: domainを持ったまま待つと、相手が同じdomainを待つときにデッドロックする
+func efHoldCheck(ef mut Ef, ds mut desugar.S) {
+    for i <- iter.Range(0, table.Len(mut ef.flam) / 2) {
+        id := table.Get(mut ef.flam, i * 2)
+        b := table.Get(mut ef.bits, id)
+        if table.Get(mut ef.flam, i * 2 + 1) == -3 && (b & (loader.EffBlock | EF_DOM)) != 0 {
+            // 文はcheckの照合（efFnCheck）と同じものを出す
+            efReport(mut ef, MEffFnLeak, desugar.NodeRef(table.Get(mut ef.nref, id)), desugar.NodeRef(efViol(mut ef, mut ds, id, b & ^(loader.EffObs | EF_DOM), loader.EffObs, -3)))
+        }
+    }
+}
+
+// domainの本体の健全性の規則を掛けて指摘の数を返す（`sober build` の入口 — FreezeCountと同じく、lowerの表の上で走る）。
+// domainの本体を持たないプログラムでは導出を走らせない
+func HoldCount(ds mut desugar.S, p loader.Program) int {
+    if !desugar.HasDomCall(mut ds) {
+        return 0
+    }
+    mut ef := Ef{hold: true}
+    holdRun(mut ef, mut ds, p)
+    return table.Len(mut ef.out) / 3
+}
+
+// domainの本体の待ちの導出と照合（指摘は ef.out）
+func holdRun(ef mut Ef, ds mut desugar.S, p loader.Program) {
+    ef.hold = true
+    if desugar.HasDomCall(mut ds) {
+        efRun(mut ef, mut ds, p)
+        efHoldCheck(mut ef, mut ds)
+    }
+}
+
 // F の位置の値（節 id・置いた節 at）を F の契約と照合する
-func efFnCheck(az mut Az, id int, d int, at int) {
+func efFnCheck(ef mut Ef, ds mut desugar.S, id int, d int, at int) {
     if d == -2 || d == -3 {
-        miss := table.Get(mut az.ef.bits, id) & ^loader.EffObs
+        miss := table.Get(mut ef.bits, id) & ^loader.EffObs
         if miss != 0 {
-            report(mut az, MEffFnLeak, desugar.NodeRef(at), desugar.NodeRef(efViol(mut az, id, miss, loader.EffObs, d)))
+            efReport(mut ef, MEffFnLeak, desugar.NodeRef(at), desugar.NodeRef(efViol(mut ef, mut ds, id, miss, loader.EffObs, d)))
         }
         return
     }
-    l, t, pk := desugar.FnTypeEffects(mut az.d, desugar.NodeRef(d))
-    if l == -1 || efBad(mut az, pk, l) != -1 {
+    l, t, pk := desugar.FnTypeEffects(mut ds, desugar.NodeRef(d))
+    if l == -1 || efBad(mut ef, mut ds, pk, l) != -1 {
         return
     }
-    allow := efAllowed(mut az, pk, l, 0)
-    miss := table.Get(mut az.ef.bits, id) & ^allow
+    allow := efAllowed(mut ef, mut ds, pk, l, 0)
+    miss := table.Get(mut ef.bits, id) & ^allow
     if miss != 0 {
-        report(mut az, MEffFnLeak, desugar.NodeRef(at), desugar.NodeRef(efViol(mut az, id, miss, allow, d)))
+        efReport(mut ef, MEffFnLeak, desugar.NodeRef(at), desugar.NodeRef(efViol(mut ef, mut ds, id, miss, allow, d)))
     }
 }
 
 const EV_W = 4  // 違反の記録の幅 [節, 漏れたビット, 許容, 型宣言（関数の宣言の漏れは -1）]
 
-func efViol(az mut Az, id int, miss int, allow int, d int) int {
-    v := table.Len(mut az.ef.viol) / EV_W
-    table.Push(mut az.ef.viol, id)
-    table.Push(mut az.ef.viol, miss)
-    table.Push(mut az.ef.viol, allow)
-    table.Push(mut az.ef.viol, d)
+func efViol(ef mut Ef, ds mut desugar.S, id int, miss int, allow int, d int) int {
+    v := table.Len(mut ef.viol) / EV_W
+    table.Push(mut ef.viol, id)
+    table.Push(mut ef.viol, miss)
+    table.Push(mut ef.viol, allow)
+    table.Push(mut ef.viol, d)
     return v
 }
 
@@ -1084,13 +1126,13 @@ func efBitsStr(b int) string {
 }
 
 // 節idにエフェクトbのどれかを持ち込んだ最初の辺の綴り（指摘のチェーンの1段目）
-func efFirst(az mut Az, id int, b int) string {
-    for i <- iter.Range(0, table.Len(mut az.ef.e) / 3) {
-        if table.Get(mut az.ef.e, i * 3) == id {
-            src := table.Get(mut az.ef.e, i * 3 + 1)
-            sb := if src < 0 { -src - 1 } else { table.Get(mut az.ef.bits, src) }
+func efFirst(ef mut Ef, ds mut desugar.S, id int, b int) string {
+    for i <- iter.Range(0, table.Len(mut ef.e) / 3) {
+        if table.Get(mut ef.e, i * 3) == id {
+            src := table.Get(mut ef.e, i * 3 + 1)
+            sb := if src < 0 { -src - 1 } else { table.Get(mut ef.bits, src) }
             if (sb & b) != 0 {
-                return efEdgeStr(mut az, src, desugar.NodeRef(table.Get(mut az.ef.e, i * 3 + 2)))
+                return efEdgeStr(mut ef, mut ds, src, desugar.NodeRef(table.Get(mut ef.e, i * 3 + 2)))
             }
         }
     }
@@ -1098,53 +1140,53 @@ func efFirst(az mut Az, id int, b int) string {
 }
 
 // 辺の源 src（at = 寄与した節）の綴り
-func efEdgeStr(az mut Az, src int, at desugar.NodeRef) string {
-    if src >= 0 && src < az.nfn {
-        return "the call of '${fnName(mut az, src)}'"
+func efEdgeStr(ef mut Ef, ds mut desugar.S, src int, at desugar.NodeRef) string {
+    if src >= 0 && src < ef.nfn {
+        return "the call of '${efFnName(mut ds, src)}'"
     }
-    if src >= 0 && table.Get(mut az.ef.nk, src) == EN_LAM {
+    if src >= 0 && table.Get(mut ef.nk, src) == EN_LAM {
         return "a function literal in its body (a lambda passed to a parameter of anonymous function type, or bound to a local name, is transparent)"
     }
-    if src >= 0 && table.Get(mut az.ef.nk, src) == EN_F {
-        return "a call through a value of type '${fnTyName(mut az, table.Get(mut az.ef.nref, src))}'"
+    if src >= 0 && table.Get(mut ef.nk, src) == EN_F {
+        return "a call through a value of type '${efTyName(mut ds, table.Get(mut ef.nref, src))}'"
     }
     if src >= 0 {
         return "a call through a function value (the effects of every function value in the program)"
     }
-    k := kind(mut az, at)
+    k := efKd(mut ds, at)
     if k == ast.ECall || k == ast.EPipe {
-        x := node(mut az, at)
+        x := efNd(mut ds, at)
         c := desugar.NodeRef(if k == ast.ECall { x.a } else { x.b })
-        cx := node(mut az, if kind(mut az, c) == ast.EIndex { desugar.NodeRef(node(mut az, c).a) } else { c })
+        cx := efNd(mut ds, if efKd(mut ds, c) == ast.EIndex { desugar.NodeRef(efNd(mut ds, c).a) } else { c })
         if cx.kind == ast.EIdent {
-            return "the call of '${str(mut az, desugar.StrRef(cx.a))}'"
+            return "the call of '${efStr(mut ds, desugar.StrRef(cx.a))}'"
         }
-        d := desugar.FnTypeOf(mut az.d, c)
+        d := desugar.FnTypeOf(mut ds, c)
         if d != -1 {
-            return "a call through a value of type '${fnTyName(mut az, d)}'"
+            return "a call through a value of type '${efTyName(mut ds, d)}'"
         }
-        if cx.kind == ast.ESelector && kind(mut az, desugar.NodeRef(cx.a)) == ast.EIdent {
-            return "the call of '${str(mut az, desugar.StrRef(node(mut az, desugar.NodeRef(cx.a)).a))}.${str(mut az, desugar.StrRef(cx.b))}'"
+        if cx.kind == ast.ESelector && efKd(mut ds, desugar.NodeRef(cx.a)) == ast.EIdent {
+            return "the call of '${efStr(mut ds, desugar.StrRef(efNd(mut ds, desugar.NodeRef(cx.a)).a))}.${efStr(mut ds, desugar.StrRef(cx.b))}'"
         }
     }
     return "its declaration"
 }
 
 // エフェクトの指摘の本文
-func efMessage(az mut Az, k int, at desugar.NodeRef, x int) string {
+func efMessage(ef mut Ef, ds mut desugar.S, k int, at desugar.NodeRef, x int) string {
     if k == MEffAnn {
         j := x % 4096
         c := x / 4096
-        fd := node(mut az, at)
+        fd := efNd(mut ds, at)
         mut l := desugar.ListRef(-1)
         if fd.kind == ast.KFuncDecl {
-            l1, t1 := desugar.FuncEffects(mut az.d, fd)
+            l1, t1 := desugar.FuncEffects(mut ds, fd)
             l = l1
         } else {
-            l2, t2, p2 := desugar.FnTypeEffects(mut az.d, at)
+            l2, t2, p2 := desugar.FnTypeEffects(mut ds, at)
             l = l2
         }
-        item := str(mut az, desugar.StrRef(desugar.LatI(mut az.d, l, j)))
+        item := efStr(mut ds, desugar.StrRef(desugar.LatI(mut ds, l, j)))
         return if c == 1 {
             "@effects is either all positive (`@effects(io, block)`) or all negated (`@effects(!io)`): '${item}' mixes the two"
         } else if c == 2 {
@@ -1156,44 +1198,99 @@ func efMessage(az mut Az, k int, at desugar.NodeRef, x int) string {
         }
     }
     if k == MEffMissing || k == MEffStale {
-        c := efCanon(mut az, x)
+        c := efCanon(mut ef, mut ds, x)
         fix := if c == "" { " (its effects reach a call through an anonymous function value — they cannot be declared; give the value a named function type)" } else { ": write `${c}` (sober fix --effects --std <dir>)" }
         return if k == MEffMissing {
-            "public std function '${fnName(mut az, x)}' has no @effects${fix}"
+            "public std function '${efFnName(mut ds, x)}' has no @effects${fix}"
         } else {
-            "@effects of public std function '${fnName(mut az, x)}' is not its derived form${fix}"
+            "@effects of public std function '${efFnName(mut ds, x)}' is not its derived form${fix}"
         }
     }
-    id := table.Get(mut az.ef.viol, x * EV_W)
-    miss := table.Get(mut az.ef.viol, x * EV_W + 1)
-    allow := table.Get(mut az.ef.viol, x * EV_W + 2)
-    via := efFirst(mut az, id, miss)
+    id := table.Get(mut ef.viol, x * EV_W)
+    miss := table.Get(mut ef.viol, x * EV_W + 1)
+    allow := table.Get(mut ef.viol, x * EV_W + 2)
+    via := efFirst(mut ef, mut ds, id, miss)
     if k == MEffFnLeak {
-        d := table.Get(mut az.ef.viol, x * EV_W + 3)
+        d := table.Get(mut ef.viol, x * EV_W + 3)
         if d == -2 {
             return "the function given to cell.Update may have the effect ${efBitsStr(miss)} via ${via}: it runs holding the cell's lock, so it has no effects"
         }
         if d == -3 {
             return "the body of a domain call (task.Update / task.Read / task.Await and its when:) may have the effect ${efBitsStr(miss)} via ${via}: it runs holding the domain, so it has no effects (no waiting, no io, no other domain, no explicit panic)"
         }
-        return "this function value of type '${fnTyName(mut az, d)}' may have the effect ${efBitsStr(miss)} via ${via}, which the @effects of '${fnTyName(mut az, d)}' does not allow (allowed: ${efBitsStr(allow & ^loader.EffObs)})"
+        return "this function value of type '${efTyName(mut ds, d)}' may have the effect ${efBitsStr(miss)} via ${via}, which the @effects of '${efTyName(mut ds, d)}' does not allow (allowed: ${efBitsStr(allow & ^loader.EffObs)})"
     }
-    return "'${fnName(mut az, id)}' may have the effect ${efBitsStr(miss)} via ${via}, which its @effects does not allow (allowed: ${efBitsStr(allow & ^loader.EffObs)})"
+    return "'${efFnName(mut ds, id)}' may have the effect ${efBitsStr(miss)} via ${via}, which its @effects does not allow (allowed: ${efBitsStr(allow & ^loader.EffObs)})"
 }
 
 // エフェクトの指摘の位置（宣言の項・漏れ = `@` の字句・Fの値 = 置いた節）
-func efPos(az mut Az, k int, at desugar.NodeRef) diag.Pos {
-    pos := desugar.PosOf(mut az.d, at)
+func efPos(ef mut Ef, ds mut desugar.S, k int, at desugar.NodeRef) diag.Pos {
+    pos := desugar.PosOf(mut ds, at)
     if k == MEffFnLeak || k == MEffMissing {
         return pos
     }
-    fd := node(mut az, at)
+    fd := efNd(mut ds, at)
     if fd.kind == ast.KFuncDecl {
-        l, t := desugar.FuncEffects(mut az.d, fd)
+        l, t := desugar.FuncEffects(mut ds, fd)
         return diag.Pos{file: pos.file, tok: t}
     }
-    l, t, pk := desugar.FnTypeEffects(mut az.d, at)
+    l, t, pk := desugar.FnTypeEffects(mut ds, at)
     return diag.Pos{file: pos.file, tok: t}
+}
+
+// ── 表層型の表の読み（Azを持たずに走るので、analyzer.soberの小道具と同じ形をdsの上に置く） ──
+
+func efNat(ds mut desugar.S, l desugar.ListRef, i int) desugar.NodeRef {
+    return desugar.NodeRef(desugar.LatI(mut ds, l, i))
+}
+
+func efNd(ds mut desugar.S, n desugar.NodeRef) ast.Node {
+    return desugar.NodeOf(mut ds, n)
+}
+
+func efKd(ds mut desugar.S, n desugar.NodeRef) int {
+    return desugar.KindN(mut ds, n)
+}
+
+func efStr(ds mut desugar.S, s desugar.StrRef) string {
+    return fzStr(mut ds, s)
+}
+
+func efDecl(ds mut desugar.S, fi int) ast.Node {
+    return efNd(mut ds, desugar.FnAt(mut ds, fi).node)
+}
+
+func efPub(ds mut desugar.S, s desugar.StrRef) bool {
+    c := desugar.Dat(mut ds, int(s) + 1)
+    return desugar.Dat(mut ds, int(s)) > 0 && c >= 'A' && c <= 'Z'
+}
+
+func efFnName(ds mut desugar.S, fi int) string {
+    nm := efStr(mut ds, desugar.StrRef(efDecl(mut ds, fi).a))
+    // print.Logの合成の書き手（loader/logshape.sober）は、呼び出し点の綴りで示す
+    if strings.HasPrefix(nm, "$logTop_") {
+        return "print.Log"
+    }
+    return "${efStr(mut ds, desugar.PkgPath(mut ds, desugar.FnAt(mut ds, fi).pkg))}.${nm}"
+}
+
+func efTyName(ds mut desugar.S, decl int) string {
+    return efStr(mut ds, desugar.StrRef(efNd(mut ds, desugar.NodeRef(decl)).a))
+}
+
+func efReport(ef mut Ef, k int, at desugar.NodeRef, x desugar.NodeRef) {
+    table.Push(mut ef.out, k)
+    table.Push(mut ef.out, int(at))
+    table.Push(mut ef.out, int(x))
+}
+
+// 導出の指摘と関数の数をAzへ移す
+func efDrain(az mut Az) {
+    az.nfn = az.ef.nfn
+    for i <- iter.Range(0, table.Len(mut az.ef.out)) {
+        table.Push(mut az.out, table.Get(mut az.ef.out, i))
+    }
+    az.ef.out = table.Table[int]{}
 }
 
 // ── dump ──
@@ -1216,12 +1313,14 @@ func EffectsDump(p loader.Program) []Finding {
 
 // EffectsDumpの表（namesが空）か、namesの関数ごとのエフェクトの綴りをwhatに持つ列（EffectsOf — 位置なし・名前の順）。Azの枠は大きいので1本に
 func efTable(p loader.Program, names []string) []Finding {
-    mut az := Az{d: desugar.S{}, pk: 0, out: table.Table[int]{}, ok: table.Table[int]{}, nfn: 0, nerr: 0, er: Eng{sets: table.Table[int]{}, rhead: table.Table[int]{}, rnode: table.Table[int]{}, work: table.Table[int]{}, inq: table.Table[int]{}, env: table.Table[int]{}, envN: 0, envChanged: false},
+    mut az := Az{d: desugar.S{}, lt: LsTab{w: table.Table[int]{}, next: table.Table[int]{}, head: table.Table[int]{}, mhead: table.Table[int]{}, mnext: table.Table[int]{}, mka: table.Table[int]{}, mkb: table.Table[int]{}, mval: table.Table[int]{}}, pk: 0, out: table.Table[int]{}, ok: table.Table[int]{}, nfn: 0, nerr: 0, er: Eng{sets: table.Table[int]{}, rhead: table.Table[int]{}, rnode: table.Table[int]{}, work: table.Table[int]{}, inq: table.Table[int]{}, env: table.Table[int]{}, envN: 0, envChanged: false},
         pbase: table.Table[int]{}, errfn: table.Table[int]{},
-        ffield: table.Table[int]{}, cur: 0, rec: false, sw: table.Table[int]{}, unknown: 0, walks: 0, declared: table.Table[int]{}, swpk: table.Table[int]{}, swarms: table.Table[int]{}, lit: table.Table[int]{}, wins: table.Table[int]{}, winN: 0, winBase: 0, flowBase: 0, cand: table.Table[int]{}, dflow: table.Table[int]{}, trySink: 0, lamf: table.Table[int]{}, lamFN: 0, lamBase: 0, lamCand: 0, lamck: table.Table[int]{}, sv: Sv{on: false, rec: false, natom: 0, atoms: table.Table[int]{}, resBase: 0, sinkBase: 0, pbase: table.Table[int]{}, npar: 0, pinBase: 0, secp: table.Table[int]{}, rpos: table.Table[int]{}, nres: 0, mres: table.Table[int]{}, mresN: 0, sinkAt: table.Table[int]{}, sinkK: table.Table[int]{}, fl: table.Table[int]{}, flBase: 0, hk: table.Table[int]{}, cons: table.Table[int]{}, lamIn: LSet{lo: 0, hi: 0}, viol: table.Table[int]{}, walks: 0, touch: table.Table[int]{}, pe: table.Table[int]{}, peN: 0, al: table.Table[int]{}, alN: 0, fmh: table.Table[int]{}, fm: table.Table[int]{}, fbn: table.Table[int]{}, mal: table.Table[int]{}, malN: 0, nodump: false, bind: false, og: false, effBase: 0, effHit: false, catom: -1, shMask: 0, oMask: 0, mountFn: -1, shv: table.Table[int]{}, shf: table.Table[int]{}, ftn: table.Table[int]{}, ov: table.Table[int]{}, credf: table.Table[int]{}, stMask: 0, kMask: 0, pers: table.Table[int]{}, kwit: table.Table[int]{}}, ef: Ef{n: 0, nk: table.Table[int]{}, nref: table.Table[int]{}, bits: table.Table[int]{}, e: table.Table[int]{}, fnodes: table.Table[int]{}, fn: 0, cur: 0, lp: table.Table[int]{}, lpN: 0, lb: table.Table[int]{}, lbN: 0, addr: table.Table[int]{}, flam: table.Table[int]{}, viol: table.Table[int]{}, anyCalls: 0, ek: table.Table[int]{}, own: table.Table[int]{}, tm: table.Table[int]{}, tdecl: table.Table[int]{}, te: table.Table[int]{}, ekind: 0, tst: table.Table[int]{}, fcall: table.Table[int]{}, outs: table.Table[int]{}}}
+        ffield: table.Table[int]{}, cur: 0, rec: false, sw: table.Table[int]{}, unknown: 0, walks: 0, declared: table.Table[int]{}, swpk: table.Table[int]{}, swarms: table.Table[int]{}, lit: table.Table[int]{}, wins: table.Table[int]{}, winN: 0, winBase: 0, flowBase: 0, cand: table.Table[int]{}, dflow: table.Table[int]{}, trySink: 0, lamf: table.Table[int]{}, lamFN: 0, lamBase: 0, lamCand: 0, lamck: table.Table[int]{}, sv: Sv{on: false, rec: false, natom: 0, atoms: table.Table[int]{}, resBase: 0, sinkBase: 0, pbase: table.Table[int]{}, npar: 0, pinBase: 0, secp: table.Table[int]{}, rpos: table.Table[int]{}, nres: 0, mres: table.Table[int]{}, mresN: 0, sinkAt: table.Table[int]{}, sinkK: table.Table[int]{}, fl: table.Table[int]{}, flBase: 0, hk: table.Table[int]{}, cons: table.Table[int]{}, lamIn: lsNone(), viol: table.Table[int]{}, walks: 0, touch: table.Table[int]{}, pe: table.Table[int]{}, peN: 0, al: table.Table[int]{}, alN: 0, fmh: table.Table[int]{}, fm: table.Table[int]{}, fbn: table.Table[int]{}, mal: table.Table[int]{}, malN: 0, nodump: false, bind: false, og: false, effBase: 0, effHit: false, catom: -1, shMask: 0, oMask: 0, mountFn: -1, shv: table.Table[int]{}, shf: table.Table[int]{}, ftn: table.Table[int]{}, ov: table.Table[int]{}, credf: table.Table[int]{}, stMask: 0, kMask: 0, pers: table.Table[int]{}, kwit: table.Table[int]{}}, ef: Ef{n: 0, nk: table.Table[int]{}, nref: table.Table[int]{}, bits: table.Table[int]{}, e: table.Table[int]{}, fnodes: table.Table[int]{}, fn: 0, cur: 0, lp: table.Table[int]{}, lpN: 0, lb: table.Table[int]{}, lbN: 0, addr: table.Table[int]{}, flam: table.Table[int]{}, viol: table.Table[int]{}, anyCalls: 0, ek: table.Table[int]{}, own: table.Table[int]{}, tm: table.Table[int]{}, tdecl: table.Table[int]{}, te: table.Table[int]{}, ekind: 0, tst: table.Table[int]{}, fcall: table.Table[int]{}, outs: table.Table[int]{}}}
+    lsTabInit(mut az.lt)
     desugar.Typed(mut az.d, p)
-    efRun(mut az, p)
-    efCheck(mut az)
+    efRun(mut az.ef, mut az.d, p)
+    efCheck(mut az.ef, mut az.d)
+    efDrain(mut az)
     if len(names) > 0 {
         mut named := mut []Finding{}
         for k <- iter.Range(0, len(names)) {
@@ -1267,9 +1366,9 @@ func efTable(p loader.Program, names []string) []Finding {
         if k == MEffAnn || k == MEffLeak || k == MEffFnLeak || k == MEffMissing || k == MEffStale {
             nv += 1
             at := desugar.NodeRef(table.Get(mut az.out, i * 3 + 1))
-            fs = append(fs, Finding{warn: false, at: efPos(mut az, k, at), what: "violation ${efMessage(mut az, k, at, table.Get(mut az.out, i * 3 + 2))}"})
+            fs = append(fs, Finding{warn: false, at: efPos(mut az.ef, mut az.d, k, at), what: "violation ${efMessage(mut az.ef, mut az.d, k, at, table.Get(mut az.out, i * 3 + 2))}"})
         }
     }
-    fs = append(fs, Finding{warn: false, at: diag.None(), what: "summary fns=${az.nfn} lambdas=${nlam} edges=${table.Len(mut az.ef.e) / 3} any=${efBitsStr(table.Get(mut az.ef.bits, efAny(mut az)))} any-calls=${az.ef.anyCalls} fvalues=${table.Len(mut az.ef.addr) / 3} declared=${ndecl} violations=${nv}"})
+    fs = append(fs, Finding{warn: false, at: diag.None(), what: "summary fns=${az.nfn} lambdas=${nlam} edges=${table.Len(mut az.ef.e) / 3} any=${efBitsStr(table.Get(mut az.ef.bits, efAny(mut az.ef, mut az.d)))} any-calls=${az.ef.anyCalls} fvalues=${table.Len(mut az.ef.addr) / 3} declared=${ndecl} violations=${nv}"})
     return freeze(fs)
 }

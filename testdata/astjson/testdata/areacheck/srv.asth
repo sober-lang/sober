@@ -1,10 +1,10 @@
-@@full	98471a37b217f9ec	7395	276524
+@@full	873f9a0a941fa5f9	7462	267173
 @head	8ba24bd2c9ff4939	0	509
 func big	35978295787e214b	34	1190
 func dpad	455ef095012ba6bc	24	943
 func dpadSum	134229cb6f108ff6	24	872
-func ein	4ac2dc0b305e0809	89	3041
-func einSum	13483f034a5a32b8	89	2912
+func ein	9e94f07f76a7a266	84	2878
+func einSum	0b72b35f58880737	84	2754
 func eout	ddd6fed6fac17bb2	13	578
 func eoutSum	b3062d76b46f92a4	13	522
 func fetchOk	701f9232cf541bb7	20	726
@@ -19,10 +19,11 @@ func p8Sum	fcd1c1b673f68832	26	942
 func pad	6cf327432dfc3e41	47	1651
 func padSum	17546b6841b22ad8	47	1581
 func route	d1ba34f7a4a94673	157	5402
-func serve	bcec884471b025e7	295	9969
+func rows	48ebfdc5fdbab0d2	33	1967
+func serve	a0fb648765d72f19	267	9110
 type Boom	5e108cae5425e7b4	1	65
 type Dpad	43fb45b4f38e92b0	7	339
-type Ein	a359d41d6a394584	20	924
+type Ein	25a5b439f38dcabe	19	878
 type Eout	d3418fe0fe119f69	4	203
 type P8	a019bc0d7cd87e85	9	431
 type Pad	9360088b6ceef4a2	10	469

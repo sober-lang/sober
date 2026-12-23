@@ -6,7 +6,8 @@
 //   台帳は srv の見張りの task が書くファイル（--ledger-file — 問い合わせの接続を張らない）から読む
 // --full: サーバーは天井が4本の予約で埋まる構成（SLOW_FULL）。読まない相手の接続が天井を越えて切られ、Ledgerのcutに数えられること・
 // 同時に4本が（TLSなら握手から）通って切られないこと・待っている接続の借りがワーカーごとに単位1つまでであることを見る
-//   node check.ts <port> [--tls] [--full]
+// --gone: 待っている間に去った接続の検査（wait-gone・wait-gone-evict）だけ。slowcheck.sh が、見分けを外した版を捕まえることの確認に使う
+//   node check.ts <port> [--tls] [--full] [--gone]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -24,12 +25,12 @@ const host = process.argv.includes("--host") ? process.argv[process.argv.indexOf
 // 検査する枠にも根の天井にも入らない
 const ledgerFile = process.argv.includes("--ledger-file") ? process.argv[process.argv.indexOf("--ledger-file") + 1] : "";
 const ledgerPort = ledgerFile ? 1 : 0;
-// 1行 = "timeout shed tasks fail evicted waiting cut died borrowed workers"（読みかけの書き換えに当たったら読み直す）
+// 1行 = "timeout shed tasks fail evicted waiting cut died borrowed workers admit seq"（seq = 検査が <台帳のファイル>.req に書いた番号 — fresh()。読みかけの書き換えに当たったら読み直す）
 async function ledgerLine(): Promise<number[]> {
   for (let i = 0; ; i++) {
     try {
       const v = fs.readFileSync(ledgerFile, "utf8").trim().split(" ").map(Number);
-      if (v.length === 10 && v.every((x) => Number.isFinite(x))) return v;
+      if (v.length === 12 && v.every((x) => Number.isFinite(x))) return v;
     } catch {}
     if (i > 600) throw new Error(`no ledger in ${ledgerFile}`);
     await sleep(50);
@@ -132,16 +133,16 @@ async function exchange(s: net.Socket, pieces: string[], gap: number, readGap = 
 function ledgerConnect(): Promise<net.Socket> {
   return connect();
 }
-async function ledger(): Promise<{ timeout: number; shed: number; tasks: number; fail: number; evicted: number; waiting: number }> {
+async function ledger(): Promise<{ timeout: number; shed: number; tasks: number; fail: number; evicted: number; waiting: number; admit: number }> {
   if (ledgerFile) {
-    const [timeout, shed, tasks, fail, evicted, waiting] = await ledgerLine();
-    return { timeout, shed, tasks, fail, evicted, waiting };
+    const [timeout, shed, tasks, fail, evicted, waiting, , , , , admit] = await ledgerLine();
+    return { timeout, shed, tasks, fail, evicted, waiting, admit };
   }
   const s = await ledgerConnect();
   try {
     const r = await exchange(s, ["GET /ledger HTTP/1.1\r\nHost: x\r\n\r\n"], 0);
     const [timeout, shed, tasks, fail, evicted, waiting] = r.slice(r.indexOf("\r\n\r\n") + 4).trim().split(" ").map(Number);
-    return { timeout, shed, tasks, fail, evicted, waiting: waiting ?? 0 };
+    return { timeout, shed, tasks, fail, evicted, waiting: waiting ?? 0, admit: -1 };
   } finally {
     s.destroy();
   }
@@ -150,9 +151,22 @@ async function ledger(): Promise<{ timeout: number; shed: number; tasks: number;
 // 前の検査の接続のtaskが全部出るまで待つ（conns: 4 の枠が空いてから次を始める。空く前に繋ぐと、接続は入れずに閉じられ〔shed〕、
 // 期限で閉じられたのと見分けがつかない）。時間ではなく、台帳のtasksが問い合わせの接続1本だけになることで待つ
 let baseTasks = -1;
+// 問いの後に見張りが読んだ台帳（番号を <台帳のファイル>.req に書き、その番号の行が出るまで待つ — 見張りが混雑で遅れても、前に書かれた古い行を返さない）
+let seqN = 0;
+async function fresh(): Promise<Awaited<ReturnType<typeof ledger>>> {
+  if (!ledgerFile) return ledger();
+  seqN += 1;
+  fs.writeFileSync(`${ledgerFile}.req`, String(seqN));
+  for (let i = 0; ; i++) {
+    const v = await ledgerLine();
+    if (v[11] >= seqN) return { timeout: v[0], shed: v[1], tasks: v[2], fail: v[3], evicted: v[4], waiting: v[5], admit: v[10] };
+    if (i > 600) throw new Error("the ledger watcher did not answer");
+    await sleep(5);
+  }
+}
 async function quiesce() {
   for (let i = 0; i < 600; i++) {
-    const l = await ledger();
+    const l = await fresh();
     // 台帳が別の待ち受けなら、検査するプールの task は問い合わせを含まない（0 で空き）
     if (baseTasks < 0) baseTasks = ledgerPort ? 0 : l.tasks;
     if (l.tasks <= baseTasks) return;
@@ -473,16 +487,26 @@ async function waitFull() {
 let waitFullEvicted = 0;
 
 // 待っている間に相手が去った接続: 何も送らずに RST で去った接続は、入場しても handler を走らせない（走らせると Recv が ECONNRESET を返し fail が1つ増える）。
-// 同じ埋め方（何も送らない4本を、待っている接続を積んだ後に閉じる）だけの対照の回と fail の増えを比べる。リクエストを送ってから送る側だけを閉じた接続には応答する
-async function waitGone(withGone: boolean): Promise<number> {
+// 枠は /gate のハンドラ4本で埋める。ハンドラの実行中の接続は枠の取り戻しに当たらないので、枠が空くのはこちらが門のファイルを作った後だけになり、
+// リセットした接続が去る前に入場することは無い（何も送らない接続で埋めると、リセットの前に取り戻しが当たりうる。その接続は生きたまま入場し、fail に数えられるのが正しい）。
+// 接続を積まない対照の回と fail の増えを比べる。リクエストを送ってから送る側だけを閉じた接続には応答する
+// evict: 待つのはリセットした接続だけにし、門が開いた後も、埋めた4本を閉じずに黙らせておく。枠は、待っている接続のための取り戻し（evicted）か頭の期限でしか
+// 空かず、どちらもハンドラが返った後、つまりリセットが終わった後にしか起きない。空いた枠に当たるのは、去った接続だけ。戻り値の evicted で、取り戻しで空いた回だったかを呼び手が見る
+async function waitGone(withGone: boolean, evict = false): Promise<{ fail: number; evicted: number }> {
+  const gate = `${ledgerFile}.gate`;
+  fs.rmSync(gate, { force: true });
   const l0 = await ledger();
   const ss = await Promise.all([0, 1, 2, 3].map(() => rawConnect()));
+  const held = ss.map((s) => exchange(s, ["GET /gate HTTP/1.1\r\nHost: x\r\n\r\n"], 0));
   await waitLedger((l) => l.tasks >= 4);
   const extra: Promise<unknown>[] = [];
   if (withGone) {
-    // 繋いだ直後にリセットする（入場を待つ接続があると、rt は約0.27秒ごとの走査で埋めた接続を切って枠を空ける — その前に去っている形）
     const r = await rawConnect();
+    const rc = new Promise<void>((res) => r.on("close", () => res()));
     r.resetAndDestroy();
+    await rc;
+  }
+  if (withGone && !evict) {
     const f = await rawConnect();
     f.end();
     extra.push(closedWithin(f, CAP));
@@ -492,17 +516,44 @@ async function waitGone(withGone: boolean): Promise<number> {
     const hc = new Promise<void>((res) => { h.on("close", () => res()); h.on("end", () => res()); });
     h.end("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     extra.push(hc.then(() => check("wait-halfclose", got.startsWith("HTTP/1.1 200") && got.endsWith("ok\n"), got.split("\r\n")[0] || "no response")));
+    // 積んだことは台帳の waiting で見る（去った接続は数えから外れうるので、半分閉じた2本 — f と h — が待つまで）
+    await waitLedger((l) => l.waiting >= 2);
   }
-  // 埋めた4本は待っている接続を積んだ後に閉じる（閉じた後か、枠を取り戻すために切られた後に、待っていた接続が入場する）。
-  // 積んだことは台帳の waiting で見る（去った接続は数えから外れうるので、半分閉じた2本 — f と h — が待つまで）
-  if (withGone) await waitLedger((l) => l.waiting >= 2 || l.evicted > l0.evicted);
+  fs.writeFileSync(gate, "");
+  await Promise.all(held);
+  // 埋めた4本の頭の期限が先に来た回は、取り戻しの回にならない（どちらも起きなければ CAP まで待って抜ける）
+  if (evict) await waitLedger((l) => l.evicted > l0.evicted || l.timeout > l0.timeout);
   for (const s of ss) s.destroy();
   await Promise.all(extra);
+  // この回の接続（埋めた4本・去った接続・半分閉じた2本）が全部入場して出るまで待つ。台帳のファイルは見張りの task が書くので遅れうる。
+  // tasks が 0 でも、まだ入場していない接続の失敗は載っていない（待っている接続を残して次の回へ進むと、その失敗が次の回に数えられる）。
+  // 入場の累計で、この回の接続が全部入場したことを見る（srv の台帳の行は、入場の累計を tasks より先に読む）
+  const n = l0.admit + 4 + (withGone ? (evict ? 1 : 3) : 0);
+  await waitLedger((l) => l.admit >= n && l.tasks <= baseTasks);
   await quiesce();
-  // 入場を待つ接続があるとき、rt は受けの無い入場済みの接続（埋めた接続）を切って枠を取り戻す。切られた接続の handler は
-  // 期限切れの誤りで終わって fail に数えられるので、その数（evicted の増え）を引く。残りがリセットした接続の handler の分
+  fs.rmSync(gate, { force: true });
+  // 次の要求を待つ接続（埋めた4本）が、枠の取り戻しか頭の期限で切られた分。その handler は期限切れの誤りで終わって fail に数えられるので引く。
+  // 残りがリセットした接続の handler の分
   const l1 = await ledger();
-  return (l1.fail - l0.fail) - (l1.evicted - l0.evicted);
+  const evicted = l1.evicted - l0.evicted;
+  return { fail: l1.fail - l0.fail - evicted - (l1.timeout - l0.timeout), evicted };
+}
+
+// wait-gone = ハンドラが終わって空いた枠・wait-gone-evict = 取り戻しで空いた枠に、去った接続が当たる
+async function goneChecks() {
+  try {
+    await quiesce();
+    const d0 = (await waitGone(false)).fail;
+    const d1 = (await waitGone(true)).fail;
+    check("wait-gone", d1 === d0, `fail +${d1} with a reset connection, +${d0} without (want equal)`);
+    // サーバーが取り戻しの間隔より長く止まると、先に頭の期限で枠が空く。その回は取り戻しの回として数えず、やり直す
+    let n = 0;
+    let e = await waitGone(true, true);
+    while (e.fail === 0 && e.evicted === 0 && n < 9) { n++; e = await waitGone(true, true); }
+    check("wait-gone-evict", e.fail === 0 && e.evicted >= 1, `fail +${e.fail} evicted +${e.evicted} with a reset connection (want 0 and ≥ 1)${n > 0 ? ` (redone ${n}x)` : ""}`);
+  } catch (e) {
+    check("wait-gone", false, String(e));
+  }
 }
 
 // 各段の前に、前の段の接続のtaskが出るのを待つ（quiesce）
@@ -536,25 +587,34 @@ async function unreadCut() {
 
 // 同時に4本（conns: 4の全部。TLSなら握手から同時）が応答を受け、どれも切られない。待っている間の借りは0
 async function concurrent4() {
-  const [c0] = await cutLedger();
-  const ss: net.Socket[] = [];
-  try {
-    // 接続の失敗（切られた接続のリセット）は、その1本の失敗として数える
-    const st = await Promise.allSettled([0, 1, 2, 3].map(async () => {
-      const s = await connect();
-      ss.push(s);
-      return exchange(s, ["GET / HTTP/1.1\r\nHost: x\r\n\r\n"], 0);
-    }));
-    const all = st.map((r) => (r.status === "fulfilled" ? r.value : `error: ${r.reason}`));
-    const ok = all.every((r) => r.startsWith("HTTP/1.1 200"));
-    for (const s of ss) s.destroy();
-    // 4本の task が全部出てから読む（出た後なら、切られた task は cut に数え終わっている）
-    await quiesce();
-    const [c1] = await cutLedger();
-    check("concurrent-4", ok && c1 === c0, `${all.filter((r) => r.startsWith("HTTP/1.1 200")).length}/4 ok · cut ${c0}→${c1}${ok ? "" : ` · ${all.filter((r) => !r.startsWith("HTTP/1.1 200")).map((r) => r.slice(0, 120)).join(" / ")}`}`);
-  } catch (e) {
-    for (const s of ss) s.destroy();
-    check("concurrent-4", false, String(e));
+  // この段が見るのは、天井の内の同時4本が天井で切られないこと（cut が増えない）と、4本とも答えが返ること。
+  // 頭の期限（TLS は握手を含めて SLOW_TLS_HW）で切られた回は、この段の問いの外なので、期限で切った数（timeout）の増えで見分けてやり直す（5回まで）
+  for (let n = 0; ; n++) {
+    const [c0] = await cutLedger();
+    const t0 = (await ledger()).timeout;
+    const ss: net.Socket[] = [];
+    try {
+      // 接続の失敗（切られた接続のリセット）は、その1本の失敗として数える
+      const st = await Promise.allSettled([0, 1, 2, 3].map(async () => {
+        const s = await connect();
+        ss.push(s);
+        return exchange(s, ["GET / HTTP/1.1\r\nHost: x\r\n\r\n"], 0);
+      }));
+      const all = st.map((r) => (r.status === "fulfilled" ? r.value : `error: ${r.reason}`));
+      const ok = all.every((r) => r.startsWith("HTTP/1.1 200"));
+      for (const s of ss) s.destroy();
+      // 4本の task が全部出てから読む（出た後なら、切られた task は cut に数え終わっている）
+      await quiesce();
+      const [c1] = await cutLedger();
+      const t1 = (await ledger()).timeout;
+      if (!ok && c1 === c0 && t1 > t0 && n < 4) continue;
+      check("concurrent-4", ok && c1 === c0, `${all.filter((r) => r.startsWith("HTTP/1.1 200")).length}/4 ok · cut ${c0}→${c1}${n > 0 ? ` (redone ${n}x: cut by the head deadline)` : ""}${ok ? "" : ` · ${all.filter((r) => !r.startsWith("HTTP/1.1 200")).map((r) => r.slice(0, 120)).join(" / ")}`}`);
+      return;
+    } catch (e) {
+      for (const s of ss) s.destroy();
+      check("concurrent-4", false, String(e));
+      return;
+    }
   }
 }
 
@@ -605,6 +665,13 @@ if (early > 0) {
   process.exit(failed > 0 ? 1 : 0);
 }
 
+if (process.argv.includes("--gone")) {
+  await normal("normal-before");
+  await goneChecks();
+  console.log(`check: ${passed} passed, ${failed} failed`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
 if (full) {
   await normal("normal-before");
   await concurrent4();
@@ -647,16 +714,7 @@ await legit("legit-keepalive", HEAD, legitKeepAlive);
 await legitLong("/sleep", "slept\n");
 await legitLong("/delay", "late\n");
 await step(waitFull);
-if (!useTls) {
-  try {
-    await quiesce();
-    const d0 = await waitGone(false);
-    const d1 = await waitGone(true);
-    check("wait-gone", d1 === d0, `fail +${d1} with a reset connection, +${d0} without (want equal)`);
-  } catch (e) {
-    check("wait-gone", false, String(e));
-  }
-}
+if (!useTls) await goneChecks();
 try {
   await quiesce();
   const l = await ledger();

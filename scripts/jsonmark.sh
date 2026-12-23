@@ -23,6 +23,8 @@ for p in "${progs[@]}"; do
     [ -f "${p%.sober}.in" ] && i="${p%.sober}.in"
     timeout -s KILL 120 "$W/$b.n" < "$i" > "$W/$b.n.out" 2>&1
     timeout -s KILL 120 "$W/$b.m" < "$i" > "$W/$b.m.out" 2>&1
+    # 記録の時刻（examples/print_log_infer）は回ごとに変わるので、比べる前に伏せる
+    sed -i -E 's/"ts":"[0-9T:.-]+Z"/"ts":"T"/g' "$W/$b.n.out" "$W/$b.m.out"
     cmp -s "$W/$b.n.out" "$W/$b.m.out" || { echo "FAIL: $p: the marker build differs (a skipped byte in the JSON writer)"; fail=$((fail + 1)); }
     n=$((n + 1))
 done
@@ -42,5 +44,22 @@ fi
 SOBER_BUILD_CACHE=0 SOBER_JSONW_MUT=3 "$S2" build testdata/jsonmark/main.sober --emit=elf --rt-mutant=94 -o "$W/mut3" > /dev/null 2>&1 || { echo "jsonmark: FAIL build (mutant 3)"; exit 1; }
 timeout -s KILL 120 "$W/mut3" > "$W/mut3.out" 2>&1
 if cmp -s "$W/jsonmark-main.n.out" "$W/mut3.out"; then echo "FAIL: the over-advancing mutant was not caught"; fail=$((fail + 1)); fi
-echo "jsonmark: $n programs, normal ≡ marker build ($lines lines of testdata/jsonmark); skipping mutant caught; over-advance stopped at generation (mut 2) and caught by output (mut 3), fail=$fail"
+# 区間の上界と書き込みの照合（compiler/loader/jsonroom.sober）: 上界の数えがキーの長さを落とす形（=4）と、Putの前進を1多く出す形（=6）は、型と区間を書いてコンパイルが止まる
+for m in 4 6; do
+    if SOBER_BUILD_CACHE=0 SOBER_JSONW_MUT=$m "$S2" build testdata/jsonmark/main.sober --emit=elf -o "$W/mut$m" > "$W/mut$m.log" 2>&1; then
+        echo "FAIL: the generator did not stop on a segment whose bound does not match its writes (mut $m)"; fail=$((fail + 1))
+    elif ! grep -q 'does not match its bound in segment' "$W/mut$m.log"; then
+        echo "FAIL: mut $m stopped without naming the type and the segment: $(head -c 300 "$W/mut$m.log")"; fail=$((fail + 1))
+    fi
+done
+# 照合を外した同じ数えの誤り（=5）は、確保した範囲の外へ書く。長いキーのstructで、書き終えた位置が長さを越え、Finishの切り出しで初めて止まる
+"$S2" build testdata/jsonmark/longkeys.sober --emit=elf -o "$W/long" > /dev/null 2>&1 && "$W/long" > "$W/long.out" 2>&1 || { echo "FAIL: longkeys"; fail=$((fail + 1)); }
+SOBER_BUILD_CACHE=0 SOBER_JSONW_MUT=5 "$S2" build testdata/jsonmark/longkeys.sober --emit=elf -o "$W/mut5" > /dev/null 2>&1 || { echo "jsonmark: FAIL build (mutant 5)"; exit 1; }
+"$W/mut5" > "$W/mut5.out" 2>&1 && { echo "FAIL: the undercounting mutant without the segment check was not caught"; fail=$((fail + 1)); }
+grep -q 'slice bounds out of range at std/internal/jsonw' "$W/mut5.out" || { echo "FAIL: mut 5 did not write past the buffer: $(head -c 300 "$W/mut5.out")"; fail=$((fail + 1)); }
+# 乱択の値で「書いた量 ≤ 区間の上界・全体の上界」を実行時にも見る形（=7）。越えればOverflow、越えなければ出力は同じ
+SOBER_BUILD_CACHE=0 SOBER_JSONW_MUT=7 "$S2" build testdata/jsonmark/main.sober --emit=elf -o "$W/probe" > /dev/null 2>&1 || { echo "jsonmark: FAIL build (probe)"; exit 1; }
+timeout -s KILL 120 "$W/probe" > "$W/probe.out" 2>&1
+cmp -s "$W/jsonmark-main.n.out" "$W/probe.out" || { echo "FAIL: a written length went past its bound: $(tail -n 1 "$W/probe.out" | head -c 300)"; fail=$((fail + 1)); }
+echo "jsonmark: $n programs, normal ≡ marker build ($lines lines of testdata/jsonmark); skipping mutant caught; over-advance stopped at generation (mut 2) and caught by output (mut 3); bound mismatch stopped at generation (mut 4, 6), past the buffer without the check (mut 5); written ≤ bounds on random values, fail=$fail"
 [ $fail = 0 ]

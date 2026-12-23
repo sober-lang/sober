@@ -29,7 +29,7 @@ func main() {
         http.server.Route{method: "GET", path: "/private", handler: login, cache: http.server.Private{maxAge: 30}},
         http.server.Route{method: "GET", path: "/cached", handler: login, cache: http.server.Fresh{maxAge: 60}}}
     t := http.server.NewTable(rs)
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         // 1つ目の切片の要求を送り、その応答を読み終えてから2つ目を送る（2つ目でサーバーが死ぬ前に、1つ目の応答が届く）
         first := "GET /private HTTP/1.1\r\nHost: x\r\n\r\n"
         _ = net.Send(c, bytes(first))

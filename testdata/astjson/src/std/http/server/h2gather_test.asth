@@ -1,4 +1,4 @@
-@@full	3684e506f8e4a109	12007	429322
+@@full	eabbb97dd5a2cb8d	12039	430646
 @head	943d0eed50d71868	0	410
 func TestH2GatherCancelErr	cec6603388761500	212	6715
 func TestH2GatherDeadline	5ec079dd22cb31c6	29	1004
@@ -20,8 +20,8 @@ func gathRun	3ab04a01c12b07d8	13	527
 func gathRun2	a46b02a9e773f84e	91	3074
 func gathRunX	d8b4e2d2c46e9307	25	1061
 func gathRunX2	f4069ba538db2908	94	3299
-func gathServe	c41c3c1a095760b7	24	832
-func gathServeWait	e3b977e892af5aa3	28	987
+func gathServe	4a9939001a3476f8	27	938
+func gathServeWait	6cf1c46cdcfa9b82	31	1093
 func gathStallClient	6c49b29db3a9ba0f	32	1133
 func gathStallReq	f7738a54b1128058	94	3253
 func gathStallRun	7b5102fc26abeba9	13	566

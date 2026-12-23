@@ -16,7 +16,8 @@ httparena std/internal/deflate.symbols 116 78
 httparena std/internal/deflate.pick 790 730
 httparena std/internal/deflate.lazy 7081 6256
 httparena std/http/server.frameAt 1572 1215
-httparena std/http/server.Dispatch 131 28
+# 2026-12-21 枝1（NewTable の handler: — 当たる行が無い要求の冷たい道 unrouted が表を受ける・ナビ承認 21:42）: 138 → 140・45 → 47（64倍の目盛りで init 8832 → 8960・ls 2880 → 3008）
+httparena std/http/server.dispatch 140 47
 httparena std/http/server.hostCheck 37 37
 httparena std/http/server.request 8 5
 httparena std/utf8.Check 0 0

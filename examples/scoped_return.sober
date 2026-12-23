@@ -1,0 +1,61 @@
+package main
+
+// A function may return values that capture the domain it received: the caller's scope outlives the call
+
+import "std/iter"
+import "std/task"
+
+type Count struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type App struct {
+    d task.Domain[Count]
+    names []string
+}
+
+type Route struct {
+    path string
+    h Handler
+}
+
+func bump(a App, i int, k int) int {
+    return task.Update(a.d, (st mut Count) => {
+        st.n += k
+        st.n
+    }) + len(bytes(a.names[i]))
+}
+
+func routes(a App) []Route {
+    mut rs := mut []Route{}
+    for i <- iter.Range(0, len(a.names)) {
+        rs = append(rs, Route{path: a.names[i], h: (k) => bump(a, i, k)})
+    }
+    return rs
+}
+
+// also with a mut parameter whose place is outside the scope
+func one(a App, log mut []string) Handler {
+    log = append(log, a.names[0])
+    return (k) => bump(a, 0, k)
+}
+
+func main() {
+    mut log := mut []string{}
+    r, e := task.Run((s) => {
+        a := App{d: task.NewDomain(s, Count{n: 0}), names: []string{"a", "bb"}}
+        mut t := 0
+        for i <- iter.Range(0, 3) {
+            mut seen := mut []string{}
+            rs := routes(a)
+            g := one(a, mut seen)
+            t += len(seen) - 1 + g(0) * 0
+            t = t * 100 + rs[i % 2].h(i)
+        }
+        t * 100 + one(a, mut log)(5)
+    })
+    println(r, len(log), e == nil)
+}

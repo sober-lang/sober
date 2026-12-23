@@ -1,0 +1,10 @@
+@@full	793dbfbd5609f9bc	898	29684
+@head	0bae42038376bd8a	0	105
+func main	e19fe88476571f8e	76	2591
+func pass	fb24ea2bbd2f657d	4	235
+func size	2732657188119e0a	23	922
+func size2	dc7dc807700ac13d	10	466
+func wrap	616d80ea615e4619	8	413
+type C	e6acc88f79fdd7f2	2	108
+type Handler	e7fe719dde7828d3	3	164
+type Reg	1eafcff7cf69e3cc	3	160

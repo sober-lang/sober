@@ -1,0 +1,15 @@
+@@full	32679db82e3b777e	5844	208746
+@head	d420723354422ee1	0	484
+func byServe	4d9d0683c89c18df	10	416
+func echo	c480f36eca271d01	20	691
+func endless	2a926c190d783dec	27	961
+func label	762dbee88a3b5a30	26	1095
+func limit	7b782e21b2459651	20	735
+func main	0bc06e62499ab9d8	217	6879
+func route	47b82699b67bbbfc	184	6550
+func say	2e30b279a2218cc1	11	480
+func serve	c25306f95b3e5d7b	179	6193
+func serveAll	c547bee3e7b39499	158	5801
+func tlsServe	35cb8a0b5eee1873	111	3823
+func waitSet	2910d0a30a60defb	22	897
+type Flag	4b8ddec240d2b4b5	2	114

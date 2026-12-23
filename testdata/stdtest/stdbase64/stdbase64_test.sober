@@ -111,3 +111,39 @@ func TestDecodeUrlRejects() {
         assert(badUrl(xs[i]))
     }
 }
+
+func badAt(s string, url bool) int {
+    _, eu := base64.DecodeUrl(s)
+    _, es := base64.Decode(s)
+    e := if url { eu } else { es }
+    return switch e {
+    case nil: 0 - 1
+    case base64.Malformed{pos}: pos
+    }
+}
+
+// Malformed の pos: 字母の外の文字の位置・長さの誤りは入力の長さ・使わない bit は最後の文字
+func TestMalformedPos() {
+    assert(badAt("aGVs*G8=", false) == 4)
+    assert(badAt("aGVsbG8", false) == 7)
+    assert(badAt("aGVsbG9=", false) == 6)
+    assert(badAt("aGVsbG8=", false) == 0 - 1)
+    assert(badAt("a", true) == 1)
+    assert(badAt("aG+s", true) == 2)
+}
+
+func hexBadAt(s string) int {
+    _, e := hex.Parse(s)
+    return switch e {
+    case nil: 0 - 1
+    case hex.Malformed{pos}: pos
+    }
+}
+
+// hex.Malformed の pos: 16 進でない最初の文字・奇数の長さは入力の長さ
+func TestHexMalformedPos() {
+    assert(hexBadAt("0a1") == 3)
+    assert(hexBadAt("0aZb") == 2)
+    assert(hexBadAt("x0") == 0)
+    assert(hexBadAt("0aff") == 0 - 1)
+}

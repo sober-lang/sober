@@ -177,15 +177,17 @@ func checkRoundPar(p loader.Program, excl []int, only int, trust bool, stop int,
 func rangeRounds(p loader.Program, excl []int, only int, trust bool, stop int, rs []desugar.DefRng, bud int) []Round {
     // 名前付きのジェネリックの kind は親が 1 回推論して子へ渡す（子は区間の外の本体を持たない。区間の中の持ち上げは子が推論する）。
     // 前段の脱糖が拒否したら渡さない（子が自分で推論し、拒否は子の値で親へ帰る）
+    // env の形も親が 1 回だけ求める（プログラム全体の脱糖を2回以上走らせるので、子ごとに求め直すと費用が区間の数に比例する）
     mut rk := mut []desugar.DefRng{}
+    sh := if len(rs) > 0 { desugar.ShapesOf(p, excl, only, trust) } else { []int{} }
     if stop == 0 && len(rs) > 0 {
-        ks, kerr := KindsGenP(p, excl, only, trust, desugar.RngPlanOf(rs[0]))
+        ks, kerr := KindsGenP(p, excl, only, trust, desugar.RngPlanOf(rs[0]), sh)
         for r <- rs {
-            rk = append(rk, if kerr == nil { desugar.WithKinds(r, ks) } else { r })
+            rk = append(rk, desugar.WithShapes(if kerr == nil { desugar.WithKinds(r, ks) } else { r }, sh))
         }
     } else {
         for r <- rs {
-            rk = append(rk, r)
+            rk = append(rk, desugar.WithShapes(r, sh))
         }
     }
     rf := freeze(rk)

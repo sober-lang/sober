@@ -1,0 +1,2 @@
+sober: load error at examples/domain_neg_state_slice.sober:19:40: handles (task.Handle) and domains (task.Domain) go in a mut slice: mut hs := mut []task.Handle[T]{} (an imm slice copies its elements, and a handle or a domain is not copied)
+exit=1

@@ -256,6 +256,7 @@ const AT_XADD = 0
 const AT_XCHG = 1
 const AT_CAS = 2
 const AT_FENCE = 3
+const AT_SIGRET = 5  // シグナルのハンドラから戻る（番地を取られる関数の中だけ: 戻り先の次の語 = ucontextへrspを置いてrt_sigreturn — 戻らない。番地・値・結果を持たない）
 const AT_PAUSE = 4  // pause（スピンの待ちの 1 回。fence と同じく番地・値・結果を持たない）
 // CRC-32の折り畳み（clmul.sober）: x86の最適化のバックエンドのELFの経路だけ（IRテキスト・.ll・コピーのバックエンドには出ない — stage1の語彙の外）。
 // c = CF_FOLD: a = [p, k, crc] → 畳んだ crc（p[0:k] を読む — 最適化器からは syscall と同じ不透明な読み）・c = CF_PCLMUL: a = [] → CPUID の PCLMULQDQ の bit（rt.cpu_probe）
@@ -800,6 +801,11 @@ func atomicPause(st mut St) {
     push(mut st, false, OpAtomic, iconst(mut st, 0), list0(mut st), AT_PAUSE)
 }
 
+// シグナルのハンドラから戻る。止めた所のレジスタは、カーネルが全部戻す
+func sigReturn(st mut St) {
+    push(mut st, false, OpAtomic, iconst(mut st, 0), list0(mut st), AT_SIGRET)
+}
+
 // 新しいスレッドを sp のスタックで fn(arg) から始める（%fs の基底 = tls。結果 = tid か -errno）
 func threadClone(st mut St, sp int, fn int, arg int, tls int) int {
     return push(mut st, true, OpClone, sp, list3(mut st, fn, arg, tls), 0)
@@ -1148,8 +1154,8 @@ func printOp(st mut St, out mut []byte, i InsRef) {
         return
     case OpAtomic:
         k := c & 7
-        obuf.Lit(mut out, if k == AT_XADD { "atomic.xadd " } else if k == AT_XCHG { "atomic.xchg " } else if k == AT_CAS { "atomic.cas " } else if k == AT_PAUSE { "pause" } else { "fence" })
-        if k != AT_FENCE && k != AT_PAUSE {
+        obuf.Lit(mut out, if k == AT_XADD { "atomic.xadd " } else if k == AT_XCHG { "atomic.xchg " } else if k == AT_CAS { "atomic.cas " } else if k == AT_PAUSE { "pause" } else if k == AT_SIGRET { "sigreturn" } else { "fence" })
+        if k != AT_FENCE && k != AT_PAUSE && k != AT_SIGRET {
             val(mut out, a)
             out = append(out, '[')
             num(mut out, c >> 3)

@@ -1,0 +1,43 @@
+package main
+
+// 条件がnil判定（flow typing）のif式でも、分岐のラムダは期待する名前付き関数型の値になる（フィールドの値・戻り値・変数・引数）
+
+type H func(x int) int
+
+type Row struct {
+    h H
+}
+
+func row(p int?) Row {
+    return Row{h: if p == nil { (x int) => x + 2 } else { (x int) => x * 10 }}
+}
+
+func pick(p int?) H {
+    return if p != nil { (x int) => x + p } else { (x int) => x }
+}
+
+func sign(p int?) H {
+    return if p == nil { (x int) => 0 } else if p > 0 { (x int) => x + 100 } else { (x int) => x - 100 }
+}
+
+func some(n int) int? {
+    return n
+}
+
+func apply(f H, x int) int {
+    return f(x)
+}
+
+func main() {
+    println(row(nil).h(1))
+    println(row(3).h(1))
+    println(pick(5)(1))
+    println(pick(nil)(1))
+    q := some(7)
+    f := H(if q != nil { (x int) => x - q } else { (x int) => x })
+    println(f(10))
+    println(sign(nil)(1))
+    println(sign(4)(1))
+    println(sign(-4)(1))
+    println(apply(if q != nil { (x int) => x * q } else { (x int) => -x }, 3))
+}

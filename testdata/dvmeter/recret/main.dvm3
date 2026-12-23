@@ -1,0 +1,6 @@
+dvm3 @main.mk b8 %86 dest sz=16 240 0 0 15
+dvm3 @main.swap b0 %10 anchor sz=8 8 8 0 1
+dvm3 @main.swap b0 %17 anchor sz=16 16 0 0 1
+dvm3 fn @main.mk 784 0 0 49
+dvm3 fn @main.swap 24 8 0 2
+dvm3-total 264 17 8 1 0 0 0 0 256 16 0

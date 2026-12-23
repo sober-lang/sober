@@ -1,0 +1,161 @@
+package desugar
+
+// 失敗しうる呼び出しを2つ以上の名前で受ける束縛 `v, e := f()`（language.md 15節）。
+// 外のpackageから見た封の型と型パラメータは、失敗の側の値が無い。そのどちらかを値で持つ結果は、`error?` と並べて受けると `T?` になる（失敗ならnil）。
+// 判定は表層型の検査器が束縛の文ごとに1回だけ行い、型の表に文の節をキーとして置く。脱糖器・型の推論・lowerはその記録を読む
+
+import "diag"
+import "std/iter"
+import "ast"
+
+// 値で入れ子のstructは循環しないので、届かない深さ。尽きたら持つ側に倒す
+const SEALFUEL = 64
+
+// 表層型yの値が、package pkから見て値を作れない型（外の封の型・型パラメータ）を持つか。値で持つフィールドだけを見る
+// （`T?`・slice・mapのゼロ値は、中の値を作らない）。封の型の判定はloader/sealx.soberと同じ
+func ySealed(st mut S, y int, pk int, fuel int) bool {
+    if y < 0 {
+        return false
+    }
+    if fuel == 0 {
+        return true
+    }
+    x := YAt(mut st, y)
+    if x.k == YVar {
+        return true
+    }
+    if x.k != YDecl || kindN(mut st, nC(nodeOf(mut st, yNa(x)))) != ast.BStruct {
+        return false
+    }
+    fs := lA(nodeOf(mut st, nC(nodeOf(mut st, yNa(x)))))
+    for i <- iter.Range(0, lenL(mut st, fs)) {
+        te := nB(nodeOf(mut st, latN(mut st, fs, i)))
+        if x.b != pk && kindN(mut st, te) == ast.TName {
+            nm := sA(nodeOf(mut st, te))
+            c := if slen(mut st, nm) > 0 { sat(mut st, nm, 0) } else { 0 }
+            if c >= 'a' && c <= 'z' && dotAt(mut st, nm) < 0 && lookupType(mut st, x.b, nm) >= 0 {
+                return true
+            }
+        }
+        if ySealed(mut st, yFieldAt(mut st, y, i), pk, fuel - 1) {
+            return true
+        }
+    }
+    return false
+}
+
+// 多値の型tをpackage pkで受けたときの型（最後が `error?` で、値を作れない型を持つ成分があれば、その成分を `T?` にした多値。無ければ -1）。
+// `T?` にした成分の番号は、多値の記録のビットの列（bの j ビット目）に残す。lowerは並列の子でも走り、ほかのpackageの型宣言を引けないので、記録だけを読む
+func sealTuple(st mut S, t int, pk int) int {
+    if yk(mut st, t) != YTuple {
+        return -1
+    }
+    l := yLa(YAt(mut st, t))
+    n := lenL(mut st, l)
+    last := latI(mut st, l, n - 1)
+    if yk(mut st, last) != YOpt || yk(mut st, YAt(mut st, last).a) != YErr {
+        return -1
+    }
+    out := ListRef(listN(mut st, n))
+    mut bits := 0
+    for j <- iter.Range(0, n) {
+        c := latI(mut st, l, j)
+        s := j < n - 1 && ySealed(mut st, c, pk, SEALFUEL)
+        if s {
+            bits = bits | (1 << j)
+        }
+        yput(mut st, out, j, if s { yMk(mut st, YOpt, c, 0, 0) } else { c })
+    }
+    return if bits != 0 { yMk(mut st, YTuple, int(out), bits, 0) } else { -1 }
+}
+
+// 束縛の文sの値の型tの記録（`T?` にする成分があるときだけ）。戻り = 名前に付ける多値の型。
+// `$` で始まる名前は、loaderの変換（catch・2位置のswitch）が作る束縛で、値の側は `error?` がnilの枝でしか読まれないので、Tのまま
+func sealNote(st mut S, s NodeRef, t int, pk int) int {
+    n0 := latS(mut st, lA(nodeOf(mut st, s)), 0)
+    if slen(mut st, n0) > 0 && sat(mut st, n0, 0) == '$' {
+        return t
+    }
+    w := sealTuple(mut st, t, pk)
+    if w < 0 {
+        return t
+    }
+    yPut(mut st, int(s), w)
+    return w
+}
+
+// 束縛の文sのj番目の名前を `T?` で受けるか
+func SealAt(st mut S, s NodeRef, j int) bool {
+    return SealComp(mut st, YTypeOf(mut st, s), j)
+}
+
+// 多値の記録wのj番目が、受けるときに `T?` にした成分か（元から `T?` の成分はフラグを持たない）
+func SealComp(st mut S, w int, j int) bool {
+    return yk(mut st, w) == YTuple && (YAt(mut st, w).b >> j) & 1 == 1
+}
+
+// 失敗しうる呼び出し1つをsubjectにしたswitchのうち、nilの分岐が無く2位置の変換（loader/mvcase.sober）を通らないもので、エラーの分岐が値の位置に
+// `_` でない名前を置いた分岐（無ければ -1）。失敗の側の値は読めない（docs/spec/07-errors E-13）
+func ErrCaseVal(st mut S, sw NodeRef) NodeRef {
+    subs := lA(nodeOf(mut st, sw))
+    if lenL(mut st, subs) != 1 {
+        return -1
+    }
+    t := YTypeOf(mut st, latN(mut st, subs, 0))
+    if yk(mut st, t) != YTuple {
+        return -1
+    }
+    l := yLa(YAt(mut st, t))
+    n := lenL(mut st, l)
+    last := latI(mut st, l, n - 1)
+    if yk(mut st, last) != YOpt || yk(mut st, YAt(mut st, last).a) != YErr {
+        return -1
+    }
+    cs := lB(nodeOf(mut st, sw))
+    for i <- iter.Range(0, lenL(mut st, cs)) {
+        ps := lA(nodeOf(mut st, latN(mut st, cs, i)))
+        if lenL(mut st, ps) == n && !isNilPat(mut st, latN(mut st, ps, n - 1)) {
+            for j <- iter.Range(0, n - 1) {
+                p := latN(mut st, ps, j)
+                if kindN(mut st, p) == ast.KPConst && kindN(mut st, latN(mut st, lA(nodeOf(mut st, p)), 0)) == ast.EIdent && !hasWildcard(mut st, lA(nodeOf(mut st, p))) {
+                    return latN(mut st, cs, i)
+                }
+            }
+        }
+    }
+    return -1
+}
+
+// パターンpが `nil` だけか
+func isNilPat(st mut S, p NodeRef) bool {
+    return kindN(mut st, p) == ast.KPConst && lenL(mut st, lA(nodeOf(mut st, p))) == 1 && kindN(mut st, latN(mut st, lA(nodeOf(mut st, p)), 0)) == ast.ENil
+}
+
+// 式eが、失敗の側で読めない値を `T?` で受けた束縛（絞っていない）をそのまま読むなら、`T` の要る所に置けない理由を言う誤り
+func sealUse(st mut S, e NodeRef, eb int) error? {
+    if kindN(mut st, e) != ast.EIdent {
+        return nil
+    }
+    b := lookup(mut st, eb, sA(nodeOf(mut st, e)))
+    if b < 0 || !bnd(mut st, b).seal || bnd(mut st, b).nrw != 0 {
+        return nil
+    }
+    return diag.TypeMismatch{at: posOf(mut st, e), kind: 12}
+}
+
+// 受けた多値（n個・束縛の添字tuple）のj番目vを、最後の `error?` がnilならv・でなければnilの `T?` にする。tはvの型
+func sealCore(st mut S, tuple CoreRef, v CoreRef, t TyRef, n int) CoreRef {
+    return c3(mut st, CIfnil, resProj(mut st, tuple, n - 1, n), c1(mut st, CSome, v), cNil(mut st, t))
+}
+
+// 束縛の文sのj番目の成分のコアの型を、右辺の式の型から読む（結果の型式から読めない、関数値の呼び出し・総称の関数の本体。分からなければ表層型の記録から。
+// どちらも無ければ -1）。eb・ef = 右辺の環境
+func sealCoreTy(st mut S, s NodeRef, j int, eb int, ef int, at NodeRef) TyRef {
+    n := lenL(mut st, lA(nodeOf(mut st, s)))
+    c := prodAt(mut st, computeTy(mut st, latN(mut st, lC(nodeOf(mut st, s)), 0), eb, ef), j, n)
+    if c != -1 {
+        return c
+    }
+    r := YCoreTy(mut st, YAt(mut st, latI(mut st, yLa(YAt(mut st, YTypeOf(mut st, s))), j)).a, at) catch return -1
+    return if int(r) < 0 { r } else { callResultTop(mut st, r) }
+}

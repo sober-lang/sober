@@ -9,6 +9,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
+# 写しの木には .git を入れないので、git の履歴が要る照合（stages の bootcheck）は明示して外す。履歴は鍵の外の入力の候補ではない
+export SOBER_GATES_ALLOW_SKIP="${SOBER_GATES_ALLOW_SKIP:+$SOBER_GATES_ALLOW_SKIP }boot-history"
 P=3
 [ "${1:-}" = -P ] && { P=$2; shift 2; }
 # 作業ディレクトリ（木のコピーは1本数G）: 終わるとき（中断を含む）に木のコピーを消す。mktempで作ったディレクトリは、FAILが無いときと中断のときは全部を消し、
@@ -90,6 +92,8 @@ fi
 for g in "${gates[@]}"; do copies+=("$S/t-$g"); done
 R=$S/res
 mkdir -p "$R"
+# 写しの木は GATES_PREBUILT=1 で Lean の実行ファイルを確かめない（.git が無い）ので、写す前に元の木でそろえる
+scripts/leanbin.sh > /dev/null || { echo "gatemut: FAIL scripts/leanbin.sh could not provide the Lean tools in the source tree"; exit 1; }
 copy() { # copy <格納場所> — コピーの木（ゲートの実行に要るビルドの出力out/stage2・道具・zig-out・Leanのsober-checkは含める）
     mkdir -p "$1"
     rsync -a --delete --exclude /.git --exclude /.pair --exclude /out/bench --exclude /out/inst --exclude /out/rust --exclude /out/skym \

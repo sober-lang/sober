@@ -1,0 +1,4 @@
+sober: type error at examples/spawn_neg_for_gen.sober:27:27
+  in main: the types do not fit the rule for this expression (core rule: spawn)
+{"errors":[{"msg":"type error"}],"ok":false}
+exit=1

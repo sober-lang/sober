@@ -30,14 +30,14 @@ for e in "${ENTRIES[@]}"; do
         n=$((n + 1))
     done
 done
-# 2. 実行頻度の低い関数の変更（serveTlsの起動の1行を2回にする）
+# 2. 実行頻度の低い関数の変更（failedの印字の1行を2回にする）
 mkdir -p "$W/h"
 cp bench/httparena/main.sober "$W/h/main.sober"
-grep -q '_ = io.WriteStdout(bytes("tls-ready ${tport}\\n"))' "$W/h/main.sober" || { echo "FAIL: the edit form was not found in bench/httparena/main.sober"; fail=$((fail + 1)); }
-sed -i 's/^\(    _ = io.WriteStdout(bytes("tls-ready ${tport}\\n"))\)$/\1\n\1/' "$W/h/main.sober"
+grep -q '_ = io.WriteStderr(bytes("httparena: ${msg}\\n"))' "$W/h/main.sober" || { echo "FAIL: the edit form was not found in bench/httparena/main.sober"; fail=$((fail + 1)); }
+sed -i 's/^\(    _ = io.WriteStderr(bytes("httparena: ${msg}\\n"))\)$/\1\n\1/' "$W/h/main.sober"
 if SOBER_NUMNOPATCH=1 B bench/httparena/main.sober --layout-save="$W/ta" -o "$W/a" &&
    SOBER_NUMNOPATCH=1 B "$W/h/main.sober" --layout-pin="$W/ta" --layout-save="$W/tb" -o "$W/b"; then
-    node --experimental-strip-types scripts/laypin.ts "$W/ta" "$W/tb" "$W/a" "$W/b" '@main.serveTls' || fail=$((fail + 1))
+    node --experimental-strip-types scripts/laypin.ts "$W/ta" "$W/tb" "$W/a" "$W/b" '@main.failed' || fail=$((fail + 1))
 fi
 # 3. パディングの系列
 for e in examples/abstraction_handler.sober examples/domain_requeue.sober examples/task_map.sober; do
@@ -48,8 +48,8 @@ for e in examples/abstraction_handler.sober examples/domain_requeue.sober exampl
 done
 # 固定と組んだ系列: 実行頻度の低い関数を変えたビルドで、表と同じ番地に置いた関数は動かず、表の後ろの関数だけがずれる
 if SOBER_NUMNOPATCH=1 B "$W/h/main.sober" --layout-pin="$W/ta" --layout-gap=3 --layout-save="$W/tg" -o "$W/bg"; then
-    node --experimental-strip-types scripts/laypin.ts "$W/ta" "$W/tg" "$W/a" "$W/bg" '@main.serveTls' || fail=$((fail + 1))
-    [ "$(grep ' @main.serveTls$' "$W/tb" | cut -d' ' -f2)" != "$(grep ' @main.serveTls$' "$W/tg" | cut -d' ' -f2)" ] || { echo "FAIL: --layout-gap=3 with --layout-pin did not move the function placed after the table"; fail=$((fail + 1)); }
+    node --experimental-strip-types scripts/laypin.ts "$W/ta" "$W/tg" "$W/a" "$W/bg" '@main.failed' || fail=$((fail + 1))
+    [ "$(grep ' @main.failed$' "$W/tb" | cut -d' ' -f2)" != "$(grep ' @main.failed$' "$W/tg" | cut -d' ' -f2)" ] || { echo "FAIL: --layout-gap=3 with --layout-pin did not move the function placed after the table"; fail=$((fail + 1)); }
 fi
 echo "laypin: $n builds pinned to their own table: ELF identical, fail=$fail"
 [ "$fail" = 0 ]

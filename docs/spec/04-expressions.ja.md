@@ -43,9 +43,9 @@ X-7. 値を明示して捨てるときは `_ = e` と書く（捨てた事実が
 
 ## 4.3 パイプ
 
-X-8. `x |> f(a)` は `f(x, a)` — 左の値は既定で右の呼び出しの第1引数になる。位置を選ぶときは穴 `_` を書く（`x |> f(a, _)` は `f(a, x)`）。`x |> f` は `f(x)`。穴は右の呼び出しの直下の実引数の位置だけで、入れ子の呼び出しの中（`x |> f(g(_))`）には置けない。左が多値なら穴を値の数だけ書き、値を左から順に穴へ落とす（`divmod(17, 5) |> add(_, _)` — 左は1度だけ評価する）。
-例: [`examples/pipe_basic.sober`](../../examples/pipe_basic.sober)・[`examples/pipe_multi.sober`](../../examples/pipe_multi.sober)
-拒否: [`examples/pipe_neg_nested_hole.sober`](../../examples/pipe_neg_nested_hole.sober)
+X-8. `x |> f(a)` は `f(x, a)` — 左の値は既定で右の呼び出しの第1引数になる。位置を選ぶときは穴 `_` を書く（`x |> f(a, _)` は `f(a, x)`）。`x |> f` は `f(x)`。右の呼び先には、明示の型引数も書ける（`x |> f[int](a)` は `f[int](x, a)`・`x |> json.Decode[T](n)`）。穴は右の呼び出しの直下の実引数の位置だけで、入れ子の呼び出しの中（`x |> f(g(_))`）には置けない。左が多値なら穴を値の数だけ書き、値を左から順に穴へ落とす（`divmod(17, 5) |> add(_, _)` — 左は1度だけ評価する）。
+例: [`examples/pipe_basic.sober`](../../examples/pipe_basic.sober)・[`examples/pipe_multi.sober`](../../examples/pipe_multi.sober)・[`examples/pipe_type_args.sober`](../../examples/pipe_type_args.sober)・[`examples/pipe_try.sober`](../../examples/pipe_try.sober)
+拒否: [`examples/pipe_neg_nested_hole.sober`](../../examples/pipe_neg_nested_hole.sober)・[`examples/pipe_neg_try.sober`](../../examples/pipe_neg_try.sober)・[`examples/pipe_neg_try_main.sober`](../../examples/pipe_neg_try_main.sober)
 決定: [language.md 4節](../language.md)
 
 ```sober
@@ -90,3 +90,10 @@ X-10. 評価の順は書いた順（左から右）— 呼び出しの実引数�
 X-11. `defer e` はブロックの出口で式全体を評価する（実引数も出口の時点の値）。出口は普通の終わりと、return・break・continue・`?` による脱出のどれも含む。ループの本体のdeferは周回ごとに走る。
 例: [`examples/defer.sober`](../../examples/defer.sober)・[`examples/early_return.sober`](../../examples/early_return.sober)
 決定: [syntax.md決定17](../syntax.md)
+
+## 4.5 複合リテラルの要素の型の省略
+
+X-12. スライスのリテラルの要素と、map のリテラルのキーと値（入れ子を含む）では、型名を省いた `{…}` を書ける。値は外側のリテラルに書いた要素の型の値になる（要素の型が `T?` なら `T` の値・総称の型は型引数ごと）。要素の型が struct でない（union・型引数・基本型）なら、どの値か決まらないので拒否する。struct の欄・関数の実引数・return の位置では省けない。
+例: [`examples/complit_elide.sober`](../../examples/complit_elide.sober)
+拒否: [`examples/complit_elide_neg_union.sober`](../../examples/complit_elide_neg_union.sober)・[`examples/complit_elide_neg_typeparam.sober`](../../examples/complit_elide_neg_typeparam.sober)・[`examples/complit_elide_neg_basic.sober`](../../examples/complit_elide_neg_basic.sober)
+決定: [language.md 27節](../language.md)・[syntax.md の CompositeLit](../syntax.md)

@@ -84,7 +84,7 @@ func leaseCall(az mut Az, e desugar.NodeRef, callee desugar.NodeRef) {
         }
     } else {
         d := desugar.FnTypeOf(mut az.d, callee)
-        if d != -1 && (efTypeVal(mut az, d, 0) & loader.EffBlock) != 0 {
+        if d != -1 && (efTypeVal(mut az.ef, mut az.d, d, 0) & loader.EffBlock) != 0 {
             x = -d - 2
         }
     }

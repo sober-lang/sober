@@ -96,13 +96,13 @@ func vfyCalleePty(st mut St, g FnRef, k int) int {
     return desugar.HeapGet(mut st.d, irFnPtys(mut st, g) + 1 + k)
 }
 
-// チェーン順の211個ごとの関数で、最初の引数のある呼び出しに引数を1つ足す（ミュータント107）
-func vfyMutant(st mut St) {
+// チェーン順の211個ごとの関数（at番目から）で、最初の引数のある呼び出しに引数を1つ足す（ミュータント107・107b）
+func vfyMutant(st mut St, at int) {
     mut i := 0
     mut f := st.fhead
     while f != -1 {
         if irFnBHead(mut st, f) != -1 {
-            if i % 211 == 100 {
+            if i % 211 == at {
                 vfyMutCall(mut st, f)
             }
             i += 1
@@ -548,10 +548,10 @@ func vfyInst(st mut St, v mut vfyS, w mut m2rW, f FnRef, ins InsRef, nf int) str
         return if m1 != "" { m1 } else { vfyUse(mut st, mut v, mut w, xAt(mut st, a, 2), TyI64, "crcfold") }
     case OpAtomic:
         k := c & 7
-        if hasRes != (k != AT_FENCE && k != AT_PAUSE) {
+        if hasRes != (k != AT_FENCE && k != AT_PAUSE && k != AT_SIGRET) {
             return "atomic result presence is wrong"
         }
-        if xLen(mut st, b) != (if k == AT_CAS { 2 } else if k == AT_FENCE || k == AT_PAUSE { 0 } else { 1 }) {
+        if xLen(mut st, b) != (if k == AT_CAS { 2 } else if k == AT_FENCE || k == AT_PAUSE || k == AT_SIGRET { 0 } else { 1 }) {
             return "atomic with ${xLen(mut st, b)} operands"
         }
         m := vfyUse(mut st, mut v, mut w, a, -1, "atomic address")

@@ -26,9 +26,9 @@ type FinTreesR struct {
 }
 
 // 子の経路を通すか（計装の無いbuild・ワーカー2以上・ファイル2つ以上）。通さないなら空の結果（ok = false — 呼び手が逐次の経路）
-func finTreesTry(lay LOut, covOn bool, mutate int, keep bool, patch bool) FinTreesR {
+func finTreesTry(lay LOut, covOn bool, mutate int, keep bool, patch bool, reachOff bool) FinTreesR {
     if !covOn && mutate == 0 && finParOn(len(lay.trees)) {
-        return finTreesPar(lay, keep, patch)
+        return finTreesPar(lay, keep, patch, reachOff)
     }
     return finTreesNo()
 }
@@ -38,7 +38,7 @@ func finTreesNo() FinTreesR {
 }
 
 // 子の経路（ok = false は拒否か子の死 — 呼び手が逐次の経路でやり直す）
-func finTreesPar(lay LOut, keep bool, patch bool) FinTreesR {
+func finTreesPar(lay LOut, keep bool, patch bool, reachOff bool) FinTreesR {
     n := len(lay.trees)
     ts := lay.trees
     paths := lay.path
@@ -60,7 +60,7 @@ func finTreesPar(lay LOut, keep bool, patch bool) FinTreesR {
     ts2 := freeze(mid)
     // destの全体の表（逐次 — destMarksAllと同じ表と基底）
     vf := valueFns(ts2)
-    rf, mas := appendTargets(ts2)
+    rf, mas := appendTargets(ts2, reachOff)
     sums := throughSums(ts2)
     tmask, tab, ent := fnTable(ts2)
     mut bs := mut []int{}

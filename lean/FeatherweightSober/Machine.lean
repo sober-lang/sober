@@ -21,16 +21,20 @@ namespace FS
 タグは段 freeze で実体化: assign が検査し、freeze が倒す -/
 abbrev Heap := List (List (Bool × Expr))
 
-/-- 梱包したペイロード（P3b-4b）: 送り手のヒープから 1 region の小さなヒープ（region 0）へ型に沿って写した値 v・そのセル列 cs・
+/-- 梱包したペイロード（P3b-4b）: 送り手のヒープから、小さなヒープ（データは region lv だけ・その下は空。lv = 梱包した側の最内）へ型に沿って写した値 v・そのセル列 cs・
 歩いた型 ty（チャネルのペイロード型の relocR 0）。受け手は cs を自分の最内の region へ写して v を付け替える。
 操作の結果（Kahn の Op.run）にも使う — チャネルの外の結果は ofV（セルなし） -/
 structure Pkt where
   v : Expr
   cs : List (Bool × Expr) := []
   ty : Ty := .unit
+  lv : Nat := 0
   deriving Repr, DecidableEq
 
-def Pkt.ofV (v : Expr) : Pkt := ⟨v, [], .unit⟩
+def Pkt.ofV (v : Expr) : Pkt := ⟨v, [], .unit, 0⟩
+
+/-- 梱包のヒープ: 中に持つ domain の家（region lv 以下）の番号が送り手の世界と同じ意味になるように、下を空の region で埋める -/
+def Pkt.hs (w : Pkt) : Heap := List.replicate w.lv [] ++ [w.cs]
 
 /-- 1 region の小さなヒープの region 0 のセル列 -/
 def Heap.r0 : Heap → List (Bool × Expr)
@@ -678,7 +682,8 @@ theorem xferN_unfold (k : Nat) (Hs : Heap) (n : Nat) :
 
 /-- 送りの梱包（P3b-4b）: 送り手のヒープ H の値 v を項目の型 ty で 1 region の小さなヒープへ写す（失敗 = none — 型付きなら起きない） -/
 def packV (ty : Ty) (H : Heap) (v : Expr) : Option Pkt :=
-  (xfer 0 ty H [[]] v).map (fun p => ⟨p.2, p.1.r0, ty⟩)
+  (xfer (H.length - 1) (ty.relocD (H.length - 1)) H (List.replicate (H.length - 1) [] ++ [[]]) v).map
+    (fun p => ⟨p.2, (p.1[H.length - 1]?).getD [], ty, H.length - 1⟩)
 
 mutual
 /-- タスクの完了形（空スタックまで値が戻った — task の子は全部 完了 か 死〔P3a A1 (X) — 死は scope の出口で値になった〕）。完了なら結果の値。panic は完了ではない -/
@@ -814,12 +819,12 @@ def famMain (id : List Nat) (o n : Nat) (m : State) (ks : Kids) (K : ChanSt) (r 
           if ent.orx = id then
             match ent.q with
             | w :: q' =>
-                match xfer (H.length - 1) (w.ty.relocR (H.length - 1)) [w.cs] H w.v with
+                match xfer (H.length - 1) (w.ty.relocD (H.length - 1)) w.hs H w.v with
                 | Option.some (H', v') => some (.fam id o n (.ret H' S v') ks, K.setEp (p, k) { ent with q := q' })
                 | Option.none => some (.fam id o n (.panic H) ks, K.setEp (p, k) { ent with q := q' })
             | [] =>
                 -- 閉じて空なら nil（P3b-4 ③ — 梱包と同じ形の空の値。何度受けても nil）
-                if ent.closed then some (.fam id o n (.ret H S (nil (ent.ty.relocR (H.length - 1)))) ks, K) else none
+                if ent.closed then some (.fam id o n (.ret H S (nil (ent.ty.relocD (H.length - 1)))) ks, K) else none
           else some (.fam id o n (.panic H) ks, K)
       | Option.none => some (.fam id o n (.panic H) ks, K)
   -- close: 持ち主で開いていれば閉じる・それ以外は定義された panic（P3b-4 ③）
@@ -884,7 +889,7 @@ def famMain (id : List Nat) (o n : Nat) (m : State) (ks : Kids) (K : ChanSt) (r 
       match K.dom (p, k) with
       | Option.some de =>
           if de.holder = none ∧ (K.ora (p, k))[de.served]? = some id then
-            match xfer (H.length - 1) (de.st.ty.relocR (H.length - 1)) [de.st.cs] H de.st.v with
+            match xfer (H.length - 1) (de.st.ty.relocD (H.length - 1)) de.st.hs H de.st.v with
             | Option.some (H', v') => some (.fam id o n (.ret H' S v') ks, K.setDom (p, k) { de with holder := some id })
             | Option.none => some (.fam id o n (.panic H) ks, K.setDom (p, k) { de with holder := some id })
           else none

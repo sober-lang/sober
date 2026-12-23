@@ -1,0 +1,9 @@
+@@full	df4e2845d87de041	1561	41183
+@head	8dcbc1b0072f8dca	0	96
+func empty	83f3eec2bc5d56eb	5	250
+func first	876d88fce800615c	5	291
+func main	d6788bd590b5186e	223	6797
+func nested	f74a9932a3dcb6af	32	1110
+func none	ddcf9d008d9db23e	4	173
+type Box	cd7fa3508f11d943	2	111
+type Op	ed595f0b76ac7494	3	145

@@ -158,10 +158,10 @@ func checksOne(cx Cx, pp int, ixs []NameIx, pnames []string, f int, die bool) Fi
 
 // 節の規則のバッチの子のパス（ok = falseは子の死 — 呼び手が直のパスで検査し直す）。holdは不動点の後の表（子は読むだけ — コピーを渡す）
 @errors(diag.CatchLhs, diag.MultiBind, diag.ForFallible, diag.Sealed, diag.Identity, diag.MutAlias)
-func rulesPar(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold []int) (error?, bool) {
+func rulesPar(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold []int, sh []int) (error?, bool) {
     die := finEnv("SOBER_FINISH_DIE") == 1
     n := len(cx.trees)
-    rs, err := task.Map(finFiles(n), (f) => rulesOne(cx, ft, sl, es, nm, hold, f, die))
+    rs, err := task.Map(finFiles(n), (f) => rulesOne(cx, ft, sl, es, nm, hold, sh, f, die))
     if err != nil {
         finStat("rules", n, "died")
         ParFellBack("finish rules", n, "on the direct path", "")
@@ -191,7 +191,7 @@ func rulesPar(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold []int) (err
 }
 
 // 節の規則のバッチの子の本体（ファイルf — 空のhitとholdのコピーで逐次と同じ走査）
-func rulesOne(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold []int, f int, die bool) FinR {
+func rulesOne(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold []int, sh []int, f int, die bool) FinR {
     if die {
         panic(InvariantBroken{})
     }
@@ -203,6 +203,10 @@ func rulesOne(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold []int, f in
     for r <- iter.Range(0, 15) {
         hit = append(hit, 0)
     }
-    c := nodeRulesIn(cx, ft, sl, es, nm, mut h, f, mut hit)
+    mut sw := mut []int{}
+    for i <- iter.Range(0, len(sh)) {
+        sw = append(sw, sh[i])
+    }
+    c := nodeRulesIn(cx, ft, sl, es, nm, mut h, mut sw, f, mut hit)
     return FinR{c, freeze(hit)}
 }

@@ -23,7 +23,7 @@ func verdict(pairs []string) string {
     return switch e {
     case nil: "ok"
     case Missing{name}: "Missing " + name
-    case BadValue{name, word, want}: "BadValue " + name + " " + word + " / " + want
+    case InvalidValue{name, word, want}: "InvalidValue " + name + " " + word + " / " + want
     case _: "other"
     }
 }
@@ -35,10 +35,10 @@ func TestParseTable() {
         ecase{pairs: []string{"T_NEED=x", "T_DEBUG=false", "OTHER=1"}, want: "ok"},
         ecase{pairs: []string{}, want: "Missing T_NEED"},
         ecase{pairs: []string{"T_NEED="}, want: "Missing T_NEED"},
-        ecase{pairs: []string{"T_NEED=x", "T_PORT=0"}, want: "BadValue T_PORT 0 / an integer in 1..65535"},
-        ecase{pairs: []string{"T_NEED=x", "T_PORT=http"}, want: "BadValue T_PORT http / an integer in 1..65535"},
-        ecase{pairs: []string{"T_NEED=x", "T_JOBS=0"}, want: "BadValue T_JOBS 0 / an integer >= 1"},
-        ecase{pairs: []string{"T_NEED=x", "T_DEBUG=yes"}, want: "BadValue T_DEBUG yes / 1, true, 0 or false"},
+        ecase{pairs: []string{"T_NEED=x", "T_PORT=0"}, want: "InvalidValue T_PORT 0 / an integer in 1..65535"},
+        ecase{pairs: []string{"T_NEED=x", "T_PORT=http"}, want: "InvalidValue T_PORT http / an integer in 1..65535"},
+        ecase{pairs: []string{"T_NEED=x", "T_JOBS=0"}, want: "InvalidValue T_JOBS 0 / an integer >= 1"},
+        ecase{pairs: []string{"T_NEED=x", "T_DEBUG=yes"}, want: "InvalidValue T_DEBUG yes / 1, true, 0 or false"},
         // 宣言の順で最初の誤り（strs → ints → bools）
         ecase{pairs: []string{"T_PORT=0", "T_DEBUG=yes"}, want: "Missing T_NEED"},
     }
@@ -70,7 +70,7 @@ func TestValues() {
 
 func TestFormat() {
     assert(Format(Missing{name: "A"}) == "missing environment variable A\n")
-    assert(Format(BadValue{name: "B", word: "", want: "an integer"}) == "invalid value \"\" for environment variable B\n  want an integer\n")
+    assert(Format(InvalidValue{name: "B", word: "", want: "an integer"}) == "invalid value \"\" for environment variable B\n  want an integer\n")
 }
 
 func TestSpec() {

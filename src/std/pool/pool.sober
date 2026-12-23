@@ -108,11 +108,20 @@ func live[T](p mut Pool[T], h Handle) bool {
 type Scratch struct {
     words mut []int
     tag int
-    // 格納場所の住所（leaseのウィンドウで付けたときだけ — home = エリアのtagのワードの位置 + 1・0 = 付けていない）。Renewは進めたtagを格納場所へ書き戻す
-    // （書き戻さないと次のウィンドウのLeaseAttachが同じtagを配り、ウィンドウの中のRenewの後の書きが次のウィンドウに見える — 約束「ウィンドウのたびに新しい値」の破れ）
+    // 格納場所の住所（leaseのウィンドウで付けたときだけ・nil = 付けていない）。Renewは進めたtagを格納場所へ書き戻す
+    // （書き戻さないと次のウィンドウのLeaseAttachが同じtagを配り、ウィンドウの中のRenewの後の書きが次のウィンドウに見える。約束「ウィンドウのたびに新しい値」の破れ）
+    home Home?
+}
 
+// 格納場所の住所（LeaseAttachだけが作る封の型。外で書いた住所でRenewが格納場所の外へ書く事を防ぐ）: blk = ストレージ・off = エリアのtagのワードの位置
+type Home struct {
     blk []int
-    home int
+    off int
+    seal homeSeal
+}
+
+// Homeの封（非公開。外で値を書けない）
+type homeSeal struct {
 }
 
 // 容量0のsを容量n・全部0にする（容量は1回だけ — 容量のあるsに呼ぶとpanic(ScratchSized{}): leaseのウィンドウの中でストレージを
@@ -165,8 +174,9 @@ func badScratch(v int) {
 @effects()
 func Renew(s mut Scratch) {
     s.tag += 1 << 32
-    if s.home > 0 {
-        _ = leaseOp(5, s.blk, s.home - 1, s.tag)
+    h := s.home
+    if h != nil {
+        _ = leaseOp(5, h.blk, h.off, s.tag)
     }
     if s.tag == 0 {
         mut i := 0
@@ -270,8 +280,7 @@ func LeaseAttach(s mut Scratch, blk []int, at int, i int) {
     _ = leaseOp(5, blk, off, tag)
     s.words = leaseView(blk, off + 1, n)
     s.tag = tag
-    s.blk = blk
-    s.home = off + 1
+    s.home = Home{blk: blk, off: off, seal: homeSeal{}}
     if tag == 0 {
         mut k := 0
         while k < n {

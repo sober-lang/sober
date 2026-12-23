@@ -1,0 +1,15 @@
+package main
+
+import "std/utf8"
+
+// 負例: 総称の関数の `?` の脱出が失敗の側に置いた値も、呼び手で `T?` になる（docs/spec/07-errors E-3）
+
+func pass[T](f func() (T, error?)) (T, error?) {
+    v := f()?
+    return v, nil
+}
+
+func main() {
+    v, _ := pass(() => utf8.Check([]byte{255}))
+    println(len(utf8.Bytes(v)))
+}

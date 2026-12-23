@@ -28,16 +28,17 @@ set -uo pipefail
 # ビルドの環境を固定する: 許可する変数だけを渡して自分を実行し直す。boot と stage2 の ELF は呼び手の環境（SOBER_VERIFY・SOBER_WORKERS・
 # SOBER_CACHE などの開発用の変数）に依らない — 依ると、SOBER_VERIFY=each の下で古い boot が RegionExceeded で落ちた（2026-11-14）。
 # 渡すもの = 道具の場所（PATH・ZIG・STAGE1）・zigのキャッシュ（HOME・XDG_CACHE_HOME・ZIG_*_CACHE_DIR）・一時の配置先（TMPDIR）・
-# ビルドの入力（SOBER_O1 — キーに入る）・コピーの木のオプション（GATES_PREBUILT）
+# ビルドの入力（SOBER_O1 — キーに入る）・コピーの木のオプション（GATES_PREBUILT）・runlockの入れ子のフラグ（RUNLOCK_HELD）
 if [ "${SOBER_STAGE2_ENV:-}" != fixed ]; then
     keep=()
-    for v in HOME PATH TMPDIR ZIG ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR XDG_CACHE_HOME STAGE1 SOBER_O1 SOBER_BAKE GATES_PREBUILT; do [ -n "${!v+x}" ] && keep+=("$v=${!v}"); done
+    for v in HOME PATH TMPDIR ZIG ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR XDG_CACHE_HOME STAGE1 SOBER_O1 SOBER_BAKE GATES_PREBUILT RUNLOCK_HELD; do [ -n "${!v+x}" ] && keep+=("$v=${!v}"); done
     exec env -i "${keep[@]}" SOBER_STAGE2_ENV=fixed bash "${BASH_SOURCE[0]}" "$@"
 fi
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$ROOT/scripts/gatelib.sh"
 source "$ROOT/scripts/stagelib.sh"
 
+ARGS=("$@")
 force=0
 quiet=0
 for a in "$@"; do
@@ -121,6 +122,7 @@ for i in "${!CHAIN[@]}"; do
     [[ ${FORM[$i]} == elf* ]] && be=+e
     bk="$bk $c${bp:++p}$be"
     if [ "$force" = 1 ] || ! bfresh "$BOOT" "$KF" "$bk"; then
+        runlock "${BASH_SOURCE[0]}" "${ARGS[@]}"
         exec 8> "$OUT/boot/.lock"
         flock 8
         if [ "$force" = 1 ] || ! bfresh "$BOOT" "$KF" "$bk"; then
@@ -168,6 +170,7 @@ bake_packs() {
 
 k=$(key)
 if [ "$force" = 1 ] || ! fresh "$k"; then
+    runlock "${BASH_SOURCE[0]}" "${ARGS[@]}"
     exec 9> "$OUT/.lock"
     flock 9
     k=$(key)   # 待っている間に他の呼び手が作ったかもしれない

@@ -260,6 +260,7 @@ z := task.Lease(gzw, (w mut compress.flate.Work) => compress.flate.EncodeWith(mu
   読み込みは世代が今と違えば0・leaseの入口で世代を1つ進めるだけ〔O(1)〕・世代が一周〔2^32回〕したときだけ本当に消す — zlibのheadの手）
   - ウィンドウの中の `pool.Renew` は進めた世代を格納場所へ書き戻す（Scratchが格納場所の住所を持つ — 書き戻さないと次のウィンドウのLeaseAttachが同じ世代を配り、
     Renewの後の書きが次のウィンドウに見えた〔report-720で修理・回帰例examples/lease_renew〕）
+  - 住所は封の型 `pool.Home` の `Home?` の欄で持つ（作るのはLeaseAttachだけ。nil = 付けていない）。外で書いた住所のRenewは、格納場所の外へ世代を書けた。Scratchは住所を `T?` で持つので封の型にならず、`pool.Scratch{}` は今どおり書ける（2026-12-20）。棄てた案: Renewの入口で住所を添字の範囲で検査する（型で言える事を実行時の値の検査で言う形。F-forgefield1の仮の検査として入っていた）
   - 生のアクセサ（世代に触れない — 鮮度は呼び手が持つ）: ワードの `LoadRaw` / `StoreRaw` と、ワードを16 / 32ビットの項目の列と見る `LoadRaw16` / `StoreRaw16` /
     `LoadRaw32` / `StoreRaw32`（添字は項目の単位・容量はワードのまま — 格納場所の容量の宣言とLeaseAttachはワードで数える）。表の足跡を詰めるAPI（deflateのチェーンと
     ハッシュの表 = 16ビット）。棄てた案: 1ワードに4項目をshift / maskで詰めるstdだけの形 — 項目ごとの読み込み‐変え‐書きで命令が利得を食う

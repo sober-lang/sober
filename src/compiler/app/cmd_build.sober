@@ -254,7 +254,7 @@ func cmdBuild(cl cli.Parsed) int {
     loader.Stage("start")
     // 後段の関数キャッシュ（既定on・切るオプション = SOBER_BUILD_CACHE=0）の格納場所はparseの前に1回読む: parseのキャッシュと
     // lower（ElfPassesCache）が同じ表を使う。下の分岐が格納場所のパスへ行かなければ表は使われないだけ（parseの当たりの木はparseと同じ）
-    bd := if elfOut && passes && !copyBe && !noOpt && !cover && !lower.RegionPoisonEnv() && !lower.DestConvEnv() { buildCacheDir() } else { "" }
+    bd := if elfOut && passes && !copyBe && !noOpt && !cover && !lower.RegionPoisonEnv() && !lower.DestConvEnv() && !lower.IrinlOffEnv() { buildCacheDir() } else { "" }
     bv := lower.BcOpen(bd)
     // 答えの再生（既定のbuildのELFを丸ごと覚える — 照合はcheckの再生と同じ）。検証モードと開発のパスは通さない
     entry := cli.Pos(cl, Entry)
@@ -270,7 +270,7 @@ func cmdBuild(cl cli.Parsed) int {
             return writeExe(op, hit.res.out)
         }
     }
-    p0, pcs, lerr := loadBuild(entry, test, std, if bv.on { lower.BcParseView(bv) } else { loader.PcOff() }, cover, mutB)
+    p0, pcs, lerr := loadBuild(entry, test, std, if bv.on { lower.BcParseView(bv) } else { loader.PcOff() }, cover, mutB, mutant)
     loader.Stage("nva")
     if lerr != nil {
         return fail(loadDiag(p0, std, lerr))
@@ -315,7 +315,7 @@ func cmdBuild(cl cli.Parsed) int {
         if berr == nil {
             profWarn(pfUse, o2)
             if rk != "" && (o2.pfHit > 0 || o2.pfRows == 0) {
-                replayPut(bd, rk, CheckRes{0, o2.exe, []string{}, append(userFiles(p), pfUse), append(userEmbeds(p), "")})
+                replayPut(bd, rk, CheckRes{0, o2.exe, []string{}, append(userFiles(p), pfUse), append(userEmbeds(p), ""), append(loader.SrcKeys(p, userFiles(p)), loader.SrcKey(pt)), loader.SrcKeys(p, replayDirs(realFiles(append(userFiles(p), pfUse))))})
             }
         }
         return emitExe(p, std, op, o2.exe, berr)
@@ -423,7 +423,7 @@ func cmdBuild(cl cli.Parsed) int {
             out, berr := lower.ElfPassesCache(p, bd, bv, pcs)
             loader.Stage("lowered")
             if rk != "" && berr == nil {
-                replayPut(bd, rk, CheckRes{0, out, []string{}, userFiles(p), userEmbeds(p)})
+                replayPut(bd, rk, CheckRes{0, out, []string{}, userFiles(p), userEmbeds(p), loader.SrcKeys(p, userFiles(p)), loader.SrcKeys(p, replayDirs(realFiles(userFiles(p))))})
             }
             return emitExe(p, std, op, out, berr)
         }
@@ -462,6 +462,7 @@ func buildKinds(p loader.Program) (loader.Program, error?) {
 }
 
 // build の entry を読む（mutation testing の schemata — loader.LoadFsMutate）
+
 func loadMutate(entry string, std map[string]string) (loader.Program, []loader.PcPut, error?) {
     p, lerr := loader.LoadFsMutate(entry, std)
     if lerr != nil {
@@ -475,7 +476,8 @@ func loadMutate(entry string, std map[string]string) (loader.Program, []loader.P
 // std/taskの呼び出し点の形の検査〔ParCheck〕はlowerのbuildが自分の表の上で掛ける（TypeAllは1回が重い）。pc = parseのキャッシュの読みの表
 // （buildの格納場所を使うパスだけ — 他はloader.PcOff()）・2つ目の戻り = ファイルごとの読みの結果（lowerが書きのバッチへ）。積み先sinkはここで持つ:
 // 読みはmut引数のチェーンでregion透過になるので、持ち主を build の頭（cmdBuild）に置くと読みの作業域が build の間ずっと残る
-func loadBuild(entry string, test bool, std map[string]string, pc loader.PCache, cover bool, mutate bool) (loader.Program, []loader.PcPut, error?) {
+// mutant = rt のミュータントの名前。loader に届くもの（lower.MutantLoader）は parse のキャッシュを切って読み、推論のやり直しも同じ判定で
+func loadBuild(entry string, test bool, std map[string]string, pc loader.PCache, cover bool, mutate bool, mutant string) (loader.Program, []loader.PcPut, error?) {
     if mutate {
         return loadMutate(entry, std)
     }
@@ -484,11 +486,14 @@ func loadBuild(entry string, test bool, std map[string]string, pc loader.PCache,
     }
     // 読みを関数1段で終える（関数をもう1段通すと、戻りで読んだ全部の木をもう1回写す）
     mut sink := loader.PcSink{}
-    p, lerr := loader.LoadFsC(entry, std, pc, test, mut sink)
+    ml := lower.MutantLoader(mutant) && !test
+    off := ml && mutant == "dest-reach-none"
+    p, lerr := loader.LoadFsC(entry, std, if ml { loader.PcOff() } else { pc }, test, mut sink, off)
+    devAfterLoad()
     loader.Stage("loadraw")
     if lerr != nil {
         return p, []loader.PcPut{}, lerr
     }
-    q, _, nerr := infload.Infer(p, loader.ReqOf(loader.ReqFs, entry, test), std)
+    q, _, nerr := infload.Infer(p, loader.ReqOf(if off { loader.ReqFsReachOff } else { loader.ReqFs }, entry, test), std)
     return q, loader.PcList(mut sink), nerr
 }

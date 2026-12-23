@@ -23,6 +23,11 @@ type Zone struct {
     idx []int
     hasRule bool
     rule Rule
+    seal zoneSeal
+}
+
+// Zoneの封（時差の表は空でない）
+type zoneSeal struct {
 }
 
 // POSIX TZ の規則（offset は UTC からの秒 — 東が正）
@@ -54,7 +59,7 @@ func noRule() Rule {
 // UTC（遷移も夏時間も無い）
 @effects()
 func UTC() Zone {
-    return Zone{name: "UTC", offs: []int{0}, dsts: []bool{false}, abbrs: []string{"UTC"}, times: []int{}, idx: []int{}, hasRule: false, rule: noRule()}
+    return Zone{name: "UTC", offs: []int{0}, dsts: []bool{false}, abbrs: []string{"UTC"}, times: []int{}, idx: []int{}, hasRule: false, rule: noRule(), seal: zoneSeal{}}
 }
 
 // ゾーンの名前（IANA の名前 — 別名で読んだら正の名前）
@@ -120,7 +125,7 @@ func parseZone(name string, rest string) (Zone, bool) {
             first = false
         }
     }
-    mut z := Zone{name: name, offs: freeze(offs), dsts: freeze(dsts), abbrs: freeze(abbrs), times: freeze(times), idx: freeze(idx), hasRule: false, rule: noRule()}
+    mut z := Zone{name: name, offs: freeze(offs), dsts: freeze(dsts), abbrs: freeze(abbrs), times: freeze(times), idx: freeze(idx), hasRule: false, rule: noRule(), seal: zoneSeal{}}
     if f[2] != "-" {
         r, ok := parseRule(f[2])
         if !ok {

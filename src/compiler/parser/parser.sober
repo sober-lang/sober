@@ -334,7 +334,7 @@ func parseFile(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
         if an.secBare != 0 && t != lexer.KwConst {
             return -1
         }
-        if an.layout != 0 && (t != lexer.KwType || an.errs >= 0) {
+        if (an.layout != 0 || an.scoped != 0) && (t != lexer.KwType || an.errs >= 0) {
             return -1
         }
         // `@errors` は関数宣言の前置だけ（名前付き関数型は後置 — typeDecl。型・const の前に置いた形は黙って捨てずに文法の外）
@@ -362,7 +362,7 @@ func parseFile(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
             funcs = append(funcs, fd)
             p = q
         } else if t == lexer.KwType {
-            td, q := typeDecl(mut nb, mut db, cx, p, start, an.layout)
+            td, q := typeDecl(mut nb, mut db, cx, p, start, an.layout | (an.scoped << 1))
             if td < 0 {
                 return -1
             }
@@ -498,6 +498,7 @@ type Annot struct {
     errs int
     errsTok int
     layout int
+    scoped int
     expand int
     intr int
     exh int
@@ -515,7 +516,7 @@ type Annot struct {
 
 // 読めなかった注釈の並び（p = -1）
 func annotBad() Annot {
-    return Annot{p: -1, noinl: 0, emb: -1, errs: -1, errsTok: 0, layout: 0, expand: 0, intr: -1, exh: 0, sec: -1, secTok: 0, secBare: 0, bless: 0, cred: 0, effs: -1, effsTok: 0, cst: -1, cstTok: 0, kind: -1}
+    return Annot{p: -1, noinl: 0, emb: -1, errs: -1, errsTok: 0, layout: 0, scoped: 0, expand: 0, intr: -1, exh: 0, sec: -1, secTok: 0, secBare: 0, bless: 0, cred: 0, effs: -1, effsTok: 0, cst: -1, cstTok: 0, kind: -1}
 }
 
 // 位置 p0 の `(` から対応する `)` の次の位置（入れ子の括弧は数える — 閉じずに終わりに来たら -1）
@@ -549,6 +550,8 @@ func annots(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx
     mut errs := 0 - 1
     mut errsTok := 0
     mut layout := 0
+    // `@scoped`（引数なし）は続く名前付き関数型の宣言のフラグ: 値がdomainを捕捉できる（関数型でない宣言はloaderの拒否）
+    mut scoped := 0
     mut expand := 0
     // `@intrinsic("鍵")` は続く本体なしのfunc宣言のフラグ（KIntrinsic — 受理はstdだけ・鍵の集合は閉じる: loaderの検査）
     mut intr := 0 - 1
@@ -711,6 +714,14 @@ func annots(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx
             }
             continue
         }
+        if textIs(cx, p + 1, "scoped") && tg(cx, p + 2) != lexer.LParen {
+            scoped = 1
+            p += 2
+            if tg(cx, p) == lexer.Semicolon {
+                p += 1
+            }
+            continue
+        }
         if textIs(cx, p + 1, "layout") && tg(cx, p + 2) != lexer.LParen {
             layout = 1
             p += 2
@@ -735,7 +746,7 @@ func annots(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx
             p += 1
         }
     }
-    return Annot{p: p, noinl: noinl, emb: emb, errs: errs, errsTok: errsTok, layout: layout, expand: expand, intr: intr, exh: exh, sec: sec, secTok: secTok, secBare: secBare, bless: bless, cred: cred, effs: effs, effsTok: effsTok, cst: cst, cstTok: cstTok, kind: kind}
+    return Annot{p: p, noinl: noinl, emb: emb, errs: errs, errsTok: errsTok, layout: layout, scoped: scoped, expand: expand, intr: intr, exh: exh, sec: sec, secTok: secTok, secBare: secBare, bless: bless, cred: cred, effs: effs, effsTok: effsTok, cst: cst, cstTok: cstTok, kind: kind}
 }
 
 // `@kind(` の後の `IDENT ':' 性質+ (',' IDENT ':' 性質+)* ')'` を読む（性質の綴りは ast.KindWord・性質の無い型パラメータは any）。

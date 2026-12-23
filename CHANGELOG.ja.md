@@ -2,6 +2,268 @@
 
 このファイルは公開リリースごとの利用者向けの変更点を記録する。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣う。バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従う（0.x の間は後方互換を約束しない）。
 
+## v0.7.13（2026-12-23）
+
+### 書き換えが要る変更
+
+それぞれ、前の書き方と後の書き方を1行ずつ並べる。
+
+ほかのpackageの封の型を `v, e := f()` で受けると `T?` になる。封の型は、宣言したpackageの非公開の型のフィールドを持つstructで、`utf8.View`・`json.Doc`・`session.Claims` などがある。それを値で持つ型と、型パラメータの値も同じ。失敗したときはnilになる。`v, _ := f()`・`f() |> g(_, _)`・`task.Run` と `task.Await` の結果にも当てはまる。`f()?`・`f() catch …`・`case v, nil:` で受けた値は `T` のまま。
+
+- 前: `v, e := utf8.Check(b)` の後に `if e != nil { … }`
+- 後: `v, e := utf8.Check(b)` の後に `if v == nil { … }`。または `v := utf8.Check(b)?`
+
+封の型は、宣言したpackageの外でゼロ値を持たない。`T{}` を書けず、封の型を値で持つフィールドをリテラルで省けない。
+
+- 前: `type R struct { v utf8.View }` と `R{}`
+- 後: `type R struct { v utf8.View? }` と `R{}`
+
+次の型が封の型になった: `crypto.aescbc.Key`・`crypto.aesgcm.Key`・`crypto.chacha20poly1305.Key`・`crypto.sha256.State`・`pg.Row`・`quick.Src`・`rand.Rand`・`task.Local`・`time.Zone`・`tls.Config`。`crypto.aesgcm` と `crypto.chacha20poly1305` の、`Key` を受ける `SealTo`・`SealInto`・`OpenAt`・`OpenAtInto` は、鍵の長さの誤りを返さない。長さの違う鍵は `Prepare` が断る。
+
+- 前: `crypto.aesgcm.Key{ctx: …}`・`rand.Rand{}`
+- 後: `crypto.aesgcm.Prepare(key)?`・`rand.New(seed)`
+
+`pool.Scratch` は、格納場所のアドレスを新しい封の型 `pool.Home` で持つ。フィールド `blk` は無くなり、`home` の型は `Home?` になった。
+
+- 前: `pool.Scratch{blk: …, home: …}`
+- 後: `pool.Scratch{}`（アドレスはリースの仕組みが入れる）
+
+`switch` の、nilでない誤りのcaseは、値の位置に `_` を書く。前は、nilのcaseが無いswitchで誤って通っていた。
+
+- 前: `switch f() { case v, e: … }`
+- 後: `switch f() { case v, nil: … case _, e: … }`
+
+待ちの上限を越えたときの誤りは `io.Timeout` になった。対象は、`task.Await` の `wait:` と、`pg` の `Policy.timeout` と、`pg.With` の空き待ち。`io.Expired` は、包む `task.Run` の期限が過ぎたときだけ返る。
+
+- 前: `case io.Expired{}:` で待ち直す
+- 後: `case io.Timeout{}:` で待ち直し、`case io.Expired{}:` で抜ける
+
+`cli.Format` は、失敗した `Parsed` の代わりに引数の列を受け取る。文面は変わらない。
+
+- 前: `cli.Format(app, parsed, e)`
+- 後: `cli.Format(app, args, e)`
+
+`sober build`・`run`・`test` が、domainの本体で待つプログラムを断る。`sober check` は前から断っていた。断るのは、`task.Update`・`task.Read`・`task.Await` の本体（と `when:`）から、別のdomain・チャネル・子のtask・ioの待ちに届く形で、呼び出しの先の関数も見る。
+
+- 前: `task.Update(a, (st mut St) => { st.n += task.Read(b, (q St) => q.n); st.n })`
+- 後: `n := task.Read(b, (q St) => q.n)` の後に `task.Update(a, (st mut St) => { st.n += n; st.n })`
+
+`sober build`・`run`・`test` が、scopeの外へdomainを持ち出せる形を断る。`sober check` は前から断っていた。domainを捕捉するラムダを値にできるのは、`@scoped` を付けた名前付き関数型だけ（「言語」を参照）。
+
+- 前: `type H func(k int) int` の値にするラムダが、domainを捕捉する
+- 後: `@scoped type H func(k int) int`。または、domainを引数で渡す
+
+`sober build`・`run`・`test` が、domainの状態を読むだけの本体（`task.Read` の本体と `task.Await` の `when:`）から、状態に書くプログラムを断る。中にmutのsliceやmapを持つ値を受ける関数へ状態を渡す形も、関数が読むだけでも断る。`sober check` は前から断っていた。書くなら `task.Update` を使う。読むだけなら、本体に直に書くか、要る値だけを渡す。理由は「直したもの: 安全」を参照。
+
+- 前: `func count(rows []Row) int { return len(rows) }`（`Row` はmutのsliceを持つ）と `task.Read(d, (st St) => count(st.rows))`
+- 後: `task.Read(d, (st St) => len(st.rows))`
+
+`task.Await` の結果の型に、関数値とunionを含められない。失敗したときに返すゼロ値が無いため。`task.Run` には前から同じ規則がある。
+
+- 前: 本体の値がunionの `U`
+- 後: 本体の値を `U?` にする
+
+`sober check` が、秘密の値での分岐を新しい形でも断る。失敗しうる生成元の `for` と、`task.Run`・`task.Spawn` と `task.Join`・`task.Map`・`task.Domain`・チャネルを通った値での分岐で、どれも所要時間が秘密に依る。チャネルは区別しない。プログラムのどれかのチャネルに秘密を送ると、全部のチャネルで受けた値を秘密と見る。
+
+- 前: `for x <- each(k)? { if x == 0 { … } }`
+- 後: 分岐の無い定時間の形に直すか、公開の値をチャネルを使わずに渡す
+
+`http.server.ServeConn` は、第2引数に、関数ではなく経路の表 `http.server.Table` を受け取る。表は、接続を受ける前に1回作って、全部の接続で使うのを勧める。接続ごとに作っても動くが、その分の計算とメモリが接続ごとに掛かる。`http.server.Dispatch` は公開しない。表は `ServeConn` が引く。
+
+- 前: `net.Serve(l, (c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)))`
+- 後: `net.Serve(l, (c) => http.server.ServeConn(c, t))`
+
+全部のリクエストを1つの関数で受けていた所は、`handler:` だけの表を渡す。pathの接頭辞で関数や表を呼び分けていた所は、`/files/*rest` のような行のパターンで1つの表に書く。
+
+- 前: `net.Serve(l, (c) => http.server.ServeConn(c, route))`
+- 後: `t := http.server.NewTable(handler: route)` の後に `net.Serve(l, (c) => http.server.ServeConn(c, t))`
+
+`net.Listen` と `tls.Serve` は、ポートが使用中のとき `net.AddrInUse{addr}` を返す。`net.Listen` の誤りからは、起きることの無い `io.Closed` と `io.Timeout` を外した。`default` の無い `switch` と、`@errors` を書いた関数を直す。
+
+- 前: `case io.Other{errno}:` で `errno` が98かを見る
+- 後: `case net.AddrInUse{addr}:`
+
+誤りのラベルの名前を、何が悪いかを言う名前に替えた。受け方の違う原因を1つにまとめていたラベルは分けた。ラベルを名前で書いた所は新しい名前に直し、ラベルを全部 `switch` で挙げていた所は、分かれたラベルを書き足す。`pg` のパスワードの誤りは、今までどおりサーバーのレスポンス（code 28P01）で届く。
+
+- 前: `case pg.Server{…}:`
+- 後: `case pg.ErrorResponse{…}:`
+
+| package | 前 | 後 |
+|---|---|---|
+| `base64`・`hex`・`uuid` | `Bad` | `Malformed{pos}` |
+| `cli` | `BadValue` | `InvalidValue` |
+| `compress/flate` | `Bad` | `Malformed`・`Truncated` |
+| `compress/gzip` | `Bad` | `MalformedHeader`・`Truncated`・`ChecksumMismatch` |
+| `convert` | `BadInt`・`BadFloat`・`BadBool` | `MalformedInt{pos}`・`MalformedFloat{pos}`・`MalformedBool` |
+| `crypto/aescbc` | `BadSize` | `WrongKeyLength`・`WrongIvLength`・`NotBlockAligned`・`SliceOutOfRange` |
+| `crypto/aesgcm`・`crypto/chacha20poly1305` | `BadSize` | `WrongKeyLength`・`WrongNonceLength`・`Truncated`・`SliceOutOfRange` |
+| `crypto/aesgcm`・`crypto/chacha20poly1305` | `Auth` | `TagMismatch` |
+| `crypto/password` | `BadParams` | `CostOutOfRange` |
+| `crypto/password` | `Bad` | `MalformedHash`・`UnknownScheme` |
+| `crypto/pem` | `Bad` | `MissingEnd{label}`・`MalformedBase64` |
+| `crypto/rsa` | `BadKey` | `MalformedKey`・`NotRsaKey`・`KeyTooSmall`・`InvalidKey` |
+| `crypto/rsa` | `BadSize` | `KeyTooSmall` |
+| `env` | `BadValue`・`BadUtf8` | `InvalidValue`・`MalformedUtf8` |
+| `http/client` | `Dns` | `NoHost` |
+| `http/client` | `Tls` | `HandshakeFailed` |
+| `http/client` | `BadUrl` | `MalformedUrl`・`MalformedRedirect`（相手の `Location` の誤り）・`CrossOrigin`（`Send` に別のorigin） |
+| `http/client` | `BadResponse` | `MalformedResponse`・`MalformedProxyResponse` |
+| `http/client` | `BadProxy` | `MalformedProxy` |
+| `http/server` | `BadMultipart` | `NotMultipart`（415で答える）・`TooManyParts{limit}`（413）・`PartHeaderTooLarge{limit}`（413）・`MalformedMultipart`（400） |
+| `json` | `BadJson{pos, kind}` | `Malformed{pos}`・`MalformedUtf8{pos}`・`TooDeep{pos}`・`DuplicateKey{pos}`（`kind` の定数は無くなった） |
+| `net` | `Bad` | `MalformedAddr{addr}`・`MalformedHostName{name}`（`Dial`） |
+| `pg` | `Auth` | `UnsupportedAuthMethod{code}`・`ChannelBindingMissing`・`ServerSignatureMismatch`。SCRAMの規約の違反は `ProtocolViolation` |
+| `pg` | `Server{…}` | `ErrorResponse{…}`（フィールドは同じ） |
+| `pg` | `Protocol` | `ProtocolViolation` |
+| `pg` | `Dns` | `NoHost` |
+| `pg` | `Tls` | `TlsNotOffered`（サーバーがTLSを断った）・`HandshakeFailed` |
+| `pg` | `BadUrl` | `MalformedUrl`・`PasswordInUrl` |
+| `pg` | `BadArg` | `ArgTypeMismatch` |
+| `session` | `Bad` | `Malformed`・`TagMismatch`・`UnknownVersion` |
+| `strings` | `BadUtf8` | `MalformedUtf8` |
+| `time` | `Bad` | `Malformed{pos}`・`FieldOutOfRange` |
+| `tls`（`Parse`・`Load`） | `crypto.pem.Bad`（ブロックが無い） | `MissingCertificate`・`MissingKey` |
+| `tls`（`ParseRoots`） | `BadRoots` | `MissingCertificate`・`MalformedCertificate{index}`。PEMの誤りは `crypto.pem` のラベル |
+| `utf8`（`Str` の添字） | `strings.BadUtf8` | `NotCharBoundary{pos}` |
+
+### 言語
+
+- 名前付き関数型の宣言に `@scoped` を付けると、その型の値が `task.Domain` を捕捉できる（例: `@scoped type Handler func(r Request) Response`）。標準ライブラリは `http.server.Handler`・`Before`・`After` に付けたので、経路のハンドラがdomainに置いたコネクションプールを捕捉できる。ほかの関数型のラムダがdomainを捕捉すると、捕捉を書いた所で断る
+- domainを持つ値を置ける所は、型でなく、置く先が生きる長さで決まる。domainを捕捉した値は、そのdomainを作ったscopeより長く生きる所に置けない: そのscopeの外で作ったチャネル・外のscopeのdomainの状態・`mut` 仮引数の先（呼び出しの所で比べる）・そのscopeの結果の値。scopeの中では、チャネルで送る・同じscopeの別のdomainの状態に入れる・子のtaskへ渡すができる。何も捕捉していない `@scoped` の値には制限が無い
+- 引数で受けたdomainと、それを捕捉した値は、関数から返せる（呼び手のscopeのほうが長く生きる）。型引数の値を返すか再帰型に置くだけの総称関数は、domainを持つ型を型引数に取れる
+- 関数の呼び出しの明示の型引数に、型の位置で書ける型を全部書ける。2つ以上も書ける（`f[[]T](x)`・`f[map[string]int](x)`・`f[T?](x)`・`f[A, B](a, b)`）。前は、型の名前を1つだけ書けた
+- スライスのリテラルの要素と、mapのリテラルのキーと値では、structの型名を省ける（`[]Route{{method: "GET", path: "/"}}`）。入れ子でも、要素の型が `T?` か総称の型でも同じ。要素の型がstructでなければ、型名が要る。structのフィールド・実引数・returnの位置では省けない
+- パイプの段に、明示の型引数と `?` を書ける。`x |> f[T](a)` は `f[T](x, a)`、`x |> f(a)?` は `f(x, a)?` と同じ
+
+### 足したもの
+
+- `http.server.Serve`。listenerの列と経路の表を渡して、サーバーの全体を動かす。平文・TLS・HTTP/2の複数のポートを1回の呼び出しで動かせ、1つが失敗したら残りも止める。開けない原因は `net.AddrInUse`・`http.server.ListenDenied`・`http.server.ListenFailed`・`net.MalformedAddr` に分かれる。開いた後に受け付けを続けられなくなると `http.server.AcceptFailed`、包む `task.Run` の期限が過ぎると `io.Expired` を返す。`ready:` は全部のポートを開いた後に1回だけ呼ばれる。`net.Serve` と `tls.Serve` に `ServeConn` を渡す書き方も使える
+- `http.server.Route` の `maxBody`。その行のリクエストだけの本文の上限で、`ServeConn` の `maxBody:` より優先する。どの行にも当たらないリクエストは、`ServeConn` の `maxBody:` で判定する
+- `net.Serve` と `tls.Serve` の `drain:` と `stop:`。`drain:` は処理中のリクエストを待つ時間の上限で、省くと8秒、0なら待たない。`stop:` は、返ったら止め始める関数。`stop:` で止まったServeはnilを返すので、後始末を書ける
+- `os.Terminated()`。SIGTERMかSIGINTが届くまで待つ。`stop: os.Terminated` と書くと、シグナルでサーバーを止めてから、プログラムの続きを実行できる
+- `json.Merged[A, B]`。2つのstructのフィールドを、1つのJSONのオブジェクトに続けて書く。既存のstructに1つ足したレスポンスのために、全部のフィールドを持つ型を宣言しなくてよい。`json.Decode` で読み戻せる。AとBに同じ名前のフィールドがあれば、コンパイルの時点で断る
+- `json.Decode[[]Item](d, n)` と `json.Encode[[]Item](xs)` で、根が配列のJSONを読み書きできる。`json.Encode(xs)` は、スライスの値からも型引数を推論する
+- `compress/zlib`。zlib（RFC 1950）の `Encode`・`EncodeWith`・`Decode`。HTTPの `Content-Encoding: deflate` の本文の形
+- `http.server.NewTable` の `handler:`。どの行にも当たらないリクエストを全部受けるハンドラで、書けば404・405などの決まった答えは返らない。行は省ける（`NewTable(handler: route)`）
+- `http.server.WithHeader(r, name, value)`。ヘッダを1本足したレスポンスを返す
+- `pg.SplitUrl(u, policy:)`。パスワードつきのURLを、パスワードの無いURLと、パスワードを入れた `Policy` に分ける。URLと `policy:` の両方にパスワードがあれば `TwoPasswords`
+- `http.UnsupportedMediaType`（415）
+
+### 変わったもの
+
+- SIGTERMとSIGINTで、サーバーが処理中のリクエストに答え終えてから止まる。前は、すぐに終わっていた。`net.Serve`・`tls.Serve`・`http.server.Serve` のどれかが走っている間に最初のシグナルが届くと、新しい接続の受け付けを止め、処理中のリクエストに答え、リクエストを待っているだけの接続を閉じる。それが済むか `drain:` の時間が過ぎたら、シグナルの既定の動作と同じ形で終わる（PID 1なら終了コード143か130）。その間に書くHTTP/1.1のレスポンスには `Connection: close` を付け、HTTP/2の接続にはGOAWAYを送る。2回目のシグナルでは、すぐ終わる。Serveも `os.Terminated` も使わないプログラムは今までどおり
+- `stream` のあるレスポンスのヘッダは、`stream` の関数が最初に待つか走り終えた時までに送る。前は、`stream` の前に送っていた。待たずに長く計算する `stream` では、ヘッダの到着が遅れる
+- `net.Serve` の接続のtaskがメモリの上限で切られたとき、上限・計上中の量・`budget:` の目安を標準エラーに1行出す。プールごとに10秒に1行まで
+- 誤りのラベルの数の上限を、標準ライブラリの分も含めて126から254に広げた。越えたときは、本数と上限を言う。前は、誤りの型を多く宣言したプログラムが、標準ライブラリの行を指す誤りで断られていた
+- `sober check --core-json` は、大きい型を先頭の `"tys"` の配列に1回だけ書き、使う所では `{"k":"tref","i":n}` で参照する。この出力を読む道具は、参照を展開する必要がある。参照は、必ず配列の前の要素を指す
+- 証明書の検証に使う信頼ストアを、NSS 3.135の版に更新した
+
+### 速さ
+
+種目の数字は、自分の機械（サーバーに8コア16スレッド・負荷をかける側に別の8コア）で回したHttpArenaの種目で、v0.7.12と比べたもの。何度か測った中央値で、同じ版どうしの測定の幅を越えた差だけを書く。命令とサイクルは、リクエスト1件あたりの値。
+
+- json（4,096接続）: 約63%多く応答する。命令は約38%少ない。関数が返すスライスへの追記を呼び手の格納先に直に作るようにしたことと、`std/json` の読み書きの改善による。それぞれの分は測っていない
+- json-h2c: 命令は約20%少ない。1,024接続で約7%、4,096接続で約5%多く応答する。メモリの最大は、1,024接続で約14%、4,096接続で約21%少ない
+- json-comp（4,096接続と16,384接続）: 約4%多く応答する。命令は約4%少ない
+- json-tls: 命令は約12%少ない。応答の数の差は、測定の幅の中
+- static-h2: 命令は約7%、サイクルは約10%少ない。サーバーを4コア8スレッドに絞り、サーバーのCPUが上限になる構成で、約4%多く応答する
+- async（32,000接続）: 命令は約1.6%、サイクルは約5%少ない
+- 遅くなった所: async-db（1,024接続）は、サイクルが約8%、命令が約1%、メモリの最大が約9〜10%（約17 MB）多く、応答は約4〜5%少ない（v0.7.12と同じ日に測り直した値）。計測用のサーバーが `/async-db` を経路の表のハンドラで答えるようになり、本文のコピーが増えた。標準ライブラリとコンパイラの変更によるものではない（「既知の制限」を参照）
+- 遅くなった所: baseline-h2cのメモリの最大は、256接続で約3%、1,024接続で約7%、4,096接続で約11%多い。原因はまだ特定していない。サーバーのCPUが上限になる構成（1,024接続・1通りのビルド）のサイクルは、前の記録より約2%、同じ日に測り直したv0.7.12より約1.2%多い。8通りのビルドで測る構成では約1.5%少ない
+- `sober check` が、`http.server` を使うプログラムで速くなった。v0.7.12と比べた命令数は、`examples/web_server_h2.sober` で約24%少ない（例は、それぞれの版に付く物）。同じ例の `sober build` の命令数は約4%多い。同じ版を3回測った幅が約3%なので、増えは小さい。関数値を渡すプログラムの検査で、並列に分けた区間ごとに、同じ計算をプログラム全体について繰り返していた。いまは1回で済ませる
+
+### 直したもの: 安全
+
+版の書き方: 「再現した」は、その版のコンパイラで動かして確かめたもの。「から」は、元のコードが入ったコミットの日付で決めたもので、その版で動かしてはいない。
+
+- `sober build`・`run`・`test` が、mutのsliceやmapを持つ型のチャネル（`type Box struct { v mut []int }` の `task.NewChannel[Box](1)`）を通していた。送りは中身を写さないので、送った後の書き換えが受け手に見え、2つのtaskが同じ値を同時に書けた。いまは断る。送る前に `freeze` し、送る型を `mut` の無い型にする。`sober check` は前から断っていたが、文が分かりにくかった。いまは両方が同じ文を出す。v0.5.0から。v0.7.12で再現した
+- `sober build`・`run`・`test` が、`task.Read` の本体と `task.Await` の `when:` から、domainの状態のmutのsliceに書く形を通していた。そこで作ったstringを書くと、本体が終わった後、状態が解放されたメモリを指し、次に読むとほかの値の中身が見えた。`task.Update` の本体から、状態を引数で受けて書く関数を呼ぶ形も同じ。状態が内側にmutのsliceやmapを持つとき（`[]mut []string` など）は、`clone` した値・関数の戻り値・パイプを通した書きも同じだった。いまは、書く値の型に依らずReadと `when:` からの書きを断る。中にmutのsliceやmapを持つ値を受ける関数へ、Readの本体から状態を渡す形も、その関数が読むだけでも断る。`task.Update` で書く。`sober check` は、直に書く形を前から断っていた。v0.7.1から。v0.7.12で再現した
+- `sober check` も `sober build` も、domainの状態のmutのsliceに、`task.Read`・`task.Update`・`task.Await` の本体で直に `append` するプログラムを通していた。実行すると、番地0を読み書きして `invalid memory access` で止まった。いまは断る。v0.7.12で再現した
+  - 断る: `y := append(st.items, v)`
+  - 通る: `y := append(clone(st.items), v)`（写しを伸ばす。状態は変わらない）
+- `sober build`・`run`・`test` が、taskの境界を越えられない値を、structで8レベル以上包んだ形で通していた。mutの値やhandleの子のtaskへの捕捉、mutの値を持つ子のtaskの結果、domainのscopeの外への持ち出しなどが当たる。unionかmapに入れた形の一部は、1レベルでも通していた。いまは、包み方と深さに依らず断る。`sober check` は前から断っていた。v0.7.12で再現した
+- ほかのpackageの構造体の、mutの中身を持つフィールドは外から読めない。その中身を構造体で8レベル以上包むと、`sober check` も `sober build` も読むのを通し、2つの値が同じ中身を持つことができた。いまは、深さに依らず断る。v0.6.0から。v0.7.12で再現した
+- `@secret` の値を5回以上、そのまま別の名前へ束縛し直す（`a := key`・`b := a` …）と、`sober check` が、その値が分岐の条件や添字に届くことを見落としていた。いまは、束縛の回数に依らず断る。間に計算を挟む形は、前から断っていた。v0.6.1から。v0.7.11とv0.7.12で再現した
+- ループの中で、誤りの値が17個以上の変数を順に伝うと、`sober check` が誤りのラベルを見落とし、`switch` の漏れを通していた。実行すると `panic: unreachable code reached` で落ちた。v0.5.0から。v0.7.12で再現した
+- ゼロ値の `session.Key{}` は空の鍵のHMACになり、鍵を設定し忘れたサーバーでは、誰でも `session.Open` が通るトークンを作れた。いまは、外でゼロ値の鍵を書けない。v0.7.0から
+- `session.Open` の誤りを捨てた `u, _ := session.Open(…)` から、`session.Check` を通り、`Who` が空のsubjectを確かめ済みとして返す値ができた。いまは、失敗したときの `u` はnilになる。v0.7.0から
+- `Prepare` を通していない `crypto.aesgcm.Key` で、鍵の外のメモリを読み、平文のブロックが出ることのある誤った暗号文を返した。いまは、そのような鍵を外で書けない。v0.6.0から
+- `crypto.sha256.State`・`task.Local`・`pool.Scratch`・`pg.Row` を、外でフィールドつきのリテラルで作れた。偽の値で、範囲の外のメモリを読み書きしたり、検査していないバイト列が `string` になったりした。いまは、偽の値を外で作れない。`pg.Row` はv0.7.1から、ほかの3つはv0.6.0から
+- 範囲の外の番号を手で書いた `http.server.Out` で、HTTP/2の送りが接続の記録の外に書いた。いまは、送りが `io.Expired` を返す。v0.7.9から
+- 失敗した `task.Await` の値が、ゼロ値でなく、同じ関数のほかの値になることがあった。結果の型が `string?` を含むと、任意の番地を読んで落ちることがあった。v0.7.1から。v0.7.12で再現した
+- `sober build` が通したプログラムで、domainをscopeの外へ持ち出し、scopeが閉じた後に使えた。プログラムが止まらなくなることがあった。v0.7.11とv0.7.12で再現した。domainが入ったv0.7.1からv0.7.10までは確かめていない
+- `sober build` が通したプログラムで、domainの本体の中で待てた。2つのtaskがdomainを逆の順に持つ形などで、プログラムが止まったままになることがあった。v0.7.12で再現した。それより前の版は確かめていない
+
+### 直したもの: サーバー
+
+- HTTP/2で本文の上限を越えたリクエストに、413がすぐ返る。前は、フロー制御の窓を守るクライアントが上限を越える本文を送ると、レスポンスが返らず、そのストリームが止まった。同じ接続のほかのストリームには影響しない。v0.7.12で再現した
+- `conns:` を書いた `net.Serve` で、待つHTTP/2のストリームが、`budget:` を越えるレスポンスを組むときに切られることがあった（クライアントにはRST_STREAMのINTERNAL_ERROR）
+- 予約を越えてメモリの上限で終了した子taskのために、親taskも、その後の小さい確保で終了することがあった。子がメモリの予約を取れず、親の上で走っていたときに起きた。HTTP/2では、ストリーム1本が切られた後に、接続が閉じて、ほかのストリームのレスポンスも失われることがあった。いまは、終了した子の分が親の使用量に残らない。v0.7.12で再現した
+- io_uringを使わない経路の `net.Serve` で、`conns:` に書いた数より少ない接続で新しい接続を断ることがあった
+- メモリが足りずストリームの開始を待たせている間に、相手が待っているストリームの取り消しを繰り返すと、HTTP/2の接続が、ほかのリクエストに答えないことがあった。影響はその接続の中だけだった。v0.7.7から
+- 経路の表が、リクエストのpathのセグメントが `:` か `*` で始まり、pathの全体がある行のパターンの字面と等しいとき、表の並びによって、より具体的でない行を選ぶことがあった。いまは、どのリクエストでも、パターンが最初に違うセグメントで 静的 > `:name` > `*name` の順に選ぶ。同じ具体さのときだけ、表の先の行を選ぶ。v0.6.0から
+- ワーカー数 × listenerの数が256を越えると、越えたlistenerが `net.Waiting` の数えと、待ち行列の大きさの計算から漏れていた
+- 複数の `net.Serve` を並べて始めたとき、メモリ制限の診断が、必要な最小の値を小さく言うことがあった
+- `net.Pair` を続けて呼ぶと、サーバーの側のレスポンスが届かないことがあった。ワーカーが2本以上のとき、閉じたfdをtaskの出口でもう一度閉じていた。実のTCPの `net.Serve` には当たらない。v0.7.12で再現した
+
+### 直したもの: コンパイラと道具
+
+- `sober check` が、`task.Spawn` の本体に文を約980個以上並べたプログラムで、regionの深さの上限に当たって落ちた（終了コード102）。`sober build` は通していた。いまは、3,000個並べても検査できる。v0.7.12で再現した
+- 共有のビルドキャッシュを使うと、誤った実行ファイル（誤った値やクラッシュ）が出ることがあった。起きる条件は2つある。名前付き関数型の値を使うpackageを、捕捉する値の形が違う別のプログラムの後にbuildしたとき。関数の値が捕捉するstructのフィールドを、足す・型を変える・順を入れ替えて、buildし直したとき。v0.7.12で再現した
+- `sober build`・`run`・`test`・`check` の途中でファイルを保存すると、古い中身の結果を後から返すことがあった。途中でpackageに `.sober` ファイルを足したときも同じ。v0.7.12にもある
+- `sober watch` が、保存の途中で始まった回の古い結果を出すことがあった。前の誤りが、新しいソースの位置に付いて出ることもあった。いまは、検査の後に書き換えられたファイルでは、位置の代わりに「changed during the check」と出す。`sober fix` は、書き換えられたファイルには直しを書かない。v0.7.12にもある
+- `sober check` と `sober build` を交互に使うと、キャッシュが互いの結果を捨て、変更が無くても全部をやり直すことがあった
+- スライスを返す関数が、結果に追記した後に同じループの `?` で失敗すると、途中の値が呼び手のregionに残り、失敗のたびにメモリが増えた
+- 条件が `p == nil` か `p != nil` のif式の分岐にラムダを書き、名前付き関数型の値として使うと、`check` と `build` が内部エラーで止まった。v0.7.11とv0.7.12で再現した
+- `sober check` だけが断っていた次の形を受ける。`sober build` は前から受けていた
+  - 明示の型引数で呼んだ総称関数の多値の束縛の後で、束縛した値のフィールドを読む（`tx, rx := task.NewChannel[T](…)`）
+  - 入れ子のスライスやmapから取り出した要素の、structのフィールドを読む（`g := [][]P{…}` の `g[0][0].x`）
+  - スライスの `for` の変数を、`task.Spawn` に渡すラムダが捕捉する（`for l <- ls { task.Spawn(s, () => l.name) }`）
+  - フィールドの無いstructをフィールドに持つ型を `mut` の仮引数に取る関数型へ、ラムダを渡す
+  - 値にするラムダの本体が、捕捉したスライスか文字列をそのまま返すか、structやunionに直に入れて返す（`(x) => R{a: x, b: b}`）。v0.7.12で再現した
+  - scopeの中のdomainと、scopeの外の `mut` 引数を、一緒に渡す
+  - mutのsliceかmapを持つ状態を、`task.Await` で待つ（`type Buf struct { b mut []int }` の `task.Domain[Buf]`）。前は、`std/task` の行を指す誤りで断っていた。v0.7.12で再現した
+  - スライスの要素のstructのフィールドを、`append` の結果から直に読む（`xs := append(a, x)` の `xs[0].n`）。列が、関数の結果の入れ子・structのフィールド・多値の結果・総称関数の結果・`for` の変数から来る形も同じ。v0.7.12で再現した
+- `task.Run`・`task.Spawn`・`task.Update` や総称関数へ、値の無い本体（代入や `println` で終わるラムダなど）を渡すと、内部エラーの文で断っていた。いまは、本体に値が要る事と直し方を言う。断る事は変わらない。v0.7.12で再現した
+- 関数が返したスライスを反復するとき、呼び出しの実引数が秘密だというだけで、要素まで秘密と見て断っていた
+
+### 既知の制限
+
+- 次の5つの形は、`sober build` では通って正しく動くが、`sober check` が断る。0.7.14で直す予定
+  - 子のtaskの中で、再帰する関数か関数の値の呼び出しが、domainを持つハンドラを返すか受ける
+  - 再帰する関数に、違うscopeで作ったdomainを2つ渡す
+  - 子のtaskの中で、状態が別のdomainを持つdomainを関数へ渡す
+  - 何も捕捉していない `@scoped` の値を、domainを持ちうるmutのsliceへ積む。`task.Run` の中でハンドラを登録する補助の関数を呼ぶ形が、これに当たる
+  - 展開される `mut` 仮引数の関数の中の再帰呼び出しに、`@scoped` の値を持つmutのstructを渡す
+- 上の5つの形は、次のどれかで避けられる
+  - 再帰をループにする
+  - 関数の値でなく、名前の付いた関数を呼ぶ
+  - 本体を子のtaskの中に直に書く
+- 2つ以上の値で分ける `switch` のcaseに型のパターンを書くと（`switch s, n { case Rect{w, h}, _: … }`）、`sober check` が断る。`sober build` は通って正しく動く。1つの値の `switch` を入れ子にすると避けられる。0.7.14で直す予定
+- domainの状態のmutのsliceに、`task.Read`・`task.Update`・`task.Await` の本体で直に `append` できない。`append(clone(st.items), v)` と書く。`clone` は1レベルの写しなので、内側のsliceを伸ばすときは `append(clone(st.grid[0]), v)` と書く。前は実行時に止まっていた（「直したもの: 安全」を参照）
+- `task.Read` の本体と `when:` から、中にmutのsliceやmapを持つ値を受ける関数へ、状態を渡せない。関数が読むだけでも断る。本体に直に書くか、要る値だけを渡す。状態の型がほかのpackageにあると、mutの中身を持つフィールドは外から読めないので、本体をそのpackageの中に書く。`sober check` はv0.7.12でも断る
+- `task.Update` と `task.Await` の本体では、状態の写しを `mut` で受けられない（`mut y := clone(st.items)`）。受けた後に何を書くかに依らず、`sober check` も `sober build` も断る。stringの列では、`mut` を付けずに受けた写しの要素への書きも断る。v0.7.12でも同じ
+  - 通る: `y := append(clone(st.items), v)` のように、伸ばした結果を新しい名前で受ける
+  - `task.Read` の本体と `when:` では、`mut y := clone(st.items)` と受けて、要素に書くのも `append` で伸ばすのも通る。そこで状態に書いたときの拒否の文は、この形を勧める
+- 総称関数の本体が型引数の値をチャネルで送る・子のtaskへ渡す・domainの状態に入れるとき、`@scoped` の型を型引数にすると、値が何も捕捉していなくても断る（`sober check` も `sober build` も）。総称関数を通さずに同じ値を送る形は通る。0.7.14で直す予定
+- 経路の表のハンドラが返す本文を、送る前に2回余分にコピーすることがある。答えは変わらないが、本文が大きいと、その分の計算とメモリが掛かる。v0.7.12でも同じ。後の版で直す予定
+  - 確かめた形: `handler: items` のように関数の名前を書き、その関数が `http.server.Json(json.Encode(…))` を返す。約8 KBの本文の小さい例で、リクエストあたりの命令が約23%多い。`handler: (r) => items(r)` とラムダで包むと、この例ではコピーは増えない
+  - ラムダで包んでもコピーが増える形がある。計測用のサーバーの `/async-db`（`pg.With` の中で本文を組む関数を呼ぶ）が当たる
+- `http.server.Serve` は、TLSとHTTP/2のコードを常に含む。0.7.14で減らす予定
+  - 実行ファイル: 前の `net.Serve` と `ServeConn` の形から書き換えると、約0.7 MB大きくなる（例では +66〜70%）
+  - `sober build` の計算: `Serve` に書き換えると、初回と編集のたびに34〜40%増える。最大のメモリは約38%増える
+  - `Serve` を使わないプログラム: `std/http/server` を使うと、初回と編集のたびの計算が増える（小さい例で `sober check` が +25%、`sober build` が +10%）
+  - 増えない物: 変更なしの再実行と、動いているサーバーの待っている接続のメモリ。平文のHTTP/2の待っている接続は、約4.3 KB減る
+- ループの中で `s = s + x + ","` のように、文字列に2つ以上を `+` で繋いで足すと、使うメモリが回数の2乗で増える。10バイトの要素を1万個繋ぐと約540 MB使い、4万個では `RegionExceeded` で止まる。`s = s + x` と `s = s + ","` の2文に分けるか、`s = "${s}${x},"` と書くと避けられる（4万個で約10 MB）。v0.7.12でも同じ。0.7.14で直す予定
+- 深い入れ子や長い連なりを書くと、コンパイラが位置の無い `panic: RegionExceeded{cause: depth_limit, …}` で止まる。v0.7.12でも同じ。次の大きさは、小さいプログラムで測った値で、ほかの形と組み合わせるともっと早く届く
+  - `else if` の連なり: 約200個
+  - `+` や `&&` の連なり: 約330項。`&&` は `sober build` では約250項
+  - 呼び出しの入れ子 `f(f(…))`: 約80レベル
+  - 括弧の入れ子: 約100レベル
+  - ブロックの入れ子（`if` の中に `if` を書く形など）: 約57レベル
+  - structのリテラルの入れ子: 約70レベル
+- 上の形は、連なりを途中で変数に分けるか、本体の一部を関数に分けると避けられる。`else if` の連なりは `switch` でも書ける
+
 ## v0.7.12（2026-12-14）
 
 HTTP/2を中心にした、直しと速さのリリース。標準ライブラリの変更が1つあり、利用者のコードの書き換えが要る。`http.server.Dispatch` は `[]http.server.Route` ではなく、`http.server.NewTable` で1回作った `http.server.Table` を受け取る。

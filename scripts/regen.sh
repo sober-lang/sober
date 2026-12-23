@@ -3,10 +3,14 @@
 # irtext・lltextは表（全文は out/gold/ — docs/golden.md）。
 #   scripts/regen.sh            10 種を同時に（各スクリプトの中も entry ごとに並列 — JOBS は nproc / 4・最低 4）
 # 規律は今までどおり: regenはgates緑の木 / 意図した差だけを確認してから（ゴールデンregenはgates緑からだけ）。差は git diff で見る
+# 作り直さないゴールデン: testdata/semdump/sem.txt（秘密の値の流れとエフェクトの表の意味の形）は、ここでも列車の取り直しでも作り直さない。
+#   変わったら、作者が差の意味をコミットメッセージで説明して、自分で scripts/semdump.sh --regen で作り直す
 # ゴールデンの並びを呼び手のロケールに依らせない
 export LC_ALL=C.UTF-8
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source scripts/stagelib.sh
+runlock scripts/regen.sh "$@"
 scripts/stage2.sh --quiet > /dev/null || exit 1
 export SOBER_STAGE2_CHECKED=1
 # HTTPのDateの時計を固定（gates.shと同じ値）

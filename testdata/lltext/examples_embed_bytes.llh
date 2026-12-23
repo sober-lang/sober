@@ -1,5 +1,5 @@
-@@full	0f5a3bb4ac2a2e09	12606	381983
-@globals	5868def8ce49916a	72	1945
+@@full	f55253a0f884f4e2	12599	381713
+@globals	12f328fcf6127617	72	1945
 main.hex	3e09e41558d93d35	570	19574
 main.main	3f3d504c93e2418e	2082	74917
 main.pick	0794f7197152c3bb	778	27356
@@ -44,7 +44,7 @@ sober_entry	5df1985842bc807f	1864	51893
 std/convert.FormatInt	85e74a469462b98a	119	3724
 std/convert.decWord	e30a055678204a0d	184	5523
 std/convert.formatUint	e1e7a8d5ffec6123	642	20856
-std/internal/utf8.Parse	d4c72aca43da2e21	432	13959
+std/internal/utf8.Parse	8a15f2c9bc9d555c	425	13689
 std/strings.IndexInvalid	70d8cbfdb18fc220	492	14075
 std/strings.cont	63982458d028e820	99	2931
 std/strings.seqLen	ce643cf9ca1a1d07	372	9598

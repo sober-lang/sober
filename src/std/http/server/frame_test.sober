@@ -733,7 +733,7 @@ func agree(b []byte, at int, mh int, mb int) bool {
         println("request error differs: ${string(b) catch "<bytes>"}")
         return false
     }
-    if eo != nil {
+    if ro == nil || rn == nil {
         return true
     }
     if ro.method != rn.method || ro.path != rn.path || ro.query != rn.query || !sameBytes(utf8.Bytes(ro.head), utf8.Bytes(rn.head)) || !sameInts(ro.headers, unpack(rn.headers)) || !sameBytes(ro.body, rn.body) {
@@ -1004,8 +1004,7 @@ func TestRequestCutsAtDelimiters() {
     mut hs := mut []int{}
     f := frameAt(b, 0, 8192, 8192, mut hs)
     assert(f.st == 1)
-    r, e := request(b, f, freeze(hs))
-    assert(e == nil)
+    r := request(b, f, freeze(hs)) catch panic(InvariantBroken{})
     assert(r.method == "GETé")
     assert(r.path == "/p")
     assert(r.query == "k=v")
@@ -1154,9 +1153,7 @@ func reqOf(s string) Request {
     mut hs := mut []int{}
     f := frameAt(b, 0, 8192, 8192, mut hs)
     assert(f.st == 1)
-    r, e := request(b, f, freeze(hs))
-    assert(e == nil)
-    return r
+    return request(b, f, freeze(hs)) catch panic(InvariantBroken{})
 }
 
 // absolute-form（RFC 9112 3.2.2）: pathはauthorityの後（空なら "/"）・Hostはターゲットの側（受けたHostは無視する）。

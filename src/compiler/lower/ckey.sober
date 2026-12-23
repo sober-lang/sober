@@ -188,7 +188,7 @@ func ckDrop(cfg []int, x bool) []bool {
     for k <- iter.Range(0, len(cfg)) {
         d = append(d, false)
     }
-    ks := if x { []int{13, 14, 17, 19, 20, 22, 26, 34} } else { []int{0, 1, 2, 3, 4, 7, 8, 15, 16, 18} }
+    ks := if x { []int{13, 14, 17, 19, 20, 22, 26, 34, 39} } else { []int{0, 1, 2, 3, 4, 7, 8, 15, 16, 18, 19} }
     for k <- ks {
         if k < len(cfg) {
             d[k] = true

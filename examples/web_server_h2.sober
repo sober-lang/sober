@@ -21,12 +21,11 @@ func file(p string) string {
 // 接続1本のhandler: ALPN で決まったプロトコルを読み、route がそれを返す（route は p を捕まえるだけで、可変は捕まえない）
 func app(c net.Conn) error? {
     p := tls.Protocol(c)
-    return http.server.ServeConn(c, (r http.server.Request) => http.server.Text("hello over ${p}\n"), proto: http.server.Both)
+    return http.server.ServeConn(c, http.server.NewTable(handler: (r) => http.server.Text("hello over ${p}\n")), proto: http.server.Both)
 }
 
 func main() int {
-    cfg, e := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key"))
-    if e != nil {
+    cfg := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key")) catch {
         println("bad certificate or key")
         return 1
     }

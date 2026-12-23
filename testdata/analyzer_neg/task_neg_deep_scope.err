@@ -1,0 +1,1 @@
+sober: load error at testdata/analyzer_neg/task_neg_deep_scope.sober:47:29: a spawned task cannot capture the scope token (task.Scope), also inside a struct field or T? — spawn from the scope body

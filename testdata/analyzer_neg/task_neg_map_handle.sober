@@ -1,0 +1,21 @@
+package main
+
+// 負例: handleのmapを持つ構造体を、関数へ渡す
+
+import "std/task"
+
+type W struct {
+    v map[int]task.Handle[int]
+}
+
+func use(x W) int {
+    return len(x.v)
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        h := task.Spawn(s, () => 1)
+        use(W{v: map[int]task.Handle[int]{1: h}})
+    })
+    println(r)
+}

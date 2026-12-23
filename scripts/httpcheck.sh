@@ -36,6 +36,7 @@ for cfg in "SOBER_WORKERS=8" "SOBER_WORKERS=1" "SOBER_WORKERS=8 SRV_WORK=1" "SOB
     esac
     # 合図の置き場は構成ごとに空にする（check.tsの合図の番号はpidの下3桁を使うので、前の構成の合図が残ると、srvが受け手を待たずに2つ目を送る）
     rm -rf "$W/gate" && mkdir -p "$W/gate"
+    : > "$W/srv.out"
     env $cfg $tlsenv SOBER_FLIGHT="$W/flight" DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/static/www" SRV_GATE_DIR="$W/gate" "$W/srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
     port=
@@ -91,6 +92,7 @@ need_ipv6 httpcheck "the dual-stack listener over ::1"; v6=$?
 [ $v6 = 2 ] && fail=1
 if [ $v6 = 0 ]; then
     for w in 8 1; do
+        : > "$W/srvd.out"
         env SOBER_WORKERS=$w SRV_LISTEN=dual DATASET_PATH=testdata/httpcheck/dataset.json "$W/srv" 0 > "$W/srvd.out" 2> "$W/srvd.err" &
         SP=$!
         port=
@@ -117,6 +119,7 @@ fi
 for m in 152 151 150; do
     "$S2" build testdata/httpcheck/srv.sober --emit=elf --passes --rt-mutant=$m -o "$W/srv.m$m" > "$W/build.m$m.log" 2>&1 || { echo "httpcheck: FAIL build srv mutant $m"; fail=1; continue; }
     for w in 1 8; do
+        : > "$W/srvm.out"
         env SOBER_WORKERS=$w DATASET_PATH=testdata/httpcheck/dataset.json "$W/srv.m$m" 0 > "$W/srvm.out" 2> "$W/srvm.err" &
         SP=$!
         port=
@@ -143,6 +146,7 @@ done
 "$S2" build testdata/httpcheck/srv.sober --emit=elf --passes --rt-mutant=95 -o "$W/srv.m95" > "$W/build.m95.log" 2>&1 || { echo "httpcheck: FAIL build srv mutant 95"; fail=1; }
 if [ -f "$W/srv.m95" ]; then
     tp=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+    : > "$W/srv95.out"
     env SOBER_WORKERS=2 SRV_TLS_PORT=$tp DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/static95/www" "$W/srv.m95" 0 > "$W/srv95.out" 2> /dev/null &
     SP=$!
     for i in $(seq 100); do grep -q '^tls-ready' "$W/srv95.out" && (exec 3<>/dev/tcp/127.0.0.1/$tp) 2>/dev/null && break; sleep 0.05; done
@@ -154,6 +158,7 @@ fi
 # 版の本文の確かめ（static precompressed br）が落ちること
 "$S2" build testdata/httpcheck/srv.sober --emit=elf --passes --rt-mutant=static-ver-basekey -o "$W/srv.mvk" > "$W/build.mvk.log" 2>&1 || { echo "httpcheck: FAIL build srv mutant static-ver-basekey"; fail=1; }
 rm -rf "$W/staticvk" "$W/gatevk" && mkdir -p "$W/staticvk/www" "$W/gatevk"
+: > "$W/srvvk.out"
 env SOBER_WORKERS=1 DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/staticvk/www" SRV_GATE_DIR="$W/gatevk" "$W/srv.mvk" 0 > "$W/srvvk.out" 2> /dev/null &
 VP=$!
 vport=
@@ -172,6 +177,7 @@ tlserr() { # tlserr <srv> <mode> <W> → handlerが書いた行
     local tp out
     tp=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
     out="$W/tlserr.$1.$2.$3"; rm -f "$out"
+    : > "$W/$1.out"
     env SOBER_WORKERS=$3 TLSERR_MODE=$2 TLSERR_PORT=$tp TLSERR_OUT="$out" "$W/$1" > "$W/$1.out" 2>&1 &
     local sp=$!
     for i in $(seq 100); do grep -q '^tls-ready' "$W/$1.out" && break; sleep 0.05; done
@@ -199,6 +205,7 @@ fi
 "$S2" build testdata/httpcheck/unread.sober --emit=elf --passes -o "$W/unread" > "$W/build.unread.log" 2>&1 || { echo "httpcheck: FAIL build unread"; fail=1; }
 if [ -f "$W/unread" ]; then
     for w in 1 8; do
+        : > "$W/unread.out"
         SOBER_WORKERS=$w "$W/unread" > "$W/unread.out" 2>&1 &
         up=$!
         p=""
@@ -225,6 +232,7 @@ fi
 if [ -f "$W/bodyconc" ]; then
     for w in 1 8; do
         for m in "cl 20 4194304 8192 2 1.5" "chunked 20 4194304 8192 2 3" "h2 20 4194304 8192 2 3" "h2cl 20 4194304 8192 2 1.5"; do
+            : > "$W/bodyconc.out"
             SOBER_WORKERS=$w "$W/bodyconc" > "$W/bodyconc.out" 2>&1 &
             bp=$!
             p=""
@@ -251,6 +259,7 @@ fi
 "$S2" build testdata/httpcheck/ceiling.sober --emit=elf --passes -o "$W/ceil" > "$W/build.ceil.log" 2>&1 || { echo "httpcheck: FAIL build ceiling"; fail=1; }
 "$S2" build testdata/httpcheck/ceiling.sober --emit=elf --passes --rt-mutant=109 -o "$W/ceil.m109" > "$W/build.ceil109.log" 2>&1 || { echo "httpcheck: FAIL build ceiling mutant 109"; fail=1; }
 ceilrun() {   # ceilrun <bin> <ワーカー数> [slope] → 相手の終了コード（出力は $W/ceil.log）
+    : > "$W/ceil.out"
     SOBER_WORKERS=$2 "$1" > "$W/ceil.out" 2>&1 &
     local cp=$! p="" rc=0 i
     for i in $(seq 200); do

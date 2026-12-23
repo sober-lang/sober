@@ -29,7 +29,7 @@ STAGE1=${STAGE1:-$ROOT/src/stage1/zig-out/bin/sober}   # (v) の iface / --pkg �
 CHECK=${SOBER_CHECK:-$ROOT/lean/.lake/build/bin/sober-check}
 GEN=${SOBER_GEN:-$ROOT/lean/.lake/build/bin/sober-gen}
 [ -x "$SOBER" ] || { echo "error: $SOBER not found (zig build)"; exit 1; }
-[ -x "$CHECK" ] || { echo "error: $CHECK not found (cd lean && lake build)"; exit 1; }
+[ -x "$CHECK" ] || { echo "error: $CHECK not found (run scripts/leanbin.sh)"; exit 1; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -100,9 +100,11 @@ LEANSHAPE=
 prefetch() { # 引数 = 入力ファイル
     printf '%s\n' "$@" > "$tmp/pf.list"
     LEANOUT=$tmp/lean
-    SOBER_CHECK=$CHECK lean_batch "$tmp/pf.list" "$LEANOUT"
+    # 判定の覚え（gates.sh が記録の再利用の回だけ SELFHOST_LEAN_MEMO を渡す — 夜の level 3・4 と --no-cache は全部を回す）
+    LEAN_MEMO_DIR=${SELFHOST_LEAN_MEMO:-} LEAN_MEMO_SRC=${SELFHOST_LEAN_SRC:-} SOBER_CHECK=$CHECK lean_batch "$tmp/pf.list" "$LEANOUT"
     LEANSHAPE=$tmp/leanshape
-    LEAN_MODE=--shape-batch SOBER_CHECK=$CHECK lean_batch "$tmp/pf.list" "$LEANSHAPE"
+    LEAN_MEMO_DIR=${SELFHOST_LEAN_MEMO:-} LEAN_MEMO_SRC=${SELFHOST_LEAN_SRC:-} LEAN_MODE=--shape-batch SOBER_CHECK=$CHECK lean_batch "$tmp/pf.list" "$LEANSHAPE"
+    cat "$LEANOUT/.memo.stat" "$LEANSHAPE/.memo.stat" >> "$tmp/memo.stat" 2> /dev/null || true
 }
 
 # oneneg は負例: 判定が一致した上で Lean が拒否していること
@@ -184,9 +186,10 @@ for t in $TOOLS; do
 done
 wait
 scripts/corejson.sh --gen > /dev/null || { echo "FAIL: scripts/corejson.sh --gen"; exit 1; }
-gold_rlock core
-prefetch out/gold/core/*.json "$tmp"/tools/*.json
-for f in out/gold/core/*.json; do par_run one "$f" "$f"; done
+gsnap=$(gold_snap core) || { echo "FAIL: gold_snap core"; exit 1; }
+trap 'rm -rf "$tmp" "$gsnap"' EXIT
+prefetch "$gsnap"/*.json "$tmp"/tools/*.json
+for f in "$gsnap"/*.json; do par_run one "$f" "out/gold/core/${f##*/}"; done
 for t in $TOOLS; do
     [ -f "$tmp/tools/$t.json" ] || { echo "FAIL: --core-json src/compiler/tools/$t"; fail=$((fail + 1)); continue; }
     par_run one "$tmp/tools/$t.json" "src/compiler/tools/$t"
@@ -196,9 +199,9 @@ section "(ii) corpus"
 # (iii) ミュータント
 mkdir -p "$tmp/mut"
 if [ "$fast" = 1 ]; then
-    mapfile -t mins < <(ls out/gold/core/*.json | awk 'NR % 4 == 1')
+    mapfile -t mins < <(ls "$gsnap"/*.json | awk 'NR % 4 == 1')
 else
-    mins=(out/gold/core/*.json)
+    mins=("$gsnap"/*.json)
 fi
 node scripts/checkmut.ts "$tmp/mut" "${mins[@]}" > /dev/null
 prefetch "$tmp/mut"/*.json
@@ -217,6 +220,13 @@ for s in testdata/checkneg/*.sober; do
     [ -f "$tmp/neg/$k.json" ] && par_run oneneg "$tmp/neg/$k.json" "$s"
 done
 section "(iv) negative sources"
+
+# (iv') 型の表（"tys" と tref）: 壊れた表（範囲の外・前を指さない・自分を指す・表が無い）を両方が断り、正しい表を両方が受けること
+prefetch testdata/checktref/*.json
+for s in testdata/checktref/*.json; do
+    if [ "$(basename "$s")" = ok.json ]; then par_run one "$s" "$s"; else par_run oneneg "$s" "$s"; fi
+done
+section "(iv') type tables"
 
 # (v) 部分検査の封筒（"parts":true — Split.lean の checkDefsAt）: pkgcheck と同じ対象・package で `sober check --pkg P --iface DIR` が
 # sober-check へ渡す JSON を横取りする（SOBER_CHECK を tee の包みに差し替える）
@@ -250,5 +260,10 @@ for f in "$tmp/parts"/*.json; do
 done
 section "(v) parts envelopes"
 
+if [ -s "$tmp/memo.stat" ]; then
+    awk '{ h += $2; r += $4 } END { printf "selfhost_check: lean judgments — %d run, %d from the memo (key = input + sober-check image)\n", r, h; if (r > 0) printf "cost-note: %d of %d lean judgments ran (not in the memo)\n", r, r + h }' "$tmp/memo.stat"
+else
+    echo "cost-note: every lean judgment ran (the memo is off)"
+fi
 echo "selfhost_check: total fail=$tot_fail"
 [ "$tot_fail" = 0 ]

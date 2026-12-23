@@ -1,0 +1,30 @@
+package main
+
+// A @scoped value that captures no domain can be sent from an inner scope to an outer channel
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        tx, rx := task.NewChannel[Handler](1)
+        v, _ := task.Run((t) => {
+            task.Send(tx, Handler((k) => k * 2))
+            0
+        })
+        g := task.Recv(rx)
+        v + if g == nil { -1 } else { g(3) }
+    })
+    println("${r} ${e == nil}")
+}

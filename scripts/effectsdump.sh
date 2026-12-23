@@ -3,7 +3,7 @@
 # 名前付き関数型の合併・違反・要約）を testdata/effectsdump/<名前>.txt とバイト一致で照合する。
 # 入力 = examples/effects_*.sober（負例の違反の表を含む）と std の全 package（合成の main — 宣言の違反 0 件の証人）と compiler/ 自身（要約の行だけ — 自己 check の受理の証人）。
 #
-#   scripts/effectsdump.sh [--regen]
+#   scripts/effectsdump.sh [--regen | --sem <dir>]
 # ゴールデンの並びを呼び手のロケールに依らせない
 export LC_ALL=C.UTF-8
 set -uo pipefail
@@ -16,6 +16,8 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 regen=0
 [ "${1:-}" = "--regen" ] && regen=1
+# --sem <dir>: ゴールデンと比べず、dump を <dir> へ書く（scripts/semdump.sh が意味の形に直して比べる）
+[ "${1:-}" = "--sem" ] && { regen=1; G=$2; }
 mkdir -p "$G"
 fail=0
 n=0

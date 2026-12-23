@@ -73,6 +73,8 @@ one() {
     (cd "$cwd" && env SOBER_TYAUDIT=1 $(venv base) "$cc" build "$src" --emit=elf $fl -o "$o.base" > "$o.base.err" 2>&1)
     rc0=$?
     grep -v '^#' "$o.base.err" > "$o.base.msg"
+    # コンパイラが落ちた（終了コードが0でも1〔拒否〕でもない）なら、どの順でも同じ落ち方でも赤
+    if [ $rc0 != 0 ] && [ $rc0 != 1 ]; then echo "  $name: base — the build did not finish (exit $rc0): $(grep -m1 . "$o.base.msg" | head -c 200)"; return 1; fi
     audit "$o.base.err" "$name" base || return 1
     for v in "${VARS[@]}"; do
         (cd "$cwd" && env SOBER_TYAUDIT=1 $(venv "$v") "$cc" build "$src" --emit=elf $fl -o "$o.v" > "$o.v.err" 2>&1)

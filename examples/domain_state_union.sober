@@ -1,0 +1,28 @@
+package main
+
+// The state of a domain can hold another domain of the same scope inside a union variant
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type Slot union {
+    Full{d task.Domain[St]}
+    Empty{}
+}
+
+type Box struct {
+    v Slot
+    n int
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        d := task.NewDomain(s, St{n: 5})
+        o := task.NewDomain(s, Box{v: Full{d: d}, n: 0})
+        task.Read(o, (b Box) => b.n)
+    })
+    println(r)
+}

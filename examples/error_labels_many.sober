@@ -1,0 +1,500 @@
+package main
+
+// エラーの型を多く宣言したプログラム（language.md 13節: 1つのプログラムで追えるラベルの数の上限は254。stdのラベルも数える）
+
+type E1 error
+
+type E2 error
+
+type E3 error
+
+type E4 error
+
+type E5 error
+
+type E6 error
+
+type E7 error
+
+type E8 error
+
+type E9 error
+
+type E10 error
+
+type E11 error
+
+type E12 error
+
+type E13 error
+
+type E14 error
+
+type E15 error
+
+type E16 error
+
+type E17 error
+
+type E18 error
+
+type E19 error
+
+type E20 error
+
+type E21 error
+
+type E22 error
+
+type E23 error
+
+type E24 error
+
+type E25 error
+
+type E26 error
+
+type E27 error
+
+type E28 error
+
+type E29 error
+
+type E30 error
+
+type E31 error
+
+type E32 error
+
+type E33 error
+
+type E34 error
+
+type E35 error
+
+type E36 error
+
+type E37 error
+
+type E38 error
+
+type E39 error
+
+type E40 error
+
+type E41 error
+
+type E42 error
+
+type E43 error
+
+type E44 error
+
+type E45 error
+
+type E46 error
+
+type E47 error
+
+type E48 error
+
+type E49 error
+
+type E50 error
+
+type E51 error
+
+type E52 error
+
+type E53 error
+
+type E54 error
+
+type E55 error
+
+type E56 error
+
+type E57 error
+
+type E58 error
+
+type E59 error
+
+type E60 error
+
+type E61 error
+
+type E62 error
+
+type E63 error
+
+type E64 error
+
+type E65 error
+
+type E66 error
+
+type E67 error
+
+type E68 error
+
+type E69 error
+
+type E70 error
+
+type E71 error
+
+type E72 error
+
+type E73 error
+
+type E74 error
+
+type E75 error
+
+type E76 error
+
+type E77 error
+
+type E78 error
+
+type E79 error
+
+type E80 error
+
+type E81 error
+
+type E82 error
+
+type E83 error
+
+type E84 error
+
+type E85 error
+
+type E86 error
+
+type E87 error
+
+type E88 error
+
+type E89 error
+
+type E90 error
+
+type E91 error
+
+type E92 error
+
+type E93 error
+
+type E94 error
+
+type E95 error
+
+type E96 error
+
+type E97 error
+
+type E98 error
+
+type E99 error
+
+type E100 error
+
+type E101 error
+
+type E102 error
+
+type E103 error
+
+type E104 error
+
+type E105 error
+
+type E106 error
+
+type E107 error
+
+type E108 error
+
+type E109 error
+
+type E110 error
+
+type E111 error
+
+type E112 error
+
+type E113 error
+
+type E114 error
+
+type E115 error
+
+type E116 error
+
+type E117 error
+
+type E118 error
+
+type E119 error
+
+type E120 error
+
+type E121 error
+
+type E122 error
+
+type E123 error
+
+type E124 error
+
+type E125 error
+
+type E126 error
+
+type E127 error
+
+type E128 error
+
+type E129 error
+
+type E130 error
+
+type E131 error
+
+type E132 error
+
+type E133 error
+
+type E134 error
+
+type E135 error
+
+type E136 error
+
+type E137 error
+
+type E138 error
+
+type E139 error
+
+type E140 error
+
+type E141 error
+
+type E142 error
+
+type E143 error
+
+type E144 error
+
+type E145 error
+
+type E146 error
+
+type E147 error
+
+type E148 error
+
+type E149 error
+
+type E150 error
+
+type E151 error
+
+type E152 error
+
+type E153 error
+
+type E154 error
+
+type E155 error
+
+type E156 error
+
+type E157 error
+
+type E158 error
+
+type E159 error
+
+type E160 error
+
+type E161 error
+
+type E162 error
+
+type E163 error
+
+type E164 error
+
+type E165 error
+
+type E166 error
+
+type E167 error
+
+type E168 error
+
+type E169 error
+
+type E170 error
+
+type E171 error
+
+type E172 error
+
+type E173 error
+
+type E174 error
+
+type E175 error
+
+type E176 error
+
+type E177 error
+
+type E178 error
+
+type E179 error
+
+type E180 error
+
+type E181 error
+
+type E182 error
+
+type E183 error
+
+type E184 error
+
+type E185 error
+
+type E186 error
+
+type E187 error
+
+type E188 error
+
+type E189 error
+
+type E190 error
+
+type E191 error
+
+type E192 error
+
+type E193 error
+
+type E194 error
+
+type E195 error
+
+type E196 error
+
+type E197 error
+
+type E198 error
+
+type E199 error
+
+type E200 error
+
+type E201 error
+
+type E202 error
+
+type E203 error
+
+type E204 error
+
+type E205 error
+
+type E206 error
+
+type E207 error
+
+type E208 error
+
+type E209 error
+
+type E210 error
+
+type E211 error
+
+type E212 error
+
+type E213 error
+
+type E214 error
+
+type E215 error
+
+type E216 error
+
+type E217 error
+
+type E218 error
+
+type E219 error
+
+type E220 error
+
+type E221 error
+
+type E222 error
+
+type E223 error
+
+type E224 error
+
+type E225 error
+
+// 番号の離れたラベルを返し、defaultなしで受ける（集合のどのワードのラベルも、返すかと網羅を判定できる）
+func pick(n int) error? {
+    if n == 0 {
+        return E1{}
+    }
+    if n == 1 {
+        return E60{}
+    }
+    if n == 2 {
+        return E70{}
+    }
+    if n == 3 {
+        return E120{}
+    }
+    if n == 4 {
+        return E130{}
+    }
+    if n == 5 {
+        return E180{}
+    }
+    if n == 6 {
+        return E195{}
+    }
+    if n == 7 {
+        return E225{}
+    }
+    return nil
+}
+
+func main() {
+    mut n := 0
+    while n <= 8 {
+        switch pick(n) {
+        case nil: println("nil")
+        case E1{}: println(1)
+        case E60{}: println(60)
+        case E70{}: println(70)
+        case E120{}: println(120)
+        case E130{}: println(130)
+        case E180{}: println(180)
+        case E195{}: println(195)
+        case E225{}: println(225)
+        }
+        n += 1
+    }
+}

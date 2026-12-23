@@ -48,11 +48,11 @@ The list of limits and the names of the causes are in [chapter 9 of the language
 
 `net.Serve` and `tls.Serve` also account the buffers the kernel keeps for each connection, at their upper bounds:
 
-- a connection that is not armed for reading (its receive ring ran out, or it is on the epoll path) is counted at the receive-buffer bound
+- on the io_uring path, a connection that is no longer armed for reading because its receive ring ran out is counted at the receive-buffer bound. On the epoll path, the reservation made when a connection is accepted already includes that bound
 - a connection with a backlog of sends (for example a peer that does not read a large response) is counted at the send-buffer bound
 - a connection that would not fit in the overall limit when counted is closed by the runtime and counted in `shed`
 
-So peers that only open connections, peers that never read responses, and peers that keep sending cannot push the process past the memory limit; new connections are refused or answered. The number of connections counted at these bounds right now is in `task.Ledger()` as `rcvHeld` (receive) and `sndHeld` (send).
+So peers that only open connections, peers that never read responses, and peers that keep sending cannot push the process past the memory limit; new connections are refused or answered. The number of connections counted at these bounds right now is in `task.Ledger()` as `rcvHeld` (receive) and `sndHeld` (send). `rcvHeld` does not count connections on the epoll path.
 
 ## 4. Reading the ledger
 
@@ -63,7 +63,7 @@ So peers that only open connections, peers that never read responses, and peers 
 | `cap` | the overall limit (bytes) |
 | `used` | the accounted amount (the sum of the reservations of admitted work) |
 | `shed` | refusals (cumulative) |
-| `rcvHeld`, `sndHeld` | connections whose kernel buffers are counted at their bounds right now |
+| `rcvHeld`, `sndHeld` | connections whose kernel buffers are counted at their bounds right now (`rcvHeld`: io_uring path only) |
 | `borrowed` in `pools` | the current amount allocated beyond reservations |
 | `borrowOver` | tasks that ended because an allocation beyond the reservation did not fit (cumulative) |
 

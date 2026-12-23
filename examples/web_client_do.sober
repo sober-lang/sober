@@ -24,8 +24,9 @@ func fetch(base string) []string {
 
 func serve(l net.Listener, n int) error? {
     mut k := 0
+    t := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, t)?
         k = k + 1
         if k == n {
             break

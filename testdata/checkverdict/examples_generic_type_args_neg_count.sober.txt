@@ -1,0 +1,2 @@
+sober: desugar error at examples/generic_type_args_neg_count.sober:10:23 (Malformed): the number of type arguments does not match the function's type parameters
+exit=1

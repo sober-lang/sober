@@ -551,7 +551,7 @@ func fieldType(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx
 }
 
 // type_decl <- 'type' IDENT type_params? ( type_spec_body / '=' type )（struct / union / error / 関数型 / 定義型 — 定義型の下地の制限は脱糖器。型パラメータつきの定義型は拒否）
-func typeDecl(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, p0 int, start int, layout int) (int, int) {
+func typeDecl(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx Cx, p0 int, start int, marks int) (int, int) {
     if tg(cx, p0 + 1) != lexer.Identifier {
         return -1, p0
     }
@@ -694,5 +694,5 @@ func typeDecl(nb mut builder.Builder[ast.Node], db mut builder.Builder[int], cx 
     if tg(cx, p) != lexer.Semicolon {
         return -1, p
     }
-    return node(mut nb, ast.KTypeDecl, tk(cx, p0 + 1), tname, tps, body, start, p + 1, layout), p + 1
+    return node(mut nb, ast.KTypeDecl, tk(cx, p0 + 1), tname, tps, body, start, p + 1, marks), p + 1
 }

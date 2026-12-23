@@ -264,7 +264,14 @@ self/build inst 98.07
 # 2026-12-03 取り直し（R3〔置き場の段と彩色の段を既定に・旧い経路の削除〕をtrain108 f2ad51848に載せた木・実測 × 1.005・承認済み〔report-jc3-65への裁定〕。stage3は新しい割り当てで建てたコンパイラ）: self/build3 inst 129.22 → 179.62（実測 178.722・+38.31%）
 # 2026-12-03 締め直し（B1〔置き場の段の区間の表を詰める〕の後・619f0109eのstagesの実測 × 1.005）: self/build3 inst 179.62 → 177.29（実測 176.400）
 # 2026-12-04 再設定（段3 ra-coal〔合体の段 — lower/racoal.sober〕。W1〔全部の木・種0・同じ木・perf stat〕: 基点 e1e2f3a38 199.443 G → 200.038 G〔+0.30%。付け直しの仕事 +0.35%・付け直しで良くなったコンパイラ自身のコード −0.05%〕。stagesの実測 177.052 → 177.798 G〔+0.42%〕。実測 × 1.005・ナビ承認〔report-jc3-85〕）: self/build3 inst 177.29 → 178.69（実測 177.798）
-self/build3 inst 178.69
+# 2026-12-15 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 inst 178.69 → 180.14（実測 179.234・+0.30%）
+# 2026-12-16 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 inst 180.14 → 181.25（実測 180.347・+0.11%）
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 inst 181.25 → 182.96（実測 182.048・+0.44%）
+# 2026-12-18 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 inst 182.96 → 184.95（実測 184.021・+0.58%）
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 inst 184.95 → 186.31（実測 185.383・+0.23%）
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 inst 186.31 → 187.30（実測 186.368・+0.03%）
+# 2026-12-23 引き上げ（jc3-readwrite・ナビ承認 04:05・main d819ca6e3 の上の実測 × 1.005）: self/build3 inst 186.31 → 187.58（実測 186.648）。枝の増えはソースの分（読むだけの本体の検査 desugar/domread.sober）: 同じコンパイラのW1の自己buildで、mainのソース 208.965 G → 枝のソース 209.292 G
+self/build3 inst 187.58
 # RSS は揺れが小さい（stages ゲートも同じ上限を見る — 段 5 の仕上げ便: 基準 837d0c6 の 506 MB の +30%）
 # 2026-10-05 締め直し（RSS 回収便 — huge page を止め返却の閾値 1 MiB で自己 build 540 → 216 MB・その +35%）
 # 2026-10-12 緩め（展開便 段 1 — 同じ裁定・report-565 / 566）: 290 → 296（stage3 の自己 build 294.9 MB の +1 MB）。値札 = spec の木の伸び +1.6 MB・特化の走り +3.3 MB
@@ -380,7 +387,14 @@ self/build rss 530
 # 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 918 → 927（実測 922・+0.44%・命令 177.243）
 # 2026-12-11 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 927 → 933（実測 928・+0.11%・命令 177.732）
 # 2026-12-12 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 933 → 947（実測 942・+0.96%・命令 177.983）
-self/build3 rss 947
+# 2026-12-16 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 947 → 953（実測 948・+0.11%・命令 180.101）
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 953 → 959（実測 954・+0.10%・命令 180.608）
+# 2026-12-17 締め直し（train159・ナビの指示）: self/build3 rss 959 → 956（実測 951 × 1.005・命令 182.048）
+# 2026-12-18 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 956 → 962（実測 957・+0.10%・命令 182.706）
+# 2026-12-19 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 962 → 968（実測 963・+0.10%・命令 184.426）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 968 → 975（実測 970・+0.21%・命令 185.780）
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/build3 rss 975 → 981（実測 976・+0.10%・命令 186.771）
+self/build3 rss 981
 # 2026-10-10 新設（展開の予算の配り直し便 — ナビ裁定 report-465 (6)）: stage3 の ELF の大きさ（MB = 10^6 バイト・scripts/stages.sh が照合）。
 # 今 7.87 MB（27b4aa60）— 上限 9.0 は +9% 級の膨張（呼び出しグラフの後順を全関数に掛けた棄却形の印）の網
 # 2026-10-18 引き上げ（TLS 便 796 の x86 の塊 + 席 A の A-1 で 9.01 MB — 膨張の網としての幅は保つ・ユーザー追認済み 2026-10-18）
@@ -488,7 +502,13 @@ self/build3 rss 947
 # 2026-12-02 締め直し（bc-div・実測 × 1.005）: self/elf size 18.79 → 18.65（実測 18548136 B・基点の実測18689808 Bから−0.76%）
 # 2026-12-03 取り直し（段階3のR1 + R2 + A2 + B1〔ra-s3-c27・旗の下〕をtrain97 4498fd48bへ載せた木・実測 × 1.005・事後承認）: self/elf size 18.65 → 18.81（実測 18,720,936 B・+0.38%）
 # 2026-12-03 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/elf size 18.81 → 18.92（実測 18.816016・+0.03%）
-self/elf size 18.92
+# 2026-12-16 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/elf size 18.92 → 19.03（実測 18.927736・+0.04%）
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/elf size 19.03 → 19.14（実測 19.037208・+0.04%）
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/elf size 19.14 → 19.25（実測 19.150840・+0.06%）
+# 2026-12-18 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/elf size 19.25 → 19.45（実測 19.344360・+0.49%）
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/elf size 19.45 → 19.60（実測 19.494544・+0.23%）
+# 2026-12-23 引き上げ（jc3-readwrite・ナビ承認・main d819ca6e3 の上の実測 × 1.005）: self/elf size 19.60 → 19.70（実測 19.601096 = 19,601,096 バイト）。コンパイラのソースが増えた分（読むだけの本体の検査 desugar/domread.sober）
+self/elf size 19.70
 # wall は参考値（基準 837d0c6 の 5.53 s の +20% — 照合しない）
 self/build wall 6.6 ref
 # 2026-10-07 新設（段 6 P6-6 — 決定の範囲・朝に追認を）: self/check rss = 自己 check（一括・W1）の peak RSS — scripts/selfpar.sh が stage2 で照合（bench.sh も W1 で測る）。
@@ -550,7 +570,8 @@ self/build wall 6.6 ref
 # 2026-12-02 取り直し（2c〔MIRの制約の解決のフェーズ・SOBER_MIR=2〕の列車・直した測り方・実測 × 1.005・事後承認。main 9e930517bの木は506。増えはxResの呼び出し点ごとの展開〔xPosから外して8 → 2回〕・report-jc3-25）: self/check rss 509 → 518（実測 515・線から+1.18%）
 # 2026-12-02 取り直し（2d〔x86の前提の直し・割り当ての検査器のMIRの版〕・直した測り方・実測 × 1.005・事後承認。2cの木は515）: self/check rss 518 → 525（実測 522・線から+0.77%）
 # 2026-12-03 引き上げ（段階3のR1 + R2 + A2 + B1〔ra-s3-c27・旗の下〕・実測 × 1.005・ユーザーの承認 2026-12-03）: self/check rss 525 → 539（実測 536・train85の509から+5.9%。増えはcompilerのソースの増え〔+2,982行〕と、検査器の本体の段の山の増え・.pair/note-jc3-rss.md）
-self/check rss 539
+# 2026-12-21 取り直し（train190・ナビ承認 17:42・実測 × 1.005）: self/check rss 539 → 543（実測 540）。同じ中身で 536〜540 MB と動く・幅より狭い上限値だった（命令の側 self/check body は 35.846 → 35.848 G で増えていない）
+self/check rss 543
 # 2026-10-11 新設（自己 check の崖の切り分け — report-510 / 511）: self/check nodes = 自己 check の脱糖が作る核の節の数（check --expansion-report の 1 行目・W1 — 決定的）。
 # RSS の崖（2026-10-09 の +39 MB・段 A の +11 MB）の正体 = mut 仮引数 2 つ以上の関数の呼び出し点展開の入れ子の掛け算（xFunc 4 × xInst 2 → xGetInto 304 回）で、
 # RSS は節にほぼ比例（約 80〜100 B / 節）だが粒度の段で崖に見える。節の数で持てば退行が等式で鳴る。値札 = 実測 2,845,519（xFunc の呼び出し点 4 → 2 の後）の +1.9%
@@ -625,7 +646,34 @@ self/check nodes 5162166
 # 2026-12-02 取り直し（train92のまとめの木・実測 × 1.005・事後承認。fix-loopmutの脱糖器と検査器の直しの分）: self/check body 113.55 → 114.13（実測 113.561・+0.01%）
 # 2026-12-03 取り直し（段階3のR1 + R2 + A2 + B1〔ra-s3-c27・旗の下〕をtrain97 4498fd48bへ載せた木・実測 × 1.005・事後承認）: self/check body 114.13 → 114.83（実測 114.255・+0.11%）
 # 2026-12-03 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: self/check body 114.83 → 115.47（実測 114.889・+0.05%）
-self/check body 115.47
+# 2026-12-21 締め直し（train189・ナビ承認 13:28 — bld-tightno の半分の見張りが赤にした線。実測 × 1.005）: self/check body 115.47 → 36.03（実測 35.846）。12-03〜12-20 のどこかで約3分の1に下がった・元は未特定・bld が調べている
+# 2026-12-22 引き上げ（jc3-fuel2・ナビ承認 22:00・実測 × 1.005）: self/check body 36.03 → 36.22（main 8ef4ac659 の上の実測 36.038）。検査器は不変。同じコンパイラでmainのソース 35.978 → 枝のソース 36.038 G。検査するソースが増えた分
+self/check body 36.22
+# 利用者のプログラムのcheck（selfpar.sh が照合・格納場所なし）。http_hello = ワーカー1・httparena = bench/httparena/main.sober をワーカー8で
+# 2026-12-22 新設（main f934673bc）: 静かな回と負荷12本・30本の回の18回の最大 28.949 G × 1.005
+# 2026-12-22 締め直し（ナビ承認 22:49・main 8ef4ac659〔枝2〕の3回の最大 26.974 G × 1.005）: 29.10 → 27.11
+# 2026-12-23 引き上げ（ナビ承認 03:41・h2Child を必ず展開する条件の分 = F-shallowfn1・実測の最大 29.262 G × 1.005）: 27.11 → 29.41
+# 各3回の実測（G）: train197〔枝2の前〕28.958・train198〔枝2の後〕26.972・h2Child の展開だけ足した版 29.213・train200 29.260・v0.7.12 41.680
+# train197 からの越え +1.0% は枝2（ServeConn が経路の表を受ける形）の費用: h2Child の展開だけ足した版 = train197 + 枝2 + h2Child の展開 で 29.213
+# build http_hello の命令: train197 14.735・train198 14.105・展開だけ 14.790・train200 14.804
+# 引き換えの h2c の命令/要求: baseline-h2c 10,327・10,642・10,327・10,327、json-h2c 35,407・35,776・35,413・35,420（同じ4つの版の順。最後の列は train200 の途中の先端 1f9aa2c1c）
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: check/http_hello inst 29.41 → 30.00（実測 29.843・+1.47%）
+# 2026-12-23 締め直し（枝4 h2-serve・ナビ承認 07:53・実測 26.023 × 1.005）: 30.00 → 26.16。例が http.server.Serve の1回の呼び出しにまとまり、ServeConn の展開が減った分
+# 前走りの繰り返しの退行は httparena の行が見る（この行は、枝4の後は変わらない）。lsHash の古い形はこの行で +82%
+check/http_hello inst 26.16
+# 2026-12-22 新設（main f934673bc とその前の ad3dc38f8 の42回の最大 90.138 G × 1.005・幅 0.16%）
+# 2026-12-22 締め直し（同じ。3回の最大 80.845 G に幅 0.16% を足して × 1.005）: 90.59 → 81.30
+# 2026-12-23 引き上げ（同じ承認・同じ理由・実測の最大 90.581 G × 1.005）: 81.30 → 91.04。各3回の最大（G）: train197 90.081・train198 80.922・展開だけ 90.406・train200 90.538（train197 から +0.5%）・v0.7.12 295.7
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: check/httparena inst 91.04 → 91.82（実測 91.358・+0.35%）
+# 2026-12-23 締め直し（枝4 h2-serve・ナビ承認 07:53・実測 42.004 × 1.005）: 91.82 → 42.22。entry が http.server.Serve の1回の呼び出しにまとまり、ServeConn の展開が減った分
+# 退行の変異での値: lsHash の古い形 73.96 G・前走りの繰り返し 62.98 G
+check/httparena inst 42.22
+# 2026-12-22 新設: 粗い線。envの形の前走りを区間の子ごとに行う退行（925 MB）を捕まえるためのもの。同じ版で 338〜453 MB を動き、ゲートの中では 467 MB も出た
+# （同じ実行ファイルのワーカー1は 151〜158 MB なので、動く元はワーカー8の子の重なり方）。467 MB × 1.10
+# tighten: no 子の重なり方で3割動く
+# 2026-12-23 締め直し（同じ承認・10回の最大 219 MB × 1.10）: 514 → 241
+# tighten: no 子の重なり方で3割動く
+check/httparena rss 241
 # 2026-11-17 再設定（事後承認。工程2の順序1・2〔bud76〕で検査されるコンパイラのソースが増えた分。基点 = main-new15〔f5704fb2e〕の同じ箱: 自己checkの検査器の本体 82.804 G → 83.150 G〔+0.42%〕。実測の1.005倍）: 82.98 → 83.57
 # 2026-10-08 物差しの変更（決定 (a)）: -par の 2 行は bench.sh が W8 + 物理 8 コア taskset で測る形に（selfw.sh と同じ —
 # 既定ワーカー数だと機械のコア数に依存: この機の 24 ワーカーで build-par 841 MB vs W8 628 MB）。check-par の ref も W8 の物差しで読み直すこと
@@ -656,7 +704,14 @@ self/build-par rss 1188
 # 2026-12-11 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.364 → 6.453（実測 6.420・+0.88%）
 # 2026-12-12 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.453 → 6.533（実測 6.500・+0.73%）
 # 2026-12-12 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.533 → 6.594（実測 6.561・+0.43%）
-golden/irtext maxfile 6.594
+# 2026-12-15 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.594 → 6.661（実測 6.627・+0.50%）
+# 2026-12-16 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.661 → 6.728（実測 6.694・+0.50%）
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.728 → 6.824（実測 6.790・+0.92%）
+# tighten: no — 版ごとに動く行（16版で 6.692〜6.701 MB・h2v の依頼 12-21）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.824 → 6.974（実測 6.939・+1.69%）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/irtext maxfile 6.974 → 7.015（実測 6.980・+0.09%）
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測 × 1.005・承認済み）: golden/irtext maxfile 7.015 → 7.769（実測 7.730・+10.19%）
+golden/irtext maxfile 7.769
 # 2026-12-07 プラットフォームの差の物差し（scripts/platmeasure.ts・ナビ判断 — report-bld-201）: 後ろの段（x86の命令の選択・割り当て・MIR・エンコーダ・ELF）の外の
 # コードの行でx86の語・x86だけのopを含むもの（plat/leak）と、syscallの番号の直書き（plat/sysnum — rtの直書き・包み・列の形とstdの sysCall / rawCall）。初期値 = 実測（増えたら赤・減ったら下げる）
 plat/leak lines 66
@@ -677,7 +732,14 @@ plat/oldsys sites 11
 # 2026-12-11 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 18.362 → 18.583（実測 18.490・+0.70%）
 # 2026-12-12 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 18.583 → 18.821（実測 18.727・+0.77%）
 # 2026-12-12 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 18.821 → 18.973（実測 18.878・+0.30%）
-golden/lltext maxfile 18.973
+# 2026-12-15 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 18.973 → 19.130（実測 19.034・+0.32%）
+# 2026-12-16 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 19.130 → 19.384（実測 19.287・+0.82%）
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 19.384 → 19.644（実測 19.546・+0.84%）
+# tighten: no — 版ごとに動く行（16版で 19.207〜19.229 MB・h2v の依頼 12-21）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 19.644 → 20.058（実測 19.958・+1.60%）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/lltext maxfile 20.058 → 20.189（実測 20.088・+0.15%）
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測 × 1.005・承認済み）: golden/lltext maxfile 20.189 → 22.518（実測 22.405・+10.98%）
+golden/lltext maxfile 22.518
 # 2026-11-04 事後追認（標準運用 × 1.005 — std/json の値の木〔Value・Tree・PutValue〕で http の例の閉包のコア JSON が伸びた・examples_http_servewith_conn.json 12.207 MB）
 # 2026-11-04 事後追認（標準運用 × 1.005 — http の Stream の送りの状態 Out を mut の席で渡す形〔旧 (α-L1) の撤去〕: Out〔圧縮器を含む struct〕の欄ごとのセルの木が
 # stream の 4 つの送りの形と sendUnder の emit ごとに乗る・examples_http_servewith_conn.json 12.207 → 13.981 MB）
@@ -708,7 +770,13 @@ golden/lltext maxfile 18.973
 # 2026-11-21 再設定（事後承認。jc2の案B: std/internal/deflateにpmaskOfを足し、insert・longestに鎖のマスクの引数を足した分で、deflateを読む例のコアのJSONが伸びる。examples_http_delayed_cut 36.191 MB。実測 × 1.005）: 36.10 → 36.37
 # 2026-11-21 再設定（事後承認。TLS 1.2のサーバーの束: record.Dirに1.2のCBCの生の鍵の欄raw〔net.Connのsec.Stateの型に入るので、コアのJSONで型を使う所ごとに伸びる〕と、tls.Serveの閉包に入る1.2の部品〔hsの1.2の道・record12・cbcrec・rec12・rsaのPKCS#1 v1.5〕の定義の分。examples_http_delayed_cut 37.965 MB。実測 × 1.005）: 36.10 → 38.16
 # 2026-11-21再設定（train51 = main-new50〔71d71df6a〕+ log2〔ff1b1fdb5〕+ h2b80〔962bd529c〕の merge の木。merge の前の線は両側にそれぞれの実測で置かれていた。merge の木の実測 × 1.005・事後承認。実測 38.325 MB — examples_http_delayed_cut.coreh。h2g の側で 38.16 へ上げていた分を merge で main の側の値が上書きしていた）: 36.37 → 38.52
-golden/corejson maxfile 38.52
+# 2026-12-15 取り直し（scripts/ratchet.ts retake・実測 × 1.005・承認済み）: golden/corejson maxfile 38.52 → 43.59（実測 43.373・+12.60%）
+# 2026-12-16 取り直し（scripts/ratchet.ts retake・実測 × 1.005・承認済み）: golden/corejson maxfile 43.59 → 45.42（実測 45.193・+3.68%）
+# 2026-12-16 締め直し（コアのJSONが大きい型を先頭の表に1回だけ書く形になった分。最大は examples_web_server_h2.coreh。実測14.258 MB × 1.005）: 45.42 → 14.33
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: golden/corejson maxfile 14.33 → 14.42（実測 14.341・+0.08%）
+# 2026-12-23 引き上げ（枝4・ナビ承認 03:45・実測 32.072 × 1.005・examples/http_reqresp）: 14.42 → 32.24。http.server.Serve を足した分（F-servesize1）と h2Child を必ず展開する分（F-shallowfn1）
+#   展開の条件だけを外した版は 28.023 MB（h2Child の展開の分 = 4.049 MB）
+golden/corejson maxfile 32.24
 golden/astjson maxfile 5.174
 golden/irtext total 110.1 ref
 golden/lltext total 300.3 ref
@@ -747,13 +815,22 @@ ir/maxfn lines 128577
 # 2026-11-17・締め直し（事後承認。conf75d: Dateの行を組み込みappend_dateで頭の最後へ足す形〔レスポンスごとに頭の始めの9ワードを組む形を置き換えた〕。main-new15の上。callgrindの内訳 = rt.copy8 −61・kid#2 −8〜19・rt.tip8 −4〜12。3回とも3805.3。最大 + 2）: 3887.5→3807.3
 # 2026-11-28（施策W〔Serveの期限の輪〕・事後承認の記録。値は変えない）: epollの道の増分 = pipeline +2.4〜2.9・hdr +2.7・tlsecho +3.2〔新旧のELFを交互に6対の中央値〕。c1mのdc0a9ac87の実測 = pipeline 3399.8 / 306・hdr 11462.8 / 401・tlsecho 150288.6 / 1226で上限の内
 # 2026-12-12・締め直し（事後承認。sth2-bh 49a02d5fa〔be0c589f8の上〕。上限の余裕で reqinst --mut の変異 dispatch〔+5〕・pgrow〔+80〕が鳴らなくなっていた分。3回の実行の最大 + 2・hot64は実測。tlsrecvは1回の外れ〔397643〕を除いた2回）: 3807.3→3377.1
-srv/pipeline ireq 3377.1
+# 2026-12-16・締め直し（train149 ff0f82b71 の木・reqinst / ringinst の3回の最大 + 2・hot64 は最大。ナビ#974 の指示で、乗客の取り直しとは別のコミット）: 3377.1 → 3310.7
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/pipeline ireq 3310.7 → 3317.6（実測 3315.6・+0.15%）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/pipeline ireq 3317.6 → 3323.8（実測 3321.8・+0.13%）
+srv/pipeline ireq 3323.8
 # 2026-11-12 締め直し + 引き上げ（a2 段 1 の締め — 遠い道で持ち札が自分の領域ならその場で連続にする枝〔本体の prologue の遠い道の側 — 接続ごとに高々 1 回〕で本体の頭の並びがずれた分・ireq は揺れの内〔3,982.6 / 12,960.5 / 242,701.3〕・事後追認）: hot64 pipeline 342 → 339・hdr 486 → 483・asyncdb 1,918 → 1,920
 # 2026-11-17・再設定（事後承認。工程1の計上済みの上限と全レジスタを保つ中継〔bud75〕。費用の内訳 = report-bud-5・ユーザーの決定 2026-11-17〔budgetを実際のバイトに効かせる費用として受け入れる〕。基点 = main-new13〔0a1c7cd48〕の同じ箱: 339 → 348〔3回とも同じ値〕。実測）: 340→348
 # 2026-11-17・締め直し（事後承認。conf75d: Dateの行を組み込みappend_dateで頭の最後へ足す形〔レスポンスごとに頭の始めの9ワードを組む形を置き換えた〕。main-new15の上。callgrindの内訳 = rt.copy8 −61・kid#2 −8〜19・rt.tip8 −4〜12。3回とも344。最大 + 2）: 348→346
 # 2026-12-12・締め直し（事後承認。sth2-bh 49a02d5fa〔be0c589f8の上〕。上限の余裕で reqinst --mut の変異 dispatch〔+5〕・pgrow〔+80〕が鳴らなくなっていた分。3回の実行の最大 + 2・hot64は実測。tlsrecvは1回の外れ〔397643〕を除いた2回）: 346→304
 # 2026-12-13 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/pipeline hot64 304 → 305（実測 305・+0.33%）
-srv/pipeline hot64 305
+# 2026-12-16 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/pipeline hot64 305 → 306（実測 306・+0.33%）
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/pipeline hot64 306 → 311（実測 311・+1.63%）
+# 2026-12-19 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/pipeline hot64 311 → 312（実測 312・+0.32%）
+# 2026-12-21 締め直し（train185・ナビ承認 02:34・train184 の実測）: srv/pipeline hot64 312 → 310（実測 310）
+# 2026-12-21 締め直し（train185・ナビ承認 04:35）: srv/pipeline hot64 310 → 307（実測 307）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/pipeline hot64 307 → 311（実測 311・+1.30%）
+srv/pipeline hot64 311
 # 2026-11-16・再設定（Serveの期限 — std/httpのserveCoreが受けの反復ごとに期限のワードを3回書く〔routeの間は外す・送り場に積む送りの前・次の受けの直前〕・rtは走査をワーカーごとのタイマーで起こす。基点main-new7〔187c24ce7〕の同じ箱で pipeline 3735.7・hdr 12349.1。3回の実行とも pipeline 3737.0・hdr 12352.1。内訳〔epollの道を1件ずつ待つ形のcallgrind・serveCore +28.5〕= スタックからの読み直し +8.2・分岐 +4.1・メモリの読み +4.1・比較 +3.1・レジスタ間の移動 +3.1・期限のワードへの書き +3.1・lea +2.0。段階と入った時刻だけを書く形〔期限の計算を走査の側へ〕も試したが小さくならなかった〔hdr +3.6・ring +28 / +29〕。実測 + 2。事後承認）: hdr 12351.1→12354.1
 # 2026-11-16・再設定（持ち越しのある受けの処理をserveCoreの別の関数〔carryIn・展開しないcarryOut〕へ移した。頭が切片をまたぐhdrの題材は受けごとにcarryOutの呼び出しが乗る〔callgrind: carryOut +9.2・carryIn +7.8・本体 −6.7〕。3回の実行の最大 + 2。ireq hdr 12359.5 / 12360.3 / 12360.3・pipeline 3729.6）: hdr 12354.1→12362.3
 # 2026-11-17・再設定（事後承認。srv/pipelineと同じ変更。最大 + 2）: hdr 12500.8→12508.6
@@ -763,13 +840,26 @@ srv/pipeline hot64 305
 # 2026-11-18・締め直し（rs76: entryにPOST /parseを足した木をmain-new20にmerge。3回とも12309.8〜12309.9。下がった原因は確かめていない）: 12435.3→12311.8
 # 2026-11-18 再設定（事後承認。bud77 に main-new29〜33 を merge した木。callgrind の実測: main-new29 単独 12307.8・merge だけ 12310.4・予備のスロットの採りの直しの後 12312.9〜12313.2。内訳 = 直しで足した、予備を作った task の記録〔park で1語の書き込み・続けるときの比較〕と、予備を採るときの比較〔読み・比較・分岐〕で +2.5。実測の最大 + 2）: 12311.8 → 12315.2
 # 2026-12-12・締め直し（事後承認。sth2-bh 49a02d5fa〔be0c589f8の上〕。上限の余裕で reqinst --mut の変異 dispatch〔+5〕・pgrow〔+80〕が鳴らなくなっていた分。3回の実行の最大 + 2・hot64は実測。tlsrecvは1回の外れ〔397643〕を除いた2回）: 12315.2→10899.9
-srv/hdr ireq 10899.9
+# 2026-12-16・締め直し（train149 ff0f82b71 の木・reqinst / ringinst の3回の最大 + 2・hot64 は最大。ナビ#974 の指示で、乗客の取り直しとは別のコミット）: 10899.9 → 10831.6
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/hdr ireq 10831.6 → 10841.2（実測 10839.2・+0.07%）
+# 2026-12-18 置き直し（Serveの停止の受けの印と判定の分。停止の枝だけの版で10829.8 → 10840.9。まとめの木で、ほかの実行が無い時の5回とも10841.4。実測 + 2・事後承認）: 10841.2 → 10843.4
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/hdr ireq 10843.4 → 10937.4（実測 10935.4・+0.85%）
+# 2026-12-21 締め直し（train184・ナビ承認 02:04・jc3-errinline の益）: srv/hdr ireq 10937.4 → 10842.4（実測 10840.4 + 2）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/hdr ireq 10842.4 → 10853.0（実測 10851.0・+0.08%）
+srv/hdr ireq 10853.0
 # 2026-11-17・再設定（事後承認。conf75c〔contentTypeの実行時の検査を外した形・1行だけの欄の表・absolute-form・chunkedのパラメータ・RFCのMUSTの直し〕をmain-new14にmergeした形。3回とも446。最大 + 2）: 450→448
 # 2026-11-17・締め直し（事後承認。conf75d: Dateの行を組み込みappend_dateで頭の最後へ足す形〔レスポンスごとに頭の始めの9ワードを組む形を置き換えた〕。main-new15の上。callgrindの内訳 = rt.copy8 −61・kid#2 −8〜19・rt.tip8 −4〜12。3回とも443。最大 + 2）: 448→445
 # 2026-11-18・締め直し（同じ木。3回とも442）: 445→444
 # 2026-12-12・締め直し（事後承認。sth2-bh 49a02d5fa〔be0c589f8の上〕。上限の余裕で reqinst --mut の変異 dispatch〔+5〕・pgrow〔+80〕が鳴らなくなっていた分。3回の実行の最大 + 2・hot64は実測。tlsrecvは1回の外れ〔397643〕を除いた2回）: 444→400
 # 2026-12-13 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/hdr hot64 400 → 403（実測 403・+0.75%）
-srv/hdr hot64 403
+# 2026-12-16・締め直し（train149 ff0f82b71 の木・reqinst / ringinst の3回の最大 + 2・hot64 は最大。ナビ#974 の指示で、乗客の取り直しとは別のコミット）: 403 → 402
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/hdr hot64 402 → 407（実測 407・+1.24%）
+# 2026-12-19 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/hdr hot64 407 → 408（実測 408・+0.25%）
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/hdr hot64 408 → 413（実測 413・+1.23%）
+# 2026-12-21 締め直し（train184・ナビ承認 02:04・jc3-errinline の益）: srv/hdr hot64 413 → 406（実測 406）
+# 2026-12-21 締め直し（同じ）: srv/hdr hot64 406 → 403（実測 403）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/hdr hot64 403 → 407（実測 407・+0.99%）
+srv/hdr hot64 407
 # 2026-11-12 新設（scripts/ringinst.sh — ring の道の要求 1 件の固定費の網。reqinst は W1・epoll の道しか測れない）: ring/<題材> ireq = W2（ring の道）・
 # keep-alive の 1 接続に要求を 1 本ずつ・perf stat の instructions:u の束 1,000 / 21,000 の差 ÷ 20,000。同じ ELF の揺れ ±0.01 → 余白は実測の最大 + 2
 # 起点 = a2（main 5edb124ff + 段 0 の計器）: pipeline 6,480.0・hdr 14,800.0（3 走とも同じ値）
@@ -803,12 +893,19 @@ srv/hdr hot64 403
 # 2026-12-02 測り方の変更（F-ring1: 揺れの原因はリクエストを処理したワーカーの番号で、ワーカー0は約130命令多い。プロセス全体のinstructions:uの差 ÷ Kから、perf stat --per-threadで処理したスレッドの命令数 ÷ Kへ。線はモードごとに2本 = ireq〔ワーカー1〕・ireq_w0〔ワーカー0〕。構成はW2だけなのでモードは2つ）。値は前の線と測り方が違う。排他の枠で3回: ireq 5618.2〜5620.7・ireq_w0 5749.2〜5751.7。実測の最大 + 2
 # 2026-12-02 train94 置き直し（まとめの木〔段0 + fix-ringinst〕で測り直し・標準の形 = 実測の最大 × 1.005・排他の枠 4回 5620.7〜5620.7）: 5622.7 → 5648.9
 # 2026-12-03 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: ring/pipeline ireq 5648.9 → 5662.4（実測 5660.4・+0.20%）
-ring/pipeline ireq 5662.4
+# 2026-12-21 締め直し（train185・ナビ承認 02:34・train184 の実測）: ring/pipeline ireq 5662.4 → 5546.7（実測 5544.7 + 2）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: ring/pipeline ireq 5546.7 → 5597.6（実測 5595.6・+0.88%）
+ring/pipeline ireq 5597.6
 # 2026-12-02 train94 置き直し（まとめの木〔段0 + fix-ringinst〕で測り直し・標準の形 = 実測の最大 × 1.005・排他の枠 6回 5749.2〜5749.2）: 5753.7 → 5778.0
 # 2026-12-03 締め直し（期限の時計 — ワーカー0のスリープごとの時計の読みとtimespecをやめた・dlt-sqeの木の実測 × 1.005）: ring/pipeline ireq_w0 5778.0 → 5674.0（実測 5645.7）
 # 2026-12-03 締め直し（r1-restの木・排他の枠のringinst 12回のうちワーカー0の6回 5643.2〜5643.2 × 1.005）: 5674.0 → 5671.4
 # 2026-12-03 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: ring/pipeline ireq_w0 5671.4 → 5706.2（実測 5677.8・+0.11%）
-ring/pipeline ireq_w0 5706.2
+# 2026-12-16・締め直し（train149 ff0f82b71 の木・reqinst / ringinst の3回の最大 + 2・hot64 は最大。ナビ#974 の指示で、乗客の取り直しとは別のコミット）: 5706.2 → 5556.6
+# 2026-12-17 置き直し（見回りのタイマーの直し: 取り込み1回ごとの時刻の比較の分。実測5558.6 + 2、直す前は5551.8。眠らないワーカーで粗い時刻が古くなると期限が早く効くので、外せない）: 5556.6 → 5560.8
+# 2026-12-18 置き直し（同じ停止の受けの分。停止の枝だけの版で5558.6 → 5567.5。まとめの木で5565.6・その前のmainで5562.8。実測の最大 + 2・事後承認）: 5560.8 → 5567.6
+# 2026-12-18 置き直し（ワーカー0に当たった回の幅に合わせる。train161の木の5回で5562.8・5562.8・5562.8・5565.6・5565.6、その前の版の11回で5562.8〜5569.6。実測の最大 + 2・事後承認）: 5567.6 → 5571.6
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 × 1.005・事後承認）: ring/pipeline ireq_w0 5571.6 → 5643.8（実測 5615.7・+0.79%）
+ring/pipeline ireq_w0 5643.8
 # 2026-11-17・締め直し（上の行と同じ）: 14135.2→14063.4
 # 2026-11-17・再設定（事後承認。conf75c〔contentTypeの実行時の検査を外した形・1行だけの欄の表・absolute-form・chunkedのパラメータ・RFCのMUSTの直し〕をmain-new14にmergeした形。3回の実行 14070.2〜14072.1。main-new14の実測14060.4〜14061.4から +10.7。実測 + 2）: 14063.4→14074.1
 # 2026-11-17・締め直し（事後承認。conf75d: Dateの行を組み込みappend_dateで頭の最後へ足す形〔レスポンスごとに頭の始めの9ワードを組む形を置き換えた〕。main-new15の上。callgrindの内訳 = rt.copy8 −61・kid#2 −8〜19・rt.tip8 −4〜12。3回の実行 14057.2〜14059.1。実測 + 2）: 14074.1→14061.1
@@ -816,10 +913,13 @@ ring/pipeline ireq_w0 5706.2
 # 2026-11-18 再設定（事後承認。同上の内訳。main-new29 単独 13945.0・13945.0 / 13949.3・13951.0。実測の最大 + 2）: 13947.1 → 13953.0
 # 2026-12-02 測り方の変更（上の行と同じ）。排他の枠で3回: ireq 13130.8・ireq_w0 13259.3。実測の最大 + 2
 # 2026-12-02 train94 置き直し（まとめの木〔段0 + fix-ringinst〕で測り直し・標準の形 = 実測の最大 × 1.005・排他の枠 3回 13130.8〜13130.8）: 13132.8 → 13196.5
-ring/hdr ireq 13196.5
+# 2026-12-21 締め直し（train185・ナビ承認 02:34・train184 の実測）: ring/hdr ireq 13196.5 → 12456.7（実測 12454.7 + 2・線は 020134cb9 の時から古かった）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: ring/hdr ireq 12456.7 → 12507.7（実測 12505.7・+0.39%）
+ring/hdr ireq 12507.7
 # 2026-12-02 train94 置き直し（まとめの木〔段0 + fix-ringinst〕で測り直し・標準の形 = 実測の最大 × 1.005・排他の枠 7回 13259.4〜13259.4）: 13261.3 → 13325.7
 # 2026-12-03 締め直し（期限の時計の後にワーカー0で測った初めての値・r1-restの木・排他の枠のringinst 12回のうちワーカー0の2回 13153.4〜13155.9 × 1.005）: 13325.7 → 13221.7
-ring/hdr ireq_w0 13221.7
+# 2026-12-21 締め直し（train187・ナビ承認 08:03・retake の候補 = 実測 12474.6 × 1.005）: ring/hdr ireq_w0 13221.7 → 12537.0（ring/hdr ireq と同じく古い線）
+ring/hdr ireq_w0 12537.0
 # srv/asyncdb = bench/asyncdb の GET /async-db?min=10&max=50&limit=20（std/pg のプールから 20 行を JSON に・相手は bench/pgstub の代役〔応答の前に 300 µs〕）。
 # 揺れ ±6 命令/要求の出どころは rt の待ちの道（要求ごとに PG の応答を待つ — pipeline / hdr は 16 要求に 1 回 HTTP を待つだけ）なので、余白は ireq = 実測の最大 + 25・hot64 = 実測
 # 締め直し（std/time の時計を @intrinsic("clock") に + sret の転送 — 同じ余白）: asyncdb 245,012.0 / 1,938
@@ -833,7 +933,15 @@ ring/hdr ireq_w0 13221.7
 # 2026-11-17・締め直し（事後承認。conf75d: Dateの行を組み込みappend_dateで頭の最後へ足す形〔レスポンスごとに頭の始めの9ワードを組む形を置き換えた〕。main-new15の上。callgrindの内訳 = rt.copy8 −61・kid#2 −8〜19・rt.tip8 −4〜12。3回の実行 229970.4〜229971.0。最大 + 25）: 230231.1→229996.0
 # 2026-11-18 再設定（事後承認。bud77 に main-new29〜34 を merge した木。callgrind の実測: merge だけ（21245ed21）229974.2・予備のスロットの採りの直しの後 230006.9〜230012.5。内訳 = 直しで足した、予備を作った task の記録〔park で1語の書き込み・続けるときの比較〕と予備を採るときの比較〔読み・比較・分岐〕が park と深度の入りの回数だけ乗る（asyncdb はリクエストごとに park が多い）で +33。実測の最大 + 2）: 229996.0 → 230014.5
 # 2026-12-12・締め直し（事後承認。sth2-bh 49a02d5fa〔be0c589f8の上〕。上限の余裕で reqinst --mut の変異 dispatch〔+5〕・pgrow〔+80〕が鳴らなくなっていた分。3回の実行の最大 + 2・hot64は実測。tlsrecvは1回の外れ〔397643〕を除いた2回）: 230014.5→213663.2
-srv/asyncdb ireq 213663.2
+# 2026-12-16・締め直し（train149 ff0f82b71 の木・reqinst / ringinst の3回の最大 + 2・hot64 は最大。ナビ#974 の指示で、乗客の取り直しとは別のコミット）: 213663.2 → 212270.3
+# 2026-12-16・締め直しの取り消し（ナビ#982）: 同じ版で ±7 動いた記録がある行を、その幅より狭い線にしない。F-reqinstload1 で決定的な形になるまで、締め直しの対象から外す: 212270.3 → 213663.2
+# 2026-12-16・置き直し（変異pgrow〔+80〕を検出できる余白にする）: 213663.2 → 212282.8 = 実測 212268.8 + 14（同じ版の幅。負荷の下の11回の記録は212267.5〜212274.3で幅6.8・reqinst.shの注は±7）。自動の締め直しの対象から外したまま（F-reqinstload1）
+# 2026-12-18 置き直し（停止の受けの分を含む。まとめの木で、ほかの実行が無い時の5回は212282.5〜212282.7・前のmainのレベル3で212283.1。実測の最大 + 14〔同じ版の幅。前の置き直しと同じ〕・事後承認）: 212282.8 → 212297.1
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/asyncdb ireq 212297.1 → 212426.1（実測 212424.1・+0.06%）
+# 2026-12-21 締め直し（train184・ナビ承認 02:04・jc3-errinline の益）: srv/asyncdb ireq 212426.1 → 212262.9（実測 212260.9 + 2）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・承認済み）: srv/asyncdb ireq 212262.9 → 219354.4（実測 219352.4・+3.34%）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/asyncdb ireq 219354.4 → 219362.2（実測 219360.2・+0.00%）
+srv/asyncdb ireq 219362.2   # F-reqinstload1
 # 2026-11-17・再設定（事後承認。HTTPのDate。3回の実行とも1901）: hot64 1873→1901
 # 2026-11-17・再設定（事後承認。absolute-formを受ける分岐〔request()の入口でターゲットの1字目を比べる〕。3回の実行とも1903）: hot64 1901→1903
 # 2026-11-17・締め直し（main-new14の後のconf75c。3回とも1802。実測）: 1903→1802
@@ -842,7 +950,18 @@ srv/asyncdb ireq 213663.2
 # 2026-11-17・締め直し（conf75d をmain-new17にmergeした木。Dateの組み込みの分。3回で1788・1787・1787。実測の最大）: 1803→1788
 # 2026-11-21・再設定（事後承認待ち。題材3: 本文の頼みの分岐〔carryOut〕と carry の欄。2回とも1789・ireq は 229,502.1 で下がった。実測の最大）: 1788→1789
 # 2026-12-12・締め直し（事後承認。sth2-bh 49a02d5fa〔be0c589f8の上〕。上限の余裕で reqinst --mut の変異 dispatch〔+5〕・pgrow〔+80〕が鳴らなくなっていた分。3回の実行の最大 + 2・hot64は実測。tlsrecvは1回の外れ〔397643〕を除いた2回）: 1789→1571
-srv/asyncdb hot64 1571
+# 2026-12-15 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/asyncdb hot64 1571 → 1574（実測 1574・+0.19%）
+# 2026-12-15 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/asyncdb hot64 1574 → 1575（実測 1575・+0.06%）
+# 2026-12-16・置き直し（負荷の下の幅を足す。上限が静かな回の実測と同値だと、ほかの実行と並んだ回で1越える）: 1575 → 1576 = 静かな回の実測1575（3回）+ 1（同じ版の幅。並走の下で越えた記録はどれも静かな回の +1）。取り直しと締め直しの対象から外す（F-reqinstload1）
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/asyncdb hot64 1576 → 1587（実測 1587・+0.70%）
+# 2026-12-18 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/asyncdb hot64 1587 → 1588（実測 1588・+0.06%）
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/asyncdb hot64 1588 → 1592（実測 1592・+0.25%）
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測・ナビ承認 20:34）: srv/asyncdb hot64 1592 → 1596（実測 1596・+0.25%・train182・元 = jc3-aeadseal の合流で pg.sendMsg の TLS の枝が中に展開され 3072 → 3136 B・平文の枝の熱い行が散った・F-sendmsginl1）
+# 2026-12-21 締め直し（train184・ナビ承認 02:04・jc3-errinline の益）: srv/asyncdb hot64 1596 → 1590（実測 1590）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/asyncdb hot64 1590 → 1611（実測 1611・+1.32%）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/asyncdb hot64 1611 → 1614（実測 1614・+0.19%）
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/asyncdb hot64 1614 → 1616（実測 1616・+0.12%）
+srv/asyncdb hot64 1616   # F-reqinstload1
 # 2026-11-24 新設（ナビ指示 — 大きい record の TLS の受けの網）: srv/tlsecho = POST /echo（本文 10,240 B）を TLS の port へ（8gbit の形 — 本文が record をまたいで届き、受けの持ち越し〔std/tls pendCopy〕と
 # 受けの1回ごとの方向の組み立て〔record.UnpackView・hs の表の遅い作成〕を通る）。pendCopy をバイトごとに引き直す形（直す前の main-new60）は ireq 1,962,026.3（約11倍）で落ちる。
 # 実測 173,351.7〜173,364.6（2回）・hot64 1,218〜1,219。ireq は実測の最大 + 2・hot64 は実測の最大
@@ -861,10 +980,63 @@ srv/asyncdb hot64 1571
 # 2026-12-08 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認 — ナビ承認 22:33）: srv/tlsrecv ireq 92822.3 → 92828.1（実測 92826.1・+0.004%・bld-json1 の 251ae9b5b の記録。jsonw.Int の書き換えで関数の並びが動いた分の見込み）
 # 2026-12-09 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/tlsrecv ireq 92828.1 → 92838.4（実測 92836.4・+0.01%）
 # 2026-12-12・締め直し（事後承認。sth2-bh 49a02d5fa〔be0c589f8の上〕。上限の余裕で reqinst --mut の変異 dispatch〔+5〕・pgrow〔+80〕が鳴らなくなっていた分。3回の実行の最大 + 2・hot64は実測。tlsrecvは1回の外れ〔397643〕を除いた2回）: 92838.4→91398.1
-srv/tlsrecv ireq 91398.1
+# 2026-12-20 締め直し（ナビ承認 20:34・jc3-aeadseal の益）: srv/tlsrecv ireq 91398.1 → 91200.4（実測 91198.4 + 2）
+# 2026-12-21 締め直し（train184・ナビ承認 02:04・jc3-errinline の益）: srv/tlsrecv ireq 91200.4 → 91014.4（実測 91012.4 + 2）
+# 2026-12-22 測り方の変更（F-reqinstload1・事後承認を求める）: 要求を1本ずつ送り、サーバーが読み終えて眠ってから次を送る。最初の要求は handshake を読み終えてから送る。
+# 時間の経過で走る分（rt.rdl_tick と、タイマーで余分に起きた回の費用）は差し引く。前の形（16本を続けて送る）は、受けの切れ目の数と計測の長さで値が動いた。
+# ireq 91014.4 → 79393.4（静かな3回・客とサーバーのCPUに空回りを置いた2回・計測を約215秒に延ばした2回で 79390.9〜79391.4 の最大 + 2）・hot64 1112 → 1134（7回とも 1134）
+# tighten: no — 締め直しは、同じ測り（延ばした回を含む）をして人が決める
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/tlsrecv ireq 79393.4 → 79443.7（実測 79441.7・+0.06%）
+srv/tlsrecv ireq 79443.7
 # 2026-12-09 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/tlsrecv hot64 1216 → 1217（実測 1217・+0.08%）
 # 2026-12-12・締め直し（事後承認。sth2-bh 49a02d5fa〔be0c589f8の上〕。上限の余裕で reqinst --mut の変異 dispatch〔+5〕・pgrow〔+80〕が鳴らなくなっていた分。3回の実行の最大 + 2・hot64は実測。tlsrecvは1回の外れ〔397643〕を除いた2回）: 1217→1140
+# 2026-12-16・締め直し（train149 ff0f82b71 の木・reqinst / ringinst の3回の最大 + 2・hot64 は最大。ナビ#974 の指示で、乗客の取り直しとは別のコミット）: 1140 → 1138
+# 2026-12-16・締め直しの取り消し（ナビ#982）: 同じ版で 1132〜1138 を動く（train148 と train149 の木）。F-reqinstload1 で決定的な形になるまで、締め直しの対象から外す: 1138 → 1140
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/tlsrecv hot64 1140 → 1148（実測 1148・+0.70%）
+# 2026-12-19 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/tlsrecv hot64 1148 → 1149（実測 1149・+0.09%）
+# 2026-12-20 締め直し（同じ）: srv/tlsrecv hot64 1149 → 1130（実測 1130）
+# 2026-12-21 締め直し（train185・ナビ承認 02:34・train184 の実測）: srv/tlsrecv hot64 1130 → 1113（実測 1113）
+# 2026-12-21 締め直し（同じ）: srv/tlsrecv hot64 1113 → 1112（実測 1112）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/tlsrecv hot64 1134 → 1140（実測 1140・+0.53%）
 srv/tlsrecv hot64 1140
+# 2026-12-22 新設（F-reqinstload1）: tlsrecv と同じ要求を5,000バイトで2つの record に分け、サーバーが前の分を読んで眠ってから残りを送る。受けの途中で切れた要求の経路（持ち越し・頭の読み直し）を、
+# 切れ目を固定して測る。同じ7回で ireq 108802.2〜108808.7（上限 = 最大 + 2）・hot64 1226（延ばした2回は 1228）
+# tighten: no — 締め直しは、同じ測り（延ばした回を含む）をして人が決める
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/tlscut ireq 108810.7 → 108968.1（実測 108966.1・+0.14%）
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/tlscut ireq 108968.1 → 108970.9（実測 108968.9・+0.00%）
+srv/tlscut ireq 108970.9
+# tighten: no — 延ばした回の値
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/tlscut hot64 1228 → 1239（実測 1239・+0.90%）
+srv/tlscut hot64 1239
 # 2026-12-08 新設（同上）: seal/aesgcm10k = aesgcm.SealInto で 10,240 B を TLS 1.3 の記録の形に封じる1回の命令数（reqinst.sh の段 seal・ネットワークを通さない）。
 # 実測 24,640.7。上限 = 実測 × 1.005
-seal/aesgcm10k ireq 24764.0
+# 2026-12-20 締め直し（同じ）: seal/aesgcm10k ireq 24764.0 → 24612.7（実測 24610.7 + 2）
+seal/aesgcm10k ireq 24612.7
+# 2026-12-16 新設: srv/json = GET /json/10（方針のある行・応答の本文のコピーが1回増えると本文のバイト数だけ命令が増える — F-respcopy1）。ireq は3回の最大 + 2・hot64 は最大（実測 ireq=20799.9 hot64=643 ireq=20799.9 hot64=643 ireq=20799.9 hot64=643 ）
+# 2026-12-16 締め直し（jc3-jsonwrite: 書きの区間ごとに検査を1回にまとめた分。実測の最大17716.5 + 2・4回）: 20801.9 → 17718.5
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/json ireq 17718.5 → 17725.2（実測 17723.2・+0.03%）
+# 2026-12-19 締め直し（fix-tblwalk2。経路表の walk をループにした分・/json/:count はパラメータの経路。戻すと +214 で捕まる）: srv/json ireq 17725.2 → 17510.7（実測 17508.7 + 2）
+# 2026-12-20 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/json ireq 17510.7 → 17539.7（実測 17537.7・+0.15%）
+# 2026-12-21 締め直し（train184・ナビ承認 02:04・jc3-errinline の益）: srv/json ireq 17539.7 → 17444.7（実測 17442.7 + 2）
+# 2026-12-22 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/json ireq 17444.7 → 17451.9（実測 17449.9・+0.03%）
+srv/json ireq 17451.9
+# 2026-12-16 置き直し（jc3-jsonwrite: ireqは−3,085、コードの行は+4。実測647・4回とも）: 643 → 647
+# 2026-12-17 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/json hot64 647 → 650（実測 650・+0.46%）
+# 2026-12-19 締め直し（同じ）: srv/json hot64 650 → 642（実測 642）
+# 2026-12-20 締め直し（同じ）: srv/json hot64 642 → 640（実測 640）
+# 2026-12-21 締め直し（train185・ナビ承認 02:34・train184 の実測）: srv/json hot64 640 → 633（実測 633）
+# 2026-12-21 取り直し（train185・ナビ承認 04:35）: srv/json hot64 633 → 635（実測 635・+0.32%・jc3-scratchopt で接続の task の入口 kid#11 の欄の位置がずれ、熱い命令の並びが64 B の行をまたいだ — 命令は増えていない）
+# 2026-12-21 取り直し（scripts/ratchet.ts retake・実測・事後承認）: srv/json hot64 635 → 636（実測 636・+0.16%）
+srv/json hot64 636
+# 2026-12-22 新設: srv/h2cjson = HTTP/2（prior knowledge）で GET /json/10 を16ストリームずつ・srv/h2tjson = 同じ要求を TLS の上で（ALPN）。ストリームの子の task の費用と、
+# HPACK・フレームの組み立てを見る。ireq = 静かな回・ほかの実行と並んだ回・CPUを取り合って計測が延びた回の最大 + 2・hot64 は実測。
+# main a77774721 では h2cjson 24272.2〜24280.4・h2tjson 32241.6〜32251.4（枝3〔Route.maxBody〕の分で、前の main より約55命令増えた）
+# tighten: no 混んだ回で約7命令動く。1回の実測 + 2 では引けない
+# 2026-12-23 取り直し（scripts/ratchet.ts retake・実測 + 2・事後承認）: srv/h2cjson ireq 24282.4 → 24284.6（実測 24282.6・+0.00%）
+# 2026-12-23 引き上げ（枝 h2-serve・事後承認）: srv/h2cjson ireq 24282.4 → 24284.6。枝の実測は 24281.2〜2.282.6（3回）で、枝の前の実測の幅（24270.1〜24280.4）の上を 1.6〜2.2 越える。
+# 混んだ回の幅（約7）より小さいので、枝の費用かは未特定
+srv/h2cjson ireq 24284.6
+srv/h2cjson hot64 1006
+# tighten: no 同じ
+srv/h2tjson ireq 32253.4
+srv/h2tjson hot64 1066

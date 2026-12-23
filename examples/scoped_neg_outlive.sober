@@ -1,0 +1,22 @@
+package main
+
+// A value that captured a domain cannot be put in a place made outside the scope of the domain (diag.Par kind 39)
+
+import "std/task"
+
+type Count struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+func main() {
+    mut keep := mut []Handler{}
+    _, _ = task.Run((s) => {
+        d := task.NewDomain(s, Count{n: 1})
+        keep = append(keep, Handler((k) => task.Read(d, (st Count) => st.n) + k))
+        0
+    })
+    println(keep[0](1))
+}

@@ -267,7 +267,7 @@ func desc(k int, b int) int {
     case ast.ESelector: d6(1, 2, 0, 0, 0, 0)
     case ast.ELambda | ast.KCase: d6(3, 1, 0, 0, 0, 0)
     case ast.ESwitch: d6(3, 3, 1, 0, 0, 0)
-    case ast.EBlock | ast.SRet | ast.KBlock | ast.BStruct | ast.BUnion | ast.BError | ast.BPanic | ast.KPConst | ast.TTuple: d6(3, 0, 0, 0, 0, 0)
+    case ast.EBlock | ast.SRet | ast.KBlock | ast.BStruct | ast.BUnion | ast.BError | ast.BPanic | ast.KPConst | ast.TTuple | ast.ETypeList: d6(3, 0, 0, 0, 0, 0)
     case ast.EFor: if b == 1 { d6(3, 0, 3, 0, 0, 0) } else { d6(3, 0, 1, 0, 0, 0) }
     case ast.SBind: d6(4, 0, 3, 0, 0, 0)
     case ast.SAssign: d6(3, 0, 3, 0, 0, 0)

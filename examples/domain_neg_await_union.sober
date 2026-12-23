@@ -1,0 +1,32 @@
+package main
+
+import "std/task"
+
+// 負例: task.Awaitの結果は、ゼロ値を持つ型に限る。unionはゼロ値を持たない（docs/spec/10-concurrency C-23）
+
+type Gate struct {
+    open int
+}
+
+type Shape union {
+    Dot { n int }
+    Name { s string }
+}
+
+func main() {
+    _, _ = task.Run((s) => {
+        g := task.NewDomain(s, Gate{open: 0})
+        y, _ := task.Await(g, (st mut Gate) => {
+            if st.open == 1 {
+                Dot{n: st.open}
+            } else {
+                Name{s: "x"}
+            }
+        }, when: (st Gate) => st.open == 1, wait: task.MS)
+        switch y {
+        case Dot{n}: println("dot ${n}")
+        case Name{s: t}: println("name ${t}")
+        }
+        0
+    })
+}

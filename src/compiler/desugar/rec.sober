@@ -242,7 +242,7 @@ func recDrTy(st mut S, dr int, dest int, at NodeRef) (TyRef, error?) {
     t := recTy(mut st, hget(mut st, dr + 1), hgetN(mut st, dr), hget(mut st, dr + 2), at, TYFUEL)?
     // immの組は最内（フィールドの値はannで上界へ上がる — 行き先へは境界コピーが運ぶ）・mutを含む組だけ行き先の座標（mutは上げられない）
     imm := tyMutFreeD(mut st, muRsBody(mut st, t))
-    return tMuRsAt(mut st, t, if dest > 0 && !imm { dest - 1 } else { st.rdepth - 1 }), nil
+    return tMuRsAt(mut st, t, if dest > 0 && !imm { dest - 1 } else { recR(mut st, t, st.rdepth - 1) }), nil
 }
 
 // 型が D の μ を（関数型の外に）含むか
@@ -260,7 +260,10 @@ func tyHasMu(st mut S, t TyRef) bool {
 
 // fold（中身は1レベルの展開の型そのもの — LeanのfoldRsは等しさを要求するのでannで展開の型へ緩める）
 func recFold(st mut S, t TyRef, v CoreRef) CoreRef {
-    return cFold(mut st, t, cAnn(mut st, v, tyUnfold(mut st, t)))
+    // 材料より外のregionに置く型（recR）なら、手元で作った材料をそこへ写す
+    k := if isTag(mut st, t, TMuRs) && recHomed(mut st, t) && tyMutFreeD(mut st, muRsBody(mut st, t)) { tyAt(mut st, t).a } else { st.rdepth - 1 }
+    u := tyUnfold(mut st, t)
+    return cFold(mut st, t, if k < st.rdepth - 1 { cCopyTo(mut st, k, u, v) } else { cAnn(mut st, v, u) })
 }
 
 // 宣言 a と b が同じ再帰の組に属するか

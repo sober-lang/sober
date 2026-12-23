@@ -113,13 +113,13 @@ func TestParseIntEdges() {
     out("9999999999999999999x9")
 }
 
-// ParseInt の誤りの種類（0 = なし・1 = BadInt・2 = IntOutOfRange）
+// ParseInt の誤りの種類（0 = なし・1 = MalformedInt・2 = IntOutOfRange）
 func intErrKind(e error?) int {
     return if e == nil {
         0
     } else {
         switch e {
-        case convert.BadInt{}: 1
+        case convert.MalformedInt{}: 1
         case convert.IntOutOfRange{}: 2
         }
     }

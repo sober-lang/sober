@@ -1,7 +1,7 @@
 package x509
 
 // 生成物 — scripts/rootstore.sh --regen（scripts/nssroots.ts）が Mozilla NSS の certdata.txt から作る。手で直さない（bump = scripts/rootstore.sh --regen <タグ>）。
-// 出所の銘: NSS NSS_3_134_RTM・取得 2026-12-02・certdata.txt SHA-256 6d177e33ab54b338edfee24dc3868585833636716a320a725137ab4a15927292
+// 出所の銘: NSS NSS_3_135_RTM・取得 2026-12-07・certdata.txt SHA-256 6d177e33ab54b338edfee24dc3868585833636716a320a725137ab4a15927292
 // 採るのはサーバ認証の信頼の起点（CKT_NSS_TRUSTED_DELEGATOR）の 113 本。1 行 = `distrust-after の UNIX 秒〔無ければ 0〕 DER の base64 名前`
 
 func rootLines() []string {

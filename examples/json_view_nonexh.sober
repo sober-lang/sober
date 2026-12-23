@@ -5,8 +5,7 @@ package main
 import "std/json"
 
 func main() {
-    d, err := json.Parse(bytes("[1]"))
-    if err != nil {
+    d := json.Parse(bytes("[1]")) catch {
         return
     }
     switch json.At(d, json.Root(d)) {

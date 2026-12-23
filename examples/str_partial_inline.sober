@@ -1,13 +1,12 @@
 package main
 
-import "std/strings"
 import "std/utf8"
 
 // 部分インライン（インライナーがerrorを返すパスを数えずにコピーする）の意味の検査: std/utf8.Strはループの中の呼び出し点でコピーされる。
-// コピーした本体のerrorのパス（境界でない添字 → BadUtf8{pos}）をcatchで拾う形と、? で伝播させてswitchで取り出す形の観測（出力・errtrace）が
+// コピーした本体のerrorのパス（境界でない添字 → utf8.NotCharBoundary{pos}）をcatchで拾う形と、? で伝播させてswitchで取り出す形の観測（出力・errtrace）が
 // コピーしない形と同じであること
 
-@errors(strings.BadUtf8)
+@errors(utf8.NotCharBoundary)
 func cut(v utf8.View, s int, i int) (string, error?) {
     x := utf8.Str(v, s, i)?
     return x, nil
@@ -39,7 +38,7 @@ func main() int {
         x, err := cut(v, 0, k)
         if err != nil {
             switch err {
-            case strings.BadUtf8{pos}: println("cut 0..${k}: invalid at ${pos}")
+            case utf8.NotCharBoundary{pos}: println("cut 0..${k}: invalid at ${pos}")
             }
         } else if k > 0 {
             println("cut 0..${k}: ${x}")

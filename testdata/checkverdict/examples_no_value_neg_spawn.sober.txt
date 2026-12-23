@@ -1,0 +1,2 @@
+sober: desugar error at examples/no_value_neg_spawn.sober:9:31 (TypeMismatch): the body of this function has no value (it ends with an assignment, a loop, println or a call that returns nothing), and the type parameter of the call is the type of that value. End the body with a value, such as the new state or `0`
+exit=1

@@ -1,0 +1,474 @@
+package lower
+
+// 宣言の木で渡す経路（SOBER_PKG_DECL=1）の控えを束の格納場所へ書く（全体の経路のビルドの終わり — 束の書き込みの後）。
+// 2つの項目を package ごとに置く:
+// 切り口は P（loader の読みの表に載る — 宣言の package を決める loader の速い経路が引く。鍵の種が P0・package の値と別）。
+//   事実の控え（desugar/declfacts.sober の語）: 鍵 = 値の鍵（loader の速い経路が使った package の値の鍵）‖ 下流の旗（dest の本体の KBlock の旗 —
+//     値の後に全体の段が足す分・tcSrc が読む）。コンパイラの鍵は格納場所の世代のディレクトリが運ぶ。同じ鍵の控えがあれば作らない
+//     （全体の参照の行の計算は重い — 変わった package の分だけ）。検証モードは全 package で作って格納場所と比べ、控えから組み直した全体の答えも照らす
+//   予測（このビルドで本体を下ろした最上位の宣言の番号）: 鍵の種 = 値の鍵・枠 n ごとの鍵（前回の束の索引と同じ形 — 格納場所は上書きできない）。
+//     最後の枠と違えば空いた最初の枠へ書く。ビルドごとに変わる（どの束が当たったかに依る）ので照合しない
+// 値の鍵の無い package（速い経路を通らなかったビルド）は書かない
+
+import "ast"
+import "desugar"
+import "loader"
+import "std/io"
+import "std/iter"
+import "std/sort"
+import "std/table"
+
+const DF_TAG = 6148914691236517205    // 事実の控えの鍵の種
+const DFP_TAG = 3689348814741910323   // 予測の鍵の種
+const DFP_SLOTS = 64
+
+// package の順に値の鍵を2ワードずつ（loader の読みの結果の PC_VKEY の行から — 無ければ 0, 0）
+func dfVkeys(st mut St) []int {
+    mut ix := mut map[string]int{}
+    for i <- iter.Range(0, len(st.pcPut)) {
+        if st.pcPut[i].st == loader.PC_VKEY {
+            ix[st.pcPut[i].path] = i
+        }
+    }
+    mut out := mut []int{}
+    for q <- iter.Range(0, st.d.npkg) {
+        mut nm := mut []byte{}
+        roStr(mut st, mut nm, pkgPath(mut st, q))
+        i := ix[string(freeze(nm)) catch ""]
+        out = append(out, if i == nil { 0 } else { st.pcPut[i].k1 })
+        out = append(out, if i == nil { 0 } else { st.pcPut[i].k2 })
+    }
+    return freeze(out)
+}
+
+// SOBER_PKG_DECL=1 のときだけ控えを作る（既定の経路の費用は変えない）
+func dfOn() bool {
+    return lsEnvInt("SOBER_PKG_DECL") == 1
+}
+
+// package q の事実の控えの鍵（値の鍵が無ければ空）
+func dfKey(st mut St, q int) []int {
+    vk := st.bx.vk
+    if 2 * q + 1 >= len(vk) || vk[2 * q] == 0 && vk[2 * q + 1] == 0 {
+        return []int{}
+    }
+    mut a := ckM1(ckM1(ckM1(CK_S1, DF_TAG), vk[2 * q]), vk[2 * q + 1])
+    mut b := ckM2(ckM2(ckM2(CK_S2, DF_TAG), vk[2 * q]), vk[2 * q + 1])
+    for f <- iter.Range(pkgFlo(mut st, q), pkgFhi(mut st, q)) {
+        t := st.d.trees[f]
+        ds := t.nodes[t.file].d
+        n := ast.ListLen(t, ds)
+        a = ckM1(a, n)
+        b = ckM2(b, n)
+        for k <- iter.Range(0, n) {
+            x := t.nodes[ast.ListAt(t, ds, k)]
+            w := if x.kind == ast.KFuncDecl && x.e >= 0 { t.nodes[x.e].e } else { -1 }
+            a = ckM1(a, w)
+            b = ckM2(b, w)
+        }
+    }
+    return []int{a, b}
+}
+
+// 予測の枠 n の鍵
+func dfpKey(st mut St, q int, n int) []int {
+    vk := st.bx.vk
+    return []int{ckM1(ckM1(ckM1(ckM1(CK_S1, DFP_TAG), vk[2 * q]), vk[2 * q + 1]), n), ckM2(ckM2(ckM2(ckM2(CK_S2, DFP_TAG), vk[2 * q]), vk[2 * q + 1]), n)}
+}
+
+// 型付けと検査の後（lower の前 — desugar の表が全体の経路の形のうちに）: 書く package の控えを作って st.bx.dfw へ。検証モードは全 package で作り、
+// 控えから組み直した全体の答えを照らす
+func dfPrep(st mut St) {
+    np := st.d.npkg
+    vf := st.bcv.vfy
+    mut all := mut [][]int{}
+    mut ks := mut []int{}
+    for q <- iter.Range(0, np) {
+        k := dfKey(mut st, q)
+        e := if len(k) == 2 { bcFindS(mut st, BC_P, k[0], k[1]) } else { -1 }
+        // 宣言の package（本体を空にした木）は作らない（控えが格納場所にある）
+        all = append(all, if !dfIsDecl(mut st, q) && (vf || len(k) == 2 && e < 0) { desugar.DeclFacts(mut st.d, q) } else { []int{} })
+        ks = append(ks, if len(k) == 2 { k[0] } else { 0 })
+        ks = append(ks, if len(k) == 2 { k[1] } else { 0 })
+    }
+    loader.Stage("dfp-loop")
+    st.bx.dfw = freeze(all)
+    st.bx.dfk = freeze(ks)
+    // 予測の宣言の番号は lower の後に下ろした関数の分だけ求める（desugar の表は引かない — 木とファイルの番号の表を残す）
+    st.bx.dtr = st.d.trees
+    st.bx.dfb = desugar.DeclFileBase(mut st.d)
+    if st.bx.dmode {
+        dfAnswers(mut st)
+    } else if vf {
+        why := desugar.DeclFactsCheck(mut st.d, st.bx.dfw)
+        if why != "" {
+            _ = io.WriteStderr(bytes("cache: decl facts check: ${why}\n"))
+            panic(InvariantBroken{})
+        }
+    }
+}
+
+// ビルドの終わり（束の書き込みの後・格納場所を流す前）: dfPrep が作った控えを書く（検証モードは格納場所の控えと比べる）・予測を書く。
+// desugar の表は lower の後に引かない（dfPrep が鍵と宣言の番号の表を残す）
+func dfWrite(st mut St, pl BxPlan) {
+    np := len(st.bx.dfw)
+    mut nw := 0
+    mut nh := 0
+    for q <- iter.Range(0, np) {
+        k := if 2 * q + 1 < len(st.bx.dfk) && (st.bx.dfk[2 * q] != 0 || st.bx.dfk[2 * q + 1] != 0) { []int{st.bx.dfk[2 * q], st.bx.dfk[2 * q + 1]} } else { []int{} }
+        if len(k) == 2 {
+            e := bcFindS(mut st, BC_P, k[0], k[1])
+            if q < len(st.bx.dfw) && len(st.bx.dfw[q]) > 0 {
+                vb := bcVarints(st.bx.dfw[q])
+                if e >= 0 && !bcSameS(mut st, e, vb) {
+                    _ = io.WriteStderr(bytes("cache: stale decl facts of package "))
+                    dfPath(mut st, q)
+                    if lsEnvInt("SOBER_PKG_DECL_STAT") == 1 {
+                        v, _ := bcVal(mut st, e)
+                        ws, _ := loader.Unvarints(v, 0, len(v))
+                        fw := st.bx.dfw[q]
+                        mut j := 0
+                        while j < len(ws) && j < len(fw) && ws[j] == fw[j] {
+                            j += 1
+                        }
+                        _ = io.WriteStderr(bytes("#pkgdecl stale old=${len(ws)} new=${len(fw)} first-diff=${j}\n"))
+                    }
+                }
+                bcAdd(mut st, BC_P, k[0], k[1], vb)
+                nw += if e < 0 { 1 } else { 0 }
+            }
+            nh += if e >= 0 { 1 } else { 0 }
+        }
+    }
+    np2 := dfpWrite(mut st)
+    ns2 := dfsWrite(mut st, pl)
+    if lsEnvInt("SOBER_PKG_DECL_STAT") == 1 {
+        _ = io.WriteStderr(bytes("#pkgdecl facts packages=${np} written=${nw} hit=${nh} predict=${np2} src=${ns2} check=${st.bcv.vfy}\n"))
+    }
+}
+
+func dfPath(st mut St, q int) {
+    _ = io.WriteStderr(bytes("#${q} ${if q < len(st.bx.paths) { st.bx.paths[q] } else { "?" }}\n"))
+}
+
+// 予測を書く（書いた package の数）。本体を下ろした関数の記録 st.bx.lw（直のパスの作業列 — 子へ分けたビルドは空なので書かない）
+func dfpWrite(st mut St) int {
+    n := table.Len(mut st.bx.lw)
+    // 予測はふだんのビルドの下ろした関数（照合〔SOBER_SUM_CONST=check〕と検証モードは全部を下ろすので書かない）
+    if n == 0 || dfFull(mut st) {
+        return 0
+    }
+    np := len(st.bx.dfw)
+    mut by := mut [][]int{}
+    for _ <- iter.Range(0, np) {
+        by = append(by, []int{})
+    }
+    for i <- iter.Range(0, n) {
+        x := infoAt(mut st, table.Get(mut st.bx.lw, i))
+        d := desugar.DeclOrdIn(st.bx.dtr, st.bx.dfb, int(x.decl))
+        if d >= 0 && x.pkg >= 0 && x.pkg < np {
+            by[x.pkg] = append(by[x.pkg], d)
+        }
+    }
+    mut nw := 0
+    for q <- iter.Range(0, np) {
+        vk := st.bx.vk
+        if 2 * q + 1 < len(vk) && (vk[2 * q] != 0 || vk[2 * q + 1] != 0) {
+            vb := bcVarints(dfUniq(by[q]))
+            // 最後の枠と同じなら書かない・違えば空いた最初の枠へ
+            mut slot := 0
+            mut prev := -1
+            mut going := true
+            while going && slot < DFP_SLOTS {
+                k := dfpKey(mut st, q, slot)
+                e := bcFindS(mut st, BC_P, k[0], k[1])
+                if e < 0 {
+                    going = false
+                } else {
+                    prev = e
+                    slot += 1
+                }
+            }
+            if slot < DFP_SLOTS && (prev < 0 || !bcSameS(mut st, prev, vb)) {
+                k := dfpKey(mut st, q, slot)
+                bcPutV(mut st, BC_P, k[0], k[1], vb)
+                nw += 1
+            }
+        }
+    }
+    return nw
+}
+
+// 昇順で重なりを落とす
+func dfUniq(xs []int) []int {
+    o := sort.Order(len(xs), (a, b) => xs[a] < xs[b])
+    mut out := mut []int{}
+    for i <- o {
+        if len(out) == 0 || out[len(out) - 1] != xs[i] {
+            out = append(out, xs[i])
+        }
+    }
+    return freeze(out)
+}
+
+// ── 宣言の木で渡す経路（D2 の(a)）──
+// ビルドの頭で、宣言の package（値をそのまま使い・控えと予測が格納場所にある package）を決め、残す規則（総称・@expand・省略可の関数型の仮引数・
+// 展開される関数・値の位置のラムダを含む関数・予測）に当たらない関数の本体を空にした木（節の添字を保つ — loader.HollowTree）で組み立てる。
+// 本体の歩きで決まる全体の答えは控えから組む（dfPrep）。予測の外の本体に当たったら（funcBody の前・束の計画が本体からハッシュを取る所）、
+// 回し直しの旗を立て、lowerCoreR が宣言の木を使わずに同じビルドをやり直す（格納場所へは書かない）
+
+// package の順に値の鍵（Program のパスで — desugar の表を組む前）
+func dfVkeysP(st mut St, p loader.Program) []int {
+    mut ix := mut map[string]int{}
+    for i <- iter.Range(0, len(st.pcPut)) {
+        if st.pcPut[i].st == loader.PC_VKEY {
+            ix[st.pcPut[i].path] = i
+        }
+    }
+    mut out := mut []int{}
+    for q <- iter.Range(0, len(p.pkg_path)) {
+        i := ix[p.pkg_path[q]]
+        out = append(out, if i == nil { 0 } else { st.pcPut[i].k1 })
+        out = append(out, if i == nil { 0 } else { st.pcPut[i].k2 })
+    }
+    return freeze(out)
+}
+
+// package q の事実の控えの鍵（Program の木で — dfKey と同じ値）
+func dfKeyP(st mut St, p loader.Program, q int) []int {
+    vk := st.bx.vk
+    if 2 * q + 1 >= len(vk) || vk[2 * q] == 0 && vk[2 * q + 1] == 0 {
+        return []int{}
+    }
+    mut a := ckM1(ckM1(ckM1(CK_S1, DF_TAG), vk[2 * q]), vk[2 * q + 1])
+    mut b := ckM2(ckM2(ckM2(CK_S2, DF_TAG), vk[2 * q]), vk[2 * q + 1])
+    for f <- iter.Range(p.pkg_lo[q], p.pkg_hi[q]) {
+        t := p.trees[f]
+        ds := t.nodes[t.file].d
+        n := ast.ListLen(t, ds)
+        a = ckM1(a, n)
+        b = ckM2(b, n)
+        for k <- iter.Range(0, n) {
+            x := t.nodes[ast.ListAt(t, ds, k)]
+            w := if x.kind == ast.KFuncDecl && x.e >= 0 { t.nodes[x.e].e } else { -1 }
+            a = ckM1(a, w)
+            b = ckM2(b, w)
+        }
+    }
+    return []int{a, b}
+}
+
+// ビルドの頭（Init の前）: 宣言の package を決め、本体を空にした木の Program を返す（宣言の package が無ければ p のまま）
+func dfDecide(st mut St, p loader.Program) loader.Program {
+    np := len(p.pkg_path)
+    st.bx.vk = dfVkeysP(mut st, p)
+    st.bx.paths = p.pkg_path
+    mut keepN := mut map[int]int{}
+    for i <- iter.Range(0, len(p.fn_node)) {
+        if p.fn_expands[i] {
+            keepN[p.fn_file[i] * desugar.FW + p.fn_node[i]] = 1
+        }
+    }
+    // 値の位置のラムダの字句（ファイルごとに昇順）
+    mut byf := mut map[int][]int{}
+    cf := p.cap_file
+    o := sort.Order(len(cf), (a, b) => cf[a] < cf[b] || cf[a] == cf[b] && p.trees[cf[a]].nodes[p.cap_node[a]].tok < p.trees[cf[b]].nodes[p.cap_node[b]].tok)
+    mut ci := 0
+    while ci < len(o) {
+        f := cf[o[ci]]
+        mut l := mut []int{}
+        while ci < len(o) && cf[o[ci]] == f {
+            l = append(l, p.trees[f].nodes[p.cap_node[o[ci]]].tok)
+            ci += 1
+        }
+        byf[f] = freeze(l)
+    }
+    lamOf := freeze(byf)
+    loader.Stage("dfd-pre")
+    mut trees := mut []ast.Tree{}
+    for t <- p.trees {
+        trees = append(trees, t)
+    }
+    mut dcl := mut []bool{}
+    mut dff := mut [][]int{}
+    mut cutN := mut map[int]int{}
+    mut pds := mut [][]int{}
+    mut hf := mut []int{}
+    mut hd := mut [][]bool{}
+    mut nd := 0
+    mut nc := 0
+    for q <- iter.Range(0, np) {
+        k := dfKeyP(mut st, p, q)
+        e := if len(k) == 2 { bcFindS(mut st, BC_P, k[0], k[1]) } else { -1 }
+        pd := if e >= 0 { dfpLast(mut st, q) } else { []int{} }
+        mut w := []int{}
+        if e >= 0 && len(pd) > 0 {
+            v, vok := bcVal(mut st, e)
+            if vok {
+                ws, wok := loader.Unvarints(v, 0, len(v))
+                if wok && len(ws) > 4 && ws[0] == desugar.DF_VER {
+                    w = ws
+                }
+            }
+        }
+        dcl = append(dcl, len(w) > 0)
+        dff = append(dff, w)
+        pds = append(pds, pd)
+    }
+    loader.Stage("dfd-stash")
+    // 束の計画が全部を下ろす側へ移す見込みの package は宣言の package から外す（declsrc.sober）
+    dffz := freeze(dff)
+    mv := dfPredict(mut st, p, clone(dcl), dffz)
+    for q <- iter.Range(0, np) {
+        if mv[q] {
+            dcl[q] = false
+        }
+    }
+    loader.Stage("dfd-predict")
+    for q <- iter.Range(0, np) {
+        if dcl[q] {
+            nd += 1
+            mut pm := mut map[int]int{}
+            for x <- pds[q] {
+                pm[x] = 1
+            }
+            mut base := 0
+            for f <- iter.Range(p.pkg_lo[q], p.pkg_hi[q]) {
+                t := p.trees[f]
+                ds := t.nodes[t.file].d
+                n := ast.ListLen(t, ds)
+                lf := lamOf[f]
+                lams := if lf != nil { lf } else { []int{} }
+                mut drop := mut []bool{}
+                mut any := false
+                for j <- iter.Range(0, n) {
+                    d := ast.ListAt(t, ds, j)
+                    x := t.nodes[d]
+                    mut c := x.kind == ast.KFuncDecl && x.e >= 0 && !loader.KeepBodyDecl(t, d) && keepN[f * desugar.FW + d] == nil && pm[base + j] == nil
+                    if c && x.f >= 0 && len(lams) > 0 {
+                        c = !dfAnyIn(lams, t.data[x.f + 2], t.data[x.f + 3])
+                    }
+                    drop = append(drop, c)
+                    if c {
+                        any = true
+                        nc += 1
+                        cutN[desugar.ABASE + f * desugar.FW + d] = 1
+                    }
+                }
+                if any {
+                    hf = append(hf, f)
+                    hd = append(hd, freeze(drop))
+                }
+                base += n
+            }
+        }
+    }
+    loader.Stage("dfd-drop")
+    for i <- iter.Range(0, len(hf)) {
+        trees[hf[i]] = loader.HollowTree(p.trees[hf[i]], hd[i])
+    }
+    loader.Stage("dfd-hollow")
+    st.bx.dcl = freeze(dcl)
+    st.bx.dff = dffz
+    st.bx.cut = freeze(cutN)
+    st.bx.dmode = nd > 0
+    if lsEnvInt("SOBER_PKG_DECL_STAT") == 1 {
+        _ = io.WriteStderr(bytes("#pkgdecl decl packages=${nd}/${np} cut=${nc}\n"))
+    }
+    return if nd > 0 { loader.WithTrees(p, freeze(trees)) } else { p }
+}
+
+// 全部を下ろすビルド（照合・検証モード）か — 宣言の木の経路を使わず、予測を書かない
+func dfFull(st mut St) bool {
+    return st.bcv.vfy || bxCEnv()
+}
+
+// 宣言の package か
+func dfIsDecl(st mut St, q int) bool {
+    return st.bx.dmode && q >= 0 && q < len(st.bx.dcl) && st.bx.dcl[q]
+}
+
+// 回し直しの旗を立てる（why = 理由の印字）
+func dfRetry(st mut St, why string) {
+    if !st.bx.retry && lsEnvInt("SOBER_PKG_DECL_STAT") == 1 {
+        _ = io.WriteStderr(bytes("#pkgdecl retry ${why}\n"))
+    }
+    st.bx.retry = true
+}
+
+// 関数 fi の本体の参照（宣言の package の関数は控えから — 本体は空）
+func dfFnRefs(st mut St, fi int) []int {
+    if st.bx.dmode {
+        r := st.bx.frs[fi]
+        if r != nil {
+            return r
+        }
+        if dfIsDecl(mut st, fnPkg(mut st, fi)) {
+            return []int{}
+        }
+    }
+    return desugar.FnRefs(mut st.d, fi)
+}
+
+// 宣言の木の経路の、控えから引く答え（dfPrep から — 型付けと ParCheckTyped の後）: K0 のソースの要約（本体を空にした木の tcSrc は全体の木と違う）・
+// FnRefs（束の呼び手の判定は根から本体を歩く）
+func dfAnswers(st mut St) {
+    for q <- iter.Range(0, st.d.npkg) {
+        if dfIsDecl(mut st, q) {
+            desugar.SetPkgSrcKey(mut st.d, q, st.bx.dff[q][1], st.bx.dff[q][2])
+        }
+    }
+    loader.Stage("dfp-srckey")
+    fx := desugar.DfFnIx(mut st.d)
+    loader.Stage("dfp-fnix")
+    st.bx.frs = desugar.DeclFnRefs(mut st.d, st.bx.dff, st.bx.dcl, fx)
+}
+
+// 予測の最後の枠の宣言の番号（無ければ空・空の集合の枠は [-1]）
+func dfpLast(st mut St, q int) []int {
+    vk := st.bx.vk
+    if 2 * q + 1 >= len(vk) || vk[2 * q] == 0 && vk[2 * q + 1] == 0 {
+        return []int{}
+    }
+    mut slot := 0
+    mut prev := -1
+    mut going := true
+    while going && slot < DFP_SLOTS {
+        k := dfpKey(mut st, q, slot)
+        e := bcFindS(mut st, BC_P, k[0], k[1])
+        if e < 0 {
+            going = false
+        } else {
+            prev = e
+            slot += 1
+        }
+    }
+    if prev < 0 {
+        return []int{}
+    }
+    v, ok := bcVal(mut st, prev)
+    if !ok {
+        return []int{}
+    }
+    ws, wok := loader.Unvarints(v, 0, len(v))
+    if !wok {
+        return []int{}
+    }
+    return if len(ws) == 0 { []int{-1} } else { ws }
+}
+
+
+// 昇順の列 xs に [lo, hi) の値があるか
+func dfAnyIn(xs []int, lo int, hi int) bool {
+    mut a := 0
+    mut b := len(xs)
+    while a < b {
+        m := (a + b) / 2
+        if xs[m] < lo {
+            a = m + 1
+        } else {
+            b = m
+        }
+    }
+    return a < len(xs) && xs[a] < hi
+}

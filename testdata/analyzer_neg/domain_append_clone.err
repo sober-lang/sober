@@ -1,0 +1,1 @@
+sober: load error at testdata/analyzer_neg/domain_append_clone.sober:17:25: append cannot grow a mut slice of the state in the body of a domain call or in when: — the slice belongs to the domain and has a fixed place there. Rewrite: copy it first and grow the copy (append(clone(st.items), v) — clone copies one level, so clone the slice you grow: append(clone(st.grid[0]), v))

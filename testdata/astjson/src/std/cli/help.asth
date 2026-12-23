@@ -1,8 +1,8 @@
-@@full	7171b13151e085e7	15390	488361
+@@full	4cc3d10cd0e761bc	15408	488499
 @head	aa59370541bd67ee	0	272
 const leftMax	d8c50ea2478c9a72	1	48
 const width	6e67ca04e54c3d3f	1	46
-func Format	1b3143feef176b45	188	7221
+func Format	58f244a03e2f5291	191	7340
 func Spec	fb2a8855e88df2b9	132	4124
 func Usage	7016cafe4a4e62f8	29	1073
 func appUsage	f06f10366c3c4c5b	215	7229
@@ -31,7 +31,7 @@ func putOptInt	14a5201d5c1902e9	30	1068
 func putOptStr	09239542cb1c0003	30	1074
 func putStrs	28948ba0eaf6c7ee	45	1513
 func quote	6f866e66e9267abe	12	460
-func request	7bbae4d9c9cb7d96	39	1421
+func request	dca71341162b7cb8	38	1387
 func section	5dbb44949b2f19f1	117	3857
 func wrap	c137e23e4bd2240e	105	3611
 type row	8193c5d36c8841ec	4	219

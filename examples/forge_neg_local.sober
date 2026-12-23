@@ -1,0 +1,10 @@
+package main
+
+// task.Local は封の型: 外では欄つきのリテラルを書けない（指紋の語を合わせた偽の blk は、ウィンドウの読み書きが blk の外に届く）
+
+import "std/task"
+
+func main() {
+    l := task.Local{blk: []int{1, 2, 3}}
+    _ = l
+}

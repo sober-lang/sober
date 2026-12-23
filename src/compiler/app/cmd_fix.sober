@@ -43,6 +43,9 @@ func cmdFix(cl cli.Parsed) int {
         if n > 0 {
             path := if isStd { stdDir + "/" + p.file_path[f] } else { p.file_path[f] }
             src, ok := loader.SourceFs(p, f, std)
+            if !ok && loader.SourceChanged(p, f) {
+                return fail("${p.file_path[f]} changed during the check, so the fixes were not written (run sober fix again)")
+            }
             if !ok {
                 return fail("cannot read ${p.file_path[f]}")
             }

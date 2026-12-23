@@ -40,8 +40,9 @@ func fetch(base string) []string {
 
 func serve(l net.Listener, n int) error? {
     mut k := 0
+    t := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, t)?
         k = k + 1
         if k == n {
             break
@@ -88,7 +89,7 @@ When `Request` fails, the error carries a label. Matching on it with `switch` sp
 // examples/web_client_errors.sober
 package main
 
-// Web クライアントのガイド 2 節: 失敗はラベルで分ける。誰も待っていない port は Closed・形の誤った URL は BadUrl・
+// Web クライアントのガイド 2 節: 失敗はラベルで分ける。誰も待っていない port は Closed・形の誤った URL は MalformedUrl・
 // 受けるだけでレスポンスを返さない相手は期限（Policy の timeout）で Timeout
 
 import "std/http/client"
@@ -99,10 +100,11 @@ func label(e error?) string {
     return switch e {
     case nil: "ok"
     case http.client.Closed{}: "Closed"
-    case http.client.BadUrl{}: "BadUrl"
+    case http.client.MalformedUrl{}: "MalformedUrl"
+    case http.client.MalformedRedirect{}: "MalformedRedirect"
     case http.client.Timeout{}: "Timeout"
-    case http.client.Dns{}: "Dns"
-    case http.client.Tls{}: "Tls"
+    case http.client.NoHost{}: "NoHost"
+    case http.client.HandshakeFailed{}: "HandshakeFailed"
     default: "other"
     }
 }
@@ -127,18 +129,21 @@ Output:
 
 ```
 refused: Closed
-bad url: BadUrl
+bad url: MalformedUrl
 silent: Timeout
 ```
 
 | Label | What happened |
 |---|---|
-| `http.client.Dns` | the name could not be resolved (the cause is `net.NoHost` or similar) |
-| `http.client.Tls` | TLS failed (certificate chain verification, or an alert from the peer — the inner error is the cause) |
+| `http.client.NoHost` | the name could not be resolved (the cause is `net.NoHost` or similar) |
+| `http.client.HandshakeFailed` | TLS failed (certificate chain verification, or an alert from the peer — the inner error is the cause) |
 | `http.client.Timeout` | the deadline for the request (the policy's `timeout`) passed |
 | `http.client.Closed` | the peer refused the connection or closed it mid-response |
-| `http.client.BadUrl` | a malformed URL (scheme other than http / https, userinfo, spaces or control characters) |
-| `http.client.BadResponse` | a malformed response |
+| `http.client.MalformedUrl` | a malformed URL (scheme other than http / https, userinfo, spaces or control characters) |
+| `http.client.MalformedRedirect` | the `Location` of a redirect is not a URL (a fault of the server — the caller cannot fix it) |
+| `http.client.CrossOrigin` | a URL of another origin was passed to `Send` of a `Session` |
+| `http.client.MalformedResponse` | a malformed response |
+| `http.client.MalformedProxyResponse` | a malformed response of the proxy to CONNECT |
 | `http.client.BodyTooLarge` | the body went over the limit (the policy's `maxBody`) |
 | `http.client.TooManyRedirects` | redirects went over the limit |
 | `http.client.InsecureRedirect` | a redirect from https to http (downgrades are not followed) |
@@ -171,7 +176,7 @@ The client does not store cookies. Read the value from a response's `Set-Cookie`
 package main
 
 // Web クライアントのガイド 4 節: ログインの状態は cookie の値として自分で持つ。外の API の代役は POST /login で
-// セッションの cookie を置き（Set-Cookie は型のフィールド cookies だけで書く）、GET /me はその cookie を読む。客はレスポンスから CookieValue で取り出し、
+// セッションの cookie を置き（Set-Cookie は型のフィールド cookies だけで書く）、GET /me はその cookie を読む。クライアントはレスポンスから CookieValue で取り出し、
 // 次のリクエストの cookies: に載せる — 載せたものだけが届く
 
 import "std/http/client"
@@ -203,8 +208,9 @@ func visit(base string) []string {
 
 func serve(l net.Listener, n int) error? {
     mut k := 0
+    t := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, t)?
         k = k + 1
         if k == n {
             break
@@ -283,8 +289,9 @@ func fetch(base string) []string {
 }
 
 func serve(l net.Listener) error? {
+    t := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, t)?
         break
     }
     return nil
@@ -354,8 +361,9 @@ func fetch(port int) []string {
 }
 
 func serveOne(l net.Listener) error? {
+    t := http.server.NewTable(handler: route)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, route)?
+        http.server.ServeConn(c, t)?
         break
     }
     return nil
@@ -438,8 +446,9 @@ func fetch(base string) []string {
 
 func serve(l net.Listener, n int) error? {
     mut k := 0
+    table := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, table)?
         k = k + 1
         if k == n {
             break
@@ -485,8 +494,8 @@ may retry now: true
 
 ## 8. Private PKI and proxies
 
-- Private PKI: for servers signed by an in-house CA, add the anchor with `http.client.Policy{extraRoots: tls.ParseRoots(pem)?}`. If the PEM cannot be read, `ParseRoots` returns `tls.BadRoots`, so you find out before any request is sent. Chains that end at an added anchor are not held to the WebPKI (CA/B) rules. The built-in WebPKI roots (Mozilla NSS) stay in place
-- Proxies: `http.client.Policy{proxy: http.client.ParseProxy("http://proxy.internal:3128")?}` (a malformed URL gives `http.client.BadProxy`). https requests go through a CONNECT tunnel, and TLS is negotiated end to end with the destination server. `proxyAuth` takes the `Proxy-Authorization` value as is (`"Basic …"`). Environment variables (`HTTPS_PROXY` and the like) are not read
+- Private PKI: for servers signed by an in-house CA, add the anchor with `http.client.Policy{extraRoots: tls.ParseRoots(pem)?}`. If the PEM cannot be read, `ParseRoots` returns `tls.MissingCertificate` or `tls.MalformedCertificate` (a PEM error is a `crypto.pem` label), so you find out before any request is sent. Chains that end at an added anchor are not held to the WebPKI (CA/B) rules. The built-in WebPKI roots (Mozilla NSS) stay in place
+- Proxies: `http.client.Policy{proxy: http.client.ParseProxy("http://proxy.internal:3128")?}` (a malformed URL gives `http.client.MalformedProxy`). https requests go through a CONNECT tunnel, and TLS is negotiated end to end with the destination server. `proxyAuth` takes the `Proxy-Authorization` value as is (`"Basic …"`). Environment variables (`HTTPS_PROXY` and the like) are not read
 
 ## 9. What is guaranteed
 

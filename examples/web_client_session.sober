@@ -1,7 +1,7 @@
 package main
 
 // Web クライアントのガイド 4 節: ログインの状態は cookie の値として自分で持つ。外の API の代役は POST /login で
-// セッションの cookie を置き（Set-Cookie は型のフィールド cookies だけで書く）、GET /me はその cookie を読む。客はレスポンスから CookieValue で取り出し、
+// セッションの cookie を置き（Set-Cookie は型のフィールド cookies だけで書く）、GET /me はその cookie を読む。クライアントはレスポンスから CookieValue で取り出し、
 // 次のリクエストの cookies: に載せる — 載せたものだけが届く
 
 import "std/http/client"
@@ -33,8 +33,9 @@ func visit(base string) []string {
 
 func serve(l net.Listener, n int) error? {
     mut k := 0
+    t := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, t)?
         k = k + 1
         if k == n {
             break

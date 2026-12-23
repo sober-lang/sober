@@ -1,0 +1,10 @@
+package main
+
+// 拒否: net.ListenOn・net.PortOn・tls.ServeOn は http.server.Serve が使う std の中だけの関数で、std の外からは呼べない（net.Listen・net.Port・tls.Serve を使う）
+
+import "std/net"
+
+func main() {
+    fd, e := net.ListenOn("127.0.0.1:0")
+    println(if e == nil { "${fd}" } else { "failed" })
+}

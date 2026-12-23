@@ -1,0 +1,75 @@
+package main
+
+// A function that returns values holding a domain is called inside a loop: the table it builds is freed with the iteration,
+// although the domain it captured belongs to the scope (scripts/iterregion.sh compares the peak memory at n and 10n)
+
+import "std/convert"
+import "std/iter"
+import "std/os"
+import "std/task"
+
+type Count struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Route struct {
+    path string
+    h Handler
+}
+
+type Table struct {
+    routes []Route
+    index []int
+}
+
+func routes(d task.Domain[Count], n int) []Route {
+    mut rs := mut []Route{}
+    for i <- iter.Range(0, 16) {
+        rs = append(rs, Route{path: "/r${n}/${i}", h: (k) => task.Read(d, (st Count) => st.n) + k + i})
+    }
+    return rs
+}
+
+func table(rs []Route) Table {
+    mut ix := mut []int{}
+    for i <- iter.Range(0, len(rs)) {
+        ix = append(ix, i)
+    }
+    return Table{routes: rs, index: ix}
+}
+
+func call(t Table, k int) int {
+    return t.routes[t.index[k % 16]].h(k)
+}
+
+func main() {
+    args, ae := os.Args()
+    mut n := 2000
+    if ae == nil && len(args) >= 2 {
+        x, pe := convert.ParseInt(args[1])
+        if pe == nil {
+            n = x
+        }
+    }
+    count := n
+    r, e := task.Run((s) => {
+        d := task.NewDomain(s, Count{n: 5})
+        // the body of the scope, and a child task (the shape of a connection)
+        mut a := 0
+        for i <- iter.Range(0, count) {
+            a = (a + call(table(routes(d, i)), i)) % 1000003
+        }
+        t := task.Spawn(s, () => {
+            mut b := 0
+            for i <- iter.Range(0, count) {
+                b = (b + call(table(routes(d, i)), i)) % 1000003
+            }
+            b
+        })
+        a == task.Join(t)
+    })
+    println(r, e == nil)
+}

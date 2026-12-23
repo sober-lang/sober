@@ -1,0 +1,37 @@
+package main
+
+// domainの本体が呼ぶ関数値が、別のdomainに入る。型の契約 `@effects(nondet)` からは分からないので、buildは値の合併で数えて断る
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+type Step func(d task.Domain[C]) int @effects(nondet)
+
+type Box struct {
+    f Step
+}
+
+func mk() Box {
+    return Box{f: (d) => task.Read(d, (o C) => o.n)}
+}
+
+func call(b Box, d task.Domain[C]) int {
+    return b.f(d)
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n += call(mk(), b)
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

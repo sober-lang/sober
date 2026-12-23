@@ -143,7 +143,8 @@ def expandInput (input : String) (dump : Bool := false) : Json :=
   let orig := FS.JsonBoundary.checkInput input
   let fuel := input.length + 1
   let res : Except String (Json × Nat) := do
-    let j ← Json.parse input
+    -- 型の表（"tys" と tref）は先に展開する（walk は型引数の JSON を直に読む）
+    let j ← FS.JsonBoundary.expandTyRefs fuel (← Json.parse input)
     let (Δ, _) ← FS.JsonBoundary.programFromJson fuel j
     -- defs の無い入力（素の式）は総称の Def を持たない
     let jdefs ← match j.getObjVal? "defs" with

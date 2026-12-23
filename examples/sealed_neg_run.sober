@@ -1,0 +1,15 @@
+package main
+
+import "std/task"
+import "std/utf8"
+
+// 負例: task.Runの本体が失敗したときの結果も、外の封の型なら `T?`（docs/spec/07-errors E-3）
+
+func main() {
+    v, _ := task.Run((s) => {
+        h := task.Spawn(s, () => 1)
+        _ = task.Join(h)
+        utf8.Check([]byte{255})?
+    })
+    println(len(utf8.Bytes(v)))
+}

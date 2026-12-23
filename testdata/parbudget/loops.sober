@@ -14,7 +14,7 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route)
+    return http.server.ServeConn(c, http.server.NewTable(handler: route))
 }
 
 func serve() error? {

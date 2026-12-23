@@ -35,7 +35,7 @@ func desc(k int) int {
     case ast.SExpr | ast.SDefer | ast.SYield | ast.TOpt | ast.TMutP | ast.EParen | ast.TSlice | ast.BDefined | ast.BAlias: d6(1, 0, 0, 0, 0, 0)
     case ast.TFunc | ast.BFunc: d6(3, 3, 4, 0, 0, 0)
     case ast.TGeneric | ast.KVariant: d6(2, 3, 0, 0, 0, 0)
-    case ast.TTuple: d6(3, 0, 0, 0, 0, 0)
+    case ast.TTuple | ast.ETypeList: d6(3, 0, 0, 0, 0, 0)
     case ast.KFile: d6(2, 3, 3, 3, 3, 0)
     case ast.KImport: d6(2, 2, 0, 0, 0, 0)
     case ast.KPType: d6(2, 2, 3, 0, 0, 0)
@@ -67,6 +67,8 @@ func initState(st mut S, p loader.Program) {
     st.anonFT = freeze(aft)
     st.capNode = p.cap_node
     st.capLo = p.cap_lo
+    st.domOn = domUsed(p)
+    st.domPk = domPkgs(p)
     st.capHi = p.cap_hi
     st.capNames = p.cap_names
     st.capBrw = p.cap_brw

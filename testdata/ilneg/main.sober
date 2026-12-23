@@ -1,0 +1,26 @@
+package main
+
+// 展開だけを外した照合（optdiffの種類expi）の自己検査の題材: 小さい関数diffは呼び手へ展開される（実引数は実行時の値 — 定数で畳まれない）。
+// ミュータントirinl-arg-swap（展開で型が同じ先頭の2つの仮引数へ実引数を入れ替えて渡す）では、展開ありの出力が化け、
+// 展開なし（SOBER_IRINL_OFF=1）では同じミュータントでも出力が期待値のまま
+
+import "std/iter"
+import "std/os"
+
+func diff(a int, b int) int {
+    if a < b {
+        println(a)
+        return b - a
+    }
+    return a - b
+}
+
+func main() {
+    args := os.Args() catch return
+    n := len(args)
+    mut t := 0
+    for i <- iter.Range(0, 5) {
+        t += diff((i + n) * 10, i)
+    }
+    println(t)
+}

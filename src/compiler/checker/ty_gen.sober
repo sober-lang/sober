@@ -990,6 +990,141 @@ func chanFree(st mut S, a0 int) bool {
     return chanFree(mut st, (tD(mut st, a0)))
 }
 
+// FS.Ty.payFree（方程式 19 本）
+func payFree(st mut S, a0 int) bool {
+    switch tg(mut st, a0) {
+    case TInt:
+        // FS.Ty.payFree.eq_1
+        return true
+    case TVar:
+        // FS.Ty.payFree.eq_2
+        v_k := tC(mut st, a0)
+        return (kRf(v_k) || kCf(v_k))
+    case TBool:
+        // FS.Ty.payFree.eq_3
+        return true
+    case TByte:
+        // FS.Ty.payFree.eq_4
+        return true
+    case TF64:
+        // FS.Ty.payFree.eq_5
+        return true
+    case TUnit:
+        // FS.Ty.payFree.eq_6
+        return true
+    case TOpt:
+        // FS.Ty.payFree.eq_7
+        return payFree(mut st, (tA(mut st, a0)))
+    case TUn:
+        // FS.Ty.payFree.eq_8
+        return (payFree(mut st, (tA(mut st, a0))) && payFree(mut st, (tB(mut st, a0))))
+    case TPr:
+        // FS.Ty.payFree.eq_9
+        return (payFree(mut st, (tA(mut st, a0))) && payFree(mut st, (tB(mut st, a0))))
+    case TRef:
+        // FS.Ty.payFree.eq_10
+        return payFree(mut st, (tC(mut st, a0)))
+    case TSl:
+        // FS.Ty.payFree.eq_11
+        return payFree(mut st, (tC(mut st, a0)))
+    case TMp:
+        // FS.Ty.payFree.eq_12
+        return payFree(mut st, (tC(mut st, a0)))
+    case TChan:
+        // FS.Ty.payFree.eq_13
+        return false
+    case TDom:
+        // FS.Ty.payFree.eq_14
+        return payFree(mut st, (tB(mut st, a0)))
+    case TFn:
+        // FS.Ty.payFree.eq_15
+        return true
+    case TMuS:
+        // FS.Ty.payFree.eq_16
+        return true
+    case TRVar:
+        // FS.Ty.payFree.eq_17
+        return true
+    case TOwn:
+        // FS.Ty.payFree.eq_18
+        return false
+    }
+    // FS.Ty.payFree.eq_19
+    return chanFree(mut st, (tD(mut st, a0)))
+}
+
+// FS.Ty.homesBelow（方程式 8 本）
+func homesBelow(st mut S, a0 int, a1 int) bool {
+    switch tg(mut st, a1) {
+    case TOpt:
+        // FS.Ty.homesBelow.eq_1
+        return homesBelow(mut st, a0, (tA(mut st, a1)))
+    case TUn:
+        // FS.Ty.homesBelow.eq_2
+        v_d := a0
+        return (homesBelow(mut st, v_d, (tA(mut st, a1))) && homesBelow(mut st, v_d, (tB(mut st, a1))))
+    case TPr:
+        // FS.Ty.homesBelow.eq_3
+        v_d := a0
+        return (homesBelow(mut st, v_d, (tA(mut st, a1))) && homesBelow(mut st, v_d, (tB(mut st, a1))))
+    case TRef:
+        // FS.Ty.homesBelow.eq_4
+        return homesBelow(mut st, a0, (tC(mut st, a1)))
+    case TSl:
+        // FS.Ty.homesBelow.eq_5
+        return homesBelow(mut st, a0, (tC(mut st, a1)))
+    case TMp:
+        // FS.Ty.homesBelow.eq_6
+        return homesBelow(mut st, a0, (tC(mut st, a1)))
+    case TDom:
+        // FS.Ty.homesBelow.eq_7
+        v_d := a0
+        return (((tA(mut st, a1)) < v_d) && regionsBelow(mut st, v_d, (tB(mut st, a1))))
+    }
+    // FS.Ty.homesBelow.eq_8
+    return true
+}
+
+// FS.Ty.relocD（方程式 8 本）
+func relocD(st mut S, a0 int, a1 int) int {
+    switch tg(mut st, a1) {
+    case TOpt:
+        // FS.Ty.relocD.eq_1
+        return mkLike(mut st, a1, TOpt, relocD(mut st, a0, (tA(mut st, a1))), 0, 0)
+    case TUn:
+        // FS.Ty.relocD.eq_2
+        v_rho := a0
+        return mkLike(mut st, a1, TUn, relocD(mut st, v_rho, (tA(mut st, a1))), relocD(mut st, v_rho, (tB(mut st, a1))), 0)
+    case TPr:
+        // FS.Ty.relocD.eq_3
+        v_rho := a0
+        return mkLike(mut st, a1, TPr, relocD(mut st, v_rho, (tA(mut st, a1))), relocD(mut st, v_rho, (tB(mut st, a1))), 0)
+    case TRef:
+        // FS.Ty.relocD.eq_4
+        if tA(mut st, a1) == 0 {
+            v_rho := a0
+            return mkLike(mut st, a1, TRef, b2i(false), v_rho, relocD(mut st, v_rho, (tC(mut st, a1))))
+        }
+    case TSl:
+        // FS.Ty.relocD.eq_5
+        if tA(mut st, a1) == 0 {
+            v_rho := a0
+            return mkLike(mut st, a1, TSl, b2i(false), v_rho, relocD(mut st, v_rho, (tC(mut st, a1))))
+        }
+    case TMp:
+        // FS.Ty.relocD.eq_6
+        if tA(mut st, a1) == 0 {
+            v_rho := a0
+            return mkLike(mut st, a1, TMp, b2i(false), v_rho, relocD(mut st, v_rho, (tC(mut st, a1))))
+        }
+    case TDom:
+        // FS.Ty.relocD.eq_7
+        return a1
+    }
+    // FS.Ty.relocD.eq_8
+    return relocR(mut st, a0, a1)
+}
+
 // FS.Ty.clampOk（方程式 9 本）
 func clampOk(st mut S, a0 int, a1 int, a2 int) bool {
     switch tg(mut st, a2) {
@@ -1014,20 +1149,23 @@ func clampOk(st mut S, a0 int, a1 int, a2 int) bool {
     case TRef:
         // FS.Ty.clampOk.eq_5
         if tA(mut st, a2) == 0 {
+            v_b := a0
             v_k := a1
-            return (((tB(mut st, a2)) <= v_k) || ((a0 <= v_k) && chanFree(mut st, (tC(mut st, a2)))))
+            return (((tB(mut st, a2)) <= v_k) || ((v_b <= v_k) && clampOk(mut st, v_b, v_k, (tC(mut st, a2)))))
         }
     case TSl:
         // FS.Ty.clampOk.eq_6
         if tA(mut st, a2) == 0 {
+            v_b := a0
             v_k := a1
-            return (((tB(mut st, a2)) <= v_k) || ((a0 <= v_k) && chanFree(mut st, (tC(mut st, a2)))))
+            return (((tB(mut st, a2)) <= v_k) || ((v_b <= v_k) && clampOk(mut st, v_b, v_k, (tC(mut st, a2)))))
         }
     case TMp:
         // FS.Ty.clampOk.eq_7
         if tA(mut st, a2) == 0 {
+            v_b := a0
             v_k := a1
-            return (((tB(mut st, a2)) <= v_k) || ((a0 <= v_k) && chanFree(mut st, (tC(mut st, a2)))))
+            return (((tB(mut st, a2)) <= v_k) || ((v_b <= v_k) && clampOk(mut st, v_b, v_k, (tC(mut st, a2)))))
         }
     case TMuRs:
         // FS.Ty.clampOk.eq_8
@@ -1451,7 +1589,7 @@ func argFree(st mut S, a0 int) bool {
         return false
     case TDom:
         // FS.Ty.argFree.eq_14
-        return chanFree(mut st, (tB(mut st, a0)))
+        return argFree(mut st, (tB(mut st, a0)))
     case TFn:
         // FS.Ty.argFree.eq_15
         return true
@@ -1484,8 +1622,9 @@ func retOk(st mut S, a0 int) bool {
         return true
     case TVar:
         // FS.Ty.retOk.eq_2
+        v_rho := tB(mut st, a0)
         v_k := tC(mut st, a0)
-        return (kRf(v_k) || ((kMf(v_k) && kCf(v_k)) && ((tB(mut st, a0)) < 2)))
+        return (kRf(v_k) || (kMf(v_k) && ((v_rho == 0) || (kCf(v_k) && (v_rho < 2)))))
     case TBool:
         // FS.Ty.retOk.eq_3
         return true
@@ -1533,7 +1672,7 @@ func retOk(st mut S, a0 int) bool {
         return false
     case TDom:
         // FS.Ty.retOk.eq_17
-        return false
+        return (((tA(mut st, a0)) == 0) && regionsBelow(mut st, 1, (tB(mut st, a0))))
     case TFn:
         // FS.Ty.retOk.eq_18
         return true
@@ -1545,8 +1684,9 @@ func retOk(st mut S, a0 int) bool {
         return true
     case TMuRs:
         // FS.Ty.retOk.eq_21
+        v_r := tA(mut st, a0)
         v_b := tD(mut st, a0)
-        return ((mutFree(mut st, v_b) && ((tA(mut st, a0)) < 2)) && retOk(mut st, v_b))
+        return (mutFree(mut st, v_b) && (((v_r == 0) && argFree(mut st, v_b)) || ((v_r < 2) && (retOk(mut st, v_b) && chanFree(mut st, v_b)))))
     }
     // FS.Ty.retOk.eq_22
     return false
@@ -1562,17 +1702,18 @@ func givable(st mut S, a0 int, a1 int) bool {
         // FS.Ty.givable.eq_2
         if tA(mut st, a1) == 2 {
             v_t := tC(mut st, a1)
-            return (mutFree(mut st, v_t) && chanFree(mut st, v_t))
+            return ((mutFree(mut st, v_t) && payFree(mut st, v_t)) && homesBelow(mut st, (a0 + 1), v_t))
         }
         // FS.Ty.givable.eq_3
         if tA(mut st, a1) == 3 {
             v_t := tC(mut st, a1)
-            return (mutFree(mut st, v_t) && chanFree(mut st, v_t))
+            return ((mutFree(mut st, v_t) && payFree(mut st, v_t)) && homesBelow(mut st, (a0 + 1), v_t))
         }
     case TDom:
         // FS.Ty.givable.eq_4
+        v_rs := a0
         v_t := tB(mut st, a1)
-        return ((((tA(mut st, a1)) <= a0) && mutFree(mut st, v_t)) && chanFree(mut st, v_t))
+        return (((((tA(mut st, a1)) <= v_rs) && mutFree(mut st, v_t)) && payFree(mut st, v_t)) && homesBelow(mut st, (v_rs + 1), v_t))
     case TPr:
         // FS.Ty.givable.eq_5
         v_rs := a0
@@ -1580,7 +1721,7 @@ func givable(st mut S, a0 int, a1 int) bool {
     }
     // FS.Ty.givable.eq_6
     v_x := a1
-    return ((mutFree(mut st, v_x) && chanFree(mut st, v_x)) && regionsBelow(mut st, (a0 + 1), v_x))
+    return ((mutFree(mut st, v_x) && argFree(mut st, v_x)) && regionsBelow(mut st, (a0 + 1), v_x))
 }
 
 // FS.Ty.rehome（方程式 5 本）
@@ -1612,7 +1753,7 @@ func payOk(st mut S, a0 int, a1 int) bool {
     // FS.Ty.payOk.eq_1
     v_te := a0
     v_t := a1
-    return ((((mutFree(mut st, v_te) && chanFree(mut st, v_te)) && mutFree(mut st, v_t)) && chanFree(mut st, v_t)) && (tyEq(mut st, relocR(mut st, 0, v_te), relocR(mut st, 0, v_t))))
+    return ((((mutFree(mut st, v_te) && payFree(mut st, v_te)) && mutFree(mut st, v_t)) && payFree(mut st, v_t)) && (tyEq(mut st, relocR(mut st, 0, v_te), relocR(mut st, 0, v_t))))
 }
 
 // FS.Ty.rsubst（方程式 19 本）
@@ -1782,7 +1923,7 @@ func unfold(st mut S, a0 int) int {
     return a0
 }
 
-// FS.Ty.covOk（方程式 17 本）
+// FS.Ty.covOk（方程式 18 本）
 func covOk(st mut S, a0 int) bool {
     switch tg(mut st, a0) {
     case TInt:
@@ -1841,8 +1982,12 @@ func covOk(st mut S, a0 int) bool {
     case TMuRs:
         // FS.Ty.covOk.eq_16
         return covOk(mut st, (tD(mut st, a0)))
+    case TDom:
+        // FS.Ty.covOk.eq_17
+        v_t := tB(mut st, a0)
+        return ((covOk(mut st, v_t) && chanFree(mut st, v_t)) && rfree(mut st, 0, v_t))
     }
-    // FS.Ty.covOk.eq_17
+    // FS.Ty.covOk.eq_18
     return false
 }
 
@@ -2097,8 +2242,7 @@ func localOnly(st mut S, a0 int) bool {
         return true
     case TVar:
         // FS.Ty.localOnly.eq_2
-        v_k := tC(mut st, a0)
-        return (kRf(v_k) || (((tB(mut st, a0)) == 0) && kCf(v_k)))
+        return (kRf((tC(mut st, a0))) || ((tB(mut st, a0)) == 0))
     case TBool:
         // FS.Ty.localOnly.eq_3
         return true
@@ -2136,7 +2280,7 @@ func localOnly(st mut S, a0 int) bool {
     case TDom:
         // FS.Ty.localOnly.eq_14
         v_t := tB(mut st, a0)
-        return (((((tA(mut st, a0)) == 0) && regionsBelow(mut st, 0, v_t)) && chanFree(mut st, v_t)) && rfree(mut st, 0, v_t))
+        return (((((tA(mut st, a0)) == 0) && localOnly(mut st, v_t)) && argFree(mut st, v_t)) && rfree(mut st, 0, v_t))
     case TOwn:
         // FS.Ty.localOnly.eq_15
         v_t := tC(mut st, a0)

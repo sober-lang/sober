@@ -1,0 +1,29 @@
+package main
+
+// 負例: 互いに再帰する型の奥のunionが、mutのsliceを持つ
+
+import "std/task"
+
+type A struct {
+    b []B
+}
+
+type B struct {
+    a []A
+    c C
+}
+
+type C union {
+    P{a A}
+    Q{v mut []int}
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        tx, rx := task.NewChannel[A](1)
+        task.Send(tx, A{b: []B{}})
+        _ = rx
+        1
+    })
+    println(r)
+}

@@ -1,0 +1,24 @@
+package main
+
+// A lambda kept as a value cannot capture a domain: a task of an outer scope would call it after the inner scope closed
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type H func(k int) int
+
+func main() {
+    r, _ := task.Run((s) => {
+        _, _ = task.Run((s2) => {
+            d := task.NewDomain(s2, St{n: 5})
+            h := H((k) => task.Read(d, (st St) => st.n) + k)
+            _ = task.Spawn(s, () => h(1))
+            0
+        })
+        1
+    })
+    println(r)
+}

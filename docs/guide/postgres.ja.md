@@ -16,7 +16,7 @@
 
 - TLS 1.3（SSLRequestの後に証明書チェーンを検証します。検証を切るフィールドはありません）
 - 認証はSCRAM-SHA-256-PLUS（TLSの鍵に縛ったchannel binding。途中でTLSを張り替える相手にpasswordの証明を渡しません）。MD5と平文のpasswordの認証には応じません
-- passwordはURLに書けず、`Policy` の `@secret` のフィールドで渡します（ログや文字列の補間に漏れません）
+- passwordはURLに書けず、`Policy` の `@secret` のフィールドで渡します（ログや文字列の補間に漏れません）。passwordつきのURL（`DATABASE_URL` など）は、`pg.SplitUrl(u, policy:)` でpasswordの無いURLと、渡した `Policy` のそのフィールドにpasswordを入れた値に分けます
 
 既定を緩めるフィールドは `dangerously` で始まる綴りだけです（`dangerouslyPlaintext` ほか）。緩めた所はgrepで拾え、`sober check` が毎回警告します。期限（`timeout` — 呼び出し1回ごと・既定30秒）と1行の上限（`maxRow` — 既定16 MiB）も `Policy` のフィールドです。
 
@@ -31,13 +31,26 @@ SQLの文面はconstに限ります。`pg.Exec` / `pg.Query` / `pg.Script` の `
 
 ## 3. 行を読む — `pg.Query`
 
-`for r <- pg.Query(c, sql, args: …)? { … }` で1行ずつ受けます。列は番号で指し、型つきの読み（`pg.ColInt`・`pg.ColString` ほか）か、値 `pg.Col(r, i)`（`pg.Value` のunion — NULLは `pg.Null{}`）で読みます。型つきの読みは、型が違えば `WrongType`、NULLなら `NullColumn` を返します。json / jsonbの列は `pg.ColJsonText(r, i)` がJSONの字句をstringで返すので、`json.Put` でレスポンスへそのまま積めます（`pg.ColJson` は同じ字句を `[]byte` で）。textやjsonの列のUTF-8は行を受けたときに検証し、壊れていれば `Protocol` です。
+`for r <- pg.Query(c, sql, args: …)? { … }` で1行ずつ受けます。列は番号で指し、型つきの読み（`pg.ColInt`・`pg.ColString` ほか）か、値 `pg.Col(r, i)`（`pg.Value` のunion — NULLは `pg.Null{}`）で読みます。型つきの読みは、型が違えば `WrongType`、NULLなら `NullColumn` を返します。json / jsonbの列は `pg.ColJsonText(r, i)` がJSONの字句をstringで返すので、`json.Put` でレスポンスへそのまま積めます（`pg.ColJson` は同じ字句を `[]byte` で）。textやjsonの列のUTF-8は行を受けたときに検証し、壊れていれば `ProtocolViolation` です。
 
 本体を `break` や `?` で途中で抜けても、残りの行は読み捨てられ、接続はそのまま使えます。行を流している途中に同じ接続で別の文を投げるとpanic（`Reentered`）です。行を読み切ってから使うか、別の接続を使います。
 
 ## 4. 失敗を見分ける
 
-`pg.Server` はサーバのErrorResponseで、`code` がSQLSTATEです（一意制約違反23505・check制約23514・直列化の失敗40001ほか）。`message` / `detail` / `hint` は人に見せる文面、`constraint` は違反した制約の名前です。サーバの誤りの後も接続はそのまま使えます。それ以外の失敗（`Closed`・`Protocol`・`io.Expired`）の後は接続を捨て、次の呼び出しは `Closed` を返します。
+`pg.ErrorResponse` はサーバのErrorResponseで、`code` がSQLSTATEです（一意制約違反23505・check制約23514・直列化の失敗40001ほか）。`message` / `detail` / `hint` は人に見せる文面、`constraint` は違反した制約の名前です。サーバの誤りの後も接続はそのまま使えます。それ以外の失敗（`Closed`・`ProtocolViolation`・`io.Timeout`・`io.Expired`）の後は接続を捨て、次の呼び出しは `Closed` を返します。
+
+接続（`pg.Open` と `pg.With`）の失敗は、原因を言うラベルで返ります。パスワードの誤りは専用のラベルではなく、サーバが `pg.ErrorResponse`（code 28P01）で返します。
+
+| ラベル | 原因 | 直し方 |
+|---|---|---|
+| `pg.NoHost` | ホストの名前が引けない | URL か DNS を直す |
+| `pg.TlsNotOffered` | サーバが TLS を断った（SSLRequest） | サーバの TLS を有効にするか、`dangerouslyPlaintext` で平文で繋ぐ |
+| `pg.HandshakeFailed` | TLS の握手が失敗した（証明書の検証・相手の alert） | 起点・ホストの名前・証明書を直す |
+| `pg.UnsupportedAuthMethod{code}` | サーバが std/pg の受けられない方式しか出さない（`code` 3 = 平文のパスワード・5 = MD5・10 = SCRAM-SHA-256 の無い SASL） | サーバの認証を SCRAM-SHA-256 にする |
+| `pg.ChannelBindingMissing` | TLS なのに、サーバが SCRAM-SHA-256-PLUS を出さない | TLS を終端する中間者の疑い。PLUS に対応しない接続プーラーを挟む構成だけ `dangerouslyAllowNoChannelBinding` で緩める |
+| `pg.ServerSignatureMismatch` | サーバの SCRAM の署名が合わない | 相手はパスワードを知らない。偽のサーバか中間者の疑い。再試行しない |
+| `pg.ProtocolViolation` | サーバのメッセージが wire protocol か SCRAM の規約に合わない | サーバか、間の機器を見る |
+
 
 ここまでを1本にした例です。
 
@@ -95,12 +108,12 @@ func list(c pg.Conn, limit int) error? {
     return nil
 }
 
-// サーバの誤りは Server（code = SQLSTATE）— 接続はそのまま使える
+// サーバの誤りは ErrorResponse（code = SQLSTATE）— 接続はそのまま使える
 func duplicate(c pg.Conn) {
     _, e := pg.Exec(c, "insert into item (id, name, price) values (3, 'dup', 1)")
     switch e {
     case nil: println("inserted?")
-    case pg.Server{code, message, detail, constraint, hint}: println("server error ${code} on ${constraint}")
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: println("server error ${code} on ${constraint}")
     default: println("other error")
     }
     n := pg.Exec(c, "select 1") catch -1
@@ -121,10 +134,12 @@ func shop(c pg.Conn) {
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     oe := pg.Open(env.Str(e, Url), shop, policy: policyOf(e))
     if oe != nil {
@@ -154,7 +169,7 @@ still usable: 1
 
 - 入れ子の `pg.Tx` はSAVEPOINTになります。内側の失敗は内側だけを巻き戻し、外は続けられます
 - 分離の水準（`pg.ReadCommitted` / `pg.RepeatableRead` / `pg.Serializable`）と `readOnly` は一番外のTxだけが効き、入れ子は外を受け継ぎます
-- 自動の再試行はしません。`Serializable` の直列化の失敗（40001）は `pg.Server` で返るので、何回まで書き直すかは呼び手が決めます
+- 自動の再試行はしません。`Serializable` の直列化の失敗（40001）は `pg.ErrorResponse` で返るので、何回まで書き直すかは呼び手が決めます
 
 ```sober
 // examples/pg_transfer.sober
@@ -210,7 +225,7 @@ func transferRetry(c pg.Conn, from int, to int, amount int) error? {
 func serialization(e error?) bool {
     return switch e {
     case nil: false
-    case pg.Server{code, message, detail, constraint, hint}: code == "40001"
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: code == "40001"
     default: false
     }
 }
@@ -239,17 +254,19 @@ func bank(c pg.Conn) {
 func describe(e error?) string {
     switch e {
     case nil: return "ok"
-    case pg.Server{code, message, detail, constraint, hint}: return "server error ${code}"
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: return "server error ${code}"
     default: {}
     }
     return "other error"
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     oe := pg.Open(env.Str(e, Url), bank, policy: policyOf(e))
     if oe != nil {
@@ -278,7 +295,7 @@ transfer 500: server error 23514
 リクエストごとに `pg.Open` すると、リクエストごとにTLSの握手とSCRAMの往復を払います。サーバのように多くのtaskが同じデータベースを使うときは、張った接続を使い回すプールにします。
 
 - `pg.OpenPool(url, k, size: …, wait: …, policy: …)` — 接続を最大 `size` 本（既定10）まで張って共有するプール `pg.Pool` をkに渡し、kが返ったら全部閉じます。接続は最初に借りたときに張ります
-- `pg.With(p, k)` — 接続を1本借りてkに渡し、kが返ったら預け直します。空きが無ければ返されるまで来た順に待ち、`wait`（既定30秒）を越えたら `io.Expired` を返します
+- `pg.With(p, k)` — 接続を1本借りてkに渡し、kが返ったら預け直します。空きが無ければ返されるまで来た順に待ち、`wait`（既定30秒）を越えたら `io.Timeout` を返します（包む `task.Run` の期限が過ぎていたら `io.Expired`）
 
 プールの値 `p` は捕獲でき、関数の実引数にもできます。ハンドラは名前つきの関数のまま `p` を受けられます。接続の値 `pg.Conn` は今までどおりkの仮引数としてしか生まれないので、返し忘れは書けません。
 
@@ -298,7 +315,7 @@ package main
 
 // PostgreSQL のガイド 6 節（docs/guide/postgres）: 接続のプール。pg.OpenPool の k の中で受けるリクエストごとに pg.With で 1 本借りる —
 // プールの値 p は関数の実引数にできるので、ハンドラは名前つきの関数のまま p を受ける。ここではリクエストをネットの代わりに決まった列で流す
-// （net.Pair — サーバーの側は `net.Serve(l, (c) => http.server.ServeConn(c, (r) => route(p, r)))` の接続と同じ形）。
+// （net.Pair。サーバーの側は、net.Serve で受けた接続と同じ形）。
 // 繋ぎ先は環境変数（PG_URL・PG_PASSWORD・PG_CA — examples/pg_shop と同じ）。scripts/pgoracle.sh が PostgreSQL 17 / 18 で走らせて出力を照合する
 
 import "std/convert"
@@ -365,10 +382,12 @@ func show(b []byte) error? {
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     reqs := "GET /item?id=1 HTTP/1.1\r\nHost: x\r\n\r\nGET /item?id=3 HTTP/1.1\r\nHost: x\r\n\r\nGET /item?id=9 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
     oe := pg.OpenPool(env.Str(e, Url), (p) => {
@@ -380,7 +399,8 @@ func main() int {
         if se != nil {
             println("with failed")
         } else {
-            ve := net.Pair((c) => http.server.ServeConn(c, (r) => route(p, r)), (c) => {
+            t := http.server.NewTable(handler: (r) => route(p, r))
+            ve := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })

@@ -8,6 +8,7 @@ package main
 //   /       → "ok\n"
 //   /big    → 1 MiBの本文
 //   /sleep  → ハンドラが2.5秒眠ってから "slept\n"（routeの実行中は期限が効かない）
+//   /gate   → <SLOW_LEDGER_FILE>.gate のファイルができるまで待ってから "open\n"（検査の側が、枠の空く時点を決める）
 //   /delay  → Delayed(2500)の "late\n"（満了の後から次の頭の期限を数える）
 //   /echo   → 受けた本文の長さ
 //   /ledger → 全部のプールの節の「timeoutの和 shedの和 tasksの和 failの和」（Serveの期限で切った接続の数・入れずに閉じた接続の数・今いる接続のtaskの数・
@@ -33,6 +34,10 @@ func big() []byte {
     return freeze(b)
 }
 
+func isFile(path string) bool {
+    return (os.ModTime(path) catch 0) != 0
+}
+
 func route(r http.server.Request) http.server.Response {
     if r.path == "/big" {
         return http.server.Response{status: 200, contentType: "text/plain", body: big()}
@@ -40,6 +45,13 @@ func route(r http.server.Request) http.server.Response {
     if r.path == "/sleep" {
         os.Sleep(2500)
         return http.server.Text("slept\n")
+    }
+    if r.path == "/gate" {
+        lf := os.Getenv("SLOW_LEDGER_FILE") catch nil
+        while lf != nil && !isFile("${lf}.gate") {
+            os.Sleep(5)
+        }
+        return http.server.Text("open\n")
     }
     if r.path == "/delay" {
         return http.server.Delayed(2500, http.server.Text("late\n"))
@@ -80,7 +92,7 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route, headWait: headMs() * task.MS, bodyWait: 2000 * task.MS, sendWait: 1000 * task.MS)
+    return http.server.ServeConn(c, http.server.NewTable(handler: route), headWait: headMs() * task.MS, bodyWait: 2000 * task.MS, sendWait: 1000 * task.MS)
 }
 
 // 頭の期限（ms）: SLOW_HEAD_MSがあればその値（期限の精度の検査 — 本文の期限が頭の期限より前に来る形）。既定1000
@@ -112,7 +124,7 @@ func plain() error? {
 }
 
 func tlsConn(c net.Conn) error? {
-    return http.server.ServeConn(c, route, headWait: headMs() * task.MS, bodyWait: 2000 * task.MS, sendWait: 1000 * task.MS)
+    return http.server.ServeConn(c, http.server.NewTable(handler: route), headWait: headMs() * task.MS, bodyWait: 2000 * task.MS, sendWait: 1000 * task.MS)
 }
 
 func run() error? {
@@ -133,9 +145,17 @@ func run() error? {
 // net.Waiting の読みと、プールの evicted の和が変わるたびに "waiting <待っている数> <上限>" / "evicted <和>" を stderr へ出す（stdout は task の順に並ぶので、
 // 終わらない task からは出さない。slowcheck.sh が、wait-full の間に待っている数が 2 以上になったか、待っている接続のために枠を取り戻した〔evicted ≥ 1〕ことを見る —
 // io_uring の経路では待ちが次の期限の走査までで短く、2 ms ごとの読みでも見逃しうる）
-// SLOW_LEDGER_FILE があれば、台帳の1行（conns: のある節の "timeout shed tasks fail evicted waiting cut died" と、根の borrowed・ワーカー数）が
+// SLOW_LEDGER_FILE があれば、台帳の1行（conns: のある節の "timeout shed tasks fail evicted waiting cut died" と、根の borrowed・ワーカー数・conns: のある節の入場の累計 admit）が
 // 変わるたびにそのファイルを書き換える（一時のファイルに書いて名前を替える）。check.ts が問い合わせの接続を張らずに読む（検査する枠にも根の天井にも入らない）
-func ledgerLine() string {
+func ledgerLine(seq string) string {
+    // 入場の累計は tasks より先に別の読みで取る。「入場の累計が N に届き、tasks が 0」の行なら、N 本の task は読んだ時点で全部出ていて、
+    // その fail（出る前に記帳する）は後で読む fail に載っている（1回の Ledger() は tasks を入場の累計より先に読むので、同じ読みでは言えない）
+    mut ad := 0
+    for p <- task.Ledger().pools {
+        if p.parent >= 0 && p.conns > 0 {
+            ad += p.admit
+        }
+    }
     mut n := 0
     mut sh := 0
     mut fl := 0
@@ -158,7 +178,7 @@ func ledgerLine() string {
             b += p.borrowed
         }
     }
-    return "${convert.FormatInt(n)} ${convert.FormatInt(sh)} ${convert.FormatInt(tk)} ${convert.FormatInt(fl)} ${convert.FormatInt(ev)} ${convert.FormatInt(net.Waiting().waiting)} ${convert.FormatInt(c)} ${convert.FormatInt(d)} ${convert.FormatInt(b)} ${convert.FormatInt(task.Ledger().workers)}\n"
+    return "${convert.FormatInt(n)} ${convert.FormatInt(sh)} ${convert.FormatInt(tk)} ${convert.FormatInt(fl)} ${convert.FormatInt(ev)} ${convert.FormatInt(net.Waiting().waiting)} ${convert.FormatInt(c)} ${convert.FormatInt(d)} ${convert.FormatInt(b)} ${convert.FormatInt(task.Ledger().workers)} ${convert.FormatInt(ad)} ${seq}\n"
 }
 
 func writeLedger(path string, line string) {
@@ -175,7 +195,11 @@ func watch() int {
     mut pl := ""
     while true {
         if lf != nil && lf != "" {
-            l := ledgerLine()
+            // <台帳のファイル>.req に検査が書いた番号を行の末尾に写す（番号が変わると書き直す — 検査は、自分の書いた番号の行を待てば、
+            // 問いの後に読んだ台帳を受け取れる。見張りが混雑で遅れても、古い行を新しいと取り違えない）
+            rq := io.ReadFile("${lf}.req") catch []byte{}
+            seq := string(rq) catch "0"
+            l := ledgerLine(if seq == "" { "0" } else { seq })
             if l != pl {
                 writeLedger(lf, l)
                 pl = l

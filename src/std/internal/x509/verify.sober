@@ -25,8 +25,10 @@ type NotYetValid error
 type UnknownAuthority error
 // leaf の SAN が host と合わない
 type NameMismatch error
-// 署名が合わない
-type BadSignature error
+// 署名の検証が合わない（ECDSA・RSA PKCS #1 v1.5）
+type SignatureMismatch error
+// 署名の BIT STRING の未使用ビットが0でない
+type MalformedSignature error
 // 扱わないアルゴリズム・鍵の大きさ・critical の拡張・nameConstraints の形
 type Unsupported error
 // CAのフラグ・keyUsage・pathLen・EKU・nameConstraintsに反する
@@ -41,12 +43,13 @@ const eSig = 5
 const eUnsup = 6
 const eConstr = 7
 const eMalformed = 8
+const eSigMalformed = 9
 
 // 深さの上限（leaf の上の証明書の数）
 const maxDepth = 8
 
 // leaf（DER）を中間inters（DER — 読めないものは飛ばす）とルートrootsで検証し、leafからルートまでのチェーンを返す。hostが空でなければleafのSANと照合する
-@errors(Malformed, Expired, NotYetValid, UnknownAuthority, NameMismatch, BadSignature, Unsupported, ConstraintViolated)
+@errors(Malformed, Expired, NotYetValid, UnknownAuthority, NameMismatch, SignatureMismatch, MalformedSignature, Unsupported, ConstraintViolated)
 @effects()
 func Verify(leaf []byte, inters [][]byte, roots []Cert, host string, now int) ([]Cert, error?) {
     l, ok := Parse(leaf)
@@ -85,7 +88,8 @@ func label(code int) error {
     case eExpired: Expired{}
     case eNotYet: NotYetValid{}
     case eName: NameMismatch{}
-    case eSig: BadSignature{}
+    case eSig: SignatureMismatch{}
+    case eSigMalformed: MalformedSignature{}
     case eUnsup: Unsupported{}
     case eConstr: ConstraintViolated{}
     case eMalformed: Malformed{}
@@ -446,10 +450,10 @@ func nameMatch(pat string, h string) bool {
     return tail == rest && strings.Count(rest, ".") >= 2
 }
 
-// p の鍵で child の署名が合うか（eOk・eSig・eUnsup）
+// p の鍵で child の署名が合うか（eOk・eSig・eSigMalformed・eUnsup）
 func sigOk(p Cert, child Cert) int {
     if child.sigPad != 0 {
-        return eSig
+        return eSigMalformed
     }
     a := child.sigAlg
     if a == SigEcdsaSha256 || a == SigEcdsaSha384 || a == SigEcdsaSha512 {

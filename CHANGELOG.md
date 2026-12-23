@@ -2,6 +2,268 @@
 
 This file records user-facing changes per public release. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/) (no backward-compatibility promise while on 0.x).
 
+## v0.7.13 (2026-12-23)
+
+### Changes that need a rewrite
+
+Each entry shows the old form and the new form, one line each.
+
+Receiving a sealed type of another package with `v, e := f()` now gives a `T?`. A sealed type is a struct with a field of a non-public type of its package, such as `utf8.View`, `json.Doc` or `session.Claims`. The same holds for a type that holds one by value and for a value of a type parameter. The value is nil when the call failed. This also covers `v, _ := f()`, `f() |> g(_, _)`, and the results of `task.Run` and `task.Await`. A value received with `f()?`, `f() catch …` or `case v, nil:` is still a `T`.
+
+- Before: `v, e := utf8.Check(b)` followed by `if e != nil { … }`
+- After: `v, e := utf8.Check(b)` followed by `if v == nil { … }`, or `v := utf8.Check(b)?`
+
+A sealed type has no zero value outside its package. `T{}` cannot be written there, and a literal cannot leave out a field that holds a sealed type by value.
+
+- Before: `type R struct { v utf8.View }` and `R{}`
+- After: `type R struct { v utf8.View? }` and `R{}`
+
+These types are now sealed: `crypto.aescbc.Key`, `crypto.aesgcm.Key`, `crypto.chacha20poly1305.Key`, `crypto.sha256.State`, `pg.Row`, `quick.Src`, `rand.Rand`, `task.Local`, `time.Zone` and `tls.Config`. The functions of `crypto.aesgcm` and `crypto.chacha20poly1305` that take a `Key` (`SealTo`, `SealInto`, `OpenAt`, `OpenAtInto`) no longer return a key-length error; `Prepare` rejects a key of the wrong length.
+
+- Before: `crypto.aesgcm.Key{ctx: …}`, `rand.Rand{}`
+- After: `crypto.aesgcm.Prepare(key)?`, `rand.New(seed)`
+
+`pool.Scratch` keeps the address of its storage in a new sealed type, `pool.Home`. The field `blk` is gone, and `home` is now a `Home?`.
+
+- Before: `pool.Scratch{blk: …, home: …}`
+- After: `pool.Scratch{}` (the lease machinery fills in the address)
+
+In a `switch`, a case for a non-nil error takes `_` as its value pattern. A switch with no nil case was accepted by mistake.
+
+- Before: `switch f() { case v, e: … }`
+- After: `switch f() { case v, nil: … case _, e: … }`
+
+A wait that passes its own limit now fails with `io.Timeout`. This covers `wait:` of `task.Await`, `Policy.timeout` of `pg`, and the wait for a free connection in `pg.With`. `io.Expired` is returned only when the deadline of the enclosing `task.Run` has passed.
+
+- Before: retry on `case io.Expired{}:`
+- After: retry on `case io.Timeout{}:` and leave the loop on `case io.Expired{}:`
+
+`cli.Format` takes the argument list instead of the failed `Parsed`. The messages are unchanged.
+
+- Before: `cli.Format(app, parsed, e)`
+- After: `cli.Format(app, args, e)`
+
+`sober build`, `run` and `test` reject a program that waits inside the body of a domain call. `sober check` already did. The body of `task.Update`, `task.Read` and `task.Await` (and its `when:`) is rejected when it can reach another domain, a channel, a child task or io that waits. The functions it calls are followed.
+
+- Before: `task.Update(a, (st mut St) => { st.n += task.Read(b, (q St) => q.n); st.n })`
+- After: `n := task.Read(b, (q St) => q.n)` followed by `task.Update(a, (st mut St) => { st.n += n; st.n })`
+
+`sober build`, `run` and `test` reject the forms that can carry a domain out of its scope. `sober check` already did. A lambda that captures a domain can be kept as a value only if its named function type is marked `@scoped` (see Language).
+
+- Before: a lambda kept as a value of `type H func(k int) int` captures a domain
+- After: `@scoped type H func(k int) int`, or pass the domain as an argument
+
+`sober build`, `run` and `test` reject a program that writes the state of a domain from a body that only reads it (the body of `task.Read` and `when:` of `task.Await`). Passing the state from there to a function whose parameter holds a mut slice or map inside is rejected too, even if the function only reads. `sober check` already did. Use `task.Update` to write. To read, write the code in the body, or pass only the values it needs. See "Fixed: security and safety" for the reason.
+
+- Before: `func count(rows []Row) int { return len(rows) }` (`Row` holds a mut slice) and `task.Read(d, (st St) => count(st.rows))`
+- After: `task.Read(d, (st St) => len(st.rows))`
+
+The result type of `task.Await` cannot contain a function value or a union, because there is no zero value to return on failure. `task.Run` already had this rule.
+
+- Before: the body's value is a union `U`
+- After: make the body's value a `U?`
+
+`sober check` rejects branches on a secret value in more forms: a `for` over a generator that can fail, and values that came through `task.Run`, `task.Spawn` / `task.Join`, `task.Map`, a `task.Domain` or a channel. The timing of all of them depends on the secret. Channels are not told apart: once a secret is sent on any channel of the program, what is received on every channel counts as secret.
+
+- Before: `for x <- each(k)? { if x == 0 { … } }`
+- After: rewrite it in constant-time form without the branch, or pass the public value without a channel
+
+`http.server.ServeConn` takes a route table, `http.server.Table`, as its second argument instead of a function. We recommend building the table once, before accepting connections, and sharing it. Building it for each connection also works, but costs that work and memory for every connection. `http.server.Dispatch` is no longer public; `ServeConn` looks up the table.
+
+- Before: `net.Serve(l, (c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)))`
+- After: `net.Serve(l, (c) => http.server.ServeConn(c, t))`
+
+Code that handled every request with one function passes a table with only `handler:`. Code that chose a function or a table by path prefix writes one table with row patterns such as `/files/*rest`.
+
+- Before: `net.Serve(l, (c) => http.server.ServeConn(c, route))`
+- After: `t := http.server.NewTable(handler: route)`, then `net.Serve(l, (c) => http.server.ServeConn(c, t))`
+
+`net.Listen` and `tls.Serve` return `net.AddrInUse{addr}` when the port is in use. `io.Closed` and `io.Timeout`, which could not happen, are gone from the errors of `net.Listen`. Update each `switch` without `default` and each function that declares `@errors`.
+
+- Before: check in `case io.Other{errno}:` whether `errno` is 98
+- After: `case net.AddrInUse{addr}:`
+
+Error labels now say what went wrong. Labels that mixed causes needing different handling are split. Code that names a label needs the new name, and a `switch` that listed every label needs the split ones added. A wrong password in `pg` still arrives as the server's response with code 28P01.
+
+- Before: `case pg.Server{…}:`
+- After: `case pg.ErrorResponse{…}:`
+
+| Package | Before | After |
+|---|---|---|
+| `base64`, `hex`, `uuid` | `Bad` | `Malformed{pos}` |
+| `cli` | `BadValue` | `InvalidValue` |
+| `compress/flate` | `Bad` | `Malformed`, `Truncated` |
+| `compress/gzip` | `Bad` | `MalformedHeader`, `Truncated`, `ChecksumMismatch` |
+| `convert` | `BadInt`, `BadFloat`, `BadBool` | `MalformedInt{pos}`, `MalformedFloat{pos}`, `MalformedBool` |
+| `crypto/aescbc` | `BadSize` | `WrongKeyLength`, `WrongIvLength`, `NotBlockAligned`, `SliceOutOfRange` |
+| `crypto/aesgcm`, `crypto/chacha20poly1305` | `BadSize` | `WrongKeyLength`, `WrongNonceLength`, `Truncated`, `SliceOutOfRange` |
+| `crypto/aesgcm`, `crypto/chacha20poly1305` | `Auth` | `TagMismatch` |
+| `crypto/password` | `BadParams` | `CostOutOfRange` |
+| `crypto/password` | `Bad` | `MalformedHash`, `UnknownScheme` |
+| `crypto/pem` | `Bad` | `MissingEnd{label}`, `MalformedBase64` |
+| `crypto/rsa` | `BadKey` | `MalformedKey`, `NotRsaKey`, `KeyTooSmall`, `InvalidKey` |
+| `crypto/rsa` | `BadSize` | `KeyTooSmall` |
+| `env` | `BadValue`, `BadUtf8` | `InvalidValue`, `MalformedUtf8` |
+| `http/client` | `Dns` | `NoHost` |
+| `http/client` | `Tls` | `HandshakeFailed` |
+| `http/client` | `BadUrl` | `MalformedUrl`, `MalformedRedirect` (a bad `Location` from the server), `CrossOrigin` (another origin given to `Send`) |
+| `http/client` | `BadResponse` | `MalformedResponse`, `MalformedProxyResponse` |
+| `http/client` | `BadProxy` | `MalformedProxy` |
+| `http/server` | `BadMultipart` | `NotMultipart` (answer 415), `TooManyParts{limit}` (413), `PartHeaderTooLarge{limit}` (413), `MalformedMultipart` (400) |
+| `json` | `BadJson{pos, kind}` | `Malformed{pos}`, `MalformedUtf8{pos}`, `TooDeep{pos}`, `DuplicateKey{pos}` (the `kind` constants are gone) |
+| `net` | `Bad` | `MalformedAddr{addr}`, `MalformedHostName{name}` (`Dial`) |
+| `pg` | `Auth` | `UnsupportedAuthMethod{code}`, `ChannelBindingMissing`, `ServerSignatureMismatch`; SCRAM protocol errors are `ProtocolViolation` |
+| `pg` | `Server{…}` | `ErrorResponse{…}` (same fields) |
+| `pg` | `Protocol` | `ProtocolViolation` |
+| `pg` | `Dns` | `NoHost` |
+| `pg` | `Tls` | `TlsNotOffered` (the server refused TLS), `HandshakeFailed` |
+| `pg` | `BadUrl` | `MalformedUrl`, `PasswordInUrl` |
+| `pg` | `BadArg` | `ArgTypeMismatch` |
+| `session` | `Bad` | `Malformed`, `TagMismatch`, `UnknownVersion` |
+| `strings` | `BadUtf8` | `MalformedUtf8` |
+| `time` | `Bad` | `Malformed{pos}`, `FieldOutOfRange` |
+| `tls` (`Parse`, `Load`) | `crypto.pem.Bad` (no such block) | `MissingCertificate`, `MissingKey` |
+| `tls` (`ParseRoots`) | `BadRoots` | `MissingCertificate`, `MalformedCertificate{index}`; PEM errors keep their `crypto.pem` labels |
+| `utf8` (an index given to `Str`) | `strings.BadUtf8` | `NotCharBoundary{pos}` |
+
+### Language
+
+- Marking a named function type `@scoped` lets its values capture a `task.Domain` (for example `@scoped type Handler func(r Request) Response`). The standard library marks `http.server.Handler`, `Before` and `After`, so a route handler can capture a connection pool held in a domain. A lambda of any other function type that captures a domain is rejected where the capture is written
+- Where a value that holds a domain may go is decided by how long the place lives, not by its type. A value that captures a domain cannot be stored in a place that outlives the scope that made the domain: a channel made outside that scope, the state of a domain of an outer scope, a place reached through a `mut` parameter (checked at the call), or the result of that scope. Inside the scope it can be sent on a channel, put in the state of another domain of the same scope, and passed to a child task. A `@scoped` value that captures nothing is not limited at all
+- A function can return a domain it received as an argument, and a value that captured such a domain; the caller's scope outlives the call. A generic function that only returns its type argument or puts it in a recursive type accepts a type that holds a domain
+- Explicit type arguments of a call accept every type that can be written in a type position, and more than one of them: `f[[]T](x)`, `f[map[string]int](x)`, `f[T?](x)`, `f[A, B](a, b)`. Before, only a single type name was accepted
+- The elements of a slice literal, and the keys and values of a map literal, can leave out the struct type name (`[]Route{{method: "GET", path: "/"}}`). This also works for nested literals and for element types `T?` and generic types. An element type that is not a struct still needs the name, and so do struct fields, arguments and return values
+- A pipeline stage takes explicit type arguments and `?`. `x |> f[T](a)` is `f[T](x, a)`, and `x |> f(a)?` is `f(x, a)?`
+
+### Added
+
+- `http.server.Serve` runs a whole server from a list of listeners and a route table. One call serves several ports (plain, TLS, HTTP/2), and if one port fails it stops the others. The reasons a port cannot be opened are `net.AddrInUse`, `http.server.ListenDenied`, `http.server.ListenFailed` and `net.MalformedAddr`. After the ports are open, it returns `http.server.AcceptFailed` when it can no longer accept connections, and `io.Expired` when the deadline of the enclosing `task.Run` passes. `ready:` runs once, after every port is open. Passing `ServeConn` to `net.Serve` or `tls.Serve` also works
+- `maxBody` of `http.server.Route` is a body limit for the requests of that row only. It wins over `maxBody:` of `ServeConn`. A request that matches no row is checked against `maxBody:` of `ServeConn`
+- `drain:` and `stop:` of `net.Serve` and `tls.Serve`. `drain:` is the longest time to wait for requests in progress (8 seconds when omitted, 0 to not wait). `stop:` is a function that starts the shutdown when it returns. A Serve stopped by `stop:` returns nil, so the program can clean up
+- `os.Terminated()` waits until SIGTERM or SIGINT arrives. `stop: os.Terminated` stops the server on a signal and then runs the rest of the program
+- `json.Merged[A, B]` writes the fields of two structs into one JSON object, so a response that adds a field to an existing struct no longer needs a type that repeats every field. `json.Decode` reads it back. A field name shared by A and B is a compile-time error
+- `json.Decode[[]Item](d, n)` and `json.Encode[[]Item](xs)` read and write a JSON array at the root. `json.Encode(xs)` also infers the type argument from a slice
+- `compress/zlib`: `Encode`, `EncodeWith` and `Decode` for zlib (RFC 1950), the body format of HTTP `Content-Encoding: deflate`
+- `handler:` of `http.server.NewTable` receives every request that matches no row, so the built-in 404 and 405 answers are not sent when it is given. The rows may be left out (`NewTable(handler: route)`)
+- `http.server.WithHeader(r, name, value)` returns the response with one more header
+- `pg.SplitUrl(u, policy:)` splits a URL with a password into a URL without it and a `Policy` that holds it. `TwoPasswords` is returned when both the URL and `policy:` have a password
+- `http.UnsupportedMediaType` (415)
+
+### Changed
+
+- On SIGTERM and SIGINT a server now answers the requests in progress before it stops. Before, it ended at once. When the first signal arrives while `net.Serve`, `tls.Serve` or `http.server.Serve` is running, the listeners are closed, requests in progress are answered, and connections that are only waiting for a request are closed. When that is done, or when the `drain:` time has passed, the process ends the same way as the signal's default action (exit code 143 or 130 as PID 1). HTTP/1.1 responses written in the meantime carry `Connection: close`, and HTTP/2 connections get a GOAWAY frame. A second signal ends the process at once. Programs that use neither Serve nor `os.Terminated` behave as before
+- The headers of a response with a `stream` are sent by the time the `stream` function first waits or finishes. Before, they were sent before `stream` ran. The headers arrive later when a `stream` computes for a long time without waiting
+- When a connection task of `net.Serve` is cut at the memory ceiling, one line on standard error gives the ceiling, the amount in use and a suggested `budget:` (at most one line per 10 seconds for each pool)
+- The limit on the number of error labels, the standard library's included, is now 254 instead of 126, and a program past it gets an error that names the count and the limit. Before, a program that declared many error types was rejected with an error at a line of the standard library
+- `sober check --core-json` writes each large type once, in a leading `"tys"` array, and refers to it as `{"k":"tref","i":n}` where it is used. Tools that read this output must expand the references; every reference points to an earlier entry of the array
+- The trust store used to verify certificates is updated to NSS 3.135
+
+### Performance
+
+The profile numbers are from HttpArena profiles run on our own machine (the server on 8 cores with 16 hardware threads, the load generator on the other 8 cores), compared with v0.7.12. They are medians of repeated runs, and only differences larger than the variation between runs of one version are listed. Instructions and cycles are per request.
+
+- json (4,096 connections): about 63% more requests per second, with about 38% fewer instructions. This comes from building an append to a slice returned by a function directly in the caller's destination, and from faster reading and writing in `std/json`. We did not measure the share of each
+- json-h2c: about 20% fewer instructions. It serves about 7% more requests per second at 1,024 connections and 5% more at 4,096. Peak memory is about 14% lower at 1,024 connections and 21% lower at 4,096
+- json-comp (4,096 and 16,384 connections): about 4% more requests per second, with about 4% fewer instructions
+- json-tls: about 12% fewer instructions. The difference in requests per second is within the variation between runs
+- static-h2: about 7% fewer instructions and 10% fewer cycles. With the server limited to 4 cores (8 hardware threads), so that its CPU is the limit, it serves about 4% more requests per second
+- async (32,000 connections): about 1.6% fewer instructions and 5% fewer cycles
+- Slower: async-db (1,024 connections) takes about 8% more cycles and 1% more instructions, its peak memory is about 9 to 10% higher (about 17 MB), and it serves about 4 to 5% fewer requests per second (measured on the same day as v0.7.12). The benchmark server now answers `/async-db` from a handler in the route table, which copies the body more often. It does not come from a change in the standard library or the compiler (see "Known")
+- Slower: the peak memory of baseline-h2c is about 3% higher at 256 connections, 7% at 1,024 and 11% at 4,096. The cause is not known yet. With the server's CPU as the limit (1,024 connections, one build) it takes about 2% more cycles than the earlier record and about 1.2% more than v0.7.12 measured on the same day. In the setup measured with 8 builds it takes about 1.5% fewer
+- `sober check` is faster on programs that use `http.server`. Compared with v0.7.12, it runs about 24% fewer instructions on `examples/web_server_h2.sober` (each version with its own copy of the example). `sober build` runs about 4% more instructions on the same example; three runs of one version differ by about 3%, so the increase is small. When a program passes function values, each parallel part of the check repeated the same computation over the whole program. It now runs once
+
+### Fixed: security and safety
+
+About versions: "reproduced" means the program was run with that version's compiler. "Present since" is decided from the date of the commit that introduced the code; that version itself was not run.
+
+- `sober build`, `run` and `test` accepted a channel whose payload type holds a mut slice or mut map (`task.NewChannel[Box](1)` with `type Box struct { v mut []int }`). Sending does not copy those contents, so a write after the send was visible to the receiver, and two tasks could write the same value at the same time. It is now rejected. `freeze` the value before sending it, and write the payload type without `mut`. `sober check` already rejected it, with an unclear message; both now give the same one. Since v0.5.0; reproduced on v0.7.12
+- `sober build`, `run` and `test` accepted a body of `task.Read`, or a `when:` of `task.Await`, that writes a mut slice in the state of a domain. When it wrote a string made there, the state pointed to freed memory after the body ended, and the next read showed the contents of other values. A `task.Update` body that called a function which takes the state and writes it did the same. When the state holds mut slices or maps inside other values (`[]mut []string`, for example), writes through a `clone`, a function result or a pipe had the same effect. Writes from Read and `when:` are now rejected whatever the type of the value, and so is passing the state from a Read body to a function whose parameter holds a mut slice or map inside, even if that function only reads; write in `task.Update`. `sober check` already rejected the direct form. Since v0.7.1. Reproduced with v0.7.12
+- `sober check` and `sober build` both accepted a direct `append` to a mut slice of the state of a domain in the body of `task.Read`, `task.Update` or `task.Await`. At run time the program accessed address 0 and stopped with `invalid memory access`. It is now rejected. Reproduced with v0.7.12
+  - Rejected: `y := append(st.items, v)`
+  - Accepted: `y := append(clone(st.items), v)` (it grows a copy; the state does not change)
+- `sober build`, `run` and `test` accepted values that must not cross a task boundary when they were wrapped in 8 or more levels of structs: a child task capturing a mut value or a handle, a child task whose result holds a mut value, a domain leaving its scope, and others. Some forms inside a union or a map were accepted even at one level. They are now rejected however they are wrapped. `sober check` already rejected them. Reproduced on v0.7.12
+- A field of another package's struct cannot be read from outside when it holds mutable contents. When those contents were wrapped in 8 or more levels of structs, `sober check` and `sober build` both accepted the read, and two values could end up sharing the same contents. It is now rejected at any depth. Since v0.6.0; reproduced on v0.7.12
+- `sober check` missed a `@secret` value reaching a branch condition or an index after the value was bound to another name five or more times in a row (`a := key`, `b := a`, …). It is now rejected however many times it is bound. A chain with a computation in between was already rejected. Since v0.6.1; reproduced on v0.7.11 and v0.7.12
+- When an error value moved through 17 or more variables in a loop, `sober check` missed its label and accepted a `switch` that did not cover it. At run time the program died with `panic: unreachable code reached`. Since v0.5.0; reproduced on v0.7.12
+- A zero `session.Key{}` used an empty HMAC key, so on a server that forgot to set its key anyone could forge a token that `session.Open` accepted. A zero key can no longer be written outside the package. Present since v0.7.0
+- `u, _ := session.Open(…)`, with the error ignored, produced a value that passed `session.Check` and that `Who` reported as an authenticated empty subject. `u` is now nil when `Open` fails. Present since v0.7.0
+- A `crypto.aesgcm.Key` not made by `Prepare` read memory outside the key and returned wrong ciphertext that could expose plaintext blocks. Such a key can no longer be written outside the package. Present since v0.6.0
+- `crypto.sha256.State`, `task.Local`, `pool.Scratch` and `pg.Row` could be built outside their packages with field literals. A forged value read or wrote memory out of range, or turned unchecked bytes into a `string`. Forged values can no longer be built. Present since v0.7.1 for `pg.Row` and v0.6.0 for the others
+- An `http.server.Out` written by hand with an out-of-range slot made the HTTP/2 send path write outside the connection's record. The send now returns `io.Expired`. Present since v0.7.9
+- The value of a failed `task.Await` could be another value of the same function instead of the zero value. When the result type held a `string?`, the program could read an arbitrary address and crash. Present since v0.7.1; reproduced with v0.7.12
+- A program accepted by `sober build` could carry a domain out of its scope and use it after the scope closed, which could make the program hang. Reproduced with v0.7.11 and v0.7.12; v0.7.1, where domains were added, to v0.7.10 were not checked
+- A program accepted by `sober build` could wait inside the body of a domain call. Two tasks holding two domains in opposite orders, for example, could leave the program stuck. Reproduced with v0.7.12; earlier versions were not checked
+
+### Fixed: server
+
+- An HTTP/2 request over the body limit gets 413 at once. When a client that kept to the flow-control window sent a body over the limit, no response came and that stream stalled. Other streams on the connection were not affected. Reproduced on v0.7.12
+- With `conns:` given to `net.Serve`, an HTTP/2 stream that waits could be cut while it built a response larger than its `budget:` (the client saw RST_STREAM with INTERNAL_ERROR)
+- After a child task died at the memory limit, its parent task could die too at its next small allocation. This happened when the child could not reserve its memory and ran on top of the parent. With HTTP/2, one cut stream could close the connection and lose the answers of the other streams. A dead child's memory no longer stays in the parent's usage. Reproduced with v0.7.12
+- On the path that does not use io_uring, `net.Serve` could refuse new connections before reaching the number given to `conns:`
+- An HTTP/2 connection could leave a request unanswered when memory was short and the peer kept cancelling streams that were still waiting to start. Only that connection was affected. Present since v0.7.7
+- The route table could pick a less specific route, depending on the order of the table, when a path segment of the request started with `:` or `*` and the whole path was equal to the text of one route's pattern. The rule is now the same for every request: static > `:name` > `*name` at the first segment where the patterns differ, and the earlier route only for equally specific patterns. Present since v0.6.0
+- When the number of workers times the number of listeners was above 256, the listeners past 256 were missing from `net.Waiting` and from the computed backlog size
+- When several `net.Serve` calls started together, the memory-limit diagnostic could name a smallest limit that was too small
+- Calling `net.Pair` repeatedly could lose the server side's response. With two or more workers, a closed fd was closed again when the task ended. `net.Serve` over real TCP is not affected. Reproduced with v0.7.12
+
+### Fixed: compiler and tools
+
+- `sober check` crashed on a program whose `task.Spawn` body has about 980 or more statements: it reached the limit on region depth (exit code 102). `sober build` accepted it. The check now works on a body of 3,000 statements. Reproduced with v0.7.12
+- A shared build cache could produce a wrong executable (wrong values or a crash) in two cases: building a package that uses values of a named function type after another program whose captured values have a different shape, and rebuilding after adding, retyping or reordering the fields of a struct that a function value captures. Reproduced with v0.7.12
+- Saving a file while `sober build`, `run`, `test` or `check` ran could make a later command return the result for the old contents. Adding a `.sober` file to a package directory while a command ran had the same effect. Also present in v0.7.12
+- `sober watch` could print the stale result of a round that started in the middle of a save, and could print the previous error at a position in the new source. A file rewritten after the check now gets "changed during the check" instead of a position, and `sober fix` does not write fixes into such a file. Also present in v0.7.12
+- Using `sober check` and `sober build` in turn could make the cache drop each other's results, so everything was redone with no change
+- When a function that returns a slice failed with `?` in the same loop after appending to the result, the partial value stayed in the caller's region, and memory grew with every failure
+- Writing a lambda in a branch of an if expression whose condition is `p == nil` or `p != nil`, as a value of a named function type, stopped `check` and `build` with an internal error. Reproduced with v0.7.11 and v0.7.12
+- `sober check` now accepts these forms, which `sober build` already accepted:
+  - reading a field of a value bound by a multi-value binding of a generic function called with explicit type arguments (`tx, rx := task.NewChannel[T](…)`)
+  - reading a struct field of an element taken from a nested slice or map (`g[0][0].x` for `g := [][]P{…}`)
+  - a lambda given to `task.Spawn` that captures the variable of a `for` over a slice (`for l <- ls { task.Spawn(s, () => l.name) }`)
+  - a lambda passed for a function type with a `mut` parameter whose type has a field that is a struct with no fields
+  - a lambda kept as a value whose body returns a captured slice or string as is, or puts it directly in a struct or a union (`(x) => R{a: x, b: b}`). Reproduced with v0.7.12
+  - passing a domain from inside a scope together with a `mut` argument from outside it
+  - waiting with `task.Await` on a state that holds a mut slice or a mut map (`task.Domain[Buf]` with `type Buf struct { b mut []int }`). The error used to point at a line of `std/task`. Reproduced with v0.7.12
+  - reading a struct field of a slice element directly from the result of `append` (`xs[0].n` for `xs := append(a, x)`). The same holds when the slice comes from a nested function result, a struct field, a multi-value result, the result of a generic function, or the variable of a `for`. Reproduced with v0.7.12
+- Passing a body with no value (for example a lambda that ends with an assignment or `println`) to `task.Run`, `task.Spawn`, `task.Update` or a generic function was rejected with an internal error. The message now says that the body needs a value and how to write it. Such a body is still rejected. Reproduced with v0.7.12
+- Iterating over the slice a function returned counted the elements as secret only because an argument of the call was secret
+
+### Known
+
+- `sober check` (not `sober build`) rejects these five shapes, which are correct and run correctly after `sober build`. A fix is planned for 0.7.14
+  - Inside a child task, a recursive function or a call through a function value returns or receives a handler that holds a domain
+  - A recursive function is given two domains made in different scopes
+  - Inside a child task, a function is passed a domain whose state holds another domain
+  - A `@scoped` value that captures nothing is appended to a mutable slice that may hold domains. Calling a helper that registers handlers inside `task.Run` is one case
+  - Inside an expanded function with a `mut` parameter, a recursive call is passed a mutable struct that holds a `@scoped` value
+- Any of these avoids the five shapes above
+  - Write the recursion as a loop
+  - Call a named function instead of a function value
+  - Write the body directly inside the child task
+- `sober check` rejects a type pattern in a `switch` over two or more values (`switch s, n { case Rect{w, h}, _: … }`). `sober build` accepts it and the program runs correctly. Nesting switches over one value avoids it. A fix is planned for 0.7.14
+- A mut slice in the state of a domain cannot be grown by a direct `append` in the body of `task.Read`, `task.Update` or `task.Await`. Write `append(clone(st.items), v)`. `clone` copies one level, so to grow an inner slice write `append(clone(st.grid[0]), v)`. Such programs used to stop at run time (see "Fixed: security and safety")
+- The body of `task.Read` and a `when:` cannot pass the state to a function whose parameter holds a mut slice or map inside, even if the function only reads. Write the code in the body, or pass only the values it needs. When the state type belongs to another package, a field with mutable contents cannot be read from outside, so write the body inside that package. `sober check` rejects this in v0.7.12 too
+- The bodies of `task.Update` and `task.Await` cannot bind a copy of the state with `mut` (`mut y := clone(st.items)`). Both `sober check` and `sober build` reject it, whatever is written afterwards. For a slice of strings, writing an element of a copy bound without `mut` is rejected too. Same in v0.7.12
+  - Accepted: bind the grown result to a new name, as in `y := append(clone(st.items), v)`
+  - In the body of `task.Read` and in `when:`, `mut y := clone(st.items)` is accepted, and so are writing its elements and growing it with `append`. The error for writing the state there suggests this form
+- A generic function whose body sends a value of its type argument on a channel, hands it to a child task or puts it in a domain's state rejects a `@scoped` type as the type argument, even when the value captures nothing (both `sober check` and `sober build`). Sending the same value without the generic function is accepted. A fix is planned for 0.7.14
+- The body returned by a handler in the route table may be copied two extra times before it is sent. The response is the same, but a large body costs that much more work and memory. Same in v0.7.12. A fix is planned for a later version
+  - Form we checked: `handler: items` names a function that returns `http.server.Json(json.Encode(…))`. In a small example with a body of about 8 KB, it runs about 23% more instructions per request. Wrapping it in a lambda, `handler: (r) => items(r)`, avoids the extra copies in this example
+  - Some forms copy more even inside a lambda. `/async-db` of the benchmark server, which calls a function that builds the body inside `pg.With`, is one
+- `http.server.Serve` always contains the TLS and HTTP/2 code. We plan to reduce this in 0.7.14
+  - Executable: a program rewritten from `net.Serve` and `ServeConn` gets about 0.7 MB larger (66 to 70% in the examples)
+  - Work done by `sober build`: after rewriting to `Serve`, 34 to 40% more on the first build and after each edit. Peak memory grows by about 38%
+  - Programs that do not call `Serve`: a program that uses `std/http/server` also does more work on the first run and after each edit (in a small example, 25% more for `sober check` and 10% more for `sober build`)
+  - What does not grow: repeating a run without a change, and the memory of waiting connections in a running server. A waiting plain-text HTTP/2 connection takes about 4.3 KB less
+- Appending two or more pieces to a string with `+` in a loop, as in `s = s + x + ","`, uses memory that grows with the square of the number of iterations. Joining 10,000 items of 10 bytes takes about 540 MB, and 40,000 items stop with `RegionExceeded`. Split it into `s = s + x` and `s = s + ","`, or write `s = "${s}${x},"` (about 10 MB for 40,000 items). Same in v0.7.12. A fix is planned for 0.7.14
+- Deep nesting or a very long chain stops the compiler with `panic: RegionExceeded{cause: depth_limit, …}` and no source position. v0.7.12 does the same. These sizes were measured on small programs; combined with other shapes the limit comes sooner
+  - A chain of `else if`: about 200
+  - A chain of `+` or `&&`: about 330 terms. For `&&`, about 250 with `sober build`
+  - Nested calls `f(f(…))`: about 80 levels
+  - Nested parentheses: about 100 levels
+  - Nested blocks (an `if` inside an `if`, and so on): about 57 levels
+  - Nested struct literals: about 70 levels
+- To avoid it, split the chain with intermediate variables or move part of the body into a function. A chain of `else if` can also be written as a `switch`
+
 ## v0.7.12 (2026-12-14)
 
 A fix and performance release, mostly for HTTP/2. One standard-library change needs a code change: `http.server.Dispatch` now takes an `http.server.Table` built once with `http.server.NewTable`, not a `[]http.server.Route`.

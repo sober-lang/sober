@@ -1,0 +1,38 @@
+package main
+
+// 要素の型を省いた複合リテラル: スライスの要素・map のキーと値・入れ子では、`{…}` が外側のリテラルに書いた要素の型の値になる
+// （T? の要素は T の値・総称の型は型引数ごと）。経路の表のように、行ごとに型名を繰り返さずに書ける
+
+type Route struct {
+    method string
+    path string
+}
+
+type Point struct {
+    x int
+    y int
+}
+
+type Box[T] struct {
+    v T
+}
+
+func main() {
+    routes := []Route{
+        {method: "GET", path: "/"},
+        {method: "POST", path: "/items"},
+    }
+    for r <- routes {
+        println("${r.method} ${r.path}")
+    }
+    grid := [][]Point{{{0, 0}, {1, 0}}, {{0, 1}}}
+    println("${len(grid)} ${len(grid[0])} ${len(grid[1])}")
+    named := map[string]Point{"origin": {0, 0}, "unit": {x: 1, y: 1}}
+    println("${len(named)}")
+    groups := map[string][]Point{"diag": {{1, 1}, {2, 2}}}
+    println("${len(groups)}")
+    maybe := []Point?{{3, 4}, nil}
+    println("${len(maybe)}")
+    boxes := []Box[int]{{v: 5}, {v: 6}}
+    println("${boxes[0].v + boxes[1].v}")
+}

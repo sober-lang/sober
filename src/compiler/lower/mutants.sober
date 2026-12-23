@@ -111,6 +111,7 @@ const rtMutants = []mutantRow{
     mutantRow{name: "105", doc: "判定: lock"},
     mutantRow{name: "106", doc: "判定: cell"},
     mutantRow{name: "107", doc: "判定: lower"},
+    mutantRow{name: "107b", doc: "判定: lower"},
     mutantRow{name: "108", doc: "判定: admit"},
     mutantRow{name: "109", doc: "判定: admit"},
     mutantRow{name: "110", doc: "判定: rdl"},
@@ -165,7 +166,9 @@ const rtMutants = []mutantRow{
     mutantRow{name: "162", doc: "判定: mux"},
     mutantRow{name: "163", doc: "判定: mux・task"},
     mutantRow{name: "164", doc: "判定: mux"},
-    mutantRow{name: "165", doc: "判定: mux"},
+    mutantRow{name: "direct-nosplice", doc: "独立したtaskへの切り替え（promote）のときに、直接のキューを通常のキューの尾へ繋がない（同じスロットのメッセージの順が崩れる — std/internal/mux TestDirectPromote）"},
+    mutantRow{name: "direct-noslot", doc: "直接のキューへ積むときに、終わりを兼ねないメッセージもスロットの数え（同じスロットのデータのメッセージは1つまで）を見ない（前の応答の消費の前に次の応答が積まれる — std/internal/mux TestDirectSlot）"},
+    mutantRow{name: "direct-slotset", doc: "直接のキューへ積むときに、スロットの数えを足さずに1にする（終わりを兼ねるメッセージを2つ目として積むと、2回の消費で数えが負になり、同じスロットの次の応答が積めない — std/http/server TestH2StaticHandOffCut）"},
     mutantRow{name: "166", doc: "判定: mux"},
     mutantRow{name: "167", doc: "判定: lazy・mn"},
     mutantRow{name: "168", doc: "判定: lazy・netpoll"},
@@ -206,6 +209,12 @@ const rtMutants = []mutantRow{
     mutantRow{name: "209", doc: "判定: mn"},
     mutantRow{name: "210", doc: "判定: mn"},
     mutantRow{name: "211", doc: "判定: lease"},
+    mutantRow{name: "lsn-cap", doc: "net.Serveのlistenerの登録簿を256本で満ちさせる（越えたlistenerが停止のリクエストとnet.Waitingから漏れる — std/internal/conn TestRegistryHoldsAll）"},
+    mutantRow{name: "lsn-count-each", doc: "待ち受けのループの本数を、Serveのlistenerがそろう前に1本ごとに足す（並んで始まる別のServeが途中の本数を読む — std/internal/conn TestLoopCountWhole）"},
+    mutantRow{name: "park-always-deep", doc: "接続のtaskの待ちを、浅い待ちにできる点でも深い待ちにする（std/http/server TestTlsParkShallowRing — W2・ringの経路）"},
+    mutantRow{name: "tbl-param-first", doc: "経路の表の木を辿るときに、静的な子より先に:nameの子を試す（std/http/server・組み込みstd_mutant — TestTableMatchesReferenceDeep）"},
+    mutantRow{name: "tbl-wild-first", doc: "経路の表の木で、pathが尽きた節点で、そこで終わる行より先に*nameの0個のセグメントの一致を見る（TestTableMatchesReferenceDeep）"},
+    mutantRow{name: "tbl-head-noget", doc: "経路の表で、HEADの要求がHEADの行に外れたときにGETの行を辿らない（TestTableMatchesReferenceDeep）"},
     mutantRow{name: "anchor-give-skip", doc: "HTTP/2の接続が、子の渡した置き場の席を返さない（std/http/server・組み込みstd_mutant — TestH2StaticHandOff）"},
     mutantRow{name: "anchor-give-twice", doc: "HTTP/2の接続が、返した席の語を0に戻さない — 接続の終わりにもう一度返す（TestH2StaticHandOff）"},
     mutantRow{name: "anchor-nomark", doc: "置き場の錨がleaseのチェーンに印を積まない — 回収の走査が錨を死んだとみなす（std/internal/fcache — TestHandOffKeepsHeld）"},
@@ -223,8 +232,18 @@ const rtMutants = []mutantRow{
     mutantRow{name: "memo-nogen", doc: "HTTP/2のヘッダのブロックのメモのエントリが、表の世代を見ずに当たる（表が変わった後に古いテキストを返す — std/http/server TestMemoMultiGen）"},
     mutantRow{name: "memo-wrongentry", doc: "HTTP/2のヘッダのブロックのメモの当たりが、別のエントリのテキストを返す（std/http/server TestMemoMultiCycle）"},
     mutantRow{name: "gather-send-early", doc: "集める送りのSENDMSGを積んだ後、完了を待たずに返す（送りの状態はSS_FLYのまま — 呼び手が留めを外し、送る前に溜めへ返る）"},
+    mutantRow{name: "h2-slots-full", doc: "HTTP/2の接続が、初めから全部の枠の列を取る（使わない枠の分のメモリが接続ごとに残る — std/http/server TestH2SlotsTo）"},
+    mutantRow{name: "h2-slots-forget", doc: "HTTP/2の接続が枠の列を伸ばすときに、送りの窓の列の前の値を捨てる（開いているストリームの応答が止まる — std/http/server TestH2SlotsGrow）"},
+    mutantRow{name: "h2-wait-nocompact", doc: "HTTP/2の待ちの列が満ちたときに、取り消された要素を詰めない（生きた要素が上書きされ、そのストリームに答えない — std/http/server TestH2WaitCompact）"},
     mutantRow{name: "h2-reset-active", doc: "HTTP/2の接続が、取り消したストリーム（子が走っている）を同時の数に数え続ける（TestH2CancelReopen）"},
+    mutantRow{name: "json-key-shift", doc: "json.Treeのキーのノードの印を値の側へ1つずらす（オブジェクトの最初の値がNullになる — std/jsonのテストTestTreeKeysが捕まえる）"},
     mutantRow{name: "json-dup-fnv", doc: "std/jsonの重複したキーの検査（フィールドが16を超えるオブジェクト）を、種の無いFNV-1aの開番地の表にする（表の位置がぶつかるキーで2乗 — scripts/iterregion.sh ⑲）"},
+    mutantRow{name: "stop-nonudge", doc: "止まり始めたServeの、要求を待っている接続を起こさない（期限まで閉じない — scripts/stopcheck.sh idle）"},
+    mutantRow{name: "stop-nowait", doc: "停止のリクエストが、os.Terminatedで待つtaskを数えない（待つ者に返らずに既定の段階を踏む — scripts/stopcheck.sh other・term）"},
+    mutantRow{name: "stop-nodrain", doc: "停止のリクエストが、走っているServeを数えない（処理中の要求を切って死ぬ — scripts/stopcheck.sh slow）"},
+    mutantRow{name: "stop-nolimit", doc: "既定の段階がdrain: の期限を見ない（終わらない応答があると死なない — scripts/stopcheck.sh cut・spin）"},
+    mutantRow{name: "stop-keep", doc: "止まり始めたServeの接続が、応答をkeep-aliveのまま返し、GOAWAYを送らない（scripts/stopcheck.sh slow・h2）"},
+    mutantRow{name: "orph-send", doc: "epollの経路の待たない送りが、孤児かを見ない（待ちを切られたscopeの下で送り続ける — scripts/stopcheck.sh term-cut）"},
     mutantRow{name: "h2-slot-refuse-count", doc: "HTTP/2の接続が、枠の不足で断るREFUSED_STREAMも予算で数える（TestH2SlotShortNoClose）"},
     mutantRow{name: "212", doc: "判定: x86"},
     mutantRow{name: "213", doc: "判定: racheckmir"},
@@ -233,6 +252,10 @@ const rtMutants = []mutantRow{
     mutantRow{name: "217", doc: "判定: admit"},
     mutantRow{name: "218", doc: "判定: admit"},
     mutantRow{name: "219", doc: "判定: admit"},
+    mutantRow{name: "rcv-noroot", doc: "epollの経路の接続の受信の上界を、入場のときに全体の上限（根）にも足さない（眠っているハンドラの接続の受信バッファが数えから落ち、メモリ制限で殺される — scripts/mapcap.sh ⑤ send epoll）"},
+    mutantRow{name: "tcap-invert", doc: "rt.netop 30がtaskの数の天井を置く条件の向きを逆にする（conns: の無いnet.Serveで接続の本数の天井が1になる — std/net TestServeNoConnsParallel）"},
+    mutantRow{name: "dead-child-keep", doc: "入場できずに親の上で走る子が死んだ後、子が使った深さと借りを返さない（親が予約の内の確保で死ぬ — parbudget）"},
+    mutantRow{name: "serve-admit-margin", doc: "プールの節の入場の判定が入場の余白（PL_AMARG）を見ない（入場が追加の確保の分まで使い、待っているHTTP/2のストリームの子が切られる — std/http/server TestH2StrmCeiling）"},
     mutantRow{name: "220", doc: "判定: admit"},
     mutantRow{name: "221", doc: "判定: admit"},
     mutantRow{name: "222", doc: "判定: mux・netring"},
@@ -262,12 +285,19 @@ const rtMutants = []mutantRow{
     mutantRow{name: "249", doc: "判定: seq"},
     mutantRow{name: "250", doc: "判定: seq"},
     mutantRow{name: "251", doc: "判定: seq"},
+    mutantRow{name: "252", doc: "判定: x86"},
+    mutantRow{name: "253", doc: "判定: slowcheck"},
+    mutantRow{name: "254", doc: "判定: unittest"},
+    mutantRow{name: "255", doc: "判定: unittest"},
     mutantRow{name: "shframe-fixed5", doc: "シャロースリープのレジスタの退避領域を固定の語数に戻す（xShArmの6語目がふつうのスロットに重なる。racheckの shallow-frame と例 shallow_frame が捕まえる）"},
     mutantRow{name: "skip-result-relocate", doc: "funcExitの結果のrelocateを飛ばす（結果が出る深度に残る — regionの毒の自己検査）"},
     mutantRow{name: "dvmeter-mark-none", doc: "着かないバイトの計量（SOBER_DVFY_METER）の歩きが印を付けない（全部が着かなかったになる — 計量の自己検査）"},
     mutantRow{name: "dvmeter-mark-all", doc: "着かないバイトの計量の出口の判定が、対象を全部着いたとする（着かなかったが0になる — 計量の自己検査）"},
     mutantRow{name: "dvfy-cycle-pass", doc: "宛先構築の検査器（dvfy.sober）がV4（enterの無い再帰の閉路）の違反を見逃す（TestDvfyV4が捕まえる）"},
     mutantRow{name: "dest-conv-skip", doc: "一様な規約（SOBER_DEST_CONV）で、今の規則が書かない呼び出しの W_DEST の書きを飛ばす（SOBER_DEST_CHECK の番兵が捕まえる — optdiff）"},
+    // 次の2つは loader に届く（loader/dest の経路の判定 — app の loadBuild が MutantLoader を見て parse のキャッシュを切り、loader.LoadFsC へ渡す）
+    mutantRow{name: "dest-reach-none", doc: "返る列への追記の経路の判定（loader/dest.sober の destReach）を「どの return にも追記は届かない」に壊す（c を含まない return の後に追記した子が宛先に残る — dvmeter の relaxneg が関数ごとに捕まえる）"},
+    mutantRow{name: "dest-reach-keep", doc: "dest-reach-none と同じ読みの経路（parseのキャッシュと package の仕上げの格納場所なし）を、判定を壊さずに通る対照（ふつうのビルドとELFが一致することを dvmeter が見る）"},
     mutantRow{name: "ydest-scope-len", doc: "宛先構築の解析（ydest.sober）のスコープの終わりで、束縛の数を表の枠の最大へ戻す（死んだ束縛が見え直す — ydLookupN の照合が止める・dvmeter）"},
     mutantRow{name: "copyloop-range-add", doc: "コピーのループの一括化（copyloop.sober の (B)）の範囲の検査を足し算（b + E ≤ len・a + E ≤ len）に戻す（始まりが整数の最大に近いと溢れて検査を通り、範囲の外を読み書きする — optdiff の rgneg が捕まえる）"},
     mutantRow{name: "fill-len-sub-first", doc: "積む先の長さを条件にする詰め（copyloop.sober の (E)・fillLenStmt）で、N − len を引いてから比べる（N が負で大きいと引き算が溢れて詰めに入る — optdiff の fsneg が捕まえる）"},
@@ -279,13 +309,24 @@ const rtMutants = []mutantRow{
     mutantRow{name: "ssm-notrim", doc: "共有の列の残した常駐の和が上限を越えても返さない"},
     mutantRow{name: "ssm-always", doc: "共有の列へ移す小さいスロットの残した常駐を常に返す（直す前の形）"},
     mutantRow{name: "relide-task-entry", doc: "葉のregionの省略（rlight.sober の reEligible）が、taskの入口にも戻らない呼び先・戻るパスで触れない呼び先の特例を掛ける（子が親の深度に確保する — iterregion の task_entry_base が捕まえる）"},
+    mutantRow{name: "errinline-noword", doc: "1ワードのスカラーのフィールドのerrorラベル（errs.sober の errInline）を直に置くとき、フィールドをワード1に書かない（iterregion の errinline の出力の照合が捕まえる）"},
+    mutantRow{name: "errinline-switch-cells", doc: "switchのラベルのフィールドの束縛（switch.sober）が、直に置いた形（列が空）でもセルから読む（iterregion の errinline の出力の照合が捕まえる）"},
     mutantRow{name: "entry-unmark", doc: "rflowが入口のenterを消した関数を、入口のenterの記録（entvfy.sober）から外し忘れる（入口のenterの検査器が止める — iterregion）"},
+    mutantRow{name: "pf-moved-fall", doc: "x86の辺の飛び（x86.sober の xEdge）が、プロファイルで末尾へ寄せたブロック（xEmitOrder）への無条件の飛びを、次へ落ちるとみなして省く（プロファイルつきのビルドだけで実行が化ける — profcov の実行の照合が捕まえる）"},
+    mutantRow{name: "irinl-arg-swap", doc: "IRインライナー（irinl.sober の ilCall）が、型が同じ先頭の2つの仮引数へ実引数を入れ替えて渡す（展開の中身の誤り — optdiff の ilneg が、展開あり ≠ 期待値・展開なし ≡ 期待値で捕まえる）"},
     mutantRow{name: "gcache-n64", doc: "伸ばしの表（rtgrow.sober の rt.gcache）の添字を64項の表と同じにする（交互に伸ばす200本の列が表に載らず、伸ばすたびに長さちょうどの台へ写る — iterregion の grow_geo が捕まえる）"},
+    mutantRow{name: "rcv-node", doc: "epollの経路の接続の受信の上界をプールの節のチェーンにも数える（前の形 — conns:を書いたServeで、ワーカー1本のとき接続が上限より早く断られる — examples/net_reject・std/http/server TestH2StrmCeiling）"},
+    mutantRow{name: "pairfd", doc: "net の閉じ（rt.netop 2）が fd を今の task の登録簿から外さない（前の形 — fd_own で積んだ fd を std が閉じると、task の出口の rt.fd_drain が同じ番号を後から閉じ直し、番号を使い直した次の接続を閉じる。net.Pair を続けて呼ぶ例の2本目が空になる — unittest.sh の examples/net_pair_repeat〔ワーカー4〕が捕まえる）"},
 }
 
 // ミュータントmがnameか（mが空 = ミュータントなしのbuildでは、文字列を比べずに偽）
 func mutIs(m string, name string) bool {
     return m != "" && m == name
+}
+
+// loader に届くミュータントか（app の loadBuild は parse のキャッシュを切って loader.LoadFsC へ渡す）
+func MutantLoader(name string) bool {
+    return mutIs(name, "dest-reach-none") || mutIs(name, "dest-reach-keep")
 }
 
 // nameが一覧にあるか

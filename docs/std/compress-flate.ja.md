@@ -93,13 +93,21 @@ func EncodeWithHistory(w mut Work, h mut History, data []byte, level int) []byte
 
 EncodeHistory を作業域 w で行う（EncodeWith と同じ作業域 — 結果は w に依らない）
 
-## Bad
+## Malformed
 
 ```sober
-type Bad error
+type Malformed error
 ```
 
-Decode の入力が DEFLATE の列でない（ブロックの型 3・stored の LEN と NLEN の不一致・Huffman の符号の長さの表が過剰 / 不完全・使えない記号〔長さ 286 / 287・距離 30 / 31〕・出力の頭より前を指す距離・最後のブロックの前で入力が尽きた〔切り詰め〕・最後のブロックの後に余りのバイト）
+Decode の入力が DEFLATE の列でない（ブロックの型 3・stored の LEN と NLEN の不一致・Huffman の符号の長さの表が過剰 / 不完全・使えない記号〔長さ 286 / 287・距離 30 / 31〕・出力の先頭より前を指す距離・最後のブロックの後に余りのバイト）
+
+## Truncated
+
+```sober
+type Truncated error
+```
+
+Decode の入力が、最後のブロックの前で尽きた（切り詰め）
 
 ## TooLarge
 
@@ -112,12 +120,12 @@ Decode の出力が maxSize バイトを越える（展開爆弾の封 — 越�
 ## Decode
 
 ```sober
-@errors(Bad, TooLarge)
+@errors(Malformed, Truncated, TooLarge)
 @effects(!io, !block, !nondet)
 func Decode(data []byte, maxSize int?) ([]byte, error?)
 ```
 
-DEFLATE（RFC 1951 — 頭も検査和もない生の圧縮列。Encode の対）の data を復号したバイト列。data は最後のブロック（BFINAL）でちょうど終わる（最後のバイトの使わないビットは見ない・その後にバイトが余れば Bad）。maxSize を渡すと、出力がそれを越える時点で TooLarge（省略 = 上限なし — 信頼できない入力〔リクエストの本文・外から来たファイル〕には必ず渡す: DEFLATEは1バイトで最大258バイトに伸びるので、入力の大きさの上限は出力の上限にならない）:
+DEFLATE（RFC 1951 — 頭も検査和もない生の圧縮列。Encode の対）の data を復号したバイト列。data は最後のブロック（BFINAL）でちょうど終わる（最後のバイトの使わないビットは見ない・その後にバイトが余れば Malformed・最後のブロックの前で尽きれば Truncated）。maxSize を渡すと、出力がそれを越える時点で TooLarge（省略 = 上限なし — 信頼できない入力〔リクエストの本文・外から来たファイル〕には必ず渡す: DEFLATEは1バイトで最大258バイトに伸びるので、入力の大きさの上限は出力の上限にならない）:
 
 ```sober
 b := compress.flate.Decode(z, maxSize: 1 << 20)?
@@ -125,6 +133,6 @@ b := compress.flate.Decode(z, maxSize: 1 << 20)?
 
 作業域は符号の表（数 KB）だけで、ブロックごとに作り直す
 
-失敗のラベル: [`Bad`](#bad)・[`TooLarge`](#toolarge)
+失敗のラベル: [`Malformed`](#malformed)・[`Truncated`](#truncated)・[`TooLarge`](#toolarge)
 
 対の `DecodeWith` は実需まで足さない（[language.md 34 節](../language.md) の規則 2）。

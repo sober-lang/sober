@@ -1,0 +1,10 @@
+@@full	c3d9097382f3f94b	2186	62639
+@head	b2ca637b0338ded8	0	263
+const authVectors	aef5ac17a7784cde	3	141
+func TestAuthFinalLabels	78e813120b694633	42	1491
+func TestAuthOtherLabels	01ce8db2d4c61eb0	39	1574
+func TestAuthStartLabels	c02daae3d8c33921	51	1844
+func authLabel	2844764cd58e2ef1	28	1403
+func authVec	123f56230b27f4ad	66	2379
+func finalLabel	5264dc98fbcd5740	70	2439
+func startLabel	30659700d9dbed7b	56	1792

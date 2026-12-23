@@ -1,12 +1,24 @@
-@@full	da3d5726297e8482	4839	193484
-@head	034d5d7ce368c077	0	246
+@@full	adf427091076a6cf	7356	280109
+@head	474bb4e8e7c83fd2	0	318
 const slots	22bb0d6780312633	1	45
+func TestCaptured	dc0e53768803b00e	215	6876
 func TestCas	ba7470b77199de22	61	1869
 func TestChurn	cadf43214b06ceeb	111	3629
 func TestReapDead	ebf728145ef302a3	139	4394
 func TestReapRace	1f057f4d20396aa6	276	8764
+func capGrown	1fbd0d6bc3048697	49	1774
+func capIdle	925a046d0aa4aac7	27	956
+func capOne	3dfaa1b3943a8b55	11	467
+func capPut	042772a4643c1b15	52	1699
+func capRows	3e6d5d4362a68d3a	25	1143
+func capTable	ec1a5e08dcfafdde	12	564
 func churn	6b0f90e6a67d1a5f	69	2255
 func envSet	e1ba90debbec7deb	19	709
 func fill	a008bb35a3bbf581	39	1256
 func reapLate	a6187c7351bdf789	125	3893
 type Boom	5e108cae5425e7b4	1	65
+type H	5a99eddfca400ea6	3	158
+type cnt	d5f100bd20c6f509	2	110
+type pair	7d037cd896abb8cf	4	203
+type row	14168be16c9bb3af	3	160
+type tab	7e9f174ae0426318	4	195

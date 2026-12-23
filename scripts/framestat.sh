@@ -126,7 +126,8 @@ while read -r src fn lim; do
     n=$((n + 1))
     ratchet_cmp scripts/framestat.list "$src" "$fn" "$got"; rc=$?
     lim=$RATCHET_LIM
-    if [ $rc = 2 ]; then echo "FAIL $src $fn: $got B — no numeric limit in scripts/framestat.list"; lfail=$((lfail + 1))
+    if [ $rc = 3 ]; then lfail=$((lfail + 1))
+    elif [ $rc = 2 ]; then echo "FAIL $src $fn: $got B — no numeric limit in scripts/framestat.list"; lfail=$((lfail + 1))
     elif [ $rc = 1 ]; then echo "FAIL $src $fn: $got B > $lim B"; lfail=$((lfail + 1))
     elif [ $((got * 102 / 100)) -lt "$lim" ]; then echo "note $src $fn: $got B — 2% or more below $lim B (tighten scripts/framestat.list)"; fi
 done < scripts/framestat.list

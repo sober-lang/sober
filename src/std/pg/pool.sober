@@ -34,13 +34,13 @@ const defaultPoolSize = 10
 const defaultPoolWait = 30 * 1000 * task.MS
 
 // at（Open と同じ URL・Policy）の接続を最大 size 本（既定 10・1 未満は 1）まで張って共有するプールを k に渡す。k が返ったら待機の接続に Terminate を送って全部閉じる。
-// wait = With が空きを待つ上限（ns・既定 30 秒 — 越えたら io.Expired）。接続は With の初めての借りで張る（OpenPool は繋がない）
-@errors(BadUrl)
+// wait = With が空きを待つ上限（ns・既定 30 秒 — 越えたら io.Timeout。包む期限が過ぎていたら io.Expired）。接続は With の初めての借りで張る（OpenPool は繋がない）
+@errors(MalformedUrl, PasswordInUrl)
 @effects(block, io, panic, nondet)
 func OpenPool(at string, k func(p Pool), size int?, wait int?, policy Policy?) error? {
-    t, ok := parseUrl(at)
-    if !ok {
-        return BadUrl{}
+    t, ue := parseUrl(at)
+    if ue != nil {
+        return ue
     }
     n := if size == nil { defaultPoolSize } else if size < 1 { 1 } else { size }
     w := if wait == nil { defaultPoolWait } else { wait }
@@ -64,7 +64,7 @@ func OpenPool(at string, k func(p Pool), size int?, wait int?, policy Policy?) e
 
 // p から接続を 1 本借りて k に渡す（待機が無く張れる本数も尽きていれば、返されるまで来た順に待つ）。k の中の誤りは k の中で受ける。
 // k が普通に返り、接続が使える状態（トランザクションの外・読み残しなし）なら預け直す — それ以外は閉じる
-@errors(Dns, Tls, Auth, Server, Protocol, Closed, io.Expired)
+@errors(NoHost, TlsNotOffered, HandshakeFailed, UnsupportedAuthMethod, ChannelBindingMissing, ServerSignatureMismatch, ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func With(p Pool, k func(c Conn)) error? {
     lost := internal.lot.Reap(p.lot)
@@ -84,7 +84,7 @@ func With(p Pool, k func(c Conn)) error? {
         }
     }, when: (st poolSt) => st.idle > 0 || st.open < st.max)
     if we != nil {
-        return io.Expired{}
+        return we
     }
     i := if mode == 1 { internal.lot.TakeIdle(p.lot) } else { internal.lot.TakeFree(p.lot) }
     if i < 0 {
@@ -120,7 +120,7 @@ func With(p Pool, k func(c Conn)) error? {
 }
 
 // 枠 i に新しく張って認証まで済ませる（期限 = Policy.timeout）
-@errors(net.Bad, net.NoHost, net.NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, Tls, Auth, Server)
+@errors(net.MalformedAddr, net.MalformedHostName, net.NoHost, net.NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, TlsNotOffered, UnsupportedAuthMethod, ChannelBindingMissing, ServerSignatureMismatch, ErrorResponse)
 @effects(block, io, panic, nondet)
 func dialInto(p Pool, i int) error? {
     fd := internal.sock.Dial(dialAddr(p.c.host, p.c.port))?
@@ -133,7 +133,7 @@ func dialInto(p Pool, i int) error? {
         0
     }, deadline: to)
     if re != nil {
-        return io.Expired{}
+        return limitErr()
     }
     return err
 }

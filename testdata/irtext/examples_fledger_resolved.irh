@@ -1,4 +1,4 @@
-@@full	7f58cd824a8f0362	4329	80263
+@@full	bf3bb68294e8864e	4324	80141
 @globals	3a2f0557b3c75ec1	52	395
 main.main	1fe31cd5a9617436	295	6164
 main.mk	d673e36887126be4	69	1345
@@ -40,7 +40,7 @@ rt.write_all	055ce3041b682336	37	563
 rt.write_fd	079b825360e0fd15	8	156
 rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	017a210055670993	968	18950
-std/internal/utf8.Parse	973dec5b9e69f91a	227	4323
+std/internal/utf8.Parse	91169070db856863	222	4201
 std/strings.IndexInvalid	e9b3178b203570fa	260	4632
 std/strings.cont	95fdb007c8799239	48	845
 std/strings.seqLen	65e32a0230e396ff	206	3561

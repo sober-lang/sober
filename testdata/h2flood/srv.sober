@@ -34,7 +34,7 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func conn(c net.Conn) error? {
-    return http.server.ServeConn(c, route, headWait: 2000 * task.MS, sendWait: 1000 * task.MS, proto: http.server.H2)
+    return http.server.ServeConn(c, http.server.NewTable(handler: route), headWait: 2000 * task.MS, sendWait: 1000 * task.MS, proto: http.server.H2)
 }
 
 func run() error? {

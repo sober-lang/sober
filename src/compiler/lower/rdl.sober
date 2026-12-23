@@ -10,15 +10,18 @@ package lower
 // - 期限の輪: 配列に居るtaskは、ワーカーごとの輪（期限の単位ごとの区画RDL_NB個）のどれかの区画にも居る。不変条件: TC_RDL ≠ 0 なら
 //   TC_RBK ≤ TC_RDLの期限（どちらも << RDL_DSH の並び。区画は本当の期限より遅くない）。早い区画は訪問で入れ直すだけ（遅延の付け替え）。期限を書く点（net_op 14・天井の待ち・
 //   遅延task化の入れ替えを戻す点）は、期限が区画より前なら付け替える（rdlFix → rt.rdl_move）。stdの期限は要求ごとに後ろへ動くので、ふつうは付け替えない
-// - 処理rt.rdl_sweep: ワーカーごとのタイマー（約RDL_PERIOD_NSごと。ringのパスはIORING_OP_TIMEOUT〔user_data = UD_RDL〕・epollのパスはtimerfd〔data = UD_RDL〕）の満了で呼ぶ。
+// - 粗い時刻WK_REPOCHは、ringかepollの取り込み（stdのコードが走る前）で、前に読んでからTSCがRDL_STALE_TSC進んでいれば読み直す（rdlFresh → rt.rdl_tick）。
+//   周期のタイマーは持たない: 接続だけがあって要求の無いワーカーは、期限の区画でだけ起きる
+// - 処理rt.rdl_sweep: ワーカーごとに1本のタイマー（絶対時刻。ringのパスはIORING_OP_TIMEOUT〔user_data = UD_RDL〕・epollのパスはtimerfd〔data = UD_RDL〕）の満了で呼ぶ。
+//   タイマーは空でない最も早い区画の始まりに張る（RDL_TU = その単位。不変条件: 走査の外では、RDL_TU ≤ 空でない最も早い区画）。それより前の区画へ入れる点は、張り直す（rdlEarlier）
 //   時刻を1回読んでWK_REPOCHを進め、処理を終えた単位の次から今の単位までの区画を、切り離してから歩く。期限の過ぎたnetの待ちを切る（ringの受けの待ちは -110で
 //   ウェイクアップ・送りとPOLL_ADDはASYNC_CANCEL・epollの待ちは -110でウェイクアップ）。stdは -110を、scopeの期限が過ぎていなければio.Timeoutに読む。
 //   送りの間隔の期限は、切る前にTCP_INFOのtcpi_bytes_ackedを前に見た値と比べ、進んでいれば張り直す（1バイトも進まない間隔の上限）。
 //   期限の来ていないtaskは期限の区画へ、期限なしは輪の端へ、起こしたtaskは次の単位の区画へ入れ直す。
 //   配列が空でなければタイマーを張り直す（期限が過ぎたのに待っていないtaskを見たら、今の区画へ戻して短い間隔RDL_SHORT_NSで見直す）。空なら張らない（rt.rdl_joinが張る）。
-//   枠の取り戻し（rdlEvict）は入場を待つ者がいる間だけ、満了ごとに配列の全部を見る
-// - 期限は早くは効かない: stdは期限 = 粗い時刻 + 待ちの単位数（切り上げ）+ 2で置く（粗い時刻の古さは満了の間隔 ≤ 1単位）。遅れは最大で約3単位 + 満了の間隔
-// rtの待ち（受け・送り・閉じ）にもスケジューラの周にも何も足さない。熱いパスに乗るのはstdのload / storeと、net_op 14の区画との比較1つと、完了の振り分けの比較1つ
+//   枠の取り戻し（rdlEvict）は入場を待つ者がいる間だけ、RDL_PERIOD_NSごとに配列の全部を見る。待つ者が0から1になる点は、全部のワーカーを起こして周期を始めさせる（rt.rdl_kick）
+// - 期限は早くは効かない: stdは期限 = 粗い時刻 + 待ちの単位数（切り上げ）+ 2で置く（粗い時刻の古さ ≤ 1単位）。遅れは最大で約3単位
+// rtの待ち（受け・送り・閉じ）には何も足さない。熱いパスに乗るのはstdのload / storeと、net_op 14の区画との比較1つと、取り込み1回ごとの時刻の比較1つと、完了の振り分けの比較1つ
 import "desugar"
 import "std/iter"
 
@@ -34,31 +37,34 @@ const TC_RPRV = 72
 const WK_RTMR = WK_HOT + 1
 const WK_REPOCH = WK_HOT + 8
 const WK_RARR = WK_HOT + 9
-// 粗い時刻の単位 = 2^29 ns（約0.54秒）・走査の間隔 = 2^28 ns（1単位の半分。粗い時刻の古さが1単位を越えない）・見直しの間隔 = 1 ms
+// 粗い時刻の単位 = 2^29 ns（約0.54秒）・入場を待つ者がいる間の走査の間隔 = 2^28 ns・見直しの間隔 = 1 ms
 const RDL_SHIFT = 29
 const RDL_PERIOD_NS = 268435456
 const RDL_SHORT_NS = 1000000
+// 粗い時刻を読み直す間隔（TSCの数）: TSCが1 GHz以上なら1単位（2^29 ns）を越えない
+const RDL_STALE_TSC = 536870912
+// 見回りが返す接続（rdlTrim）: 最後に走ってからこの数のTSCが過ぎたもの（4 GHzで約0.27秒）
+const RDL_IDLE_TSC = 1073741824
 // 走査のタイマーの完了の印（ringのuser_data・epollのdata。uring.soberのUD_* の続き。UDT_POLL〔2〕と読みのスロットの印〔1〕のビットを持たない）
 const UD_RDL = 8
 // 配列の大きさ（バイト。[数, task × fdの上限]・後ろのワード・枠の取り戻しの作業域〔RDL_CLS・RDL_HIST〕。NORESERVE。触った分だけ常駐）
 const RDL_CAP = FD_CAP
 const RDL_ARR = ((RDL_RING + RDL_NB) * 8 + 4095) / 4096 * 4096
-// 配列の後ろのワード: 走査の間隔と見直しの間隔のtimespec（ringのTIMEOUTが指す。2ワードずつ）・timerfdのitimerspec（4ワード）・timerfd + 1・読みの受け皿
+// 配列の後ろのワード: タイマーの絶対時刻のtimespec（ringのTIMEOUTが指す。2ワード）・timerfdのitimerspec（4ワード）・timerfd + 1・読みの受け皿
 const RDL_TS = RDL_CAP + 2
-const RDL_TS2 = RDL_CAP + 4
 const RDL_IT = RDL_CAP + 6
 const RDL_TFD = RDL_CAP + 10
 const RDL_TBUF = RDL_CAP + 11
 // HTTPのDateの行（std/http/serverがレスポンスの頭へコピーする）: RDL_DSEC = 行の秒 + 1（0 = まだ作っていない）・RDL_DFIX = SOBER_DATE_SEC + 1
 // （0 = 壁時計を読む。例と検査の出力を固定する開発用）・RDL_DTXT = Dateの行と頭の終わり `Date: <IMF-fixdate>\r\n\r\n` のRDL_DLENバイト
 // （5ワードの場所。組み込みappend_dateが頭の終わりへコピーする。std/http/serverの今の秒はRDL_DSECをnet_op 17 / 18で読む）・RDL_DNAM = 曜日と月の名前の表
-// （"SunMon…Sat" の21バイト + "JanFeb…Dec" の36バイト）。走査と、列が空から始まるrt.rdl_joinで、秒が変わっていれば作り直す（約0.27秒ごと・熱いパスでは時計を読まない）
+// （"SunMon…Sat" の21バイト + "JanFeb…Dec" の36バイト）。走査と、列が空から始まるrt.rdl_joinで、秒が変わっていれば作り直す（粗い時刻と一緒に。熱いパスでは時計を読まない）
 const RDL_DSEC = RDL_CAP + 12
 const RDL_DFIX = RDL_CAP + 13
 const RDL_DTXT = RDL_CAP + 14
 const RDL_DLEN = 39
 const RDL_DNAM = RDL_CAP + 23
-// 寝続けている接続のtaskのエリアの死んだページを返す（rdlTrim）: RDL_TRIMT = 前の走査の時刻（WK_NOWのTSC）・RDL_TRIMN = この走査で返した本数。
+// 寝続けている接続のtaskのエリアの死んだページを返す（rdlTrim）: RDL_TRIMT = この走査で返す接続の、最後に走った時刻の上限（TSC）・RDL_TRIMN = この走査で返した本数。
 // 1回の走査で返すのはRDL_TRIM_MAX本まで。100万本を張った直後の走査が長く止まらないように、残りは次の走査で返す
 const RDL_TRIMT = RDL_CAP + 32
 const RDL_TRIMN = RDL_CAP + 33
@@ -66,6 +72,8 @@ const RDL_TRIM_MAX = 4096
 // 輪の区画の数（2の冪。単位2^29 nsで約69秒の幅）・処理を終えた最後の単位（配列の後ろのワード）。期限の無いtaskは e + RDL_NB − 1 の区画に置く
 const RDL_NB = 128
 const RDL_RCUR = RDL_CAP + 34
+// 張ってあるタイマーの単位（WK_RTMR = 1の間だけ意味がある）
+const RDL_TU = RDL_CAP + 35
 // trimの間隔のつまみ（単位の数。0 = 無効）: 正なら、期限の来ていないtaskを区画 min(期限, e + RDL_TRIM_T) に入れ、少なくともこの間隔で訪問してtrimする
 const RDL_TRIM_T = 0
 const RDL_LOW = 4294967295
@@ -89,6 +97,9 @@ func needRdl(st mut St) {
     st.rtRdlLeave = addFunc(mut st, int(strLit(mut st, "rt.rdl_leave")), desugar.ListRef(list1(mut st, TyPtr)), -1)
     st.rtRdlSweep = addFunc(mut st, int(strLit(mut st, "rt.rdl_sweep")), desugar.ListRef(list0(mut st)), -1)
     st.rtRdlMove = addFunc(mut st, int(strLit(mut st, "rt.rdl_move")), desugar.ListRef(list1(mut st, TyPtr)), -1)
+    st.rtRdlTick = addFunc(mut st, int(strLit(mut st, "rt.rdl_tick")), desugar.ListRef(list0(mut st)), -1)
+    st.rtRdlArm = addFunc(mut st, int(strLit(mut st, "rt.rdl_arm")), desugar.ListRef(list2(mut st, TyI64, TyI64)), -1)
+    st.rtRdlKick = addFunc(mut st, int(strLit(mut st, "rt.rdl_kick")), desugar.ListRef(list0(mut st)), -1)
     st.rtConnDump = addFunc(mut st, int(strLit(mut st, "rt.conn_dump")), desugar.ListRef(list0(mut st)), -1)
     st.rtCeilNeed = addFunc(mut st, int(strLit(mut st, "rt.ceil_need")), desugar.ListRef(list2(mut st, TyI64, TyI64)), TyI64)
     st.rtCeilWake = addFunc(mut st, int(strLit(mut st, "rt.ceil_wake")), desugar.ListRef(list0(mut st)), -1)
@@ -228,10 +239,72 @@ func rdlEpReap(st mut St, ud int, en BlkRef) {
     setCur(mut st, bR)
 }
 
-// 走査のタイマーを張る（ts = RDL_TSかRDL_TS2で、配列の後ろのtimespecの位置。apは配列）: ringのパスはTIMEOUT 1本、epollのパスはtimerfd（初回に作ってepollへ入れる）
-func rdlArm(st mut St, wk int, ap int, ts int) {
+// ringのenterとepollの待ちから戻った所（取り込んだtaskを起こす前）: 粗い時刻を読み直す時刻を過ぎていればrt.rdl_tick。now = WK_NOWに書いた今。
+// 眠らないenterの後でも見る: 眠らずに走り続けるワーカーで粗い時刻が古くなると、期限が早く効く
+func rdlFresh(st mut St, wk int, now int) {
+    if !st.rdlOn {
+        return
+    }
+    bT := branchIf(mut st, cmp(mut st, CGe, now, load(mut st, wk, WK_RTNX)))
+    call(mut st, st.rtRdlTick, list0(mut st))
+    br(mut st, bT, -1)
+    setCur(mut st, bT)
+}
+
+// 入場を待つ者の数を増やした後: 前の数old が0なら、全部のワーカーに枠の取り戻しの周期を始めさせる
+func rdlKickIf(st mut St, old int) {
+    if !st.rdlOn {
+        return
+    }
+    bK := branchIf(mut st, cmp(mut st, CEq, old, iconst(mut st, 0)))
+    call(mut st, st.rtRdlKick, list0(mut st))
+    br(mut st, bK, -1)
+    setCur(mut st, bK)
+}
+
+// 入場を待つ者の数（入場を待って接続を手に持っている受け付けのループ・入場の空きの登録簿で待つHTTP/2の接続・天井の空きを待つtask）
+func rdlWaiters(st mut St, mn int) int {
+    mr := if st.muxUse { load(mut st, mn, MN_MRN) } else { iconst(mut st, 0) }
+    return bin(mut st, BAdd, load(mut st, mn, MN_LSNH), bin(mut st, BAdd, mr, load(mut st, mn, MN_CWN)))
+}
+
+// 単位uの区画へ入れた後: 張ってあるタイマーの単位より前なら、前へ張り直す
+func rdlEarlier(st mut St, wk int, ap int, u int) {
+    bE := branchIf(mut st, cmp(mut st, CLt, u, load(mut st, ap, RDL_TU)))
+    rdlArm(mut st, bin(mut st, BShl, u, iconst(mut st, RDL_SHIFT)), u)
+    br(mut st, bE, -1)
+    setCur(mut st, bE)
+}
+
+// 入場を待つ者がいて、タイマーが今の単位eより後に張ってあれば、枠の取り戻しの周期へ引き寄せる（周期や見直しで張ってあるものは動かさない）
+func rdlPull(st mut St, wk int, ap int, e int) {
+    late := cmp(mut st, CGt, load(mut st, ap, RDL_TU), e)
+    bW := branchIf(mut st, bin(mut st, BAnd, late, cmp(mut st, CGt, rdlWaiters(mut st, globaladdr(mut st, st.mnG)), iconst(mut st, 0))))
+    rdlArm(mut st, urAdd(mut st, clockNs(mut st), RDL_PERIOD_NS), e)
+    br(mut st, bW, -1)
+    setCur(mut st, bW)
+}
+
+// rt.rdl_arm(ns, u) を呼ぶ（張る点は眠る側と列の出入りだけで、要求の経路には無い）
+func rdlArm(st mut St, ns int, u int) {
+    call(mut st, st.rtRdlArm, list2(mut st, ns, u))
+}
+
+// 走査のタイマーを、CLOCK_MONOTONICの絶対時刻ns（単位uの走査）に張る。張ってあれば動かす: ringのパスはTIMEOUT 1本、epollのパスはtimerfd
+// （初回に作ってepollへ入れる）。動かす前に満了していた（完了がまだ取り込まれていない）ときは、動かす要求が外れ、その完了の走査が張り直す
+func buildRdlArm(st mut St) {
+    begin(mut st, st.rtRdlArm)
+    ns := 0
+    u := 1
+    wk := globaladdr(mut st, st.wkG)
+    ap := itop(mut st, load(mut st, wk, WK_RARR))
     zero := iconst(mut st, 0)
+    was := load(mut st, wk, WK_RTMR)
     store(mut st, wk, WK_RTMR, iconst(mut st, 1))
+    store(mut st, ap, RDL_TU, u)
+    g := iconst(mut st, 1000000000)
+    store(mut st, ap, RDL_TS, bin(mut st, BDiv, ns, g))
+    store(mut st, ap, RDL_TS + 1, bin(mut st, BRem, ns, g))
     bDone := newBlock(mut st)
     bEp := newBlock(mut st)
     if chF(mut st, NETF_RECV) != -1 {
@@ -242,8 +315,17 @@ func rdlArm(st mut St, wk int, ap int, ts int) {
         setCur(mut st, bCk)
         condbr(mut st, cmp(mut st, CNe, load(mut st, itop(mut st, rec), UR_NET), zero), bRg, -1, bEp, -1)
         setCur(mut st, bRg)
-        // IORING_OP_TIMEOUT（11）: 相対・count 0 = 純な時計
-        urSqe(mut st, rec, iconst(mut st, 11), ptoi(mut st, gepWord(mut st, ap, iconst(mut st, ts))), iconst(mut st, 1), iconst(mut st, UD_RDL), zero)
+        tsA := ptoi(mut st, gepWord(mut st, ap, iconst(mut st, RDL_TS)))
+        bNew := newBlock(mut st)
+        bUpd := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, was, zero), bNew, -1, bUpd, -1)
+        setCur(mut st, bNew)
+        // IORING_OP_TIMEOUT（11）: count 0 = 純な時計・len 1・timeout_flags（上位32ビット）= ABS（1）
+        urSqe(mut st, rec, iconst(mut st, 11), tsA, iconst(mut st, 1 + 4294967296), iconst(mut st, UD_RDL), zero)
+        br(mut st, bDone, -1)
+        setCur(mut st, bUpd)
+        // IORING_OP_TIMEOUT_REMOVE（12）: addr = 動かすタイマーのuser_data・addr2 = 新しい時刻・timeout_flags = UPDATE | ABS（3）・len 0。結果は捨てる
+        urSqe(mut st, rec, iconst(mut st, 12), iconst(mut st, UD_RDL), iconst(mut st, 3 * 4294967296), iconst(mut st, UD_CANCEL), tsA)
         br(mut st, bDone, -1)
     } else {
         br(mut st, bEp, -1)
@@ -262,14 +344,15 @@ func rdlArm(st mut St, wk int, ap int, ts int) {
     store(mut st, ap, RDL_TFD, urAdd(mut st, nf, 1))
     br(mut st, bSet, list1(mut st, nf))
     setCur(mut st, bSet)
-    // itimerspec = {interval 0, value = tsのtimespec}・timerfd_settime(fd, 0, &it, NULL)
+    // itimerspec = {interval 0, value = RDL_TSのtimespec}・timerfd_settime(fd, TFD_TIMER_ABSTIME, &it, NULL)
     store(mut st, ap, RDL_IT, zero)
     store(mut st, ap, RDL_IT + 1, zero)
-    store(mut st, ap, RDL_IT + 2, zero)
-    store(mut st, ap, RDL_IT + 3, load(mut st, ap, ts + 1))
-    urSys(mut st, sysNr(mut st, "SYS_TIMERFD_SETTIME"), []int{tf, zero, ptoi(mut st, gepWord(mut st, ap, iconst(mut st, RDL_IT))), zero})
+    store(mut st, ap, RDL_IT + 2, load(mut st, ap, RDL_TS))
+    store(mut st, ap, RDL_IT + 3, load(mut st, ap, RDL_TS + 1))
+    urSys(mut st, sysNr(mut st, "SYS_TIMERFD_SETTIME"), []int{tf, iconst(mut st, 1), ptoi(mut st, gepWord(mut st, ap, iconst(mut st, RDL_IT))), zero})
     br(mut st, bDone, -1)
     setCur(mut st, bDone)
+    ret(mut st, -1)
 }
 
 // 新しい期限の列の配列apに、Dateの固定の秒（SOBER_DATE_SEC）と名前の表を置く
@@ -365,6 +448,9 @@ func buildRdlRt(st mut St) {
     buildRdlLeave(mut st)
     buildRdlSweep(mut st)
     buildRdlMove(mut st)
+    buildRdlArm(mut st)
+    buildRdlTick(mut st)
+    buildRdlKick(mut st)
     buildConnDump(mut st)
     buildCeilRt(mut st)
 }
@@ -396,8 +482,6 @@ func buildRdlJoin(st mut St) {
     setCur(mut st, bMk)
     m := sysMmap(mut st, iconst(mut st, RDL_ARR))
     store(mut st, wk, WK_RARR, m)
-    store(mut st, itop(mut st, m), RDL_TS + 1, iconst(mut st, RDL_PERIOD_NS))
-    store(mut st, itop(mut st, m), RDL_TS2 + 1, iconst(mut st, RDL_SHORT_NS))
     rdlDateInit(mut st, itop(mut st, m))
     br(mut st, bA, list1(mut st, m))
     setCur(mut st, bA)
@@ -406,15 +490,17 @@ func buildRdlJoin(st mut St) {
     bFull := branchIf(mut st, cmp(mut st, CGe, n, iconst(mut st, RDL_CAP)))
     ret(mut st, zero)
     setCur(mut st, bFull)
-    // 列が空から始まる: 粗い時刻を今に（走査が止まっていた間に古くなっている）・タイマーが張られていなければ張る
+    // 列が空から始まる: 粗い時刻を今に（空の間は読み直していない）。張られていないタイマーは、輪の外の単位にあると見なす（下のrdlEarlierが張る）
     bFirst := branchIf(mut st, cmp(mut st, CEq, n, zero))
     e0 := bin(mut st, BSar, clockNs(mut st), iconst(mut st, RDL_SHIFT))
     store(mut st, wk, WK_REPOCH, bin(mut st, BShl, e0, iconst(mut st, RDL_DSH)))
     // 輪は空: 処理を終えた単位を今の1つ前に（次の走査が区画eから処理する）
     store(mut st, ap, RDL_RCUR, urAdd(mut st, e0, -1))
     rdlDate(mut st, ap)
+    // 0にして、次の取り込みでrt.rdl_tickを通す
+    store(mut st, wk, WK_RTNX, zero)
     bArm := branchIf(mut st, cmp(mut st, CEq, load(mut st, wk, WK_RTMR), zero))
-    rdlArm(mut st, wk, ap, RDL_TS)
+    store(mut st, ap, RDL_TU, iconst(mut st, 9223372036854775807))
     br(mut st, bArm, -1)
     setCur(mut st, bArm)
     br(mut st, bFirst, -1)
@@ -432,7 +518,10 @@ func buildRdlJoin(st mut St) {
     early := bin(mut st, BAnd, cmp(mut st, CNe, r, zero), cmp(mut st, CLt, r, t2))
     tgt := bin(mut st, BSub, t2, bin(mut st, BMul, bin(mut st, BSub, t2, r), early))
     rc := load(mut st, ap, RDL_RCUR)
-    rdlLink(mut st, ap, tp, rdlClamp(mut st, tgt, urAdd(mut st, rc, 1), urAdd(mut st, rc, RDL_NB - 1)))
+    lu := rdlClamp(mut st, tgt, urAdd(mut st, rc, 1), urAdd(mut st, rc, RDL_NB - 1))
+    rdlLink(mut st, ap, tp, lu)
+    rdlEarlier(mut st, wk, ap, lu)
+    rdlPull(mut st, wk, ap, e)
     ret(mut st, zero)
 }
 
@@ -472,12 +561,87 @@ func buildRdlMove(st mut St) {
     r := rdlDl(mut st, load(mut st, tcb, TC_RDL))
     b := bin(mut st, BSar, load(mut st, tcb, TC_RBK), iconst(mut st, RDL_DSH))
     bGo := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CNe, r, zero), cmp(mut st, CUlt, r, b)))
-    ap := itop(mut st, load(mut st, globaladdr(mut st, st.wkG), WK_RARR))
+    wk := globaladdr(mut st, st.wkG)
+    ap := itop(mut st, load(mut st, wk, WK_RARR))
     rc := load(mut st, ap, RDL_RCUR)
     rdlUnlink(mut st, tcb)
-    rdlLink(mut st, ap, tcb, rdlClamp(mut st, r, urAdd(mut st, rc, 1), urAdd(mut st, rc, RDL_NB - 1)))
+    lu := rdlClamp(mut st, r, urAdd(mut st, rc, 1), urAdd(mut st, rc, RDL_NB - 1))
+    rdlLink(mut st, ap, tcb, lu)
+    rdlEarlier(mut st, wk, ap, lu)
     br(mut st, bGo, -1)
     setCur(mut st, bGo)
+    ret(mut st, -1)
+}
+
+// rt.rdl_tick()（rdlFresh）: 粗い時刻とDateの行を今にする。入場を待つ者がいれば、枠の取り戻しの周期でタイマーを張る
+func buildRdlTick(st mut St) {
+    begin(mut st, st.rtRdlTick)
+    zero := iconst(mut st, 0)
+    wk := globaladdr(mut st, st.wkG)
+    arr := load(mut st, wk, WK_RARR)
+    bNo := newBlock(mut st)
+    bHas := newBlock(mut st)
+    bGo := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, arr, zero), bNo, -1, bHas, -1)
+    setCur(mut st, bNo)
+    // 期限つきの接続が無い: rt.rdl_joinが0にするまで読み直さない
+    store(mut st, wk, WK_RTNX, iconst(mut st, 9223372036854775807))
+    ret(mut st, -1)
+    setCur(mut st, bHas)
+    ap := itop(mut st, arr)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, ap, 0), zero), bNo, -1, bGo, -1)
+    setCur(mut st, bGo)
+    // 待つ者の数より先に書く（xchg = 柵）: rt.rdl_kickは、待つ者を数えてから0を書くので、どちらの順でも取りこぼさない
+    atomicXchg(mut st, wk, WK_RTNX, bin(mut st, BAdd, load(mut st, wk, WK_NOW), iconst(mut st, RDL_STALE_TSC)))
+    e := bin(mut st, BSar, clockNs(mut st), iconst(mut st, RDL_SHIFT))
+    store(mut st, wk, WK_REPOCH, bin(mut st, BShl, e, iconst(mut st, RDL_DSH)))
+    rdlDate(mut st, ap)
+    tu := load(mut st, ap, RDL_TU)
+    // 張ってある単位より前の区画は空なので、処理を終えた単位を今まで進める（入れる区画の幅 RDL_NB を今から数える）
+    bAdv := branchIf(mut st, cmp(mut st, CLt, e, tu))
+    store(mut st, ap, RDL_RCUR, imax(mut st, load(mut st, ap, RDL_RCUR), e))
+    br(mut st, bAdv, -1)
+    setCur(mut st, bAdv)
+    rdlPull(mut st, wk, ap, e)
+    ret(mut st, -1)
+}
+
+// rt.rdl_kick(): 全部のワーカーに、次の取り込みでrt.rdl_tickを通させる。眠っているワーカーは起こす
+func buildRdlKick(st mut St) {
+    begin(mut st, st.rtRdlKick)
+    mn := globaladdr(mut st, st.mnG)
+    zero := iconst(mut st, 0)
+    loop := newBlock(mut st)
+    k := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    next := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, loop, list1(mut st, zero))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLt, k, load(mut st, mn, MN_UP)), body, -1, done, -1)
+    setCur(mut st, body)
+    wp := itop(mut st, load(mut st, gepWord(mut st, mn, bin(mut st, BAdd, k, iconst(mut st, MN_WK))), 0))
+    atomicXchg(mut st, wp, WK_RTNX, zero)
+    // ringかepollで眠っていれば起こす。起きていても（これから眠るところかもしれない）eventfdに1を足す: 眠ろうとしたenterがすぐ戻り、そこで0を見る。
+    // 待つ者が0から1になるときだけの書き込みなので、眠る側に見直しを足さない。futexで眠っているワーカー（1）は期限つきの接続を持たない
+    bS := newBlock(mut st)
+    bE := newBlock(mut st)
+    bWr := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, wp, WK_SLEEP), iconst(mut st, 1)), next, -1, bS, -1)
+    setCur(mut st, bS)
+    mnClaim(mut st, wp, next, bE)
+    setCur(mut st, bE)
+    r0 := load(mut st, wp, WK_RING)
+    ep0 := load(mut st, wp, WK_EP)
+    rec := bin(mut st, BAdd, r0, bin(mut st, BMul, cmp(mut st, CNe, ep0, zero), bin(mut st, BSub, ep0, r0)))
+    condbr(mut st, cmp(mut st, CNe, rec, zero), bWr, -1, next, -1)
+    setCur(mut st, bWr)
+    rp := itop(mut st, rec)
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_WRITE")), load(mut st, rp, UR_EFD), ptoi(mut st, gepWord(mut st, rp, iconst(mut st, UR_ONE))), iconst(mut st, 8)))
+    br(mut st, next, -1)
+    setCur(mut st, next)
+    br(mut st, loop, list1(mut st, urAdd(mut st, k, 1)))
+    setCur(mut st, done)
     ret(mut st, -1)
 }
 
@@ -494,13 +658,15 @@ func buildRdlSweep(st mut St) {
     bRun := branchIf(mut st, cmp(mut st, CEq, n, zero))
     ret(mut st, -1)
     setCur(mut st, bRun)
-    e := bin(mut st, BSar, clockNs(mut st), iconst(mut st, RDL_SHIFT))
+    nowNs := clockNs(mut st)
+    e := bin(mut st, BSar, nowNs, iconst(mut st, RDL_SHIFT))
     store(mut st, wk, WK_REPOCH, bin(mut st, BShl, e, iconst(mut st, RDL_DSH)))
     rdlDate(mut st, ap)
     trim := rdlTrimOn(mut st)
     me := if trim { load(mut st, globaladdr(mut st, st.taskG), TK_CUR) } else { zero }
     if trim {
         store(mut st, ap, RDL_TRIMN, zero)
+        store(mut st, ap, RDL_TRIMT, urAdd(mut st, load(mut st, wk, WK_NOW), -RDL_IDLE_TSC))
     }
     // ringのパスか（netのringのコードを組むプログラムで、今のワーカーがnetのringを持つ）
     ringCode := chF(mut st, NETF_RECV) != -1
@@ -681,15 +847,32 @@ func buildRdlSweep(st mut St) {
     bEnd := newBlock(mut st)
     condbr(mut st, cmp(mut st, CNe, load(mut st, again, 0), zero), bAg, -1, bPd, -1)
     setCur(mut st, bAg)
-    rdlArm(mut st, wk, ap, RDL_TS2)
+    rdlArm(mut st, urAdd(mut st, nowNs, RDL_SHORT_NS), e)
     br(mut st, bEnd, -1)
     setCur(mut st, bPd)
-    rdlArm(mut st, wk, ap, RDL_TS)
+    // 入場を待つ者がいる間は周期で。ミュータント253: いつも周期で張る（接続だけのワーカーが起き続ける — slowcheckのidle）
+    bPer := newBlock(mut st)
+    bFar := newBlock(mut st)
+    wt := rdlWaiters(mut st, globaladdr(mut st, st.mnG))
+    condbr(mut st, if mutIs(st.rtMut, "253") { iconst(mut st, 1) } else { cmp(mut st, CGt, wt, zero) }, bPer, -1, bFar, -1)
+    setCur(mut st, bPer)
+    rdlArm(mut st, urAdd(mut st, nowNs, RDL_PERIOD_NS), e)
+    br(mut st, bEnd, -1)
+    setCur(mut st, bFar)
+    // 空でない最も早い区画（e + 1 から。輪の端まで空なら輪の端 — 走査の中で列から出たtaskだけだったとき）
+    fl := newBlock(mut st)
+    fu := param(mut st, fl, TyI64)
+    fb := newBlock(mut st)
+    fd := newBlock(mut st)
+    br(mut st, fl, list1(mut st, e1))
+    setCur(mut st, fl)
+    condbr(mut st, cmp(mut st, CLt, fu, urAdd(mut st, e, RDL_NB - 1)), fb, -1, fd, -1)
+    setCur(mut st, fb)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, rdlSlot(mut st, ap, fu), 0), zero), fl, list1(mut st, urAdd(mut st, fu, 1)), fd, -1)
+    setCur(mut st, fd)
+    rdlArm(mut st, bin(mut st, BShl, fu, iconst(mut st, RDL_SHIFT)), fu)
     br(mut st, bEnd, -1)
     setCur(mut st, bEnd)
-    if trim {
-        store(mut st, ap, RDL_TRIMT, load(mut st, wk, WK_NOW))
-    }
     ret(mut st, -1)
 }
 
@@ -698,7 +881,7 @@ func rdlTrimOn(st mut St) bool {
     return st.areaOn && st.rtShLand != -1 && !mutIs(st.rtMut, "118")
 }
 
-// 期限の列のtask t（今のtask meでない）が、フラグつきの接続のtaskで、前の走査から一度も走らずにディープスリープしていて、この待ちでまだ返していなければ、
+// 期限の列のtask t（今のtask meでない）が、フラグつきの接続のtaskで、RDL_IDLE_TSCより長く走らずにディープスリープしていて、この待ちでまだ返していなければ、
 // 持っているエリアのうち退避したrspのページより下をmadviseで返す（ディープスリープの間も、前に深く呼んだ跡のページが常駐し続ける。TLSの接続はkの中で待つ）。
 // 走り始めたtaskはワーカーに固定で、走査は同じワーカーの上で走る。走査の間、t は走っていないので、rspより下の枠は死んでいる。
 // meは除く（mn_nextは止まるtaskのスタックの上で走り、meの退避したrspは古い）
@@ -782,7 +965,7 @@ func rdlEvict(st mut St, ap int, n int, e int, info int, lenp int) {
     tab := load(mut st, mn, MN_NTAB)
     bT := branchIf(mut st, cmp(mut st, CNe, tab, zero))
     nl := load(mut st, mn, MN_LSNN)
-    fp := gepWord(mut st, mn, iconst(mut st, MN_LSNF))
+    fp := itop(mut st, load(mut st, mn, MN_LSNF))
     ql := newBlock(mut st)
     j := param(mut st, ql, TyI64)
     q := param(mut st, ql, TyI64)

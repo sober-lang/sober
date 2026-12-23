@@ -17,6 +17,7 @@ import "std/table"
 
 type S struct {
     h table.Table[int]
+    tys table.Table[int] // 型の表（JSON の根の "tys" — 読んだ順の型の記録）
     types table.Table[Ty]  // 型の表（ty.sober — 参照 = TYBASE + 添字）
     rrm table.Table[int]   // renRMemo の表（開番地法の [鍵, 値] の組。鍵 0 は空）
     rrn int                // rrm に入っている組の数

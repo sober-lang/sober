@@ -22,8 +22,7 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func main() int {
-    cfg, e := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key"))
-    if e != nil {
+    cfg := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key")) catch {
         println("bad certificate or key")
         return 1
     }
@@ -31,7 +30,8 @@ func main() int {
     args, _ := os.Args()
     if len(args) >= 3 && args[1] == "live" {
         // kのラムダの中にServeConnを直に書く（handshakeは済んでいる — cは復号した後の読み書きのインターフェース）
-        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), (c) => http.server.ServeConn(c, route))
+        t := http.server.NewTable(handler: route)
+        e2 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), (c) => http.server.ServeConn(c, t))
         return if e2 == nil { 0 } else { 1 }
     }
     return 0

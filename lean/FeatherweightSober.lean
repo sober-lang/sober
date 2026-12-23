@@ -21,9 +21,11 @@ import FeatherweightSober.KindDef
 import FeatherweightSober.KindComp
 import FeatherweightSober.KindInferTc
 import FeatherweightSober.Soundness
+import FeatherweightSober.Seal
 import FeatherweightSober.Split
 import FeatherweightSober.Examples
 import FeatherweightSober.Ren
 import FeatherweightSober.UniqFreeze
 import FeatherweightSober.Tls
 import FeatherweightSober.RegCheck
+import FeatherweightSober.Homes

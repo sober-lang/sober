@@ -1,0 +1,70 @@
+package main
+
+// ファイルを受けるフォーム（multipart/form-data）。http.server.Multipart の誤りは4つで、原因ごとに答える状態を選ぶ。
+// net.Pair で、要求を1件ずつ別の接続で送る
+
+import "std/http"
+import "std/http/server"
+import "std/net"
+import "std/strings"
+
+func upload(r http.server.Request) http.server.Response {
+    parts, e := http.server.Multipart(r)
+    switch e {
+    case nil: {
+        mut names := mut []string{}
+        for p <- parts {
+            names = append(names, "${p.name} (${len(p.body)} bytes)")
+        }
+        return http.server.Text(strings.Join(freeze(names), ", "))
+    }
+    case http.server.NotMultipart{}: return http.server.Status(http.UnsupportedMediaType)
+    case http.server.TooManyParts{limit}: return refuse(http.ContentTooLarge, "more than ${limit} parts")
+    case http.server.PartHeaderTooLarge{limit}: return refuse(http.ContentTooLarge, "a part header is over ${limit} bytes")
+    case http.server.MalformedMultipart{}: return http.server.Status(http.BadRequest)
+    }
+}
+
+func refuse(status http.StatusCode, why string) http.server.Response {
+    return http.server.Response{status: status, contentType: "text/plain", body: bytes(why)}
+}
+
+// レスポンスの1行目と本文
+func post(contentType string, body string) string {
+    t := http.server.NewTable([]http.server.Route{{method: "POST", path: "/upload", handler: upload, maxBody: 200000}})
+    mut got := mut []byte{}
+    _ = net.Pair((c) => http.server.ServeConn(c, t), (c) => {
+        _ = net.Send(c, bytes("POST /upload HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: ${contentType}\r\nContent-Length: ${len(bytes(body))}\r\n\r\n${body}"))
+        _ = net.Recv(c, (x) => {
+            for y <- x {
+                got = append(got, y)
+            }
+        })
+    })
+    head, rest, _ := strings.Cut(string(freeze(got)) catch "", "\r\n\r\n")
+    line, _, _ := strings.Cut(head, "\r\n")
+    return "${line} | ${rest}"
+}
+
+func main() {
+    form := "multipart/form-data; boundary=x"
+    part := "--x\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"a.png\"\r\n\r\n12345\r\n"
+    println(post(form, part + "--x--\r\n"))
+    println(post("text/plain", "hello"))
+    println(post(form, part))
+    mut many := mut []string{}
+    for _ <- strings.Split(string(zeros(1000)) catch "", "0") {
+        many = append(many, part)
+    }
+    println(post(form, strings.Join(freeze(many), "") + "--x--\r\n"))
+}
+
+func zeros(n int) []byte {
+    mut b := mut []byte{}
+    mut i := 0
+    while i < n {
+        b = append(b, '0')
+        i += 1
+    }
+    return freeze(b)
+}

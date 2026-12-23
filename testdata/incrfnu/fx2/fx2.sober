@@ -1,0 +1,13 @@
+package fx2
+
+// 名前付き関数型の値を受けるpackage（envのunionは、プログラムのどこでFの値を作るかで決まる）
+
+type F func(x int) int
+
+func Apply(f F, x int) int {
+    return f(x) + f(x + 1)
+}
+
+func Inc(k int) F {
+    return (x) => x + k
+}

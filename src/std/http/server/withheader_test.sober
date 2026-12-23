@@ -1,0 +1,29 @@
+package server
+
+// WithHeader: 任意ヘッダの列の末尾に足し、ほかのフィールドと元の列はそのまま
+
+import "std/http"
+
+// r の任意ヘッダを "名前=値;" で繋いだ列（無ければ "-"）
+func fieldsOf(r Response) string {
+    fs := r.headers
+    if fs == nil {
+        return "-"
+    }
+    mut s := ""
+    for f <- fs.list {
+        s = "${s}${f.name}=${f.value};"
+    }
+    return s
+}
+
+func TestWithHeader() {
+    r0 := Delayed(5, Status(http.OK))
+    r := WithHeader(r0, "Allow", "GET, HEAD")
+    assert(fieldsOf(r) == "Allow=GET, HEAD;", fieldsOf(r))
+    assert(r.status == http.OK && r.delay == 5 && len(r.body) == 0)
+    r2 := WithHeader(r, "X-Id", "7")
+    assert(fieldsOf(r2) == "Allow=GET, HEAD;X-Id=7;", fieldsOf(r2))
+    // 元のレスポンスは変わらない
+    assert(fieldsOf(r0) == "-" && fieldsOf(r) == "Allow=GET, HEAD;")
+}

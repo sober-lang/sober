@@ -1,4 +1,4 @@
-@@full	813d6b029ffdab21	2954	90271
+@@full	e65e27b7a0767e3d	2936	89948
 @head	f8baced12d9b12b9	0	368
 const Files	c1d96cd15f0cea7f	3	135
 const SigVer	f7a9f76ef076f6d0	3	136
@@ -9,7 +9,7 @@ func TestP384Der	c3a49b0a3e0815ac	11	445
 func TestP384P1363	2b992667173ae694	11	452
 func bytesCat	7b47767a68cddec7	49	1681
 func pad	3495645c194b812a	48	1646
-func run	68ca764c4f0f68f6	168	5603
+func run	c371ef9b14a348b6	165	5500
 func unhex	e7aa976ed6d8366f	10	449
 type WFile	7d6e7704c885999b	3	160
 type WGroup	cc43165c3f8bd12a	4	210

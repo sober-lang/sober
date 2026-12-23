@@ -1,7 +1,7 @@
 package utf8
 
 // 検査済みの UTF-8 のビュー（View — 全体を 1 回検査すれば、文字境界で切った部分列は検査し直さずに string にできる）。
-// UTF-8 の妥当性の検査そのもの（Valid / IndexInvalid / BadUtf8）は std/strings、`string(b)` の裏方は std/internal/utf8
+// UTF-8 の妥当性の検査そのもの（Valid / IndexInvalid / MalformedUtf8）は std/strings、`string(b)` の裏方は std/internal/utf8
 
 import "std/iter"
 import "std/task"
@@ -9,6 +9,11 @@ import "std/strings"
 
 // 棄てた案: 非公開の型view（構築は塞げるが型の名前が書けず、Viewを受け渡す関数が書けない — フィールドの読みはどちらでも塞げない）。
 // 再訪条件: 可視性の細分（構築のみ私有）が入ったら封を外す
+
+// Str の添字が文字の境界でない（バイト列そのものは正しい UTF-8。pos = 境界でない側の添字）
+type NotCharBoundary error {
+    pos int
+}
 
 // 中身が有効なUTF-8と検査済みのバイト列（型つき証人）。作れるのはCheckだけ: 非公開の型の封のフィールドsealがあるので外からはcompositeに
 // 書けない（部分リテラルは拒否・sealed の値は外で書けない）。型は公開（引数の型に utf8.View と書ける — json.Doc と同じ形）。
@@ -23,8 +28,8 @@ type View struct {
 type sealed struct {
 }
 
-// b 全体を検査して View にする（不正なら最初の不正なシーケンスの位置の BadUtf8 — string(b) と同じ位置）
-@errors(strings.BadUtf8)
+// b 全体を検査して View にする（不正なら最初の不正なシーケンスの位置の strings.MalformedUtf8 — string(b) と同じ位置）
+@errors(strings.MalformedUtf8)
 @effects(block)
 func Check(b []byte) (View, error?) {
     // 短い入力で先頭が ASCII なら ASCII の頭を先に読み（HTTP の頭・JSON の字句などは全部 ASCII — IndexInvalid の呼び出しと SSE2 の前置きの
@@ -40,7 +45,7 @@ func Check(b []byte) (View, error?) {
         indexInvalidPar(b)
     }
     if at >= 0 {
-        return View{}, strings.BadUtf8{pos: at}
+        return View{}, strings.MalformedUtf8{pos: at}
     }
     return View{b: b, seal: sealed{}}, nil
 }
@@ -75,16 +80,16 @@ func boundary(v View, p int) bool {
     return p == 0 || p == len(v.b) || (p > 0 && p < len(v.b) && int(v.b[p]) & 192 != 128)
 }
 
-// v の [s, i) を検査し直さずに string にする。s と i が文字境界でなければ strings.BadUtf8{pos: 境界でない側}（範囲外の添字は slice と同じく panic）
-@errors(strings.BadUtf8)
+// v の [s, i) を検査し直さずに string にする。s と i が文字境界でなければ NotCharBoundary{pos: 境界でない側}（範囲外の添字は slice と同じく panic）
+@errors(NotCharBoundary)
 @effects()
 func Str(v View, s int, i int) (string, error?) {
     sub := v.b[s:i]
     if !boundary(v, s) {
-        return "", strings.BadUtf8{pos: s}
+        return "", NotCharBoundary{pos: s}
     }
     if !boundary(v, i) {
-        return "", strings.BadUtf8{pos: i}
+        return "", NotCharBoundary{pos: i}
     }
     return bytesToString(sub), nil
 }

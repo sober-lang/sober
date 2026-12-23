@@ -90,7 +90,7 @@ func pkOutClass(name string) string {
 func TestPkits() {
     d, err := json.Parse(bytes(get(Vectors, "testdata/x509/pkits/vectors.json")))
     assert(err == nil)
-    if err != nil {
+    if d == nil {
         return
     }
     items, ierr := json.Items(d, json.Root(d))
@@ -159,7 +159,8 @@ func errName(e error?) string {
     case NotYetValid{}: "NotYetValid"
     case UnknownAuthority{}: "UnknownAuthority"
     case NameMismatch{}: "NameMismatch"
-    case BadSignature{}: "BadSignature"
+    case SignatureMismatch{}: "SignatureMismatch"
+    case MalformedSignature{}: "MalformedSignature"
     case Unsupported{}: "Unsupported"
     case ConstraintViolated{}: "ConstraintViolated"
     }
@@ -339,7 +340,7 @@ func pemDer(s string) []byte {
 func TestLimbo() {
     d, err := json.Parse(bytes(get(Limbo, "testdata/x509/limbo/limbo.json")))
     assert(err == nil)
-    if err != nil {
+    if d == nil {
         return
     }
     f, derr := json.Decode[LFile](d, json.Root(d))

@@ -1,0 +1,12 @@
+package main
+
+// incrbuild の列 testdata/incrfnu（a → b と b2 → a2 を格納場所を共有して順に）: 2つのプログラムは同じ関数を呼び、名前付き関数型の値の
+// ラムダの捕捉の形だけが違う。Fの値のenvの型は形のunionなので、Fを受けるpackageの束はプログラムごとに違う
+
+import "testdata/incrfnu/fx"
+
+func main() {
+    k := 7
+    println(testdata.incrfnu.fx.Apply((x) => x * k, 3))
+    println(testdata.incrfnu.fx.Apply(testdata.incrfnu.fx.Inc(k), 1))
+}

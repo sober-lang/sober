@@ -1,0 +1,332 @@
+package lower
+
+import "std/iter"
+import "x86"
+
+// 彩色の段: 置き場の段の値 × ブロックのreg / memから部分区間の鎖を作り直し、regの部分区間に始まりの順の貪欲で色を付ける。
+// 制約: 呼び出しを跨ぐ汎用の部分区間はcallee-savedだけ（置き場の段が呼び出しの点ごとに数える）・r11を作業に使う命令に触れる部分区間はr11以外。
+// 冷たい呼び出しだけを跨ぐ部分区間は10本ぜんぶ（callee-savedを先に — 呼び手が前後で退避する）。
+// 部分区間は置き場の段の最終の表（e.r2s）の1本ずつ。置き場の段は、ブロックの中の生きている範囲を、kの続くブロックへ生きたまま渡り、置き場が同じで、
+// 呼び出しを跨ぐかどうかも同じなら1本につないで渡す（置き場の段は跨ぐ区間と跨がない区間をブロックごとに別に数える。つなぐと、跨がないブロックでもcallee-savedを要る）。
+// 鎖の隣どうしの格納場所の違いは、解決のフェーズ（xSplitMoves）が辺で移す。割る点を e.cuts に、割れた値を e.sv に足す。
+// 置き場の段は、区間の始まりの点ごとのregの数をレジスタの数以下に保つ。クラスが1つなら、始まりの順の貪欲は必ず色を付ける。
+// 呼び出しを跨ぐ部分区間とr11の制約があると付かないことがある（付かなかった部分区間はmemに落として数える）。候補でない値（float）の部分区間は初期解の置き場のまま色を付ける
+
+// 部分区間と格納場所を決める（e.r2sp = spillした部分区間・used = 使ったレジスタ）
+func xRa2Take(st mut St, e mut xF, used mut []int, r2 mut Ra2P) {
+    xRa2Pieces(mut e)
+    bad := xRa2Paint(mut e, mut used)
+    xRa2Coal(mut st, mut e, mut used, mut r2)
+    if st.raChk {
+        mut out := mut []byte{}
+        xPutName(mut st, mut out, e.f)
+        println("ra2c", "${string(freeze(out)) catch "?"} pieces=${e.npc} spill=${len(e.r2sp)} fail=${bad}")
+    }
+}
+
+// e.r2s から候補の値の部分区間の鎖を作る（regの印は e.r2m に。1 = reg）。割る点と割れた値を e.cuts・e.sv へ
+func xRa2Pieces(e mut xF) {
+    n := len(e.r2s) / 2
+    nv := e.nv
+    mut isC := mut []int{}
+    xFill(mut isC, nv, 0)
+    for i <- iter.Range(0, n) {
+        isC[e.r2s[2 * i] >> 32] = 1
+    }
+    // e.r2m を「1 = reg」の印に置き直す（候補でない部分区間は初期解のまま。汎用のクラスの候補でない部分区間は無い — remat・畳む値は区間を持たない）
+    mut rg := mut []int{}
+    for q <- iter.Range(0, e.npc) {
+        rg = append(rg, if e.ivS[q] >= 0 && e.fcls[e.pv[q]] != 0 && q < len(e.r2i) && e.r2i[q] == 0 { 1 } else { 0 })
+    }
+    for v <- iter.Range(0, nv) {
+        if isC[v] == 1 {
+            mut q := e.pnx[v]
+            while q >= 0 {
+                nx := e.pnx[q]
+                e.ivS[q] = -1
+                e.ivE[q] = -1
+                e.pnx[q] = -1
+                q = nx
+            }
+            e.pnx[v] = -1
+            e.ivS[v] = -1
+            e.ivE[v] = -1
+        }
+    }
+    mut cuts := mut []int{}
+    mut sv := mut []int{}
+    for j <- iter.Range(0, len(e.sv)) {
+        if isC[e.sv[j]] == 0 {
+            sv = append(sv, e.sv[j])
+        }
+    }
+    mut i := 0
+    while i < n {
+        v := e.r2s[2 * i] >> 32
+        mut last := -1
+        while i < n && (e.r2s[2 * i] >> 32) == v {
+            f := e.r2s[2 * i] & 7
+            s := e.r2s[2 * i + 1] >> 32
+            t := e.r2s[2 * i + 1] & 4294967295
+            if last >= 0 {
+                q := e.npc
+                e.ivS = append(e.ivS, s)
+                e.ivE = append(e.ivE, t)
+                e.pnx = append(e.pnx, -1)
+                e.pv = append(e.pv, v)
+                e.pwt = append(e.pwt, 0)
+                e.porig = append(e.porig, v)
+                rg = append(rg, f & 1)
+                cuts = append(cuts, e.ivE[last])
+                e.pnx[last] = q
+                e.npc = q + 1
+                last = q
+            } else {
+                e.ivS[v] = s
+                e.ivE[v] = t
+                rg[v] = f & 1
+                last = v
+            }
+            i += 1
+        }
+        if e.pnx[v] >= 0 {
+            sv = append(sv, v)
+        }
+    }
+    e.sv = sv
+    for j <- iter.Range(0, len(e.cuts)) {
+        cuts = append(cuts, e.cuts[j])
+    }
+    xSortInts(mut cuts)
+    mut cu := mut []int{}
+    for j <- iter.Range(0, len(cuts)) {
+        if j == 0 || cuts[j - 1] != cuts[j] {
+            cu = append(cu, cuts[j])
+        }
+    }
+    e.cuts = cu
+    e.r2m = rg
+}
+
+// regの部分区間に始まりの順（同じ始まりは番号の順）で色を付け、memの部分区間を e.r2sp に積む。色の付かなかった数を返す
+func xRa2Paint(e mut xF, used mut []int) int {
+    np := e.npc
+    e.loc = mut []int{}
+    xFill(mut e.loc, np, xSpill)
+    for j <- iter.Range(0, 32) {
+        e.aB = append(e.aB, j * 8)
+        e.aC = append(e.aC, 8)
+        e.aN = append(e.aN, 0)
+    }
+    xFill(mut e.aL, 32 * 8, 0)
+    mut maxp := 0
+    for q <- iter.Range(0, np) {
+        if e.ivS[q] > maxp {
+            maxp = e.ivS[q]
+        }
+    }
+    mut cnt := mut []int{}
+    xFill(mut cnt, maxp + 2, 0)
+    mut nr := 0
+    for q <- iter.Range(0, np) {
+        if e.ivS[q] >= 0 && e.r2m[q] == 1 {
+            cnt[e.ivS[q] + 1] = cnt[e.ivS[q] + 1] + 1
+            nr += 1
+        }
+    }
+    for p <- iter.Range(0, maxp + 1) {
+        cnt[p + 1] = cnt[p + 1] + cnt[p]
+    }
+    mut ord := mut []int{}
+    xFill(mut ord, nr, 0)
+    for q <- iter.Range(0, np) {
+        if e.ivS[q] >= 0 && e.r2m[q] == 1 {
+            ord[cnt[e.ivS[q]]] = q
+            cnt[e.ivS[q]] = cnt[e.ivS[q]] + 1
+        }
+    }
+    // 呼び出しを跨ぐ部分区間を持つ値と、その辺の相手（実引数 ↔ 仮引数）は、跨がない部分区間でもcallee-savedを先に試す（境目での付け替えを減らす）
+    e.r2x = mut []int{}
+    xFill(mut e.r2x, e.nv, 0)
+    for h <- iter.Range(0, nr) {
+        q := ord[h]
+        if e.fcls[e.pv[q]] == 0 && xCrossCall(mut e, q) {
+            e.r2x[e.pv[q]] = 1
+        }
+    }
+    for v <- iter.Range(0, e.nv) {
+        if e.r2x[v] == 1 {
+            xRa2Mark(mut e, e.hP[v])
+            xRa2Mark(mut e, e.hA1[v])
+            xRa2Mark(mut e, e.hA2[v])
+        }
+    }
+    // free の [32, 64) と [64] は予約（xPrioPickが読む: 戻り辺の実引数を置いたレジスタを、まだ置いていない運搬値の仮引数のために後回しにする）
+    mut free := mut []int{}
+    xFill(mut free, 65, 0)
+    mut done := mut []int{}
+    xFill(mut done, e.nv, 0)
+    mut bad := 0
+    for h <- iter.Range(0, nr) {
+        v := ord[h]
+        if xIsReg(e.loc[v]) {
+            // 前の部分区間と同じレジスタを先に付けた
+            continue
+        }
+        r := xPrioPick(mut e, mut free, v)
+        if v < e.nv {
+            done[v] = 1
+            if free[64] != 0 && e.hdB[v] >= 0 {
+                for j <- iter.Range(0, 32) {
+                    if free[32 + j] == v + 1 {
+                        free[32 + j] = 0
+                        free[64] = free[64] - (1 << j)
+                    }
+                }
+            }
+        }
+        if r >= 0 {
+            xPrioPlace(mut e, mut used, r, v)
+            // 同じ値の続く部分区間（呼び出しを跨ぐかどうかで割れたもの）にも r が合えば、ここで同じ色を付ける（境目のコピーを出さない）。
+            // 合わない所で止め、残りは始まりの順で付ける
+            mut q1 := e.pnx[v]
+            while q1 >= 0 && e.r2m[q1] == 1 && !xIsReg(e.loc[q1]) && e.fcls[e.pv[q1]] == 0 && xPrioFits(mut e, r, q1) && (r != x86.R11 || !xTouchR11(mut e, q1)) && (mcCalleeSaved(r) || !xCrossCall(mut e, q1)) {
+                xPrioPlace(mut e, mut used, r, q1)
+                q1 = e.pnx[q1]
+            }
+            q := e.hP[e.pv[v]]
+            if q >= 0 && e.hdB[q] >= 0 && done[q] == 0 && e.ivS[q] >= 0 && e.r2m[q] == 1 {
+                if free[32 + r] == 0 {
+                    free[64] = free[64] + (1 << r)
+                }
+                free[32 + r] = q + 1
+            }
+        } else {
+            r2 := xRa2Repair(mut e, v)
+            if r2 >= 0 {
+                xPrioPlace(mut e, mut used, r2, v)
+            } else {
+                bad += 1
+                e.r2m[v] = 0
+            }
+        }
+    }
+    // 付け直しで先客を動かしたレジスタも数える
+    for q <- iter.Range(0, np) {
+        if e.ivS[q] >= 0 && e.r2m[q] == 1 && xIsReg(e.loc[q]) {
+            used[xLocVal(e.loc[q])] = 1
+        }
+    }
+    for q <- iter.Range(0, np) {
+        if e.ivS[q] >= 0 && e.r2m[q] == 0 {
+            e.r2sp = append(e.r2sp, q)
+        }
+    }
+    return bad
+}
+
+// 値vの印が0なら2にする（呼び出しを跨ぐ値の辺の相手）
+func xRa2Mark(e mut xF, v int) {
+    if v >= 0 && e.r2x[v] == 0 {
+        e.r2x[v] = 2
+    }
+}
+
+// 部分区間vが置けるレジスタか（組・呼び出しを跨ぐならcallee-saved・r11の制約）
+func xRa2Allowed(e mut xF, r int, v int) bool {
+    fl := e.fcls[e.pv[v]] != 0
+    n := if fl { e.nx } else if xCrossCall(mut e, v) { xNCallee } else { e.ng }
+    for j <- iter.Range(0, n) {
+        rj := if fl { mcAllocFpr(j) } else { mcAllocGpr(j) }
+        if rj == r {
+            return fl || r != x86.R11 || !xTouchR11(mut e, v)
+        }
+    }
+    return false
+}
+
+// レジスタrの列から部分区間wを外す
+func xRa2Del(e mut xF, r int, w int) {
+    base := e.aB[r]
+    mut m := 0
+    for q <- iter.Range(0, e.aN[r]) {
+        x := e.aL[base + q]
+        if x != w {
+            e.aL[base + m] = x
+            m += 1
+        }
+    }
+    e.aN[r] = m
+}
+
+// 色の付かなかった部分区間vの付け直し: vが置けるレジスタrのうち、vと重なる先客のどれもが別のレジスタへ移れるものを探し、先客を移してrを返す。
+// 移せるrが無ければ、動かしたものを元に戻して -1
+func xRa2Repair(e mut xF, v int) int {
+    fl := e.fcls[e.pv[v]] != 0
+    n := if fl { e.nx } else if xCrossCall(mut e, v) { xNCallee } else { e.ng }
+    s := e.ivS[v]
+    t := e.ivE[v]
+    for j <- iter.Range(0, n) {
+        r := if fl { mcAllocFpr(j) } else { mcAllocGpr(j) }
+        if !xRa2Allowed(mut e, r, v) {
+            continue
+        }
+        mut occ := mut []int{}
+        for q <- iter.Range(0, e.aN[r]) {
+            w := e.aL[e.aB[r] + q]
+            if xOverlap(mut e, w, s, t) {
+                occ = append(occ, w)
+            }
+        }
+        for i <- iter.Range(0, len(occ)) {
+            xRa2Del(mut e, r, occ[i])
+        }
+        mut moved := mut []int{}
+        mut ok := true
+        for i <- iter.Range(0, len(occ)) {
+            w := occ[i]
+            mut to := -1
+            wf := e.fcls[e.pv[w]] != 0
+            nw := if wf { e.nx } else { e.ng }
+            for k <- iter.Range(0, nw) {
+                rk := if wf { mcAllocFpr(k) } else { mcAllocGpr(k) }
+                if ok && to < 0 && rk != r && xRa2Allowed(mut e, rk, w) && xPrioFits(mut e, rk, w) {
+                    to = rk
+                }
+            }
+            if ok && to >= 0 {
+                xRa2Ins(mut e, to, w)
+                moved = append(moved, to)
+            } else {
+                ok = false
+            }
+        }
+        if ok {
+            return r
+        }
+        for i <- iter.Range(0, len(moved)) {
+            xRa2Del(mut e, moved[i], occ[i])
+        }
+        for i <- iter.Range(0, len(occ)) {
+            xRa2Ins(mut e, r, occ[i])
+        }
+    }
+    return -1
+}
+
+// 部分区間wをレジスタrに置く（列が満杯なら、末尾へ倍の枠を取り直す — xPrioPlaceと同じ）
+func xRa2Ins(e mut xF, r int, w int) {
+    if e.aN[r] == e.aC[r] {
+        nb := len(e.aL)
+        for j <- iter.Range(0, 2 * e.aC[r]) {
+            e.aL = append(e.aL, 0)
+        }
+        for j <- iter.Range(0, e.aN[r]) {
+            e.aL[nb + j] = e.aL[e.aB[r] + j]
+        }
+        e.aB[r] = nb
+        e.aC[r] = 2 * e.aC[r]
+    }
+    xPrioInsert(mut e, r, w)
+    e.loc[w] = xLocReg(r)
+}

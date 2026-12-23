@@ -1,0 +1,80 @@
+package pg
+
+// 認証の失敗の公開のラベル: TLS で PLUS が無い → ChannelBindingMissing（緩和ありなら通る）・SCRAM が無い → UnsupportedAuthMethod{10}・
+// server-final の署名の不一致 → ServerSignatureMismatch・e= と形の誤り → ProtocolViolation（ベクタ = testdata/pg/scram.txt）
+
+import "std/base64"
+import "std/internal/pgwire"
+import "std/strings"
+
+@embed("testdata/pg/scram.txt")
+const authVectors = map[string]string{}
+
+func authVec(name string, key string) string {
+    all := authVectors["testdata/pg/scram.txt"]
+    text := if all != nil { all } else { "" }
+    mut in := false
+    for line <- strings.Split(text, "\n") {
+        if strings.HasPrefix(line, "case ") {
+            in = line == "case ${name}"
+        } else if in {
+            if strings.HasPrefix(line, "${key} ") {
+                return strings.TrimPrefix(line, "${key} ")
+            }
+        }
+    }
+    assert(false, "no ${key} in ${name}")
+    return ""
+}
+
+func authLabel(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case ChannelBindingMissing{}: "ChannelBindingMissing"
+    case UnsupportedAuthMethod{code}: "UnsupportedAuthMethod ${code}"
+    case ServerSignatureMismatch{}: "ServerSignatureMismatch"
+    case ProtocolViolation{}: "ProtocolViolation"
+    case ErrorResponse{}: "ErrorResponse"
+    default: "other"
+    }
+}
+
+func startLabel(mechs []string, onTls bool, allow bool) string {
+    _, _, e := internal.pgwire.ScramStart(mechs, onTls, []byte{1, 2, 3}, allow, "", "pencil", []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18})
+    return if e == nil { "nil" } else { authLabel(classify(scramStartErr(e))) }
+}
+
+func TestAuthStartLabels() {
+    scramOnly := []string{"SCRAM-SHA-256"}
+    assert(startLabel(scramOnly, true, false) == "ChannelBindingMissing", "tls without plus")
+    assert(startLabel(scramOnly, true, true) == "nil", "tls without plus, allowed")
+    assert(startLabel([]string{}, false, false) == "UnsupportedAuthMethod 10", "no scram")
+    assert(startLabel([]string{"SCRAM-SHA-1"}, true, false) == "UnsupportedAuthMethod 10", "unknown mechanism")
+}
+
+// server-first まで進めた状態で server-final を data にした時のラベル
+func finalLabel(data string) string {
+    cn, _ := base64.Decode(authVec("plain", "cnonce"))
+    s0, _, _ := internal.pgwire.ScramStart([]string{"SCRAM-SHA-256"}, false, []byte{}, false, "", authVec("plain", "password"), cn)
+    mut s := s0
+    _, e1 := internal.pgwire.ScramContinue(mut s, bytes(authVec("plain", "server-first")))
+    assert(e1 == nil, "server-first")
+    e := scramFinal(mut s, bytes(data))
+    return if e == nil { "nil" } else { authLabel(classify(e)) }
+}
+
+func TestAuthFinalLabels() {
+    assert(finalLabel(authVec("plain", "server-final")) == "nil", "right signature")
+    // 形は正しいが別の交換の署名
+    assert(finalLabel(authVec("plain-y", "server-final")) == "ServerSignatureMismatch", "wrong signature")
+    assert(finalLabel("e=invalid-proof") == "ProtocolViolation", "e=")
+    assert(finalLabel("x=1") == "ProtocolViolation", "unknown attribute")
+}
+
+func TestAuthOtherLabels() {
+    assert(authLabel(classify(UnsupportedAuthMethod{code: 5})) == "UnsupportedAuthMethod 5", "md5")
+    // パスワードの誤りはサーバの ErrorResponse で届き、そのまま
+    we := classify(ErrorResponse{code: "28P01", message: "", detail: "", constraint: "", hint: ""})
+    assert(authLabel(we) == "ErrorResponse", "wrong password")
+    assert(stateOf(we) == "28P01", "wrong password code")
+}

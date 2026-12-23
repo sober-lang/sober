@@ -267,7 +267,7 @@ type PoolLimit panic
 func Fixed() int
 ```
 
-taskの固定費（バイト）: 入場でtaskごとに宣言や見積もりへ足す量。チャンクの頭のページとスタックの1ページで、ランタイムの配置から決まる。プールの天井を「入れたいtaskの数 × 1本の宣言」で決めるときは、宣言にこの値を足して掛ける（net.Serveの天井 = conns × (budget + Fixed())）
+taskの固定費（バイト）: 入場でtaskごとに宣言や見積もりへ足す量。チャンクの頭のページとスタックの1ページで、ランタイムの配置から決まる。プールの天井を「入れたいtaskの数 × 1本の宣言」で決めるときは、宣言にこの値を足して掛ける（net.Serveの conns: は、接続ごとに子1本の分も見て conns × (budget + Fixed()) × 2 にワーカーの作業の分を足す）
 
 ## MarkFailed
 
@@ -339,7 +339,7 @@ domainの合計の行（Ledger().domains — [language.md 11 節](../language.md
 
 - `waiting` — 今 Await で待っている呼び出しの数
 - `maxWait` — 待ったAwaitの到着から入るまでの最大（ns — 読むと0に戻るウィンドウの値・maxWaitと同じ流儀）
-- `expired` — 待ちの上限が来て io.Expired で返った回数の累計
+- `expired` — 本体を当てずに終わった待ちの回数の累計（待ちの上限の io.Timeout と、包む task.Run の期限の io.Expired）
 - `poisoned` — 本体が死んで毒になった domain の数の累計
 
 ## LogView
@@ -445,10 +445,15 @@ func SpawnIn[T](s Scope, pool Pool, g func() T, budget int?) (Handle[T]?, error?
 ```sober
 type Local struct {
     blk []int
+    seal localSeal
 }
 ```
 
-ワーカーローカルストレージのハンドル（region-domain-pool.md 4d節 — task.NewLocalが作る）: ワーカーごとにTを1つ持ち、task.Leaseのウィンドウに貸す。中身はNewLocalを呼んだregionに住むimmの列（regionの規則がそのまま効く — 外へ出すと列ごとコピーされる〔別のストレージ — 観測は同じ・遅いだけ〕）。子taskへはimmのデータとして捕獲で渡る。ゼロ値は何も指さない偽物（同一性の種類 — NewLocalだけが作る）。型引数を持たない: ストレージのTはmutの列（pool.Scratch）を持つstructで、型引数に置けない（[language.md 25 節](../language.md) — 型引数はコピーできる型）。T の同一性は loader が型の名前から焼いた指紋で Lease ごとに照合する（違えば panic(LocalType{}) — 呼び手の契約違反）
+ワーカーローカルストレージのハンドル（region-domain-pool.md 4d節 — task.NewLocalが作る）: ワーカーごとにTを1つ持ち、task.Leaseのウィンドウに貸す。中身はNewLocalを呼んだregionに住むimmの列（regionの規則がそのまま効く — 外へ出すと列ごとコピーされる〔別のストレージ — 観測は同じ・遅いだけ〕）。子taskへはimmのデータとして捕獲で渡る。値を作れるのはNewLocalだけ（同一性の種類 — ゼロ値もリテラルも外では書けない）。型引数を持たない: ストレージのTはmutの列（pool.Scratch）を持つstructで、型引数に置けない（[language.md 25 節](../language.md) — 型引数はコピーできる型）。T の同一性は loader が型の名前から焼いた指紋で Lease ごとに照合する（違えば panic(LocalType{}) — 呼び手の契約違反）
+
+フィールド:
+
+- `seal` — 封（外では欄つきのリテラルを書けない — 指紋の語を合わせた偽の blk は、LeaseTake・LeaseAttach が blk の外を読み書きする）
 
 ## LocalType
 
@@ -484,7 +489,7 @@ type Domain[S] struct {
 }
 ```
 
-domain — 直列化された共有状態（[language.md 11 節](../language.md)「domain」）: 状態 S を 1 つ持ち、Update / Read / Await の本体を 1 つずつ当てる。捕獲でき、関数の実引数にできる。scope の値・task の結果・チャネルのペイロードにはできない（札・handle と同じ側 — 作った scope の出口で状態ごと消える）
+domain — 直列化された共有状態（[language.md 11 節](../language.md)「domain」）: 状態 S を 1 つ持ち、Update / Read / Await の本体を 1 つずつ当てる。捕獲でき、関数の実引数にできる。作った scope の値・task の結果にはできない（作った scope の出口で状態ごと消える）。チャネルは、作った scope か内側の scope で作った物にだけ送れる
 
 ## NewDomain
 
@@ -516,11 +521,11 @@ gの値をコピーして返す（状態は変えない）。gの約束はUpdate
 ## Await
 
 ```sober
-@errors(io.Expired)
+@errors(io.Timeout, io.Expired)
 @effects(nondet)
 func Await[S, R](d Domain[S], f func(st mut S) R, when func(st S) bool, wait int?) (R, error?)
 ```
 
-when が真になるまで待ってから f を当てる（待つ呼び出しは来た順に入る）。wait = 待ちの上限（省略なら NewDomain の wait）。when の約束は f と同じ。待ちが上限（か囲む task.Run の期限）を越えたら io.Expired
+when が真になるまで待ってから f を当てる（待つ呼び出しは来た順に入る）。wait = 待ちの上限（省略なら NewDomain の wait）。R に、ゼロ値を持たない型（関数値・union）は含められない。when の約束は f と同じ。待ちが上限を越えたら io.Timeout（待ち直す余地がある）・囲む task.Run の期限が過ぎていたら io.Expired（期限の後の Await は待たずに io.Expired を返す — io.Timeout で待ち直す輪は、期限の後に io.Expired で抜ける）
 
-失敗のラベル: `io.Expired`
+失敗のラベル: `io.Timeout`・`io.Expired`

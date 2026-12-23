@@ -16,6 +16,11 @@ func route(r http.server.Request) http.server.Response {
     return http.server.Delayed(200, http.server.Text("late"))
 }
 
+// 接続1本に答える（呼び出しの点が3つあるので、ServeConn の展開を1つにまとめる）
+func app(c net.Conn, t http.server.Table) error? {
+    return http.server.ServeConn(c, t)
+}
+
 func label(e error?) string {
     return switch e {
     case nil: "ok"
@@ -58,12 +63,13 @@ func run() (string, error?) {
         for c <- net.Dial(addr)? {
             for sc <- net.Accept(l)? {
                 net.Send(c, bytes(req))?
-                _, _ = task.Run((s task.Scope) => label(http.server.ServeConn(sc, route)), deadline: 400 * task.MS)
+                t := http.server.NewTable(handler: route)
+                _, _ = task.Run((s task.Scope) => label(app(sc, t)), deadline: 400 * task.MS)
                 break
             }
             println("no deadline in reach: ${reply(c)}")
         }
-        // 期限: 接続の期限50 ms < 待ち200 ms — レスポンスは出ず、ServeConnはio.Expired。客（別のtask）は2件目のリクエストを待ちの途中に別の切片で送る
+        // 期限: 接続の期限50 ms < 待ち200 ms — レスポンスは出ず、ServeConnはio.Expired。クライアント（別のtask）は2件目のリクエストを待ちの途中に別の切片で送る
         // （後のリクエストは満了の後にしか読まれない — ServeConnは受けではなく満了の待ちの中で期限を迎える）
         _, _ = task.Run((s task.Scope) => {
             h := task.Spawn(s, () => client2(addr))
@@ -86,7 +92,8 @@ func run() (string, error?) {
 // 接続の期限 50 ms で 1 本の接続を ServeConn する（io.Expired で返る）
 func serveDeadline(l net.Listener) (string, error?) {
     for sc <- net.Accept(l)? {
-        _, _ = task.Run((s task.Scope) => label(http.server.ServeConn(sc, route)), deadline: 50 * task.MS)
+        t := http.server.NewTable(handler: route)
+        _, _ = task.Run((s task.Scope) => label(app(sc, t)), deadline: 50 * task.MS)
         break
     }
     return "", nil
@@ -137,8 +144,9 @@ func orphan(addr string) int {
 }
 
 func serveOne(addr string) error? {
+    t := http.server.NewTable(handler: route)
     for sc <- net.Dial(addr)? {
-        _ = http.server.ServeConn(sc, route)
+        _ = app(sc, t)
         break
     }
     return nil

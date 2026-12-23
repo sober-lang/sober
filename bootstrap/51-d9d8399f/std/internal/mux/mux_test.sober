@@ -1,0 +1,874 @@
+package mux
+
+// 子が積んだバイト列を接続のtaskが到着の順に取り出す。待ち（空の列で眠り、子のPostで起きる）・期限・溜めの返却
+
+import "std/os"
+import "std/task"
+
+func fresh() []int {
+    mut r := mut []int{}
+    while len(r) < Words {
+        r = append(r, 0)
+    }
+    return freeze(r)
+}
+
+func pat(sid int, n int) []byte {
+    mut b := mut []byte{}
+    while len(b) < n {
+        b = append(b, byte((sid * 7 + len(b)) % 251))
+    }
+    return freeze(b)
+}
+
+func same(a []byte, b []byte) bool {
+    if len(a) != len(b) {
+        return false
+    }
+    mut i := 0
+    while i < len(a) {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+// 列の順と欄（taskなしの積みと取り出し）
+func TestOrder() {
+    rec := fresh()
+    m := Of(rec)
+    assert(None(Take(m)))
+    assert(Post(m, Resp, 1, pat(1, 10), -1) == Ok)
+    assert(Post(m, End, 3, []byte{}, -1) == Ok)
+    assert(Post(m, Resp, 5, pat(5, Max), -1) == Ok)
+    assert(Post(m, Resp, 5, pat(5, Max + 1), -1) == TooLong)
+    s1 := Take(m)
+    assert(Kind(s1) == Resp && Sid(s1) == 1 && Len(s1) == 10 && same(Bytes(s1), pat(1, 10)))
+    Free(m, s1)
+    s2 := Take(m)
+    assert(Kind(s2) == End && Sid(s2) == 3 && Len(s2) == 0)
+    Free(m, s2)
+    s3 := Take(m)
+    assert(Sid(s3) == 5 && same(Bytes(s3), pat(5, Max)))
+    Free(m, s3)
+    assert(None(Take(m)))
+    assert(PoolUse() == 0)
+}
+
+// 子が積み、接続のtaskが待って受ける。ストリームごとの中身と本数が合い、溜めが全部戻る
+func TestChildren() {
+    rec := fresh()
+    m := Of(rec)
+    n := 40
+    got, e := task.Run((s task.Scope) => {
+        mut i := 1
+        while i <= n {
+            sid := i * 2 + 1
+            slot := i - 1
+            _ = task.Spawn(s, () => {
+                _ = Post(m, Resp, sid, pat(sid, sid * 37 % 3000), slot)
+                _ = Post(m, End, sid, []byte{}, -1)
+                0
+            })
+            i += 1
+        }
+        mut ends := 0
+        mut bad := 0
+        mut resp := 0
+        while ends < n {
+            sg := Take(m)
+            if None(sg) {
+                assert(WaitSig(m) == Ok)
+            } else {
+                if Kind(sg) == End {
+                    ends += 1
+                } else {
+                    resp += 1
+                    if !same(Bytes(sg), pat(Sid(sg), Sid(sg) * 37 % 3000)) {
+                        bad += 1
+                    }
+                }
+                Free(m, sg)
+            }
+        }
+        resp * 1000 + bad
+    })
+    assert(e == nil)
+    assert(got == n * 1000)
+    assert(PoolUse() == 0)
+    assert(PoolPeak() >= 1)
+}
+
+// 誰も積まなければ期限で切れる
+func TestExpire() {
+    rec := fresh()
+    m := Of(rec)
+    r, e := task.Run((s task.Scope) => {
+        WaitSig(m)
+    }, deadline: 20 * task.MS)
+    _ = e
+    assert(r == Expired)
+}
+
+// 枠: 同じ枠の応答は、前の応答がFreeされるまで次のPostが待つ（列に同じ枠の応答は1つまで）
+func TestSlotWait() {
+    rec := fresh()
+    m := Of(rec)
+    r, e := task.Run((s task.Scope) => {
+        _ = task.Spawn(s, () => {
+            mut k := 0
+            while k < 3 {
+                _ = Post(m, Resp, 7, pat(k, 100 + k), 4)
+                k += 1
+            }
+            _ = Post(m, End, 7, []byte{}, -1)
+            0
+        })
+        mut seen := 0
+        mut bad := 0
+        mut ends := 0
+        while ends < 1 {
+            sg := Take(m)
+            if None(sg) {
+                assert(WaitSig(m) == Ok)
+            } else {
+                if Kind(sg) == Resp {
+                    if !same(Bytes(sg), pat(seen, 100 + seen)) {
+                        bad += 1
+                    }
+                    seen += 1
+                    // Freeの前は、子は次の応答を積めない
+                    os.Sleep(20)
+                    nx := Take(m)
+                    if !None(nx) {
+                        if Kind(nx) == Resp {
+                            bad += 100
+                        } else {
+                            ends += 1
+                        }
+                        Free(m, nx)
+                    }
+                } else {
+                    ends += 1
+                }
+                Free(m, sg)
+            }
+        }
+        seen * 1000 + bad
+    }, deadline: 5000 * task.MS)
+    assert(e == nil)
+    assert(r == 3000)
+    assert(PoolUse() == 0)
+}
+
+// 溜め: 上限を越える子の積みは、空くまで待ってから進む。最大は上限を越えない
+func TestPoolWait() {
+    SetPoolCap(4)
+    rec := fresh()
+    m := Of(rec)
+    n := 12
+    r, e := task.Run((s task.Scope) => {
+        mut i := 0
+        while i < n {
+            sid := i
+            _ = task.Spawn(s, () => {
+                _ = Post(m, Resp, sid, pat(sid, 500), -1)
+                0
+            })
+            i += 1
+        }
+        mut got := 0
+        mut bad := 0
+        while got < n {
+            sg := Take(m)
+            if None(sg) {
+                assert(WaitSig(m) == Ok)
+            } else {
+                if !same(Bytes(sg), pat(Sid(sg), 500)) {
+                    bad += 1
+                }
+                got += 1
+                os.Sleep(2)
+                Free(m, sg)
+            }
+        }
+        got * 1000 + bad
+    }, deadline: 5000 * task.MS)
+    assert(e == nil)
+    assert(r == n * 1000)
+    assert(PoolCap() == 4)
+    assert(PoolPeak() <= 4 && PoolPeak() >= 1)
+    assert(PoolUse() == 0)
+}
+
+// 溜めの空きを待つ子は必ず起きる（返す側は待ち手が居るときだけ鍵を取る — 待つ側は列に積んでから空きを見直すので取りこぼさない）。
+// 上限1チャンクに、大きい組の積みを子40本から同時に出し、受け手は取ったらすぐ返す（返しと待ちが詰まって交互に起きる）。15周
+func TestPoolWaitWake() {
+    SetPoolCap(1)
+    mut round := 0
+    mut ok := 0
+    while round < 15 {
+        rec := fresh()
+        m := Of(rec)
+        n := 40
+        r, e := task.Run((s task.Scope) => {
+            mut i := 0
+            while i < n {
+                sid := i
+                _ = task.Spawn(s, () => {
+                    _ = Post(m, Resp, sid, pat(sid, 600), -1)
+                    0
+                })
+                i += 1
+            }
+            mut got := 0
+            while got < n {
+                sg := Take(m)
+                if None(sg) {
+                    assert(WaitSig(m) == Ok)
+                } else {
+                    got += 1
+                    Free(m, sg)
+                }
+            }
+            got
+        }, deadline: 5000 * task.MS)
+        if e == nil && r == n {
+            ok += 1
+        }
+        round += 1
+    }
+    assert(ok == 15)
+    assert(PoolPeak() <= 1)
+    assert(PoolUse() == 0)
+}
+
+// 溜めの上限は箱（task.Ledger().cap — 根の天井）の1/8をチャンクの大きさで割った数（256〜2^20）
+func TestPoolCapBox() {
+    bx := task.Ledger().cap
+    mut want := bx >> 17
+    if want < 256 {
+        want = 256
+    }
+    if want > 1048576 {
+        want = 1048576
+    }
+    assert(PoolCap() == want)
+}
+
+// 子の終わりを兼ねる合図を積んだ後の死は、死んだ枠のビットを立てない（枠はその合図の消費で空き、別のストリームに使い回される）。
+// 終わりの合図の前の死は今どおり立てる。本体は両方の子の合図を待ってから出口へ行く。本体が出口に着いた後に子が死ぬと、後から走る兄弟の積みは
+// 孤児として断られる（-125）ので、待たないと子の走る順で結果が変わる
+func TestDieAfterFin() {
+    rec := fresh()
+    m := Of(rec)
+    _, e := task.Run((s task.Scope) => {
+        ta, ra := task.NewChannel[int](cap: 1)
+        tb, rb := task.NewChannel[int](cap: 1)
+        DieNext(m, 3, 0)
+        _ = task.Spawn(s, (o) => {
+            _ = PostWhole(m, 7, pat(7, 5), pat(8, 9), 3)
+            task.Send(o, 1)
+            xs := []int{1}
+            xs[len(pat(7, 5))]
+        }, give: ta)
+        DieNext(m, 4, 0)
+        _ = task.Spawn(s, (o) => {
+            _ = Post(m, Head, 9, pat(9, 5), 4)
+            task.Send(o, 1)
+            xs := []int{1}
+            xs[len(pat(9, 5))]
+        }, give: tb)
+        _ = task.Recv(ra)
+        _ = task.Recv(rb)
+        0
+    })
+    assert(e != nil)
+    assert(TakeDead(m, 0) == 16)
+    mut n := 0
+    mut sg := Take(m)
+    while !None(sg) {
+        if Kind(sg) == Whole {
+            assert(HeadLen(sg) == 5 && Len(sg) == 14 && Slot(sg) == 3 && Sid(sg) == 7)
+            b := Bytes(sg)
+            assert(same(b[0:5], pat(7, 5)) && same(b[5:14], pat(8, 9)))
+        }
+        Free(m, sg)
+        n += 1
+        sg = Take(m)
+    }
+    assert(n == 2)
+    assert(PoolUse() == 0)
+}
+
+// バイト列の写し出し（Bytes・AppendAt・TakeBlob）が、長さの境界（0・1・小さいチャンクの上限480の前後・Max・塊の複数のチャンク）で中身を変えない
+func TestCopyOutBounds() {
+    rec := fresh()
+    m := Of(rec)
+    ns := []int{0, 1, 479, 480, 481, 4096, Max}
+    for n <- ns {
+        assert(Post(m, Resp, 3, pat(3, n), -1) == Ok)
+        sg := Take(m)
+        assert(Len(sg) == n && same(Bytes(sg), pat(3, n)))
+        mut d := mut []byte{byte(9)}
+        AppendAt(mut d, sg, 0, n)
+        assert(len(d) == n + 1 && d[0] == byte(9) && same(freeze(d)[1:n + 1], pat(3, n)))
+        if n > 2 {
+            mut e := mut []byte{}
+            AppendAt(mut e, sg, 1, n - 2)
+            assert(same(freeze(e), pat(3, n)[1:n - 1]))
+        }
+        Free(m, sg)
+    }
+    bs := []int{0, 1, 480, 481, Max, Max + 1, 3 * Max + 7}
+    for n <- bs {
+        h := PutBlob(pat(5, n))
+        assert(h != 0)
+        assert(same(TakeBlob(h), pat(5, n)))
+    }
+    assert(PoolUse() == 0)
+}
+
+// 要求の塊の持ち主: DieNextで渡した小さいチャンク1つの塊は、子がViewBlobで写さずに参照し、子のtaskの終わり（死んでも・参照しないで終わっても）に溜めへ返る。
+// 参照している間に他の塊が溜めを使い回しても中身は変わらない。大きい塊はTakeBlobと同じく写して返す
+func TestBlobOwn() {
+    rec := fresh()
+    m := Of(rec)
+    ns := []int{0, 1, 480, 481, 4096}
+    for n <- ns {
+        h := PutBlob(pat(5, n))
+        assert(h != 0)
+        _, e := task.Run((s task.Scope) => {
+            DieNext(m, 3, h)
+            _ = task.Spawn(s, () => {
+                b := ViewBlob(h)
+                assert(PoolUse() == (if n <= 480 { 1 } else { 0 }))
+                mut i := 0
+                while i < 4 {
+                    assert(same(TakeBlob(PutBlob(pat(6 + i, n))), pat(6 + i, n)))
+                    i += 1
+                }
+                assert(same(b, pat(5, n)))
+                0
+            })
+            0
+        })
+        assert(e == nil)
+        assert(PoolUse() == 0)
+    }
+    // 参照してから死ぬ・参照せずに死ぬ
+    ks := []int{0, 1}
+    for k <- ks {
+        h := PutBlob(pat(7, 40))
+        _, e := task.Run((s task.Scope) => {
+            DieNext(m, 4, h)
+            _ = task.Spawn(s, () => {
+                xs := []int{1}
+                b := if k == 0 { ViewBlob(h) } else { []byte{} }
+                xs[len(b) + 2 * k]
+            })
+            0
+        })
+        assert(e != nil)
+        assert(TakeDead(m, 0) == 16)
+        assert(PoolUse() == 0)
+    }
+}
+
+// 協調形（SOBER_WORKERS=1 — ゲートの既定）では、子を先に走らせて親を止める配置が無く、直の列は使われない。
+// 直の受けのテストはM:Nでだけ検査する（scripts/unittest.shがSOBER_WORKERS=4で別に走らせる）
+// 記録の直の列の頭の位置（頭8 + 枠 Slots × 2 + 死んだ枠のビット2 — rtのMX_DHEAD）
+const dHead = 8 + 2 * Slots + 2
+
+func coop() bool {
+    w, _ := os.Getenv("SOBER_WORKERS")
+    return w != nil && w == "1"
+}
+
+// 直の受け: 子を今ここで先に走らせる配置（net_op 5の行き先-2）で、子が待たずに終われば、子の終わりを兼ねる合図は直の列に積まれる。
+// 取り出しは列を先に見るので、同じ枠の中の順（Headを列へ・RespEndを直の列へ）は崩れない。直の列の合図の後に子が死んでも、死んだ枠のビットは立たない。
+// 配置は負荷によって効かないことがある（子が縮退する）ので、直の列が使われた回が出るまで繰り返す
+func TestDirectOrder() {
+    if coop() {
+        return
+    }
+    mut used := false
+    mut i := 0
+    while !used && i < 50 {
+        used = directOrderOnce()
+        i += 1
+    }
+    assert(used)
+}
+
+// 1回分（結果 = 直の列が使われた。使われなかった回は取り出すだけ）
+func directOrderOnce() bool {
+    rec := fresh()
+    m := Of(rec)
+    _, e := task.Run((s task.Scope) => {
+        _ = sysNetOp(5, 0 - 2, 0, 0)
+        DieNext(m, 2, 0)
+        // 子1: Headを直接のキューへ積んでから待つ（独立したtaskへ切り替わり、Headは通常のキューへ繋がれる）。RespEndは通常のキューへ。
+        // 子2は待たずに走り切るので、Wholeは直接のキューに残る。取り出しは通常のキューを先に見る（ミュータント166: 直接のキューを先に取ると順が変わる）
+        h1 := task.Spawn(s, () => {
+            _ = Post(m, Head, 5, pat(5, 4), 2)
+            os.Sleep(2)
+            _ = Post(m, RespEnd, 5, pat(6, 3), 2)
+            0
+        })
+        // 子2のpanicでscopeが子1を取り消さないよう、子1の終わりを待ってから子2を生む
+        _ = task.Try(h1)
+        _ = sysNetOp(5, 0 - 2, 0, 0)
+        DieNext(m, 3, 0)
+        _ = task.Spawn(s, () => {
+            _ = PostWhole(m, 7, pat(7, 5), pat(8, 9), 3)
+            xs := []int{1}
+            xs[len(pat(7, 5))]
+        })
+        0
+    })
+    assert(e != nil)
+    used := rec[dHead] != 0
+    if !used {
+        _ = TakeDead(m, 0)
+        mut g := Take(m)
+        while !None(g) {
+            Free(m, g)
+            g = Take(m)
+        }
+        return false
+    }
+    assert(TakeDead(m, 0) == 0)
+    mut ks := mut []int{}
+    mut sg := Take(m)
+    ks = append(ks, Kind(sg))
+    Free(m, sg)
+    // 列が空で直の列にだけ合図がある間も、待ちはすぐ返る
+    w, _ := task.Run((s task.Scope) => WaitSig(m), deadline: 500 * task.MS)
+    assert(w == Ok)
+    sg = Take(m)
+    while !None(sg) {
+        ks = append(ks, Kind(sg))
+        if Kind(sg) == Whole {
+            b := Bytes(sg)
+            assert(HeadLen(sg) == 5 && same(b[0:5], pat(7, 5)) && same(b[5:14], pat(8, 9)))
+        }
+        Free(m, sg)
+        sg = Take(m)
+    }
+    assert(len(ks) == 3 && ks[0] == Head && ks[1] == RespEnd && ks[2] == Whole)
+    assert(rec[dHead] == 0)
+    assert(PoolUse() == 0)
+    return true
+}
+
+// 直の受け: 子の終わりを兼ねない合図は、昇格前でも列へ積む（子が後で待って昇格し、残りの合図を列へ積んでも順が崩れない）。
+// 配置が効いた回（spawnから戻った時点で子のHeadが積まれていて、続く子の終わりの合図が直の列に入った）が出るまで繰り返す
+func TestDirectPromote() {
+    if coop() {
+        return
+    }
+    mut used := false
+    mut i := 0
+    while !used && i < 50 {
+        used = directPromoteOnce()
+        i += 1
+    }
+    assert(used)
+}
+
+func directPromoteOnce() bool {
+    rec := fresh()
+    m := Of(rec)
+    r, e := task.Run((s task.Scope) => {
+        _ = sysNetOp(5, 0 - 2, 0, 0)
+        DieNext(m, 2, 0)
+        _ = task.Spawn(s, () => {
+            _ = Post(m, Head, 5, pat(5, 4), 2)
+            os.Sleep(2)
+            _ = Post(m, RespEnd, 5, pat(6, 3), 2)
+            0
+        })
+        // 子が先に走って待った（独立したtaskへ切り替わった）なら、Headは積まれている（切り替えで直接のキューから通常のキューへ繋がれる）
+        first := rec[1] != 0 || rec[dHead] != 0
+        _ = sysNetOp(5, 0 - 2, 0, 0)
+        DieNext(m, 3, 0)
+        _ = task.Spawn(s, () => {
+            _ = PostWhole(m, 7, pat(7, 5), pat(8, 9), 3)
+            0
+        })
+        if first { 1 } else { 0 }
+    })
+    assert(e == nil)
+    used := r == 1 && rec[dHead] != 0
+    mut ks := mut []int{}
+    mut sg := Take(m)
+    while !None(sg) {
+        ks = append(ks, Kind(sg))
+        Free(m, sg)
+        sg = Take(m)
+    }
+    if used {
+        assert(len(ks) == 3 && ks[0] == Head && ks[1] == RespEnd && ks[2] == Whole)
+    }
+    assert(PoolUse() == 0)
+    return used
+}
+
+// 直の受けと枠の数え: 昇格前の子でも、終わりを兼ねない応答は、枠の前の応答が消費されていなければ直の列に積まずに待つ（待つ点で昇格し、親が先へ進む）。
+// 終わりを兼ねる応答は枠の数えを見ずに直の列へ積む（その後に同じ枠へのメッセージは来ない）。直の列に積んだ応答も枠に数え、消費で数えが0に戻る（同じ枠の次の子が積める）
+func TestDirectSlot() {
+    rec := fresh()
+    m := Of(rec)
+    r, e := task.Run((s task.Scope) => {
+        _ = sysNetOp(5, 0 - 2, 0, 0)
+        DieNext(m, 2, 0)
+        _ = task.Spawn(s, () => {
+            _ = Post(m, Resp, 5, pat(5, 4), 2)
+            _ = Post(m, Resp, 5, pat(4, 2), 2)
+            _ = Post(m, RespEnd, 5, pat(6, 3), 2)
+            0
+        })
+        mut bad := 0
+        sg := Take(m)
+        if None(sg) || Kind(sg) != Resp {
+            bad += 1
+        }
+        // 前の応答を消費するまで、子の2つ目の（終わりを兼ねない）応答は積まれない
+        if !None(Take(m)) {
+            bad += 10
+        }
+        Free(m, sg)
+        mut kinds := 0
+        mut done := false
+        while !done {
+            g := Take(m)
+            if None(g) {
+                assert(WaitSig(m) == Ok)
+            } else {
+                kinds = kinds * 10 + Kind(g)
+                done = Kind(g) == RespEnd
+                Free(m, g)
+            }
+        }
+        // 残りは 2つ目の Resp → RespEnd の順
+        if kinds != Resp * 10 + RespEnd {
+            bad += 1000
+        }
+        // 終わりを兼ねる応答は、前の応答の消費を待たずに直の列へ積まれる（子は待たずに終わる）。直の列はワーカーが複数のときだけ使う
+        if !coop() {
+            _ = sysNetOp(5, 0 - 2, 0, 0)
+            DieNext(m, 2, 0)
+            _ = task.Spawn(s, () => {
+                _ = Post(m, Resp, 11, pat(5, 4), 2)
+                _ = Post(m, RespEnd, 11, pat(6, 3), 2)
+                0
+            })
+            h1 := Take(m)
+            h2 := Take(m)
+            if None(h1) || Kind(h1) != Resp || None(h2) || Kind(h2) != RespEnd {
+                bad += 10000
+            }
+            if !None(h1) {
+                Free(m, h1)
+            }
+            if !None(h2) {
+                Free(m, h2)
+            }
+            // 2つ目として積んだ終わりの応答もスロットに数える: 2つとも消費すると数えは0に戻る
+            if RecWord(rec, 8 + 2 * 2) != 0 {
+                bad += 100000
+            }
+        }
+        mut k := 0
+        while k < 2 {
+            sid := 7 + k * 2
+            _ = sysNetOp(5, 0 - 2, 0, 0)
+            DieNext(m, 2, 0)
+            _ = task.Spawn(s, () => {
+                _ = Post(m, RespEnd, sid, pat(7, 3), 2)
+                0
+            })
+            g2 := Take(m)
+            if None(g2) || Kind(g2) != RespEnd {
+                bad += 100
+            } else {
+                Free(m, g2)
+            }
+            k += 1
+        }
+        bad
+    }, deadline: 3000 * task.MS)
+    assert(e == nil && r == 0)
+    assert(PoolUse() == 0)
+}
+
+// 溜めの組の境目: 中身が組の上限ちょうどと1バイト越えの合図（組は512 B〜16 KiBの2の冪）。同じ大きさの合図を8本同時に持ってから
+// 中身を照合する（小さすぎる組から取ると、隣のチャンクの頭か中身を書き潰す）
+func TestPoolClassEdge() {
+    sizes := []int{0, 1, 480, 481, 992, 993, 2016, 2017, 4064, 4065, 8160, 8161, Max - 1, Max}
+    mut bad := 0
+    mut si := 0
+    while si < len(sizes) {
+        n := sizes[si]
+        rec := fresh()
+        m := Of(rec)
+        mut i := 0
+        while i < 8 {
+            assert(Post(m, Resp, si * 16 + i, pat(si * 16 + i, n), -1) == Ok)
+            i += 1
+        }
+        mut held := mut []Sig{}
+        while len(held) < 8 {
+            sg := Take(m)
+            assert(!None(sg))
+            held = append(held, sg)
+        }
+        mut j := 0
+        while j < len(held) {
+            sg := held[j]
+            if Len(sg) != n || !same(Bytes(sg), pat(Sid(sg), n)) {
+                bad += 1
+            }
+            j += 1
+        }
+        j = 0
+        while j < len(held) {
+            Free(m, held[j])
+            j += 1
+        }
+        si += 1
+    }
+    assert(bad == 0)
+    assert(PoolUse() == 0)
+}
+
+// 溜めの予算は全部の組で分け合う: 上限1チャンク（16 KiB = 最小の組32本分）に、組0〜4の合図6本（1 + 1 + 2 + 4 + 8 + 16 = 32単位）が
+// ちょうど同時に収まる（大きすぎる組から取ると収まらず、受け手が6本を待ったまま期限になる）。満ちている間は最大の組の合図が待ち、
+// 小さい組の返しで起きる
+func TestPoolClassShare() {
+    SetPoolCap(1)
+    rec := fresh()
+    m := Of(rec)
+    sizes := []int{100, 200, 481, 993, 2017, 4065}
+    r, e := task.Run((s task.Scope) => {
+        mut i := 0
+        while i < len(sizes) {
+            sid := i
+            _ = task.Spawn(s, () => {
+                _ = Post(m, Resp, sid, pat(sid, sizes[sid]), -1)
+                0
+            })
+            i += 1
+        }
+        mut held := mut []Sig{}
+        while len(held) < len(sizes) {
+            sg := Take(m)
+            if None(sg) {
+                assert(WaitSig(m) == Ok)
+            } else {
+                held = append(held, sg)
+            }
+        }
+        mut bad := 0
+        mut j := 0
+        while j < len(held) {
+            if !same(Bytes(held[j]), pat(Sid(held[j]), sizes[Sid(held[j])])) {
+                bad += 1
+            }
+            j += 1
+        }
+        _ = task.Spawn(s, () => {
+            _ = Post(m, Resp, 9, pat(9, 8161), -1)
+            0
+        })
+        os.Sleep(5)
+        early := !None(Take(m))
+        j = 0
+        while j < len(held) {
+            Free(m, held[j])
+            j += 1
+        }
+        mut big := Take(m)
+        while None(big) {
+            assert(WaitSig(m) == Ok)
+            big = Take(m)
+        }
+        if Sid(big) != 9 || !same(Bytes(big), pat(9, 8161)) {
+            bad += 1
+        }
+        Free(m, big)
+        if early {
+            bad += 100
+        }
+        len(held) * 1000 + bad
+    }, deadline: 5000 * task.MS)
+    assert(e == nil)
+    assert(r == len(sizes) * 1000)
+    assert(PoolPeak() <= 1)
+    assert(PoolUse() == 0)
+}
+
+// ワーカーごとのキャッシュのあふれと補充: 全部の組の合図を一度に多く持ってから返す（組ごとの本数の上限を越えて溜めへ一括で返る）。
+// 2周目は溜めから一括で取ってキャッシュへ積む。中身が合い、溜めが全部戻る（キャッシュの分は使っている量の報告から引く）
+func TestPoolCacheSpill() {
+    sizes := []int{100, 900, 1900, 4000, 8000, 16000}
+    mut round := 0
+    mut bad := 0
+    while round < 2 {
+        rec := fresh()
+        m := Of(rec)
+        n := 360
+        r, e := task.Run((s task.Scope) => {
+            mut i := 0
+            while i < n {
+                sid := i
+                _ = task.Spawn(s, () => {
+                    _ = Post(m, Resp, sid, pat(sid, sizes[sid % len(sizes)]), -1)
+                    0
+                })
+                i += 1
+            }
+            mut held := mut []Sig{}
+            while len(held) < n {
+                sg := Take(m)
+                if None(sg) {
+                    assert(WaitSig(m) == Ok)
+                } else {
+                    held = append(held, sg)
+                }
+            }
+            mut b := 0
+            mut j := 0
+            while j < len(held) {
+                sg := held[j]
+                if !same(Bytes(sg), pat(Sid(sg), sizes[Sid(sg) % len(sizes)])) {
+                    b += 1
+                }
+                Free(m, sg)
+                j += 1
+            }
+            b
+        }, deadline: 5000 * task.MS)
+        assert(e == nil)
+        bad += r
+        round += 1
+    }
+    assert(bad == 0)
+    assert(PoolUse() == 0)
+}
+
+// 記録の持ち主（接続のtask）が自分で同じ枠へ応答を続けて積む（入場できずに縮退した子が接続のtaskの上で走る形）: 前の応答を消費するのは
+// 持ち主だけなので、待たずに積めて、列に2つ並ぶ。Freeで枠の数えは0へ戻る
+func TestOwnerSlot() {
+    rec := fresh()
+    m := Of(rec)
+    r, e := task.Run((s task.Scope) => {
+        DieNext(m, 4, 0)
+        a := Post(m, Resp, 9, pat(9, 300), 4)
+        b := Post(m, RespEnd, 9, pat(10, 200), 4)
+        mut k := 0
+        mut sg := Take(m)
+        while !None(sg) {
+            k = k * 10 + Kind(sg)
+            Free(m, sg)
+            sg = Take(m)
+        }
+        (if a == Ok && b == Ok { 1 } else { 0 }) * 100 + k
+    }, deadline: 2000 * task.MS)
+    assert(e == nil)
+    assert(r == 100 + Resp * 10 + RespEnd)
+    assert(rec[8 + 4 * 2] == 0)
+    assert(PoolUse() == 0)
+}
+
+// 持ち主は溜めの空きを待たない: 溜めが尽きていればFullを返し、枠の死んだビットを立て（接続のtaskがストリームを閉じる）、shedに数える
+func TestOwnerPoolFull() {
+    SetPoolCap(1)
+    rec := fresh()
+    m := Of(rec)
+    sh0 := task.Ledger().shed
+    r, e := task.Run((s task.Scope) => {
+        DieNext(m, 5, 0)
+        a := Post(m, Head, 3, pat(3, 16000), 5)
+        b := Post(m, Resp, 3, pat(4, 16000), 5)
+        c := Post(m, End, 3, []byte{}, 5)
+        d := TakeDead(m, 0)
+        sg := Take(m)
+        Free(m, sg)
+        (if a == Ok && b == Full && c == Full { 1 } else { 0 }) * 1000 + d
+    }, deadline: 2000 * task.MS)
+    assert(e == nil)
+    assert(r == 1000 + 32)
+    assert(rec[8 + 5 * 2] == 0)
+    assert(task.Ledger().shed == sh0 + 2)
+    assert(PoolUse() == 0)
+}
+
+// 参照の合図（PostRef）: 写さずに範囲を持ち、取り出しの写し（Bytes・AppendAt）は範囲から読む。溜めの数えは長さの組の量（Maxなら
+// 16 KiBのチャンク1つ分 — 最小のチャンク1つではない。Maxを越える範囲は16 KiBのチャンクの数ぶん）で、Freeで戻る。世代の語の下位16ビットが変わるとStale
+func TestPostRef() {
+    rec := fresh()
+    m := Of(rec)
+    src := pat(4, RefMax)
+    mut gw := mut []int{7}
+    gen := addrn(gw) | (7 << 48)
+    mut s0 := 0
+    while s0 < 4 {
+        RefGen(m, s0, gen)
+        s0 += 1
+    }
+    ns := []int{0, 1, 479, 480, 481, 4096, Max, Max + 1, 3 * Max, RefMax}
+    for n <- ns {
+        assert(PostRef(m, 3, sysAddr(src), n, 0) == Ok)
+        sg := Take(m)
+        assert(Kind(sg) == Resp && Sid(sg) == 3 && Len(sg) == n && IsRef(sg) && !Stale(sg))
+        assert(same(Bytes(sg), pat(4, n)))
+        if n > 2 {
+            mut e := mut []byte{byte(9)}
+            AppendAt(mut e, sg, 1, n - 2)
+            assert(same(freeze(e)[1:n - 1], pat(4, n)[1:n - 1]))
+        }
+        Free(m, sg)
+    }
+    assert(PoolUse() == 0)
+    // 4本のMaxの参照（枠0〜3）は、写す合図と同じく16 KiBのチャンク4つ分に数える
+    mut k := 0
+    while k < 4 {
+        assert(PostRef(m, 5, sysAddr(src), Max, k) == Ok)
+        k += 1
+    }
+    assert(PoolUse() == 4)
+    mut sgs := mut []int{}
+    k = 0
+    while k < 4 {
+        sgs = append(sgs, Take(m).at)
+        k += 1
+    }
+    gw[0] = 8
+    for a <- sgs {
+        sg := Sig{at: a}
+        assert(Stale(sg) && same(Bytes(sg), src[0:Max]))
+        Free(m, sg)
+    }
+    assert(PoolUse() == 0)
+    // Maxを越える参照は、写せば要る16 KiBのチャンクの数ぶん（Max + 1 = 2つ・RefMax = 5つ）
+    assert(PostRef(m, 6, sysAddr(src), Max + 1, 0) == Ok && PoolUse() == 2)
+    assert(PostRefEnd(m, 7, sysAddr(src), RefMax, 1) == Ok && PoolUse() == 7)
+    k = 0
+    while k < 2 {
+        sg := Take(m)
+        assert(IsRef(sg) && same(Bytes(sg), src[0:Len(sg)]))
+        Free(m, sg)
+        k += 1
+    }
+    assert(PoolUse() == 0)
+    // 参照でない合図は、IsRefもStaleも偽
+    assert(Post(m, Resp, 3, pat(3, 10), -1) == Ok)
+    sg := Take(m)
+    assert(!IsRef(sg) && !Stale(sg))
+    Free(m, sg)
+    assert(PostRef(m, 3, sysAddr(src), RefMax + 1, 0) == TooLong && PostRefEnd(m, 3, sysAddr(src), RefMax + 1, 0) == TooLong && PostRef(m, 3, sysAddr(src), 1, -1) == TooLong)
+}

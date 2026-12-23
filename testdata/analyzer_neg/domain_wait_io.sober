@@ -1,0 +1,80 @@
+package main
+
+// domainの本体から呼ぶ関数の中で接続を開き、返事を待つ。相手の子taskは、返事の前に同じdomainを読む
+
+import "std/net"
+import "std/task"
+
+type C struct {
+    n int
+}
+
+func askE(port int) (int, error?) {
+    mut got := 0
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        net.Send(c, bytes("q"))?
+        for b <- net.Recv(c)? {
+            got += len(b)
+            break
+        }
+    }
+    return got, nil
+}
+
+func ask(port int) int {
+    n, e := askE(port)
+    if e != nil {
+        return -1
+    }
+    return n
+}
+
+func reply(c net.Conn, n int) error? {
+    for b <- net.Recv(c)? {
+        net.Send(c, bytes("r${n}"))?
+        break
+    }
+    return nil
+}
+
+func serveOne(l net.Listener, d task.Domain[C]) error? {
+    for c <- net.Accept(l)? {
+        n := task.Read(d, (st C) => st.n)
+        reply(c, n)?
+        break
+    }
+    return nil
+}
+
+func run(inside bool) error? {
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        r, e := task.Run((s) => {
+            d := task.NewDomain(s, C{n: 7})
+            h := task.Spawn(s, () => {
+                if inside {
+                    task.Update(d, (st mut C) => {
+                        st.n = ask(port)
+                        st.n
+                    })
+                } else {
+                    v := ask(port)
+                    task.Update(d, (st mut C) => {
+                        st.n = v
+                        st.n
+                    })
+                }
+            })
+            _ = serveOne(l, d)
+            task.Join(h)
+        })
+        println("${inside} ${r} ${e == nil}")
+    }
+    return nil
+}
+
+func main() {
+    _ = run(false)
+    println("inside")
+    _ = run(true)
+}

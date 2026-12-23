@@ -1,0 +1,14 @@
+package tls
+
+import "std/crypto/pem"
+
+// ゼロ値の Config（証明書のチェーンが空）は、待ち受けを開く前に断る
+func TestZeroConfigServe() {
+    e := Serve("127.0.0.1:0", Config{}, (c) => nil)
+    bad := switch e {
+    case nil: false
+    case crypto.pem.Bad{}: true
+    default: false
+    }
+    assert(bad)
+}

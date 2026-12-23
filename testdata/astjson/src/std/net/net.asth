@@ -1,16 +1,18 @@
-@@full	46976da9f2954fe6	10523	313060
+@@full	9d586fb1685ab6af	11082	329473
 @head	e0bb8fddbb94f850	19	1639
 const evIn	fcb94c623e3303a2	1	44
 const evOut	f2e9227ea46ee614	1	45
 func Accept	55eb8bca0a9e543d	68	2288
-func Dial	6750365b9893a288	96	3367
+func Dial	8dadbdfcb04009bd	98	3487
 func Flush	dc135f5fcf7b7b66	17	596
-func Listen	6e46b244c93663ff	117	3991
-func Port	dc669115f1cb8d23	40	1320
+func Listen	e1d5607ceebf0861	24	990
+func ListenOn	fa6156bce76b60ed	111	3647
+func Port	ffdcaa116548930e	7	330
+func PortOn	00b190f5c57170fd	39	1282
 func Put	19280c3d1dfd31af	24	842
-func Recv	84d5fbbe34c6f811	183	5847
+func Recv	96119fa0284c998d	203	6435
 func Send	29cc5ea7fe9057bc	98	3223
-func Serve	222c57ecd9da61b8	35	1397
+func Serve	19df3034d2079a19	43	1729
 func Waiting	169f4bf07dc3ad56	14	615
 func connWait	ab4c2f75119353b3	70	2429
 func connectFd	729590413db9a2d3	164	5674
@@ -19,6 +21,7 @@ func dialSa	7fbfce61b9b9472f	25	871
 func giveConn	96e0518cbaaae60f	18	750
 func interleave	e3d79b596f98c9db	93	3101
 func ipSa	7b03f20469549b94	24	836
+func listenErr	216a2d8d6c5cd082	22	1050
 func sa4	1d8277a6da61047c	50	1541
 func sa6	82b18a947b560e31	95	3114
 func secAfter	63ba2b138969d9a9	64	2230
@@ -28,9 +31,11 @@ func secOpen	3ccb608001aa5408	23	910
 func secSend	1a39a8201aa52c85	44	1556
 func sockaddr	01fbac42c0ffc833	55	1927
 func zoneIndex	2141fe8a1cd47d6b	219	6667
-type Bad	c46bc68f4fa91a27	1	64
+type AddrInUse	e6ac70abed28be42	2	121
 type Conn	4d593b80b88b328b	2	101
 type Listener	fdf1946beded3413	3	169
+type MalformedAddr	d12d43f385d2f47d	2	125
+type MalformedHostName	25bccd190ffea638	2	129
 type WaitView	9a20971b91f2a4b8	3	171
 type connRes	5cb8ed9d469b2ec8	3	165
 type netSeal	4475c92572fa033c	1	69

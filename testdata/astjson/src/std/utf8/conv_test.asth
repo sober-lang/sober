@@ -1,5 +1,5 @@
-@@full	9141761b09c1baa1	1126	37436
+@@full	82a0515e793c3d48	1126	37442
 @head	72819a36e2f203e0	0	264
 func TestStringConvAsciiFast	d1e1feecdd041ee4	105	3437
-func convAgrees	3d732cd4cd436a47	38	1408
+func convAgrees	a447b9490fe81fda	38	1414
 func same	c78af3db5a17c237	39	1313

@@ -288,7 +288,9 @@ func buildEpPoll(st mut St) {
     n := urSys(mut st, sysNr(mut st, "SYS_EPOLL_WAIT"), []int{load(mut st, rp, EP_FD), evs, if maxev == -1 { iconst(mut st, EP_MAXEV) } else { maxev }, tmo})
     frRec(mut st, FK_EPWAIT, n, tmo)
     // 今を読み直す（uring.soberのenterの後と同じ — スリープの明けにウェイクアップするtaskの時刻）
-    store(mut st, globaladdr(mut st, st.wkG), WK_NOW, tscOp(mut st))
+    nw := tscOp(mut st)
+    store(mut st, wk, WK_NOW, nw)
+    rdlFresh(mut st, wk, nw)
     // 待つ間に満ちた時計の表の待ち手を起こす（ringのパスのenterの後と同じ）
     if st.rtTmrFire != -1 {
         _ = call(mut st, st.rtTmrFire, list0(mut st))
@@ -577,10 +579,11 @@ func fdWaitRing(st mut St, rg int) {
     store(mut st, itop(mut st, me), TC_IORES, iconst(mut st, IO_PENDING))
     store(mut st, wk, WK_NETW, urAdd(mut st, load(mut st, wk, WK_NETW), 1))
     dlv := dlWait(mut st, rg, UR_DLQ, me, IO_PENDING, st.rtTaskWait)
-    r := load(mut st, itop(mut st, me), TC_IORES)
+    r0 := load(mut st, itop(mut st, me), TC_IORES)
     if dlFn(st.rtD3) != 0 {
         dlUnlink(mut st, me, dlv)
     }
+    r := if st.stopOn { stopPollRes(mut st, me, r0) } else { r0 }
     if st.orphOn {
         orphLeave(mut st, me)
     }

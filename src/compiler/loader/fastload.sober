@@ -79,10 +79,10 @@ func hasEmbed(t ast.Tree) bool {
 }
 
 // 速い経路（ok = false なら load で回し直す）
-func fastLoad(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSink) (Program, bool) {
+func fastLoad(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSink, ss mut SrcSink) (Program, bool) {
     mut vals := mut []PvHead{}
     mut p := Program{}
-    why := if fastHeads(m, fsm, sm, pc, mut sink, mut vals) { asmHeads(mut vals, m.mod, mut p) } else { "-" }
+    why := if fastHeads(m, fsm, sm, pc, mut sink, mut vals, mut ss) { asmHeads(mut vals, m.mod, mut p) } else { "-" }
     if why == "" {
         Stage("f-fin")
         mut cf := mut []string{}
@@ -105,17 +105,19 @@ func fastLoad(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut Pc
 }
 
 // 発見と値の照らし・仕上げ直し（全 package の値の頭を vals へ — false なら load で回し直す）
-func fastHeads(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSink, vals mut []PvHead) bool {
+func fastHeads(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSink, vals mut []PvHead, ss mut SrcSink) bool {
     main := "main"
     entryIsFile := if fsm { !isDir(m.entry) } else { has(m.files, m.entry) }
     mut ps := mut []FlPkg{}
     mut raws := mut [][]ast.Tree{}
     // main
-    mfs := if entryIsFile { []string{m.entry} } else { dirFiles(m, fsm, sm, m.entry) }
+    mdl := if entryIsFile { DirList{[]string{m.entry}, "", ""} } else { dirFilesL(m, fsm, sm, m.entry) }
+    srcPut(mut ss, mdl.dir, false, mdl.key)
+    mfs := mdl.files
     if len(mfs) == 0 {
         return false
     }
-    if !flPkg(m, fsm, sm, pc, main, mfs, false, mut sink, mut ps, mut raws) {
+    if !flPkg(m, fsm, sm, pc, main, mfs, false, mut sink, mut ps, mut raws, mut ss) {
         return false
     }
     mut nm0 := if ps[0].hit { 0 } else { 1 }
@@ -147,11 +149,13 @@ func fastHeads(m Manifest, fsm bool, sm map[string]string, pc PCache, sink mut P
         }
         for p <- freeze(pending) {
             seen = append(seen, p)
-            fs := dirFiles(m, fsm, sm, p)
+            dl := dirFilesL(m, fsm, sm, p)
+            srcPut(mut ss, dl.dir, false, dl.key)
+            fs := dl.files
             if len(fs) == 0 || depOf(m.mod, p) >= 0 {
                 return false
             }
-            if !flPkg(m, fsm, sm, pc, p, fs, isStd(p), mut sink, mut ps, mut raws) {
+            if !flPkg(m, fsm, sm, pc, p, fs, isStd(p), mut sink, mut ps, mut raws, mut ss) {
                 return false
             }
             nm0 = nm0 + (if ps[len(ps) - 1].hit { 0 } else { 1 })
@@ -305,8 +309,15 @@ func flRebuild(m Manifest, fsm bool, sm map[string]string, pc PCache, k int, ps 
     mut raw := raws[k]
     if len(raw) != len(ps[k].files) {
         mut rr := mut []ast.Tree{}
-        for f <- ps[k].files {
-            t, pp, perr := parseFile(m, fsm, sm, f, ps[k].std, 0, pc)
+        for i <- iter.Range(0, len(ps[k].files)) {
+            f := ps[k].files[i]
+            // 鍵を取った後に替わった中身は使わない（全体の経路で回し直す）
+            src, ok := readSrc(m, fsm, sm, f, ps[k].std)
+            kk := pcKey(src)
+            if !ok || kk.a != ps[k].ka[i] || kk.b != ps[k].kb[i] {
+                return false
+            }
+            t, pp, _, perr := parseSrcC(src, f, ps[k].std, 0, pc)
             if perr != nil {
                 return false
             }
@@ -489,14 +500,18 @@ func flVisit(ims [][]int, k int, vis mut []bool, out mut []int) {
 }
 
 // package 1 つのファイルを読み、鍵を組んで値を引く（当たらなければ parse — 木を返す）
-func flPkg(m Manifest, fsm bool, sm map[string]string, pc PCache, path string, files []string, std bool, sink mut PcSink, ps mut []FlPkg, raws mut [][]ast.Tree) bool {
+// 鍵に使った中身を ss に積む（速い経路の Program は鍵の中身の値 — 診断の位置もこの中身で数える）
+func flPkg(m Manifest, fsm bool, sm map[string]string, pc PCache, path string, files []string, std bool, sink mut PcSink, ps mut []FlPkg, raws mut [][]ast.Tree, ss mut SrcSink) bool {
     mut ka := mut []int{}
     mut kb := mut []int{}
+    mut bs := mut [][]byte{}
     for f <- files {
         src, ok := readSrc(m, fsm, sm, f, std)
         if !ok {
             return false
         }
+        bs = append(bs, src)
+        srcPut(mut ss, f, std, if keepSrc(f, std) { SrcKey(src) } else { "" })
         k := pcKey(src)
         ka = append(ka, k.a)
         kb = append(kb, k.b)
@@ -513,8 +528,8 @@ func flPkg(m Manifest, fsm bool, sm map[string]string, pc PCache, path string, f
         }
     }
     mut rr := mut []ast.Tree{}
-    for f <- files {
-        t, pp, perr := parseFile(m, fsm, sm, f, std, 0, pc)
+    for i <- iter.Range(0, len(files)) {
+        t, pp, _, perr := parseSrcC(bs[i], files[i], std, 0, pc)
         if perr != nil {
             return false
         }

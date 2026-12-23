@@ -8,7 +8,7 @@
 # 祖先の行を OK として引き継ぐ（出力に引き継ぎ元を書く — ELF に入らない文書だけの差で、リリースの組を回し直さない）。許すファイルはこの2つだけ。
 # 祖先は first-parent の鎖を最大 50 個まで遡る
 # 先に、前の版（bench/release/base.tsv）からのリリース前の比較の判定（scripts/benchok.sh）が OK かを見る。満たさない行があれば断る
-# その前に、resilience の HTTP/2 の攻撃の記録（res-runs.tsv）を前の版と並べて出す（記録だけ・終了コードに関わらない）
+# その前に、resilience の攻撃（bench/release/resattacks.tsv の39種類）の記録（res-runs.tsv）を前の版と並べて出す（記録だけ・終了コードに関わらない）
 #   scripts/releaseok.sh [コミット（既定 HEAD）]
 # 終了コード: 0 = OK・1 = 記録が無い・2 = 引数の誤り
 set -u
@@ -19,7 +19,7 @@ runs=${GATES_RUNS:-$(git rev-parse --path-format=absolute --git-common-dir)/gate
 bv=$(awk -F'\t' '!/^#/ && NF >= 2 { print $1 "\t" $2; exit }' bench/release/base.tsv 2> /dev/null)
 [ -n "$bv" ] || { echo "releaseok: NG — bench/release/base.tsv に前の版の行が無い"; exit 1; }
 bo=$(scripts/benchok.sh "$(cut -f2 <<< "$bv")" "$rev"); brc=$?
-# resilience の HTTP/2 の攻撃を、前の版と候補で並べる（比較の合否に関わらず出す・記録だけ・判定しない — scripts/resruns.ts・記録は res-runs.tsv）
+# resilience の攻撃（bench/release/resattacks.tsv）を、前の版と候補で並べる（比較の合否に関わらず出す・記録だけ・判定しない — scripts/resruns.ts・記録は res-runs.tsv）
 node --experimental-strip-types scripts/resruns.ts table "$(cut -f2 <<< "$bv")" "$rev" | sed 's/^/releaseok: /' || true
 if [ "$brc" != 0 ]; then
     echo "releaseok: NG — リリース前の比較が満たされない（前の版 $(cut -f1 <<< "$bv") → ${rev:0:12}・scripts/benchok.sh）:"

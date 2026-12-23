@@ -1,0 +1,52 @@
+package main
+
+// 負例: 9レベル包んだhandleを、チャネルで送る
+
+import "std/task"
+
+type S0 struct {
+    v task.Handle[int]
+}
+
+type S1 struct {
+    v S0
+}
+
+type S2 struct {
+    v S1
+}
+
+type S3 struct {
+    v S2
+}
+
+type S4 struct {
+    v S3
+}
+
+type S5 struct {
+    v S4
+}
+
+type S6 struct {
+    v S5
+}
+
+type S7 struct {
+    v S6
+}
+
+type S8 struct {
+    v S7
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        tx, rx := task.NewChannel[S8](1)
+        h := task.Spawn(s, () => 1)
+        task.Send(tx, S8{v: S7{v: S6{v: S5{v: S4{v: S3{v: S2{v: S1{v: S0{v: h}}}}}}}}})
+        _ = rx
+        1
+    })
+    println(r)
+}

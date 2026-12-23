@@ -1,0 +1,29 @@
+package stdjson
+
+// std/json の black-box テスト: Parse の断る原因ごとのラベルと pos
+
+import "std/iter"
+import "std/json"
+
+func jlab(b []byte) string {
+    _, e := json.Parse(b)
+    return switch e {
+    case nil: "nil"
+    case json.Malformed{pos}: "Malformed ${pos}"
+    case json.MalformedUtf8{pos}: "MalformedUtf8 ${pos}"
+    case json.TooDeep{pos}: "TooDeep ${pos}"
+    case json.DuplicateKey{pos}: "DuplicateKey ${pos}"
+    }
+}
+
+func TestParseLabels() {
+    assert(jlab(bytes("[1,2]")) == "nil")
+    assert(jlab(bytes("[1,]")) == "Malformed 3")
+    assert(jlab(bytes("{\"a\":1,\"a\":2}")) == "DuplicateKey 7")
+    assert(jlab([]byte{byte(0x22), byte(0x61), byte(0xff), byte(0x22)}) == "MalformedUtf8 2")
+    mut deep := mut []byte{}
+    for i <- iter.Range(0, json.MaxDepth + 1) {
+        deep = append(deep, '[')
+    }
+    assert(jlab(freeze(deep)) == "TooDeep ${json.MaxDepth}")
+}

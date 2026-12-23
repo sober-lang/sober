@@ -11,7 +11,7 @@ import "std/task"
 import "std/time"
 
 // ホスト host の番地（4 か 16 バイト。/etc/hosts → /etc/resolv.conf。どちらも無ければ空の本文として読む）
-@errors(Bad, NoHost, NonASCIIHost, io.Timeout, io.Expired)
+@errors(MalformedHostName, NoHost, NonASCIIHost, io.Timeout, io.Expired)
 @effects(block, io, nondet)
 func resolveSys(host string) ([][]byte, error?) {
     hosts := io.ReadFile("/etc/hosts") catch []byte{}
@@ -20,7 +20,7 @@ func resolveSys(host string) ([][]byte, error?) {
 }
 
 // 名前の解決の本体（port = nameserverのport — テストの偽のサーバのため）
-@errors(Bad, NoHost, NonASCIIHost, io.Timeout, io.Expired)
+@errors(MalformedHostName, NoHost, NonASCIIHost, io.Timeout, io.Expired)
 @effects(block, io, nondet)
 func resolveIn(host string, c dnsConf, hostsText string, port int) ([][]byte, error?) {
     nc := nameCheck(host)
@@ -28,7 +28,7 @@ func resolveIn(host string, c dnsConf, hostsText string, port int) ([][]byte, er
         return [][]byte{}, NonASCIIHost{}
     }
     if nc == 2 {
-        return [][]byte{}, Bad{}
+        return [][]byte{}, MalformedHostName{name: host}
     }
     h := hostsLookup(hostsText, host)
     if len(h) > 0 {

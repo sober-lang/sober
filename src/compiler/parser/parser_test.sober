@@ -70,3 +70,34 @@ func TestArrayField() {
     // 既存の形は変わらない
     assert(kindCount("package main\n\ntype H struct {\n    xs []int\n}\n", ast.TArray) == 0)
 }
+
+func TestTypeListIndex() {
+    f := (e string) => "package main\n\nfunc main() {\n    x := ${e}\n}\n"
+    // 式として読めない添字は型の並び
+    assert(kindCount(f("g[[]int](1)"), ast.ETypeList) == 1)
+    assert(kindCount(f("g[map[string]int](1)"), ast.ETypeList) == 1)
+    assert(kindCount(f("g[int, []string](1)"), ast.ETypeList) == 1)
+    assert(kindCount(f("g[[]int?](1)"), ast.ETypeList) == 1)
+    // 式として読める添字は式のまま（型の名前はloaderが読み替える）
+    assert(kindCount(f("g[int](1)"), ast.ETypeList) == 0)
+    assert(kindCount(f("g[[]int{1}[0]]"), ast.ETypeList) == 0)
+    assert(kindCount(f("g[1:2]"), ast.ETypeList) == 0)
+    // 空・値との混在・型の並びの切り出し
+    assert(!parses(f("g[](1)")))
+    assert(!parses(f("g[1, int](1)")))
+    assert(!parses(f("g[[]int:1]")))
+    // パイプの段の呼び先も同じ読み
+    assert(kindCount(f("1 |> g[int](2)"), ast.EIndex) == 1)
+    assert(kindCount(f("1 |> p.g[[]int](2)"), ast.ETypeList) == 1)
+    assert(kindCount(f("1 |> g[int, []string]"), ast.ETypeList) == 1)
+    assert(kindCount(f("1 |> g[int](2) |> g[[]int]"), ast.EPipe) == 2)
+    assert(kindCount(f("1 |> g[0](2)"), ast.ETypeList) == 0)
+    assert(!parses(f("1 |> g[](2)")))
+    assert(!parses(f("1 |> g[1:2](2)")))
+    assert(!parses(f("1 |> g[int][int](2)")))
+    // 段の `?` は段の結果に掛かり、次の段の左になる
+    assert(kindCount(f("1 |> g(2)? |> h"), ast.ETry) == 1)
+    assert(kindCount(f("1 |> g(2)? |> h"), ast.EPipe) == 2)
+    assert(kindCount(f("1 |> g? L{n: 1}"), ast.EComposite) == 1)
+    assert(!parses(f("1 |> g(2)?(3)")))
+}

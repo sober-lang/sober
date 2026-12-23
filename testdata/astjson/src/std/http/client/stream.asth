@@ -1,4 +1,4 @@
-@@full	b12cde9d5871961e	7318	246540
+@@full	5403a16c3b00d830	7318	246572
 @head	eef79cc2094b76cd	0	315
 const cData	cd6c5d5432ed2ec9	1	45
 const cDataCr	68e235d4e3ff88c0	1	47
@@ -8,7 +8,7 @@ const cSize	82c3c51dd96a16d4	1	45
 const cSizeLf	6c416f794cf26f0e	1	47
 const cTrailer	3a5bf94109ac3d52	1	48
 const cTrailerLf	4ca51595a8527b53	1	50
-func Stream	609ebf310d5e5b68	178	6490
+func Stream	772e4a5b520ec1c1	178	6507
 func headOf2	8f24014f39a7f053	20	920
 func isRedirect	d3a798a0ca818026	32	1118
 func location	d4adae6a33f01ca7	17	621
@@ -17,7 +17,7 @@ func readBody	58ae546bed76d0da	207	6838
 func slicePiece	901f7cdf8d829a1a	30	1152
 func step	a7620a0f7f30f9ef	248	8579
 func streamLink	7d289c7ad1d4a2c2	191	6824
-func streamOnce	1c497681344fe277	241	8437
+func streamOnce	63ba0fbe16ea64a5	241	8449
 type Part	73ce1c0b56987ae6	4	206
 type bodySt	726fca61da6ed5cd	10	507
 type streamSt	852f2117acdfc887	6	321

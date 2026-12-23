@@ -31,7 +31,7 @@ func main() {
         "GET /hello/eve HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
     rs := routes()
     t := http.server.NewTable(rs)
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })

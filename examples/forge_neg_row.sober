@@ -1,0 +1,11 @@
+package main
+
+// pg.Row は封の型: 外では欄つきのリテラルを書けない（body・cells を書いた偽物は、ColString が UTF-8 を確かめていないバイト列を string にする）
+
+import "std/pg"
+
+func main() {
+    r := pg.Row{body: []byte{byte(255)}, cells: []int{0, 1}, oids: []int{25}, fmts: []int{0}}
+    v, _ := pg.ColString(r, 0)
+    println(v)
+}

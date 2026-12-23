@@ -1,0 +1,76 @@
+package main
+
+// 失敗しうる呼び出しを名前で受ける束縛（docs/spec/07-errors E-3）: 外のpackageの封の型（utf8.View）か型パラメータを値で持つ結果は `T?` になり、
+// 失敗したときはnil。`?`・catch・`case v, nil:` で受けた値はTのまま
+
+import "std/strings"
+import "std/task"
+import "std/utf8"
+
+type Word struct {
+    v utf8.View
+    n int
+}
+
+func word(b []byte) (Word, error?) {
+    v := utf8.Check(b)?
+    return Word{v: v, n: len(b)}, nil
+}
+
+func size(v utf8.View?) int {
+    return if v == nil { -1 } else { len(utf8.Bytes(v)) }
+}
+
+func sizeOr(v utf8.View?, e error?) int {
+    return if e != nil { -2 } else { size(v) }
+}
+
+func first[T](f func() (T, error?)) T? {
+    v, _ := f()
+    return v
+}
+
+func pass[T](f func() (T, error?)) (T, error?) {
+    v := f()?
+    return v, nil
+}
+
+func show(b []byte) {
+    // 束縛の3つの形
+    v, e := utf8.Check(b)
+    println("bind", size(v), e != nil)
+    u, _ := utf8.Check(b)
+    println("drop", size(u))
+    mut m, _ := utf8.Check(b)
+    println("mut", size(m))
+    m = nil
+    println("mut nil", size(m))
+    // 値で持つstruct
+    w, _ := word(b)
+    println("held", if w == nil { -1 } else { w.n })
+    // パイプ・if式
+    println("pipe", utf8.Check(b) |> sizeOr(_, _))
+    k, _ := if len(b) > 0 { utf8.Check(b) } else { utf8.Check([]byte{65}) }
+    println("if", size(k))
+    // Tのまま受ける形
+    println("catch", size(utf8.Check(b) catch nil))
+    println("switch", switch utf8.Check(b) {
+    case x, nil: len(utf8.Bytes(x))
+    case _, strings.MalformedUtf8{pos}: -1 - pos
+    })
+    // 総称の関数・task.Run
+    println("generic", size(first(() => utf8.Check(b))))
+    g, ge := pass(() => utf8.Check(b))
+    println("generic ?", size(g), ge != nil)
+    r, re := task.Run((s) => {
+        h := task.Spawn(s, () => len(b))
+        _ = task.Join(h)
+        utf8.Check(b)?
+    })
+    println("run", size(r), re != nil)
+}
+
+func main() {
+    show(bytes("ab"))
+    show([]byte{65, 255})
+}

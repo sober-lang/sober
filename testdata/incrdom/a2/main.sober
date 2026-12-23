@@ -1,0 +1,23 @@
+package main
+
+// incrbuild の列 testdata/incrdom（b2 → a2 の向き — a と同じ中身）: a2はdomainを使い、pの総称の関数へdomainを渡す
+
+import "std/task"
+import "testdata/incrdom/p"
+
+type C struct {
+    n int
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        mut hold := mut []task.Domain[C]{}
+        d := task.NewDomain(s, C{n: 7})
+        testdata.incrdom.p.Push(mut hold, d)
+        b := testdata.incrdom.p.Wrap(d)
+        len(hold) + task.Read(b.v, (st C) => st.n)
+    })
+    mut xs := mut []int{}
+    testdata.incrdom.p.Push(mut xs, 3)
+    println("${r} ${e == nil} ${testdata.incrdom.p.Sum(xs)}")
+}

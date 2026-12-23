@@ -1,0 +1,357 @@
+package lower
+
+// ワーカー局所のleaseのrt（region-domain-pool.md 4d節 — std/task・std/poolのコピー先のインターフェースlease_op / lease_view）。
+// 格納場所はtask.Localのimmの列blk（NewLocalを呼んだregionに住む）で、ワーカーごとのエリア [フラグ, チェーン, フィールドごとに (tag, ワード …)] を持つ。
+// - フラグを取る（op 2）: エリアのフラグが0なら1にして今のtaskのチェーン（TC_LEASE — フラグの番地の列・エリアのチェーンのワードで繋ぐ）の頭に積む。使用中なら0（倒れ）
+// - 返す（op 3）: フラグを0にしてチェーンの頭を外す（予約ページは字面のブロックでdeferが返す — チェーンはLIFO）
+// - ワードの比較交換（op 8）: std/internal/lotの枠の状態（ワーカーを跨ぐ — エリアのワードと違い取り合いがある）
+// - 死の出口: taskのチェーンを頭から歩いてフラグを外す（rt.lease_drain — fd_drainと同じ所。縮退した子は入る前の頭まで）。1つでも外したら死の通し番号
+//   （rt.mnのMN_LDRAIN）を上げる — フラグを外した後に上げるので、番号を読んでからフラグを読む者には上がった番号の死が必ず見える
+// - 死の通し番号の読み（op 9）: lot の Reap が前に見た番号と同じなら走査を飛ばす
+// std/taskを使わない（taskの無い）プログラムはチェーンを持たない（死 = プロセスの終わり）。エリアのワードの読み書き（op 4 / 5）はrtの呼び出しの中 —
+// immの列のワードを書くので、最適化から見えるload / storeにしない（呼び出しは不透明な境界）
+
+import "desugar"
+import "diag"
+
+const TC_LEASE = TC_DL + 1
+
+// rt.lease_op（と task のあるプログラムなら rt.lease_drain）を（初出なら）宣言する
+func needLease(st mut St) {
+    lsNeed(mut st, NEED_LEASE, 0)
+    if st.rtLeaseOp == -1 {
+        st.rtLeaseOp = addFunc(mut st, int(strLit(mut st, "rt.lease_op")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), TyI64)
+        if st.taskUse {
+            st.rtLeaseDrain = addFunc(mut st, int(strLit(mut st, "rt.lease_drain")), desugar.ListRef(list2(mut st, TyPtr, TyI64)), -1)
+        }
+    }
+}
+
+// 鍵 lease_op（k = 29 — (op, blk, off, v) → int）・lease_view（30 — (blk, off, n) → mut []int）・lease_bytes（44 — (blk, off, n) → mut []byte）・
+// lease_at（74 — (blk, off, n) → mut []byte）の呼び出し（cont.sober の ioBuiltin から）
+func leaseBuiltin(st mut St, k int, args desugar.ListRef, at desugar.NodeRef) (int, error?) {
+    n := lenL(mut st, args)
+    vs := listN(mut st, n)
+    mut i := 0
+    while i < n {
+        v := expr(mut st, latN(mut st, args, i))?
+        if isTag(mut st, v.t, TNever) {
+            return -1, nil
+        }
+        // blk は仮引数の 2 番目（op）/ 1 番目（view）— []int のヘッダ。他は int
+        isBlk := (k == 29 && i == 1) || (k != 29 && i == 0)
+        if isBlk != isTag(mut st, v.t, TSlice) || (!isBlk && !isTag(mut st, v.t, TInt)) {
+            return 0, diag.Mismatch{at: posOf(mut st, at)}
+        }
+        desugar.HeapSet(mut st.d, vs + 1 + i, v.v)
+        i += 1
+    }
+    a := leaseArg(mut st, vs, 0)
+    if k == 29 {
+        needLease(mut st)
+        blk := desugar.HeapGet(mut st.d, vs + 2)
+        return one1(mut st, tInt(mut st), call(mut st, st.rtLeaseOp, list4(mut st, a, load(mut st, blk, 0), desugar.HeapGet(mut st.d, vs + 3), desugar.HeapGet(mut st.d, vs + 4)))), nil
+    }
+    // View: ptr = blkの先頭 + offワード・長さn（lease_bytesはバイト）・深度 = blkの深度（ワードはblkの住むregionにある — 外へのコピーの判断はblkと同じ）。
+    // lease_at（74）は ptr = blk[off]のワード（lease_op 12がblkの深度に確保した席の番地 — 深度はblkと同じ）
+    t := mkSlice(mut st, if k == 44 || k == 74 { tByte(mut st) } else { tInt(mut st) }, true)
+    out := newAgg(mut st, t)
+    off := desugar.HeapGet(mut st.d, vs + 2)
+    at0 := bin(mut st, BAdd, load(mut st, a, 0), bin(mut st, BShl, off, iconst(mut st, 3)))
+    store(mut st, out, 0, if k == 74 { load(mut st, itop(mut st, at0), 0) } else { at0 })
+    store(mut st, out, 1, desugar.HeapGet(mut st.d, vs + 3))
+    store(mut st, out, 2, load(mut st, a, 2))
+    return one1(mut st, t, out), nil
+}
+
+// 番地aを含む今のtaskのregionの深度（(TC_BASE, 今の深度] の表のスロット — 予約ページは偽の基底から大きさの範囲がページの終わりを覆う。
+// 予約ページから本物のスロットへ移した深度は、移す前に予約ページに確保した中身も見る）。見つからなければfb
+func leaseDepthOf(st mut St, a int, fb int) int {
+    meta := globaladdr(mut st, st.meta)
+    sg := globaladdr(mut st, st.slotsG)
+    tcb := load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
+    base := load(mut st, itop(mut st, tcb), TC_BASE)
+    w := load(mut st, meta, W_DEPTH)
+    sz := load(mut st, meta, W_SLOT_SIZE)
+    loop := newBlock(mut st)
+    k := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    found := newBlock(mut st)
+    done := newBlock(mut st)
+    res := param(mut st, done, TyI64)
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, base, iconst(mut st, 1))))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLe, k, w), body, -1, done, list1(mut st, fb))
+    setCur(mut st, body)
+    mut hit := cmp(mut st, CUlt, bin(mut st, BSub, a, load(mut st, gepWord(mut st, sg, k), 0)), sz)
+    if winArm(mut st) {
+        // 予約ページr = k − BASE − 1（0〜WIN_N − 1）のページ [終わり − W, 終わり)
+        rr := bin(mut st, BSub, bin(mut st, BSub, k, base), iconst(mut st, 1))
+        we := bin(mut st, BAdd, winAnchor(mut st, tcb), bin(mut st, BMul, rr, iconst(mut st, WIN_SZ)))
+        inW := cmp(mut st, CUlt, bin(mut st, BSub, a, bin(mut st, BSub, we, iconst(mut st, WIN_SZ))), iconst(mut st, WIN_SZ))
+        hit = bin(mut st, BOr, hit, bin(mut st, BAnd, inW, cmp(mut st, CUlt, rr, iconst(mut st, WIN_N))))
+    }
+    condbr(mut st, hit, found, -1, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
+    setCur(mut st, found)
+    br(mut st, done, list1(mut st, k))
+    setCur(mut st, done)
+    return res
+}
+
+// 値の列 vs の i 番目
+func leaseArg(st mut St, vs int, i int) int {
+    return desugar.HeapGet(mut st.d, vs + 1 + i)
+}
+
+// rt.lease_op(op, p, off, v)・rt.lease_drain(tcb, stop)（使うプログラムだけ — lower の最後）
+func buildLeaseRt(st mut St) {
+    if st.rtLeaseOp == -1 {
+        return
+    }
+    begin(mut st, st.rtLeaseOp)
+    op := 0
+    addr := itop(mut st, bin(mut st, BAdd, 1, bin(mut st, BShl, 2, iconst(mut st, 3))))
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    // op 0: ワーカーの数・op 1: 今のワーカーの番号（task の無いプログラムは 1 本 = 0 番）
+    b0 := branchIf(mut st, cmp(mut st, CEq, op, zero))
+    ret(mut st, if st.taskUse { load(mut st, globaladdr(mut st, st.mnG), MN_N) } else { one })
+    setCur(mut st, b0)
+    b1 := branchIf(mut st, cmp(mut st, CEq, op, one))
+    ret(mut st, if st.taskUse { load(mut st, globaladdr(mut st, st.wkG), WK_ID) } else { zero })
+    setCur(mut st, b1)
+    // op 6: 今の深度より深い自前のスロット（死んだregion — 前の命の高水位が残る）のページをOSへ返す（1回きりの深い作業の後 — tlsのhandshakeの後）。
+    // 返すのは [スロットの基底, bump) の全部（W_MADVの残しを使わない — 次の命は最初のページから触り直す）。bumpは書き換えない（slotReleaseのusedは
+    // admission の観測 — admitEnd — に流れるので、命の高水位のまま残す）。task の無いプログラムは何もしない
+    b6 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 6)))
+    if st.taskUse {
+        leaseTrim(mut st)
+    }
+    ret(mut st, zero)
+    setCur(mut st, b6)
+    // op 4: 生の読み・op 5: 生の書き
+    b4 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 4)))
+    ret(mut st, load(mut st, addr, 0))
+    setCur(mut st, b4)
+    b5 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 5)))
+    store(mut st, addr, 0, 3)
+    ret(mut st, zero)
+    setCur(mut st, b5)
+    // op 8: ワードの比較交換（lock cmpxchg — vの下位8ビット = 期待・その上 = 新しい値・結果 = 古い値〔期待と等しければ書けた〕）。
+    // ワーカーを跨いで同じワードを取り合うstd/internal/lotの枠の状態のインターフェース（op 4 / 5の速いパスの後ろ — 前に置くとtlsの小関数の部分インラインの頭が変わる）
+    b8 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 8)))
+    ret(mut st, atomicCas(mut st, addr, 0, bin(mut st, BAnd, 3, iconst(mut st, 255)), bin(mut st, BSar, 3, iconst(mut st, 8))))
+    setCur(mut st, b8)
+    // op 9: 死の通し番号（task の無いプログラムは死が無い — 0）
+    b9 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 9)))
+    ret(mut st, if st.taskUse { load(mut st, globaladdr(mut st, st.mnG), MN_LDRAIN) } else { zero })
+    setCur(mut st, b9)
+    // op 10: 今のtaskの次のrt.netop 13（b = 1。TLSの接続の受けの中のFlush）を待たない印（std/http/serverのServeConnが、TLSの接続でレスポンスを積んだ後に受けが続くときに置く — putFused）。TC_FUSEに−2を置く。
+    // rt.netop 1は−2を「送信バッファリングのフラグ無し」と読んで消す。taskの無いプログラムは何もしない
+    b10 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 10)))
+    if st.taskUse {
+        tcm := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
+        store(mut st, tcm, TC_FUSE, iconst(mut st, -2))
+    }
+    ret(mut st, zero)
+    setCur(mut st, b10)
+    // op 11: 今の深度（std/tlsが格納場所を作った深度を記録する — op 12の確保先の予備。格納場所が今のtaskのregionに見つからないときだけ使う）
+    b11 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 11)))
+    ret(mut st, regionDepth(mut st))
+    setCur(mut st, b11)
+    // op 12: blk[off]が0なら、blkの住む深度にvワードを確保して番地をblk[off]へ書く。結果 = blk[off]の番地（std/tlsの受けの持ち越しの席 —
+    // 切片をまたいだ接続だけが、格納場所と同じ深度に1回確保する。深度を実引数で受けるrt.region_alloc — 今の深度のレジスタは書き換えない）。
+    // 深度はblk[off]の番地を含む今のtaskのスロット（予約ページを含む）から引く（leaseDepthOf）。見つからなければ（taskの無いプログラム・
+    // 今のtaskのregionの外）blk[off + 1]に記録した深度。記録は記録した関数の深度で、その関数が自分のregionに入れば呼び手より深い
+    // （返ると死ぬ深度 — 席がそこに確保されると、そのスロットを後で取った要求のregionや別のtaskを壊す）。
+    // ミュータント112（検査の自己検査 — std/tlsのTestNetConn）: 今の深度に確保する（受けの関数のregionに置かれ、breakの後の読みで壊れる）
+    // ミュータント240（std/tlsのTestNetConnOpen）: 記録した深度に確保する。openConnの記録は呼び手より深く、openConnが返った後に同じ深度を使う関数が席を壊す
+    b12 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 12)))
+    have := load(mut st, addr, 0)
+    bNew := branchIf(mut st, cmp(mut st, CNe, have, zero))
+    ret(mut st, have)
+    setCur(mut st, bNew)
+    sd := if mutIs(st.rtMut, "112") { regionDepth(mut st) } else if st.taskUse && !mutIs(st.rtMut, "240") { leaseDepthOf(mut st, ptoi(mut st, addr), load(mut st, addr, 1)) } else { load(mut st, addr, 1) }
+    seat := ptoi(mut st, call(mut st, st.rtRalloc, list2(mut st, sd, 3)))
+    store(mut st, addr, 0, seat)
+    ret(mut st, seat)
+    setCur(mut st, b12)
+    // op 3: 返す（フラグを外し、チェーンの頭をエリアのチェーンのワードへ）
+    b3 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 3)))
+    store(mut st, addr, 0, zero)
+    if st.taskUse {
+        me := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
+        store(mut st, me, TC_LEASE, load(mut st, addr, 1))
+    }
+    ret(mut st, zero)
+    setCur(mut st, b3)
+    // op 13以上（std/internal/fcache）: 熱いop 2（取る）の前の比較を1つにまとめる
+    bHi := branchIf(mut st, cmp(mut st, CGe, op, iconst(mut st, 13)))
+    // op 13: プロセスで1つの大域の語の番地（std/internal/fcacheの置き場の頭 — ワーカーごとの表ではない・初めは0）
+    b13 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 13)))
+    ret(mut st, ptoi(mut st, globaladdrRaw(mut st, addGlobalInit(mut st, int(strLit(mut st, "rt.fcache")), 1, -1))))
+    setCur(mut st, b13)
+    // op 14: ワードへの加算（lock xadd — 結果 = 古い値。std/internal/fcacheの確保の頂上）
+    b14 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 14)))
+    ret(mut st, atomicXadd(mut st, addr, 0, 3))
+    setCur(mut st, b14)
+    // op 15（13以上の残り）: 計上の常時確保している分（std/internal/fcacheのrootごとのmemory: — 返さない）。v = 0: 結果 = プロセス全体のメモリ上限。
+    // v > 0: 足してもその上限を越えないときだけ足す（CAS — 越えるなら足さない。あふれビットが立っている間も足さない）。結果 = 1（足した）/ 0（足さない）。
+    // v < 0: −vを戻す（テストが試しに足した分）。結果 = 1。taskの無いプログラムは台帳が無い（どのvも −1）。
+    // ミュータント211（検査の自己検査 — std/internal/fcacheのTestMemoryMax）: 足さずに1を返す
+    if st.taskUse {
+        mn15 := globaladdr(mut st, st.mnG)
+        bNz := branchIf(mut st, cmp(mut st, CEq, 3, zero))
+        ret(mut st, load(mut st, mn15, MN_CAP))
+        setCur(mut st, bNz)
+        bPos := branchIf(mut st, cmp(mut st, CLt, 3, zero))
+        atomicXadd(mut st, mn15, MN_LED, 3)
+        ret(mut st, one)
+        setCur(mut st, bPos)
+        if mutIs(st.rtMut, "211") {
+            ret(mut st, one)
+        } else {
+            loop := newBlock(mut st)
+            br(mut st, loop, -1)
+            setCur(mut st, loop)
+            old := load(mut st, mn15, MN_LED)
+            nw := bin(mut st, BAdd, old, 3)
+            bFit := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, nw, iconst(mut st, LED_OVF)), zero))
+            ret(mut st, zero)
+            setCur(mut st, bFit)
+            bRetry := branchIf(mut st, cmp(mut st, CEq, atomicCas(mut st, mn15, MN_LED, old, nw), old))
+            ret(mut st, one)
+            setCur(mut st, bRetry)
+            br(mut st, loop, -1)
+        }
+    } else {
+        ret(mut st, iconst(mut st, -1))
+    }
+    setCur(mut st, bHi)
+    // op 2: 取る（使用中なら0）。ミュータント15（検査の自己検査 — schedfuzz）: フラグを見ずに取る（予約ページの中で譲ったtaskの格納場所を別の予約ページが共有する）
+    bFree := branchIf(mut st, if mutIs(st.rtMut, "15") { iconst(mut st, 0) } else { cmp(mut st, CNe, load(mut st, addr, 0), zero) })
+    ret(mut st, zero)
+    setCur(mut st, bFree)
+    store(mut st, addr, 0, one)
+    if st.taskUse {
+        me := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
+        store(mut st, addr, 1, load(mut st, me, TC_LEASE))
+        store(mut st, me, TC_LEASE, ptoi(mut st, addr))
+    }
+    ret(mut st, one)
+    if st.rtLeaseDrain == -1 {
+        return
+    }
+    // lease_drain(tcb, stop): チェーンの頭がstopになるまでフラグを外す（死・切られた子はstop = 0で全部 — 予約ページのdeferが走らない）
+    begin(mut st, st.rtLeaseDrain)
+    tcb := 0
+    stop := 1
+    loop := newBlock(mut st)
+    v := param(mut st, loop, TyI64)
+    done := newBlock(mut st)
+    head := load(mut st, tcb, TC_LEASE)
+    br(mut st, loop, list1(mut st, head))
+    setCur(mut st, loop)
+    more := branchIf(mut st, cmp(mut st, CEq, v, stop))
+    br(mut st, done, -1)
+    setCur(mut st, more)
+    p := itop(mut st, v)
+    nx := load(mut st, p, 1)
+    store(mut st, p, 0, iconst(mut st, 0))
+    br(mut st, loop, list1(mut st, nx))
+    setCur(mut st, done)
+    store(mut st, tcb, TC_LEASE, stop)
+    // 1つでも外したら死の通し番号を上げる（lock xadd — フラグのstoreの後ろの柵を兼ねる）。ミュータント55（検査の自己検査 — lot_test）: 上げない
+    if !mutIs(st.rtMut, "55") {
+        bump := newBlock(mut st)
+        out := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CNe, head, stop), bump, -1, out, -1)
+        setCur(mut st, bump)
+        _ = atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LDRAIN, iconst(mut st, 1))
+        br(mut st, out, -1)
+        setCur(mut st, out)
+    }
+    ret(mut st, -1)
+}
+
+// 子の入口の出口でtaskのチェーンに残ったleaseのフラグを外す（fdDrainCallから — 死・切られた子は予約ページのdeferが走らない）
+func leaseDrainCall(st mut St, tcb int) {
+    if st.rtLeaseDrain != -1 {
+        call(mut st, st.rtLeaseDrain, list2(mut st, tcb, iconst(mut st, 0)))
+    }
+}
+
+// op 6 の本体: 深度 k（今の深度 < k ≤ 自前の最深 SLOT_OWN）のスロットの [基底, bump) を madvise(MADV_DONTNEED)。
+// bump は task の切り替えで自前の範囲ごと退避・復元される（slotRange）ので、この task の命の高水位 — 範囲の外の値（0 か大きさ超え）は飛ばす
+func leaseTrim(st mut St) {
+    meta := globaladdr(mut st, st.meta)
+    sg := globaladdr(mut st, st.slotsG)
+    hi := load(mut st, sg, SLOT_OWN)
+    size := load(mut st, meta, W_SLOT_SIZE)
+    loop := newBlock(mut st)
+    k := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    rel := newBlock(mut st)
+    nxt := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, load(mut st, meta, W_DEPTH), iconst(mut st, 1))))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLe, k, hi), body, -1, done, -1)
+    setCur(mut st, body)
+    s0 := slotReal(mut st, meta, load(mut st, gepWord(mut st, sg, k), 0), curTcb(mut st))
+    // 予約ページ（移す前）は飛ばす。予約ページから移したスロットは普通のスロット
+    s := s0
+    used := bin(mut st, BSub, load(mut st, gepWord(mut st, meta, k), W_BUMP), s)
+    inR := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGt, used, iconst(mut st, 0)), inR, -1, nxt, -1)
+    setCur(mut st, inR)
+    condbr(mut st, cmp(mut st, CLe, used, size), rel, -1, nxt, -1)
+    setCur(mut st, rel)
+    // ミュータント43: 予約ページの守りを外す（rt.region_enterの返しと同じ）
+    if winArm(mut st) && !mutIs(st.rtMut, "43") {
+        relW := newBlock(mut st)
+        condbr(mut st, isWinT(mut st, meta, s0, curTcb(mut st)), nxt, -1, relW, -1)
+        setCur(mut st, relW)
+    }
+    // madvise(s, used, MADV_DONTNEED = 4)。失敗は無視（返せなくても意味は変わらない）
+    syscall(mut st, list4(mut st, iconst(mut st, sysNr(mut st, "SYS_MADVISE")), s, used, iconst(mut st, 4)))
+    br(mut st, nxt, -1)
+    setCur(mut st, nxt)
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
+    setCur(mut st, done)
+}
+
+// 組み込みstd_mutantの値: 選ばれたstdのミュータントのビット（ビルド時の定数 — 通常のbuildは0）。
+// 1 = anchor-give-skip・2 = anchor-give-twice・4 = anchor-nomark・8 = anchor-unanchor-first・16 = gather-fallback-unordered・32 = gather-fallback-drop・64 = gather-tiny-always・128 = gather-off・256 = gather-pin-skip・512 = gather-unpin-early・1024 = h2-reset・131072 = json-key-shift-active・2048 = h2-slot-refuse-count・4096 = fcache-end-keep・8192 = static-ver-basekey・16384 = memo-nogen・32768 = memo-wrongentry・65536 = json-dup-fnv（意味はmutants.soberの一覧）
+func stdMutantBits(m string) int {
+    return (if mutIs(m, "anchor-give-skip") { 1 } else { 0 }) | (if mutIs(m, "anchor-give-twice") { 2 } else { 0 }) | (if mutIs(m, "anchor-nomark") { 4 } else { 0 }) | (if mutIs(m, "anchor-unanchor-first") { 8 } else { 0 }) | (if mutIs(m, "gather-fallback-unordered") { 16 } else { 0 }) | (if mutIs(m, "gather-fallback-drop") { 32 } else { 0 }) | (if mutIs(m, "gather-tiny-always") { 64 } else { 0 }) | (if mutIs(m, "gather-off") { 128 } else { 0 }) | (if mutIs(m, "gather-pin-skip") { 256 } else { 0 }) | (if mutIs(m, "gather-unpin-early") { 512 } else { 0 }) | (if mutIs(m, "h2-reset-active") { 1024 } else { 0 }) | (if mutIs(m, "h2-slot-refuse-count") { 2048 } else { 0 }) | (if mutIs(m, "fcache-end-keep") { 4096 } else { 0 }) | (if mutIs(m, "static-ver-basekey") { 8192 } else { 0 }) | (if mutIs(m, "memo-nogen") { 16384 } else { 0 }) | (if mutIs(m, "memo-wrongentry") { 32768 } else { 0 }) | (if mutIs(m, "json-dup-fnv") { 65536 } else { 0 }) | (if mutIs(m, "json-key-shift") { 131072 } else { 0 })
+}
+
+// 命令iがrt.lease_opの呼び出しで、opの実引数が、今の深度を読まず今の深度へ確保しない定数か（関数fの中で定義の命令を探す）。
+// 6は今の深度より深いスロットを返し、11は今の深度を返し、12は確保する（ミュータント112では今の深度へ）。定数でないopは分からない
+func leaseQuiet(st mut St, f FnRef, i InsRef) bool {
+    if st.rtLeaseOp == -1 || irInsOp(mut st, i) != OpCall || irInsFn(mut st, i) != st.rtLeaseOp {
+        return false
+    }
+    args := desugar.ListRef(irInsB(mut st, i))
+    if lenL(mut st, args) < 1 {
+        return false
+    }
+    v := latI(mut st, args, 0)
+    mut b := irFnBHead(mut st, f)
+    while b != -1 {
+        mut d := irBlkIHead(mut st, b)
+        while d != -1 {
+            if irInsRes(mut st, d) == v {
+                if irInsOp(mut st, d) != OpConst {
+                    return false
+                }
+                op := irInsA(mut st, d)
+                return op != 6 && op != 11 && op != 12
+            }
+            d = irInsNext(mut st, d)
+        }
+        b = irBlkNext(mut st, b)
+    }
+    return false
+}

@@ -14,7 +14,7 @@
   {"kind":"type","name":"UnknownFlag","sig":"type UnknownFlag error { arg int; word string; near string? }","lines":[149,153],"doc":"表に無いフラグ（near = 編集距離 2 以内の最寄りの綴り — dev のフラグも含む）"},
   {"kind":"type","name":"UnknownCommand","sig":"type UnknownCommand error { arg int; word string; near string? }","lines":[156,160],"doc":"表に無いコマンド（near は UnknownFlag と同じ）"},
   {"kind":"type","name":"MissingValue","sig":"type MissingValue error { arg int; flag string }","lines":[163,166],"doc":"値を取るフラグが末尾にあって値が無い"},
-  {"kind":"type","name":"BadValue","sig":"type BadValue error { arg int; flag string; word string; want string }","lines":[169,174],"doc":"値が受けられない（want = 受ける値の説明 — `an integer`・`one of elf, ll, ir`・`an integer in 1..32` 等）"},
+  {"kind":"type","name":"InvalidValue","sig":"type InvalidValue error { arg int; flag string; word string; want string }","lines":[169,174],"doc":"値が受けられない（want = 受ける値の説明 — `an integer`・`one of elf, ll, ir`・`an integer in 1..32` 等）"},
   {"kind":"type","name":"Missing","sig":"type Missing error { flag string }","lines":[177,179],"doc":"必須のフラグ・位置引数・コマンドが無い（flag = `--name`・`<name>`・`<command>`）"},
   {"kind":"type","name":"Extra","sig":"type Extra error { arg int; word string }","lines":[182,185],"doc":"位置引数の余り"},
   {"kind":"type","name":"Duplicate","sig":"type Duplicate error { arg int; flag string; first int }","lines":[188,192],"doc":"繰り返しを受けないフラグが 2 回出た（first = 1 回目の添字）"},
@@ -38,10 +38,10 @@
 ]},
 {"file":"src/std/cli/help.sober","package":"cli","imports":["std/builder","std/convert","std/iter","std/json","std/sort","std/strings"],"decls":[
   {"kind":"func","name":"Usage","sig":"func Usage(app App, name string, dev bool) string  @effects()","lines":[25,32],"doc":"name のコマンド（空なら App の全体・語の途中ならその下のサブコマンドの一覧）の使い方。"},
-  {"kind":"func","name":"Format","sig":"func Format(app App, r Parsed, e error) string  @effects()","lines":[36,51],"doc":"Parse の誤り e の文面（r = Parse が返した Parsed）。"},
-  {"kind":"func","name":"Spec","sig":"func Spec(app App) string  @effects()","lines":[384,408],"doc":"app の表の JSON（空白なし・宣言の順。"}
+  {"kind":"func","name":"Format","sig":"func Format(app App, args []string, e error) string  @effects()","lines":[36,52],"doc":"Parse(app, args) の誤り e の文面。"},
+  {"kind":"func","name":"Spec","sig":"func Spec(app App) string  @effects()","lines":[385,409],"doc":"app の表の JSON（空白なし・宣言の順。"}
 ]},
 {"file":"src/std/cli/parse.sober","package":"cli","imports":["std/convert","std/iter","std/os","std/strings"],"decls":[
-  {"kind":"func","name":"Parse","sig":"func Parse(app App, args []string) (Parsed, error?)  @errors(UnknownFlag, UnknownCommand, MissingValue, BadValue, Missing, Extra, Duplicate, Request) @effects(io, panic)","lines":[19,57],"doc":"args（0番 = プログラム名 — os.Argsの並び）をappの表で読む。"}
+  {"kind":"func","name":"Parse","sig":"func Parse(app App, args []string) (Parsed, error?)  @errors(UnknownFlag, UnknownCommand, MissingValue, InvalidValue, Missing, Extra, Duplicate, Request) @effects(io, panic)","lines":[19,28],"doc":"args（0番 = プログラム名 — os.Argsの並び）をappの表で読む。"}
 ]}
 ]

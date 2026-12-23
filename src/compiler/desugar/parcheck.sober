@@ -212,7 +212,7 @@ func pcWalk(st mut S, fi int, n NodeRef) PcHit {
             args := lB(x)
             for i <- iter.Range(0, lenL(mut st, args)) {
                 a := latN(mut st, args, i)
-                if pcHasParArg(mut st, YTypeOf(mut st, a), 8) {
+                if pcHas(mut st, YTypeOf(mut st, a), TF_ARG) {
                     return PcHit{at: a, kind: 12}
                 }
             }
@@ -233,7 +233,7 @@ func pcWalk(st mut S, fi int, n NodeRef) PcHit {
     if x.kind == ast.SRet {
         vs := lA(x)
         for i <- iter.Range(0, lenL(mut st, vs)) {
-            if pcHasPar(mut st, YTypeOf(mut st, latN(mut st, vs, i)), 8) {
+            if pcHas(mut st, YTypeOf(mut st, latN(mut st, vs, i)), TF_ARG) {
                 return PcHit{at: latN(mut st, vs, i), kind: 12}
             }
         }
@@ -308,6 +308,13 @@ func pow8(j int) int {
 func pcCall(st mut S, fi int, n NodeRef, key int) PcHit {
     args := lB(nodeOf(mut st, n))
     if key == PAR_DNEW {
+        // 状態は札・handle・端点を運ばない（kind 43）。domainは運んでよい（家の条件はdomesc.sober）
+        if lenL(mut st, args) >= 2 {
+            y := YTypeOf(mut st, latN(mut st, args, 1))
+            if pcHas(mut st, y, TF_PAR) {
+                return PcHit{at: latN(mut st, args, 1), kind: 43}
+            }
+        }
         // [札, 初期値, wait] — wait: は budget: と同じ形（rt へ渡すだけ）
         return if lenL(mut st, args) == 3 && !pcSizeExpr(mut st, latN(mut st, args, 2)) { PcHit{at: latN(mut st, args, 2), kind: 35} } else { pcNone() }
     }
@@ -321,8 +328,12 @@ func pcCall(st mut S, fi int, n NodeRef, key int) PcHit {
         }
         // ペイロードは札・handle・端点を運ばない（kind 19 — フィールド・`T?` の中も。handle / 札がtaskの境界を越えるパス）
         ta := YTArgsOf(mut st, nA(nodeOf(mut st, n)))
-        if ta != -1 && lenL(mut st, ta) >= 1 && pcParDeep(mut st, latI(mut st, ta, 0), 8) != 0 {
+        if ta != -1 && lenL(mut st, ta) >= 1 && pcHas(mut st, latI(mut st, ta, 0), TF_PAR) {
             return PcHit{at: n, kind: 19}
+        }
+        // mut の中身も運ばない（kind 47）: 送りは mut の中身を写さないので、送り手と受け手が同じ値を書ける形になる
+        if ta != -1 && lenL(mut st, ta) >= 1 && pcHas(mut st, latI(mut st, ta, 0), TF_MUT) {
+            return PcHit{at: n, kind: 47}
         }
         return pcNone()
     }
@@ -381,13 +392,13 @@ func pcCall(st mut S, fi int, n NodeRef, key int) PcHit {
         }
         ry := pcResultTy(mut st, body)
         if key == PAR_SCOPE {
-            return if ry >= 0 && pcHasPar(mut st, ry, 8) { PcHit{at: lam, kind: 9} } else { pcNone() }
+            return if ry >= 0 && pcHas(mut st, ry, TF_ARG) { PcHit{at: lam, kind: 9} } else { pcNone() }
         }
         h := pcCaptures(mut st, fi, lam)
         if h.kind != 0 {
             return h
         }
-        return if ry >= 0 && !pcCopyable(mut st, ry, 8) { PcHit{at: lam, kind: 8} } else { pcNone() }
+        return if ry >= 0 && pcHas(mut st, ry, TF_NOCOPY) { PcHit{at: lam, kind: 8} } else { pcNone() }
     }
     return pcNone()
 }
@@ -425,6 +436,12 @@ func pcDomCall(st mut S, fi int, n NodeRef, dk int) PcHit {
             if w.kind != 0 {
                 return w
             }
+        } else {
+            // Readの本体とwhen: は状態を読むだけ
+            w := roBody(mut st, nB(nodeOf(mut st, lam)), sA(nodeOf(mut st, latN(mut st, lA(nodeOf(mut st, lam)), 0))))
+            if w.kind != 0 {
+                return w
+            }
         }
     }
     return pcNone()
@@ -442,9 +459,12 @@ func pcDomBody(st mut S, body NodeRef, p StrRef) PcHit {
     while grow {
         grow = pcRootsAdd(mut st, body)
     }
-    h := pcDomW(mut st, body)
+    mut h := pcDomW(mut st, body)
     st.pcRB = rb
     st.pcRE = re
+    if h.kind == 0 {
+        h = roUpdate(mut st, body, p)
+    }
     return h
 }
 
@@ -952,13 +972,13 @@ func pcUses(st mut S, fi int, n NodeRef, base int, end int) PcHit {
             if mk == 0 {
                 // フィールド・`T?` の中の札・handle・端点も（structに包んだ捕獲: checkはコアが拒否・buildが通る割れだった）
                 y := YTypeOf(mut st, n)
-                pk := pcCapDeep(mut st, y, 8)
+                pk := pcFind(mut st, y, TF_CAP)
                 if pk != 0 {
                     return PcHit{at: n, kind: if pk == 1 { 5 } else if pk == 2 { 6 } else { 15 }}
                 }
                 // imm の束縛でも mut の中身を持つ値（`v := m` — v は m の mut の別名）は子へ渡せない（check はコアの givable が拒否・
                 // build の lower は捕獲の型を照合せず通していた）
-                if pcHasMut(mut st, y, 8) {
+                if pcHas(mut st, y, TF_MUT) {
                     return PcHit{at: n, kind: 21}
                 }
             }
@@ -1157,34 +1177,6 @@ func pcBindMut(st mut S, n NodeRef, name StrRef, dotted bool) int {
     return -1
 }
 
-// 表層型y（フィールド・`T?` をfuelレベルまで）が含む、捕獲できない札（1）・handle（2）・端点（3）の最初の種類（無ければ0 — domainは捕獲できる）
-func pcCapDeep(st mut S, y int, fuel int) int {
-    if y < 0 || fuel == 0 {
-        return 0
-    }
-    pk := pcParKind(mut st, y)
-    if pk == 4 {
-        return 0
-    }
-    if pk != 0 {
-        return pk
-    }
-    k := yk(mut st, y)
-    if k == YOpt {
-        return pcCapDeep(mut st, YAt(mut st, y).a, fuel - 1)
-    }
-    if k == YDecl && kindN(mut st, nC(nodeOf(mut st, yNa(YAt(mut st, y))))) == ast.BStruct {
-        fs := lA(nodeOf(mut st, nC(nodeOf(mut st, yNa(YAt(mut st, y))))))
-        for i <- iter.Range(0, lenL(mut st, fs)) {
-            r := pcCapDeep(mut st, yFieldAt(mut st, y, i), fuel - 1)
-            if r != 0 {
-                return r
-            }
-        }
-    }
-    return 0
-}
-
 // 表層型 y が std/task の札（1）・handle（2）・端点（3）・domain（4）か（違えば 0）
 func pcParKind(st mut S, y int) int {
     if yk(mut st, y) != YDecl {
@@ -1198,108 +1190,7 @@ func pcParKind(st mut S, y int) int {
     return if strIs(mut st, nm, "Scope") { 1 } else if strIs(mut st, nm, "Handle") { 2 } else if strIs(mut st, nm, "Sender") || strIs(mut st, nm, "Receiver") { 3 } else if strIs(mut st, nm, "Domain") { 4 } else { 0 }
 }
 
-// 表層型y（フィールド・`T?` をfuelレベルまで）が含む札（1）・handle（2）・端点（3）・domain（4）の最初の種類（無ければ0）
-func pcParDeep(st mut S, y int, fuel int) int {
-    if y < 0 || fuel == 0 {
-        return 0
-    }
-    pk := pcParKind(mut st, y)
-    if pk != 0 {
-        return pk
-    }
-    k := yk(mut st, y)
-    if k == YOpt {
-        return pcParDeep(mut st, YAt(mut st, y).a, fuel - 1)
-    }
-    if k == YDecl && kindN(mut st, nC(nodeOf(mut st, yNa(YAt(mut st, y))))) == ast.BStruct {
-        fs := lA(nodeOf(mut st, nC(nodeOf(mut st, yNa(YAt(mut st, y))))))
-        for i <- iter.Range(0, lenL(mut st, fs)) {
-            r := pcParDeep(mut st, yFieldAt(mut st, y, i), fuel - 1)
-            if r != 0 {
-                return r
-            }
-        }
-    }
-    return 0
-}
-
-// 表層型y（フィールド・要素をfuelレベルまで）がmutのslice / mapを含むか
-func pcHasMut(st mut S, y int, fuel int) bool {
-    if y < 0 || fuel == 0 {
-        return false
-    }
-    x := YAt(mut st, y)
-    if x.k == YSlice {
-        return x.b == 1 || pcHasMut(mut st, x.a, fuel - 1)
-    }
-    if x.k == YMap {
-        return x.c == 1 || pcHasMut(mut st, x.b, fuel - 1)
-    }
-    if x.k == YOpt {
-        return pcHasMut(mut st, x.a, fuel - 1)
-    }
-    if x.k == YDecl && kindN(mut st, nC(nodeOf(mut st, yNa(x)))) == ast.BStruct {
-        fs := lA(nodeOf(mut st, nC(nodeOf(mut st, yNa(x)))))
-        for i <- iter.Range(0, lenL(mut st, fs)) {
-            if pcHasMut(mut st, yFieldAt(mut st, y, i), fuel - 1) {
-                return true
-            }
-        }
-    }
-    return false
-}
-
-// 表層型y（フィールドをfuelレベルまで）が札・handleを含むか
-func pcHasPar(st mut S, y int, fuel int) bool {
-    return pcHasParK(mut st, y, fuel, false)
-}
-
-// 関数の実引数に置けない札・handle・端点を含むか（domain は実引数に置ける — コアの paramOk の argFree。戻り値は pcHasPar のまま）
-func pcHasParArg(st mut S, y int, fuel int) bool {
-    return pcHasParK(mut st, y, fuel, true)
-}
-
-// pcHasPar の本体（arg = domain を数えない — メモの鍵は fuel + 16 で分ける）
-func pcHasParK(st mut S, y int, fuel int, arg bool) bool {
-    if y < 0 || fuel == 0 {
-        return false
-    }
-    pk := pcParKind(mut st, y)
-    if pk != 0 && !(arg && pk == 4) {
-        return true
-    }
-    k := yk(mut st, y)
-    if k == YOpt {
-        return pcHasParK(mut st, YAt(mut st, y).a, fuel - 1, arg)
-    }
-    if k == YDecl && kindN(mut st, nC(nodeOf(mut st, yNa(YAt(mut st, y))))) == ast.BStruct {
-        // 型引数の無いstructはフィールドの型が置換に依らない — 宣言 × fuelでメモする（全部の呼び出しの実引数の `mut st`〔フィールドが百を超える〕を
-        // 8レベルまで毎回辿る形は自己checkのloadを5 → 88 Gにする）
-        dn := int(yNa(YAt(mut st, y)))
-        mk := if arg { fuel + 16 } else { fuel }
-        plain := lenL(mut st, lB(nodeOf(mut st, yNa(YAt(mut st, y))))) == 0
-        if plain {
-            m := pcMemoGet(mut st, dn, mk)
-            if m >= 0 {
-                return m == 1
-            }
-        }
-        fs := lA(nodeOf(mut st, nC(nodeOf(mut st, yNa(YAt(mut st, y))))))
-        mut hit := false
-        mut i := 0
-        while !hit && i < lenL(mut st, fs) {
-            hit = pcHasParK(mut st, yFieldAt(mut st, y, i), fuel - 1, arg)
-            i += 1
-        }
-        if plain {
-            pcMemoPut(mut st, dn, mk, if hit { 1 } else { 0 })
-        }
-        return hit
-    }
-    return false
-}
-
-// pcHasPar のメモ: 開番地のハッシュ（PC_MEMO 個の枠 × [鍵, 値]・鍵 = 宣言の節 × 32 + fuel + 1（domain を数えない読みは fuel + 16）・0 = 空き）。溢れたら覚えない（正しさは変わらない）
+// 型の中身の探索（tyfind.sober）のメモ: 開番地のハッシュ（PC_MEMO 個の枠 × [鍵, 値]・鍵 = 宣言の節 × 32 + 探す物 + 1・0 = 空き）。溢れたら覚えない（正しさは変わらない）
 const PC_MEMO = 8192
 
 func pcMemoInit(st mut S) {
@@ -1309,6 +1200,7 @@ func pcMemoInit(st mut S) {
     if table.Len(mut st.pcMemo) > 0 {
         return
     }
+    st.tfMut = tfMutEnv()
     for i <- iter.Range(0, PCDL_BASE + st.npkg) {
         table.Push(mut st.pcMemo, 0)
     }
@@ -1329,11 +1221,11 @@ func DeadlineUse(st mut S) bool {
     return table.Len(mut st.pcMemo) > PC_MEMO * 2 && table.Get(mut st.pcMemo, PC_MEMO * 2) == 1
 }
 
-func pcMemoGet(st mut S, dn int, fuel int) int {
+func pcMemoGet(st mut S, dn int, mode int) int {
     if table.Len(mut st.pcMemo) == 0 {
         return -1
     }
-    key := dn * 32 + fuel + 1
+    key := dn * 32 + mode + 1
     mut j := pcSlot(key)
     mut n := 0
     while n < PC_MEMO {
@@ -1350,11 +1242,11 @@ func pcMemoGet(st mut S, dn int, fuel int) int {
     return -1
 }
 
-func pcMemoPut(st mut S, dn int, fuel int, v int) {
+func pcMemoPut(st mut S, dn int, mode int, v int) {
     if table.Len(mut st.pcMemo) == 0 {
         return
     }
-    key := dn * 32 + fuel + 1
+    key := dn * 32 + mode + 1
     mut j := pcSlot(key)
     mut n := 0
     while n < PC_MEMO {
@@ -1374,51 +1266,6 @@ func pcSlot(key int) int {
 }
 
 
-// taskの結果としてscopeのregionへコピーできる型か（境界コピー: immのデータはstring・slice・map・errorを
-// 含めてコピーできる。コピーできないのは札・handle・端点〔mutFreeでない〕・関数値〔lowerの制限 — クロージャをコピーする形が無い〕。loc-freeだけでなくimm全般まで緩めた形）
-func pcCopyable(st mut S, y int, fuel int) bool {
-    if y < 0 || fuel == 0 {
-        return true
-    }
-    k := yk(mut st, y)
-    if k == YInt || k == YBool || k == YByte || k == YFloat || k == YNone || k == YNever || k == YString || k == YErr || k == YLabel || k == YNil {
-        return true
-    }
-    if k == YOpt {
-        return pcCopyable(mut st, YAt(mut st, y).a, fuel - 1)
-    }
-    if k == YTuple {
-        // error を返す task の結果 `(T, error?)`（P3b-4 1b'）
-        if !parFallibleY(mut st, y) {
-            return false
-        }
-        return pcCopyable(mut st, latI(mut st, yLa(YAt(mut st, y)), 0), fuel - 1) && pcCopyable(mut st, latI(mut st, yLa(YAt(mut st, y)), 1), fuel - 1)
-    }
-    if k == YSlice {
-        return YAt(mut st, y).b == 0 && pcCopyable(mut st, YAt(mut st, y).a, fuel - 1)
-    }
-    if k == YMap {
-        return YAt(mut st, y).c == 0 && pcCopyable(mut st, YAt(mut st, y).a, fuel - 1) && pcCopyable(mut st, YAt(mut st, y).b, fuel - 1)
-    }
-    if k == YDecl {
-        if pcParKind(mut st, y) != 0 {
-            return false
-        }
-        bk := kindN(mut st, nC(nodeOf(mut st, yNa(YAt(mut st, y)))))
-        if bk == ast.BStruct {
-            fs := lA(nodeOf(mut st, nC(nodeOf(mut st, yNa(YAt(mut st, y))))))
-            for i <- iter.Range(0, lenL(mut st, fs)) {
-                if !pcCopyable(mut st, yFieldAt(mut st, y, i), fuel - 1) {
-                    return false
-                }
-            }
-            return true
-        }
-        return bk != ast.BFunc
-    }
-    return k == YVar
-}
-
 // 呼び先 cal が組み込みの append か（handle を mut slice に積む形 — P3b-5 Gather。コアの appendM は要素の mutFree を要求しない）
 func pcIsAppend(st mut S, cal NodeRef) bool {
     return kindN(mut st, cal) == ast.EIdent && strIs(mut st, sA(nodeOf(mut st, cal)), "append")
@@ -1431,5 +1278,5 @@ func pcFallibleElem(st mut S, y int) bool {
 }
 
 func pcImmHandles(st mut S, y int) bool {
-    return y >= 0 && yk(mut st, y) == YSlice && YAt(mut st, y).b == 0 && pcHasPar(mut st, YAt(mut st, y).a, 8)
+    return y >= 0 && yk(mut st, y) == YSlice && YAt(mut st, y).b == 0 && pcHas(mut st, YAt(mut st, y).a, TF_OWN)
 }

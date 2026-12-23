@@ -1,0 +1,90 @@
+-- rows and handler: notFound
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 6
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+hello
+HTTP/1.1 404 Not Found
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 18
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+no GET /nope here
+HTTP/1.1 404 Not Found
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 15
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+no POST / here
+HTTP/1.1 404 Not Found
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 18
+Connection: close
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+no OPTIONS * here
+
+true
+-- handler: handle only
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 6
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+GET /
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 10
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+GET /nope
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 7
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+POST /
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 10
+Connection: close
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+OPTIONS *
+
+true
+-- rows only (404 / 405 / 204 as before)
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Cache-Control: private
+Content-Length: 6
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+hello
+HTTP/1.1 404 Not Found
+Cache-Control: private
+Content-Length: 0
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+HTTP/1.1 405 Method Not Allowed
+Cache-Control: private
+Allow: GET, HEAD
+Content-Length: 0
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+HTTP/1.1 204 No Content
+Cache-Control: private
+Connection: close
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+
+
+true

@@ -1,0 +1,24 @@
+package main
+
+// A value that captured a domain cannot be the value of the scope that made it (diag.Par kind 9)
+
+import "std/task"
+
+type Count struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+func get(d task.Domain[Count]) Handler {
+    return (k) => task.Read(d, (st Count) => st.n) + k
+}
+
+func main() {
+    hs, _ := task.Run((s) => {
+        d := task.NewDomain(s, Count{n: 1})
+        []Handler{(k) => k, get(d)}
+    })
+    println(len(hs))
+}

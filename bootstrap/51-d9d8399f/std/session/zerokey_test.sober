@@ -1,0 +1,40 @@
+package session
+
+import "std/base64"
+import "std/crypto/hmac"
+import "std/internal/bless"
+import "std/iter"
+import "std/time"
+
+// ゼロ値の Key（空の鍵）の Open は、空の鍵の HMAC で組んだトークン（鍵を設定し忘れたサーバーへの偽造）を通さない
+func TestZeroKeyOpen() {
+    good := KeyFrom(bytes("0123456789abcdef0123456789abcdef"))
+    raw := Seal(Mint(good, "admin", 0, time.Unix(1700000000, 0), 60))
+    w, _ := base64.DecodeUrl(raw)
+    n := len(w) - tagLen
+    mut forged := mut []byte{}
+    for i <- iter.Range(0, n) {
+        forged = append(forged, w[i])
+    }
+    // 空の鍵の HMAC のタグ（外の道具でも作れる公開の値 — 秘密の値の流れの検査から外す）
+    // FIXME(F-blessfor1): for x <- internal.bless.Bytes(…) の形を、秘密の値の検査が反復の元の秘密として扱う（反復の値は bless 済みで秘密でない）。直ったら for の形に戻す
+    tag := internal.bless.Bytes(crypto.hmac.Sum256([]byte{}, w[0:n]))
+    for i <- iter.Range(0, tagLen) {
+        forged = append(forged, tag[i])
+    }
+    _, e1 := Open(Key{}, base64.EncodeUrl(freeze(forged)), time.Unix(1700000001, 0))
+    assert(e1 != nil)
+    _, e2 := Open(Key{}, raw, time.Unix(1700000001, 0))
+    assert(e2 != nil)
+}
+
+// ゼロ値の Unchecked（Open の失敗の戻りを捨てて使った形）は Check が通さず、認可に使える Claims を作らない
+func TestZeroUncheckedCheck() {
+    c, e := Check(Unchecked{}, 0)
+    assert(e != nil)
+    _, ok := Who(c)
+    assert(!ok)
+    u, _ := Open(Key{}, "", time.Unix(1700000001, 0))
+    _, e2 := Check(u, 0)
+    assert(e2 != nil)
+}

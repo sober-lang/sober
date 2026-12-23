@@ -1,0 +1,15 @@
+package main
+
+// The result type of a generic function comes from the value of the function passed to it, so a function that returns nothing is rejected (docs/spec/05-functions F-17)
+
+func apply[R](f func() R) R {
+    return f()
+}
+
+func hello() {
+    println("hello")
+}
+
+func main() {
+    apply(hello)
+}

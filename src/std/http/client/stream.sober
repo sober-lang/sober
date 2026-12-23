@@ -62,7 +62,7 @@ type Part struct {
 //         if part.head.status != 200 { … }
 //         io.Write(f, part.chunk)?
 //     }
-@errors(Dns, Tls, Timeout, TooManyRedirects, InsecureRedirect, BodyTooLarge, Closed, BadUrl, BadResponse, ProxyRefused, io.Expired)
+@errors(NoHost, HandshakeFailed, Timeout, TooManyRedirects, InsecureRedirect, BodyTooLarge, Closed, MalformedUrl, MalformedRedirect, MalformedResponse, MalformedProxyResponse, ProxyRefused, io.Expired)
 @effects(block, io, panic, nondet)
 func Stream(url string, k func(p Part), method string?, headers ([]http.Field)?, body ([]byte)?, cookies ([]Cookie)?, policy Policy?) error? {
     c := resolve(policyOf(policy))
@@ -72,7 +72,7 @@ func Stream(url string, k func(p Part), method string?, headers ([]http.Field)?,
     while true {
         t, ok := parseTarget(cur.url)
         if !ok {
-            return BadUrl{}
+            return MalformedUrl{}
         }
         follow := c.redirects > hops
         ss := streamOnce(c, t, cur, follow, ck, k)?
@@ -84,7 +84,7 @@ func Stream(url string, k func(p Part), method string?, headers ([]http.Field)?,
         nu := resolveLocation(t, ss.loc)
         nt, nok := parseTarget(nu)
         if !nok {
-            return BadUrl{}
+            return MalformedRedirect{}
         }
         if t.tls && !nt.tls {
             return InsecureRedirect{}
@@ -99,7 +99,7 @@ func Stream(url string, k func(p Part), method string?, headers ([]http.Field)?,
 }
 
 // 1往復（follow = このレスポンスがredirectならkへ渡さずにLocationを返す）
-@errors(Dns, Tls, Timeout, BodyTooLarge, Closed, BadUrl, BadResponse, ProxyRefused, io.Expired)
+@errors(NoHost, HandshakeFailed, Timeout, BodyTooLarge, Closed, MalformedUrl, MalformedRedirect, CrossOrigin, MalformedResponse, MalformedProxyResponse, ProxyRefused, io.Expired)
 @effects(block, io, panic, nondet)
 func streamOnce(c cfg, t target, r outgoing, follow bool, cookie string, k func(p Part)) (streamSt, error?) {
     rt := viaOf(c, t)
@@ -133,7 +133,7 @@ func streamOnce(c cfg, t target, r outgoing, follow bool, cookie string, k func(
         return ss, classify(err, timedOut)
     }
     if ss.st.bad || ss.d.bad {
-        return ss, BadResponse{}
+        return ss, MalformedResponse{}
     }
     if ss.st.big || ss.d.big {
         return ss, BodyTooLarge{}
@@ -143,7 +143,7 @@ func streamOnce(c cfg, t target, r outgoing, follow bool, cookie string, k func(
     }
     // 閉じ区切りの本文は相手の閉じで終わる
     if !ss.head || (!ss.d.done && ss.st.mode != mClose) {
-        return ss, if !ss.head && len(hb) == 0 { Closed{} } else { BadResponse{} }
+        return ss, if !ss.head && len(hb) == 0 { Closed{} } else { MalformedResponse{} }
     }
     return ss, nil
 }

@@ -1,0 +1,177 @@
+package desugar
+
+// 表層型の中に、taskの境界を越えられない物があるかの探索。struct・union・`T?`・slice・mapの値・多値の成分を、深さに上限を置かずに辿る。
+// 型の宣言は再帰できるので、辿った宣言（型引数も同じ物）を覚えて止める。深さで止めて「無い」と答えると、深く包んだ値が検査を抜ける。
+
+import "ast"
+import "std/iter"
+import "std/os"
+import "std/table"
+
+// 探す物（pcFind の mode。メモの鍵に入る）
+const TF_OWN = 1     // scope・handle・端点・domain
+const TF_ARG = 2     // scope・handle・端点（関数の実引数に置けない物。domainは置ける）
+const TF_PAR = 3     // TF_ARG と同じ物を、mutのsliceとmapの中でも探す
+const TF_MUT = 4     // mutのslice・map
+const TF_CAP = 5     // TF_PAR と同じ物（答え = 見つけた物の pcParKind）
+const TF_NOCOPY = 6  // taskの結果として写せない物: TF_OWN・mut・関数値・片方が失敗でない多値
+const TF_UCOPY = 7   // TF_NOCOPY のうち、unionの中で断る物: TF_OWN と mut（関数値はcheckも断らない）
+const TF_DOM = 8     // domainと、@scoped の関数型
+const TF_RDOM = 9    // domain
+
+// 型引数が広がり続ける宣言で止める数。越えたら「ある」と答える（断る側）
+const TF_LIMIT = 4096
+
+// SOBER_TYFIND_MUT の値（"cut" = -1・1文字の数字 = その番号）
+func tfMutEnv() int {
+    v, err := os.Getenv("SOBER_TYFIND_MUT")
+    if err != nil || v == nil {
+        return 0
+    }
+    if v == "cut" {
+        return -1
+    }
+    b := bytes(v)
+    return if len(b) == 1 && b[0] >= '1' && b[0] <= '9' { int(b[0]) - '0' } else { 0 }
+}
+
+func pcHas(st mut S, y int, mode int) bool {
+    return pcFind(mut st, y, mode) != 0
+}
+
+// 表層型 y の中に mode の物があるか（0 = 無い・ほかは pcParKind か 1）
+func pcFind(st mut S, y int, mode int) int {
+    if y < 0 || st.tfMut == mode {
+        return 0
+    }
+    m := tfMemoGet(mut st, y, mode)
+    if m >= 0 {
+        return m
+    }
+    mut seen := table.Table[int]{}
+    r := tfWalk(mut st, y, mode, mut seen)
+    tfMemoPut(mut st, y, mode, r)
+    if r == 0 {
+        // 全部を辿り終えて無かったので、途中で通った宣言の中にも無い
+        for i <- iter.Range(0, table.Len(mut seen)) {
+            tfMemoPut(mut st, table.Get(mut seen, i), mode, 0)
+        }
+    }
+    return r
+}
+
+// 型引数の無い宣言だけを、宣言の節で覚える（フィールドの型が型引数に依らない）
+func tfPlain(st mut S, y int) int {
+    if yk(mut st, y) != YDecl {
+        return -1
+    }
+    d := yNa(YAt(mut st, y))
+    return if lenL(mut st, lB(nodeOf(mut st, d))) == 0 { int(d) } else { -1 }
+}
+
+func tfMemoGet(st mut S, y int, mode int) int {
+    d := tfPlain(mut st, y)
+    return if d < 0 { -1 } else { pcMemoGet(mut st, d, mode) }
+}
+
+func tfMemoPut(st mut S, y int, mode int, v int) {
+    d := tfPlain(mut st, y)
+    if d >= 0 {
+        pcMemoPut(mut st, d, mode, v)
+    }
+}
+
+func tfWalk(st mut S, y int, mode int, seen mut table.Table[int]) int {
+    if y < 0 {
+        return 0
+    }
+    x := YAt(mut st, y)
+    if x.k == YOpt {
+        return tfWalk(mut st, x.a, mode, mut seen)
+    }
+    if x.k == YSlice || x.k == YMap {
+        if (if x.k == YSlice { x.b } else { x.c }) == 1 {
+            if mode == TF_MUT || mode == TF_NOCOPY || mode == TF_UCOPY {
+                return 1
+            }
+            // handleのmutのsliceは、関数へ渡せる（task.Gather など）
+            if mode == TF_OWN || mode == TF_ARG {
+                return 0
+            }
+        }
+        return tfWalk(mut st, if x.k == YSlice { x.a } else { x.b }, mode, mut seen)
+    }
+    if x.k == YTuple {
+        if mode == TF_NOCOPY && !parFallibleY(mut st, y) {
+            return 1
+        }
+        for i <- iter.Range(0, lenL(mut st, yLa(x))) {
+            r := tfWalk(mut st, latI(mut st, yLa(x), i), mode, mut seen)
+            if r != 0 {
+                return r
+            }
+        }
+        return 0
+    }
+    if x.k == YDecl {
+        return tfDecl(mut st, y, mode, mut seen)
+    }
+    return if x.k == YFn && mode == TF_NOCOPY { 1 } else { 0 }
+}
+
+func tfDecl(st mut S, y int, mode int, seen mut table.Table[int]) int {
+    pk := pcParKind(mut st, y)
+    if pk != 0 {
+        return if mode == TF_DOM || mode == TF_RDOM {
+            if pk == 4 { 1 } else { 0 }
+        } else if mode == TF_MUT || pk == 4 && (mode == TF_ARG || mode == TF_PAR || mode == TF_CAP) {
+            0
+        } else {
+            pk
+        }
+    }
+    x := YAt(mut st, y)
+    body := nodeOf(mut st, nC(nodeOf(mut st, yNa(x))))
+    if body.kind == ast.BFunc {
+        return if mode == TF_NOCOPY || mode == TF_DOM && ScopedFn(mut st, yNa(x)) { 1 } else { 0 }
+    }
+    if body.kind != ast.BStruct && body.kind != ast.BUnion {
+        return 0
+    }
+    m := tfMemoGet(mut st, y, mode)
+    if m >= 0 {
+        return m
+    }
+    for i <- iter.Range(0, table.Len(mut seen)) {
+        if yEq(mut st, table.Get(mut seen, i), y) {
+            return 0
+        }
+    }
+    if st.tfMut == -1 && table.Len(mut seen) >= 7 {
+        return 0
+    }
+    if table.Len(mut seen) >= TF_LIMIT {
+        return 1
+    }
+    table.Push(mut seen, y)
+    if body.kind == ast.BStruct {
+        for i <- iter.Range(0, lenL(mut st, lA(body))) {
+            r := tfWalk(mut st, yFieldAt(mut st, y, i), mode, mut seen)
+            if r != 0 {
+                return r
+            }
+        }
+        return 0
+    }
+    for v <- iter.Range(0, lenL(mut st, lA(body))) {
+        fs := lB(nodeOf(mut st, latN(mut st, lA(body), v)))
+        for i <- iter.Range(0, lenL(mut st, fs)) {
+            ft := ySubst(mut st, yTe(mut st, x.b, lB(nodeOf(mut st, yNa(x))), nB(nodeOf(mut st, latN(mut st, fs, i)))), yLc(x))
+            r := if mode == TF_NOCOPY { pcFind(mut st, ft, TF_UCOPY) } else { tfWalk(mut st, ft, mode, mut seen) }
+            if r != 0 {
+                return r
+            }
+        }
+    }
+    return 0
+}

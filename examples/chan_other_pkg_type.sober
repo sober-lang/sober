@@ -1,0 +1,27 @@
+package main
+
+// チャネルの型引数に、ほかのpackageの型を書く。端点はgive: で子へ渡せる
+
+import "std/task"
+import "std/time"
+import "std/utf8"
+
+func main() {
+    n, _ := task.Run((s task.Scope) => {
+        tx, rx := task.NewChannel[time.Time](1)
+        w := time.Time{}
+        _ = task.Spawn(s, (t) => {
+            task.Send(t, w)
+            task.Close(t)
+            0
+        }, give: tx)
+        r := task.Recv(rx)
+        if r != nil { 1 } else { 0 }
+    })
+    println(n)
+    // 渡さずに閉じて受ける形
+    tx, rx := task.NewChannel[utf8.View](1)
+    task.Close(tx)
+    r := task.Recv(rx)
+    println(if r != nil { 1 } else { 0 })
+}

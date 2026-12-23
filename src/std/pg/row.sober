@@ -86,7 +86,7 @@ func ColString(r Row, i int) (string, error?) {
     at := r.cells[2 * i]
     ln := r.cells[2 * i + 1]
     if ln >= 0 && r.fmts[i] == 1 && textOid(r.oids[i]) {
-        // 行を受けたときに wellFormed が同じバイトを UTF-8 と検査済み（外れは Protocol）— 検査し直さずに string へ
+        // 行を受けたときに wellFormed が同じバイトを UTF-8 と検査済み（外れは ProtocolViolation）— 検査し直さずに string へ
         return bytesToString(r.body[at:at + ln]), nil
     }
     return "", miss(r, i)

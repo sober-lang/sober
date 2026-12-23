@@ -1,0 +1,247 @@
+package jsonw
+
+// json.Encodeの高速パスの部品（loaderの合成テンプレート — compiler/loader/jsonshape.sober — だけが呼ぶ）。符号器は2つのフェーズ:
+// 型ごとの変換が書く量の上界を数え（文字列は長さ + 2 — 中身は走査しない）、Growで1本確保し、位置pから書いて次の位置を返す。
+// 定数の綴り（キー・区切り・true / false）はテンプレートが8バイトのワードに埋め込んでPut / Put2 / Put3で書き込む（ワードの後ろの余りは次の書き込みが上書きする。上界は末尾に8バイトの余白を持つ）。
+// Growは拡張した領域をゼロで初期化しない（組み込みgrow_nozero）。その不変条件「拡張した領域のうちFinishが返す [0, p) は、読み出される前に全部書き込まれる」を、次の形で保つ:
+//   ① バッファへの書き込みと書き込み位置の更新は、このpackageの基本操作（Put・Put2・Put3・Byte・Int・Str・Float）だけが行う。テンプレートは基本操作の結果を次の位置にする
+//   ② 基本操作は位置pから [p, p + w) を書き込み、p + k（k ≤ w）を返す。書き込んでいないバイトを飛び越えて位置を進めない。Put系のkは、テンプレート（wordsOf）が
+//      チャンクの綴りの長さ`min(残り, 8m)`を定数で渡す（実行時には検査しない。検査の分で`$jsonWrite`が大きくなり、Strのインライン展開が外れる）。他は形から
+//   ③ 書き込みはpから始まり、最初のp = 0。よって [0, p) は全部書き込まれている。上界を越える書き込みは境界の検査でOverflow
+// 検査のビルド（--rt-mutant=94）は拡張した領域を特定の値（0xA5）で埋める。出力にその値が出れば、書き込まれていないバイトが残っている（scripts/jsonmark.sh）。
+// エスケープの要る文字列・JSONに書けないfloatに当たると −1を返し、根のAPIはbuilderのパス（std/jsonのPut…）でやり直す（出力は同じ）
+
+import "std/convert"
+
+// 書きが上界を越えた（テンプレートの上界の数えの誤り — 利用者の値では起きない）
+type Overflow panic {
+    at int
+    n int
+}
+
+// ワードの書き込みの組み込み（検査なし。境界はwordの1か所で見る）
+@intrinsic("bstore64")
+func sysStore64(b []byte, i int, v int) int
+
+// b[i:i+4] の4バイトを little-endian で読む組み込み（検査なし。読む位置は呼び手が表の中に収める）
+@intrinsic("bload32")
+func sysLoad32(b []byte, i int) int
+
+// 00〜99 の綴り（2バイトずつ・10の位が先）。末尾の2バイトは、98・99 の位置から4バイトを読むための余白。stringのリテラルなので組み立てず、bytes() も写さない
+// FIXME(const-slice-rebuild): constのスライスは参照するたびに組み立て直される。組み立て直しが消えたら、constのスライスの表を添字で引く形に戻す。
+const pairs = "0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849505152535455565758596061626364656667686970717273747576777879808182838485868788899091929394959697989900"
+
+// エスケープの要らない区間の長さ（std/json の sysClean と同じ組み込み）
+@intrinsic("jclean")
+func sysClean(b []byte) int
+
+// ゼロで初期化しないバッファの拡張（意味はゼロで初期化する拡張と同じ。拡張した領域は読み出される前に全部書き込まれる、という不変条件を、このpackageの形〔先頭のコメントの ①〜③〕が保つ）
+@intrinsic("grow_nozero")
+func sysGrowNoZero(b []byte, n int) mut []byte
+
+// bの末尾をnバイト拡張する（上界の確保。呼び出し側が空の列 `mut b := mut []byte{}` を渡す）。拡張した領域はゼロで初期化しない
+func Grow(b mut []byte, n int) {
+    b = sysGrowNoZero(b, n)
+}
+
+// b[p:p+8] にvの8バイト（little-endian。最下位のバイトが先）を書き込む（位置は進めない。PutとIntが使う）
+@effects(panic)
+func word(b mut []byte, p int, v int) {
+    if p < 0 || p > len(b) - 8 {
+        overflow(p, len(b))
+    }
+    _ = sysStore64(b, p, v)
+}
+
+// b[p:p+8] にv（1〜8バイトの定数を詰めたワード）を書き込んで`p + k`を返す（kは綴りの長さ1〜8。呼び出し側の約束）
+@effects(panic)
+func Put(b mut []byte, p int, v int, k int) int {
+    if p < 0 || p > len(b) - 8 {
+        overflow(p, len(b))
+    }
+    _ = sysStore64(b, p, v)
+    return p + k
+}
+
+// b[p:p+16] にv0 v1を書き込んで`p + k`を返す（k ≤ 16。境界の検査は1回）
+@effects(panic)
+func Put2(b mut []byte, p int, v0 int, v1 int, k int) int {
+    if p < 0 || p > len(b) - 16 {
+        overflow(p, len(b))
+    }
+    _ = sysStore64(b, p, v0)
+    _ = sysStore64(b, p + 8, v1)
+    return p + k
+}
+
+// b[p:p+24] にv0 v1 v2を書き込んで`p + k`を返す（k ≤ 24。境界の検査は1回）
+@effects(panic)
+func Put3(b mut []byte, p int, v0 int, v1 int, v2 int, k int) int {
+    if p < 0 || p > len(b) - 24 {
+        overflow(p, len(b))
+    }
+    _ = sysStore64(b, p, v0)
+    _ = sysStore64(b, p + 8, v1)
+    _ = sysStore64(b, p + 16, v2)
+    return p + k
+}
+
+// b[p] にcを書き込んで`p + 1`を返す
+@effects(panic)
+func Byte(b mut []byte, p int, c byte) int {
+    b[p] = c
+    return p + 1
+}
+
+// nの10進の上界（Intが書くバイト数以上 — 10^8未満の非負はワード1本の8・他は20）
+@effects()
+func IntSize(n int) int {
+    return if n >= 0 && n < 100000000 { 8 } else { 20 }
+}
+
+func overflow(p int, n int) {
+    panic(Overflow{at: p, n: n})
+}
+
+// pからnの10進を書き込んで次の位置を返す（上界20 + 余白8）。速いパスは8バイトのワードを書き込んで桁数d（n < 10^8なのでd ≤ 8）だけ位置を進める
+@effects(panic)
+func Int(b mut []byte, p int, n int) int {
+    if n >= 0 && n < 100000000 {
+        // 桁数で分けたまっすぐな形（ループのregionの出入りと、2桁ずつの詰めのループを持たない）。最上位の桁が最下位のバイト（std/jsonのPutIntと同じ詰め）。
+        // x / 100 = (x × ⌈2^37 / 100⌉) >> 37（x < 10^8 < 2^32 なので積は 2^63 未満）
+        // FIXME(const-slice-rebuild): constのスライスは参照するたびに組み立て直される。組み立て直しが消えたら、bytes(pairs)とsysLoad32をやめてconstのスライスの表を添字で引く形に戻す。
+        dt := bytes(pairs)
+        mut acc := 0
+        mut d := 0
+        if n < 100 {
+            if n < 10 {
+                acc = 48 + n
+                d = 1
+            } else {
+                acc = sysLoad32(dt, 2 * n) & 65535
+                d = 2
+            }
+        } else {
+            q1 := (n * 1374389535) >> 37
+            lo := sysLoad32(dt, 2 * (n - q1 * 100)) & 65535
+            if q1 < 100 {
+                if q1 < 10 {
+                    acc = (48 + q1) | (lo << 8)
+                    d = 3
+                } else {
+                    acc = (sysLoad32(dt, 2 * q1) & 65535) | (lo << 16)
+                    d = 4
+                }
+            } else {
+                q2 := (q1 * 1374389535) >> 37
+                mid := (sysLoad32(dt, 2 * (q1 - q2 * 100)) & 65535) | (lo << 16)
+                if q2 < 10 {
+                    acc = (48 + q2) | (mid << 8)
+                    d = 5
+                } else if q2 < 100 {
+                    acc = (sysLoad32(dt, 2 * q2) & 65535) | (mid << 16)
+                    d = 6
+                } else {
+                    q3 := (q2 * 1374389535) >> 37
+                    hi := (sysLoad32(dt, 2 * (q2 - q3 * 100)) & 65535) | (mid << 16)
+                    if q3 < 10 {
+                        acc = (48 + q3) | (hi << 8)
+                        d = 7
+                    } else {
+                        acc = (sysLoad32(dt, 2 * q3) & 65535) | (hi << 16)
+                        d = 8
+                    }
+                }
+            }
+        }
+        if p < 0 || p > len(b) - 8 {
+            overflow(p, len(b))
+        }
+        _ = sysStore64(b, p, acc)
+        return p + d
+    }
+    return intSlow(mut b, p, n)
+}
+
+// Int の遅い道（負と 10^8 以上）。別の関数にして、速い道に作業の列の深度の出し入れを持ち込まない。
+// 確保しない（b へ直に書く）: 呼び手のループの要約が「確保しうる」に倒れないように
+@effects(panic)
+func intSlow(b mut []byte, p int, n int) int {
+    if n == -9223372036854775807 - 1 {
+        return raw(mut b, p, bytes("-9223372036854775808"))
+    }
+    mut q := p
+    mut v := n
+    if v < 0 {
+        b[q] = '-'
+        q += 1
+        v = 0 - v
+    }
+    mut d := 1
+    mut t := v
+    while t >= 10 {
+        t = t / 10
+        d += 1
+    }
+    if q < 0 || q > len(b) - d {
+        overflow(q, len(b))
+    }
+    mut i := q + d
+    while v >= 10 {
+        i -= 1
+        b[i] = byte(48 + v % 10)
+        v = v / 10
+    }
+    b[i - 1] = byte(48 + v)
+    return q + d
+}
+
+// p から引用符つきの s を書いて次の位置（上界 len + 2）。エスケープの要るバイトがあれば何も書かずに −1
+@effects(panic)
+func Str(b mut []byte, p int, s string) int {
+    sb := bytes(s)
+    n := len(sb)
+    if sysClean(sb) != n {
+        return 0 - 1
+    }
+    if p < 0 || p > len(b) - n - 2 {
+        overflow(p, len(b))
+    }
+    b[p] = '"'
+    g := p + 1
+    mut j := 0
+    while j < n {
+        b[g + j] = sb[j]
+        j += 1
+    }
+    b[g + n] = '"'
+    return g + n + 1
+}
+
+// pからfの最短の往復表現を書いて次の位置（上界24）。NaN・±Infは何も書かずに −1（根のAPIがbuilderのパスでやり直し、そちらがjson.NotFiniteを投げる）
+@effects(panic)
+func Float(b mut []byte, p int, f float) int {
+    if f != f || f - f != 0.0 {
+        return 0 - 1
+    }
+    return raw(mut b, p, bytes(convert.FormatFloat(f)))
+}
+
+// p から xs をそのまま書いて次の位置
+func raw(b mut []byte, p int, xs []byte) int {
+    n := len(xs)
+    if p < 0 || p > len(b) - n {
+        overflow(p, len(b))
+    }
+    mut j := 0
+    while j < n {
+        b[p + j] = xs[j]
+        j += 1
+    }
+    return p + n
+}
+
+// 書いたb[0:p] のstring（中身はJSONの綴り — 文字列のフィールドはstringの値のコピーなのでUTF-8の検査は要らない）
+func Finish(b []byte, p int) string {
+    return bytesToString(b[0:p])
+}

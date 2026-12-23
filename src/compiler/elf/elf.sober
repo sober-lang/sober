@@ -98,9 +98,16 @@ func Executable(code mut table.Table[byte], rodata []byte, bssBytes int) []byte 
     layout.Encode[phdr](mut out, phdr{kind: 1, flags: 5, offset: 0, vaddr: base, paddr: base, filesz: lay.FileSize, memsz: lay.FileSize, align: page})
     layout.Encode[phdr](mut out, phdr{kind: 1, flags: 6, offset: 0, vaddr: lay.Bss, paddr: lay.Bss, filesz: 0, memsz: bssBytes, align: page})
     hdr := builder.Build(mut out)
+    // ファイルの全部を1回で確保して、位置で書く。空から追記して伸ばすと、広げるたびに古いバッファが残り、自己buildの最大RSSに載る
+    total := lay.Rodata - base + len(rodata)
     mut f := mut []byte{}
+    mut z := 0
+    while z < total {
+        f = append(f, 0)
+        z += 1
+    }
     for i <- iter.Range(0, len(hdr)) {
-        f = append(f, hdr[i])
+        f[i] = hdr[i]
     }
     // 機械語は区間ごとに一括で読んで写す（要素ごとの Get は範囲の判定と chunk の二重の境界検査を払う）
     mut buf := mut []byte{}
@@ -112,19 +119,18 @@ func Executable(code mut table.Table[byte], rodata []byte, bssBytes int) []byte 
         m := if n - at < copyBlock { n - at } else { copyBlock }
         table.Read(mut code, at, m, mut buf)
         // コピーのループの形（copyloop の一括のコピー）
+        d := CodeOffset + at
         mut q := 0
         while q < m {
-            f = append(f, buf[q])
+            f[d + q] = buf[q]
             q += 1
         }
         at += m
     }
-    for i <- iter.Range(CodeOffset + n, lay.Rodata - base) {
-        f = append(f, 0)
-    }
     mut r := 0
+    ro := lay.Rodata - base
     while r < len(rodata) {
-        f = append(f, rodata[r])
+        f[ro + r] = rodata[r]
         r += 1
     }
     return freeze(f)

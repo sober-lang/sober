@@ -1,14 +1,14 @@
-@@full	3a147a292a5f2502	2824	81289
+@@full	e124b70a2200067f	2824	81323
 @head	ced244740d44a83a	0	291
-func ParseProxy	c133aa0663b64c41	28	1243
+func ParseProxy	5777e0eefbc972de	28	1249
 func firstHop	8951699fc4a5bb26	15	602
 func linkTrip	277af2e806a3b27a	111	3877
 func requestTarget	f1a77f430e20f21d	26	1123
-func setupLink	3016ecaf55e6f74b	165	5778
+func setupLink	7db73e7b0475d5de	165	5800
 func tailOf	f7b518f605715559	31	1144
 func viaOf	414c7a9218354dae	11	597
 func withProxyAuth	48ea6aaaa16c600f	47	1826
-type BadProxy	4a62391afe338dda	1	69
+type MalformedProxy	733c85e66782a4e3	1	75
 type Proxy	d6ae9b170c0266f3	3	170
 type ProxyRefused	87b3c2fcacbb7cdf	2	123
 type proxySeal	0b30bc01fa44c33d	1	71

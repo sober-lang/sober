@@ -13,7 +13,7 @@ Soberは事故の種類ごとに、2つの層のどちらかで答えます。
 - 構造で消す: その事故を起こす形が、言語に書けない。メモリの破壊・データ競合・資源の漏れ・パストラバーサルがこちらです。書けば `sober build` も `sober check` も拒否します。
 - 宣言と解析で消す: 構造では言えない性質を、解析器（analyzer）が呼び出しのグラフと値の流れから導き、宣言と照合します。エラーの取りこぼし・秘密に依存した分岐・認証つきのレスポンスの共有キャッシュへの保存・関数のエフェクトがこちらです。
 
-解析器の規則は `sober check` だけが掛けます。 `sober build` は解析器を走らせず、受理を変えません（解析器は受理を狭めるだけで、プログラムの意味を変えないため）。この文書で「checkが拒否」と書いた規則を効かせるには、CIやコミットの前に `sober check <file.sober>` を回してください。buildが拒否する規則（構造の層）は、どちらでも止まります。
+解析器の規則は、2つの例外を除いて `sober check` だけが掛けます（解析器は受理を狭めるだけで、プログラムの意味を変えないため）。例外は、`freeze` した値に可変の別名が残る形と、domainの本体で待つ形です。この2つは健全性の規則なので、`sober build` も拒否します。この文書で「checkが拒否」と書いた規則を効かせるには、CIやコミットの前に `sober check <file.sober>` を回してください。buildが拒否する規則（構造の層）は、どちらでも止まります。
 
 この後の各節は脅威ごとの詳しい答えですが、早見には次の3分類が目安になります。
 
@@ -89,7 +89,7 @@ xs[5]: out of range
 
 脅威: 複数のスレッドが同じ可変の値を同時に読み書きして、壊れた値や順序に依存した結果が出る。
 
-Soberの答え: 並列のスコープ（`task.Spawn` の子・`task.Map` の要素のtask）へ渡せるのは、不変の値（`freeze` したもの・不変の束縛）とチャネルだけです。`mut` の値はtaskの境界を越えません。チャネルの送り端・受け端は1つのtaskだけが所有します。共有された可変の状態が書けないので、データ競合は書けません。この規則はbuildでもcheckでも掛かります。
+Soberの答え: 並列のスコープ（`task.Spawn` の子・`task.Map` の要素のtask）へ渡せるのは、不変の値（`freeze` したもの・不変の束縛）・チャネル・domainだけです。`mut` の値はtaskの境界を越えません。チャネルの送り端・受け端は1つのtaskだけが所有します。複数のtaskで1つの可変の状態を使うときはdomainに置き、domainは更新を1つずつ適用します。taskが可変の値を直に共有する形が書けないので、データ競合は書けません。この規則はbuildでもcheckでも掛かります。
 
 ```sober
 // examples/security_race_neg.sober
@@ -476,16 +476,17 @@ func route(r http.server.Request) http.server.Response {
 }
 
 // app serves one connection; oversized heads and bodies get 431 / 413 before route runs
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route, maxHead: 8 * task.KB, maxBody: 64 * task.KB)
+func app(c net.Conn, t http.server.Table) error? {
+    return http.server.ServeConn(c, t, maxHead: 8 * task.KB, maxBody: 64 * task.KB)
 }
 
 func run() error? {
+    t := http.server.NewTable(handler: route)
     for l <- net.Listen("0.0.0.0:8080")? {
         // at most 2,000 connections at once (the 2,001st gets the reject bytes and is closed without running app);
         // each connection reserves 256 KiB (beyond that it borrows from the free part of the ceiling, and dies if the ceiling is full);
         // a connection whose region passes 32 MiB dies alone
-        net.Serve(l, app, budget: 256 * task.KB, conns: 2000, reject: "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n", region: 32 * task.MB)?
+        net.Serve(l, (c) => app(c, t), budget: 256 * task.KB, conns: 2000, reject: "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n", region: 32 * task.MB)?
     }
     return nil
 }
@@ -592,7 +593,7 @@ examples/security_effects_neg.sober:9:1: error: 'main.fee' may have the effect i
 
 Soberの答え:
 
-- 依存ゼロ。コンパイラはlibcにもLLVMにも依らない静的なELF 1つで、出力の実行ファイルも静的なELFです。標準ライブラリは外部のライブラリに依りません。パッケージ管理の道具はまだ無く、プログラムがimportできるのはstdと自分のソースのpackageだけです。
+- 依存ゼロ。コンパイラはlibcにもLLVMにも依らない静的なELF 1つで、出力の実行ファイルも静的なELFです。標準ライブラリは外部のライブラリに依りません。パッケージ管理の道具はまだ無く、プログラムがimportできるのは、stdと、自分のソースのpackageと、`sober.mod` のdepに書いたローカルパスのモジュールだけです。
 - 完全ブートストラップ。コンパイラは凍結したZig製の最初の版から、`bootstrap/` のソースのスナップショットを順にビルドして作ります。種のバイナリはありません（[インストール](install.ja.md)）。
 - 実行環境を空にできる。出力が静的なELF 1つなので、コンテナのイメージは `FROM scratch` に実行ファイル1つを置くだけで足ります — シェルもlibcもパッケージも載りません。HttpArenaの提出物の [Dockerfile](../../bench/httparena/Dockerfile) がこの形です（ビルドするステージはsoberの公式イメージ、走るステージはscratch）。PID 1として走らせてもSIGTERM / SIGINTで止まるので、initの道具も要りません。io_uringと資源の上限の設定は [インストールの「サーバを走らせる」](install.ja.md#サーバを走らせる) を見てください。
 
@@ -606,7 +607,7 @@ Soberの答え:
 - SQL injection: `std/pg` を使う範囲では書けません。SQLの文面は文字列リテラルかconstに限られ、値は必ず引数で渡します（[PostgreSQLのガイド 2節](postgres.ja.md)）。std/pg以外の経路でSQLを組み立てて送る場合は、この保護の外です。
 - 秘密の扱いの誤り: `@secret` が見るのはソースの上のタイミングの流れ（分岐・添字・除算）だけです。秘密をレスポンスや `println` に書き出すこと（`print.Log` へ書き出す形は止めます）、鍵やnonceの使い回し、乱数の誤用は止めません。利用者のコードについて、生成された機械語に分岐が無いことまでは確認しません。
 - キャッシュの残り: CDN側の設定が `private` を無視して保存する場合・Varyの漏れ・queryや本文に載せたtoken・相手のIPで変わるレスポンスは、8節の検査の外です。
-- 計算で詰まるリクエスト: 期限（`deadline:`）は待ちの上限であって、実行時間の上限ではありません。走っている計算は止めません。重い計算を受けるエンドポイントには、書き手が入力の大きさの上限を置いてください。また、処理中の接続を流し切る優雅な停止はまだありません（止めると処理中の接続は切れます）。
+- 計算で詰まるリクエスト: 期限（`deadline:`）は待ちの上限であって、実行時間の上限ではありません。走っている計算は止めません。重い計算を受けるエンドポイントには、書き手が入力の大きさの上限を置いてください。止めるときも同じで、`drain:` の期限は走っている計算を止めません（シグナルで止まるときは、期限でプロセスごと終わります）。
 - 同じuidのプロセスとのportの共有: `net.Listen` はSO_REUSEPORTを立てます（`net.Serve` がワーカーごとに同じ番地のlistenerを足して、acceptをワーカーごとに並べるため）。このため、同じuidで動く別のプロセスは同じ番地にbindでき、届く接続をカーネルの振り分けで分け合います。同じ番地での2つ目の起動は「使用中」で失敗せず、黙って接続の一部を受けます。別のuidのプロセスはbindできません。同じuidは、もともとptraceや `/proc/<pid>/mem` でプロセスに届く範囲の内側なので新しい境界の破れではありませんが、サービスごとにuidを分けてください（systemdの `DynamicUser`・コンテナの既定の分け方）。
 - 証明の射程: メモリ安全・データ競合自由は、言語のコアを形式化したモデルでLean 4により証明していますが、証明されているのはモデルの性質で、コンパイラの実装そのものではありません（[設計ノート: 安全](../design-notes/safe.md#その安全性はどこまで証明されているのか)）。コンパイラ・ランタイム・カーネルの不具合は、この文書のどの答えの外にもあります。
 

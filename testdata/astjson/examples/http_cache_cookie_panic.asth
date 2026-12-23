@@ -1,9 +1,9 @@
-@@full	ab2a5af5dc2c775c	2536	82978
+@@full	a7b6549038139d0b	2500	81546
 @head	f625ec664671732e	0	219
 func bodyLen	5be9560c01160c3a	92	3072
 func headEnd	cccf9681a854563d	56	1857
 func login	f8b814abeaaa2ed8	14	841
-func main	e38ff31f6e5ea3fe	88	3550
+func main	9dc5662f99675892	82	3324
 func readAll	f5c560cbc949d739	28	1057
 func readN	4207452de5ad1046	93	3122
 func show	62bd2a266e93f744	35	1205

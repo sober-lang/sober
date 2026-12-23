@@ -1,5 +1,5 @@
-@@full	d152ef40af7222ae	7618	213392
-@head	50b6f68a01c0d06a	31	2317
+@@full	aa5bafd3b6a81c1d	7966	221569
+@head	cd4596389840bfeb	39	2863
 func Alarm	a057b2270ad93381	78	2578
 func AppendFile	0a20785b9234fed4	128	4332
 func Args	7dcbc5449bfc5e06	55	1851
@@ -15,6 +15,7 @@ func RunTo	a9683f63f9e9214b	47	1699
 func RunToEnv	da255cac4fecb172	61	2206
 func Sleep	76dd9831784d43b0	6	321
 func SleepExpired	21cf3f4428ace636	16	576
+func Terminated	c8590e12d5d99368	44	1491
 func WriteMode	e450e4b866240860	20	749
 func argvz	ffac85fae8741bc7	44	1553
 func argz	0940badf8ea0dd34	43	1456

@@ -79,7 +79,7 @@ func checkCached(p loader.Program, trust bool, excl0 []int, dir string, ca CkCac
     if envIs("SOBER_CACHE_STAT", "1") {
         _ = io.WriteStderr(bytes("cache: check-def ${c[0]}/${c[0] + c[1]} ranges=${c[2]} put=${len(ps)} parse=${len(ca.pcs) - len(pps)}/${len(ca.pcs)}\n"))
     }
-    lower.BcWriteD(dir, ps, pps, c[0] == 0)
+    lower.BcWriteD(dir, ps, pps)
     // 脱糖の拒否（拒否の値も書いてから返す）
     rerr := checker.RejErr(r)
     if rerr != nil {
@@ -577,7 +577,8 @@ func verdictOk(out []byte) bool {
 // 積み先 sink はここで持つ（loadBuild と同じ — 読みの作業域を呼び手に残さない）
 func loadCk(entry string, test bool, std map[string]string, v lower.BcView) (loader.Program, []loader.PcPut, error?) {
     mut sink := loader.PcSink{}
-    p, lerr := loader.LoadFsC(entry, std, if v.on { lower.BcParseView(v) } else { loader.PcOff() }, test, mut sink)
+    p, lerr := loader.LoadFsC(entry, std, if v.on { lower.BcParseView(v) } else { loader.PcOff() }, test, mut sink, false)
+    devAfterLoad()
     return p, loader.PcList(mut sink), lerr
 }
 
@@ -647,6 +648,11 @@ type CheckRes struct {
     // files と同じ並びの @embed の入力の要約（load の木から — embedSumOf。"" = @embed なし・load の木が無い）。答えを覚えるときの鍵は、
     // ファイルを読み直した値がこれと同じときだけ覚える（load の読みと鍵の読みの間にファイルが変わった答えを覚えない）
     esums []string
+    // files と同じ並びの、load が読んだ中身の鍵（loader.SrcKeys — "" = 比べない）。答えを覚えるのは、読み直した中身の鍵がこれと同じときだけ
+    // （load の後にファイルが変わった答えを、新しい中身の答えとして覚えない）。watch は違えば回し直す
+    fkeys []string
+    // replayDirs(realFiles(files)) と同じ並びの、load が読んだディレクトリの一覧の鍵（"" = load が一覧を読んでいない — 覚える時に読む）
+    dkeys []string
 }
 
 // CheckRes を `sober check --split` の形で出す（診断は標準エラー・判定は標準出力）
@@ -663,7 +669,7 @@ func emitRes(r CheckRes) int {
 }
 
 func failRes(msg string, files []string) CheckRes {
-    return CheckRes{1, []byte{}, []string{"sober: ${msg}"}, files, []string{}}
+    return CheckRes{1, []byte{}, []string{"sober: ${msg}"}, files, []string{}, []string{}, []string{}}
 }
 
 // 小分けの check の本体（self = コンパイラの鍵）
@@ -676,7 +682,7 @@ func checkSplitR(entry string, trace bool, l0out string, self []byte) CheckRes {
     pl := splitPlan(entry, std, use)
     fs := pl.files
     if pl.code >= 0 {
-        return CheckRes{pl.code, []byte{}, pl.msgs, fs, []string{}}
+        return CheckRes{pl.code, []byte{}, pl.msgs, fs, []string{}, []string{}, []string{}}
     }
     verify := use && envOn("SOBER_CACHE_VERIFY")
     mut sobis := mut []loader.Sobi{}
@@ -685,11 +691,11 @@ func checkSplitR(entry string, trace bool, l0out string, self []byte) CheckRes {
         // L0（stdの焼き込み — 鍵は要らない・L1より先）→ L1（格納場所）
         lk := lookupL0(l0on, l0, path, lookup(use, dir, self, path, pl, i, freeze(sobis)))
         if trace && traceLine(path, lk.key, lk.hit) != 0 {
-            return CheckRes{1, []byte{}, []string{}, fs, []string{}}
+            return CheckRes{1, []byte{}, []string{}, fs, []string{}, []string{}, []string{}}
         }
         if lk.hit && !verify {
             if path == "main" {
-                return CheckRes{0, lk.val, pl.msgs, fs, []string{}}
+                return CheckRes{0, lk.val, pl.msgs, fs, []string{}, []string{}, []string{}}
             }
             sobis = append(sobis, loader.MakeSobi(path, lk.val))
         } else {
@@ -701,7 +707,7 @@ func checkSplitR(entry string, trace bool, l0out string, self []byte) CheckRes {
                 if r.code == 2 {
                     return failRes(r.msg, fs)
                 }
-                return CheckRes{r.code, r.out, if r.msg != "" { []string{r.msg} } else { []string{} }, fs, []string{}}
+                return CheckRes{r.code, r.out, if r.msg != "" { []string{r.msg} } else { []string{} }, fs, []string{}, []string{}, []string{}}
             }
             val := if r.code == 0 { r.out } else { r.sobi }
             if lk.hit && !bytesEq(lk.val, val) {
@@ -719,7 +725,7 @@ func checkSplitR(entry string, trace bool, l0out string, self []byte) CheckRes {
                 }
             }
             if r.code == 0 {
-                return CheckRes{0, val, pl.msgs, fs, []string{}}
+                return CheckRes{0, val, pl.msgs, fs, []string{}, []string{}, []string{}}
             }
             sobis = append(sobis, loader.MakeSobi(path, val))
         }
@@ -811,7 +817,12 @@ func userEmbeds(p loader.Program) []string {
 
 // CheckRes に load の木の @embed の要約を付ける
 func withEmbeds(r CheckRes, es []string) CheckRes {
-    return CheckRes{r.code, r.out, r.msgs, r.files, es}
+    return CheckRes{r.code, r.out, r.msgs, r.files, es, r.fkeys, r.dkeys}
+}
+
+// CheckRes に load が読んだ中身の鍵を付ける（r.files と同じ並び）
+func withKeys(r CheckRes, p loader.Program) CheckRes {
+    return CheckRes{r.code, r.out, r.msgs, r.files, r.esums, loader.SrcKeys(p, r.files), loader.SrcKeys(p, replayDirs(realFiles(r.files)))}
 }
 
 func userFiles(p loader.Program) []string {
@@ -1217,7 +1228,7 @@ func checkFront(entry string, tst bool, std map[string]string) int {
 // loader.EmbedInputs）のハッシュも持って照合する
 
 // 答えに効かない環境変数（格納場所・計測・watchのオプション）— 鍵に入れない
-const replayEnvSkip = []string{"SOBER_CACHE", "SOBER_CACHE_MAX", "SOBER_CACHE_GENS", "SOBER_CACHE_FLOOR", "SOBER_CACHE_STAT", "SOBER_CACHE_VERIFY",
+const replayEnvSkip = []string{"SOBER_CACHE", "SOBER_DEV_AFTER_LOAD", "SOBER_CACHE_MAX", "SOBER_CACHE_GENS", "SOBER_CACHE_FLOOR", "SOBER_CACHE_STAT", "SOBER_CACHE_VERIFY",
     "SOBER_CACHE_FSCK", "SOBER_PKG_CACHE", "SOBER_SUM_CHECK", "SOBER_SUM_CONST", "SOBER_K0_LOG", "SOBER_CHECK_CACHE", "SOBER_CHECK_REPLAY", "SOBER_BUILD_CACHE", "SOBER_SELF_KEY", "SOBER_WATCH_MS",
     "SOBER_WATCH_QUIET", "SOBER_WATCH_BUILD", "SOBER_WATCH_TEST", "SOBER_COVER", "SOBER_TEST_FILES_OUT"}
 
@@ -1261,7 +1272,7 @@ type Replay struct {
 }
 
 func noReplay() Replay {
-    return Replay{false, CheckRes{0, []byte{}, []string{}, []string{}, []string{}}}
+    return Replay{false, CheckRes{0, []byte{}, []string{}, []string{}, []string{}, []string{}, []string{}}}
 }
 
 // 読んだファイルのうちディスクにあるもの（loader が `@layout` から合成する `$layout/…` は元のソースが決めるので外す）
@@ -1287,16 +1298,9 @@ func replayDirs(files []string) []string {
     return freeze(out)
 }
 
-// ディレクトリの .sober の名前の列のハッシュ（読めなければ ""）
+// ディレクトリの .sober の通常ファイルの一覧の鍵（読めなければ "" — 読み込みが読んだ一覧と同じ規則: loader.ListKey）
 func dirSum(d string) string {
-    es := io.ReadDir(if d == "" { "." } else { d }) catch return ""
-    mut b := mut []byte{}
-    for i <- iter.Range(0, len(es)) {
-        if strings.HasSuffix(es[i].Name, ".sober") {
-            lenPut(mut b, bytes(es[i].Name))
-        }
-    }
-    return hex.Format(hash.Sha256(freeze(b)))
+    return loader.ListKey(d)
 }
 
 // @embed を持つファイルの埋め込みの入力のハッシュ（持たなければ ""・parse できなければ "!"）。中身が同じなら load の木の
@@ -1335,28 +1339,33 @@ func replayPut(dir string, key string, r CheckRes) {
         replayStat("skip (no files)")
         return
     }
+    for m <- r.msgs {
+        if strings.Contains(m, diag.ChangedMark) {
+            replayStat("skip (a file changed during the check)")
+            return
+        }
+    }
     mut v := mut []byte{}
     fs := realFiles(r.files)
     ds := replayDirs(fs)
     lenPut(mut v, bytes("${len(fs)}"))
     for i <- iter.Range(0, len(fs)) {
-        b := io.ReadFile(fs[i]) catch {
-            replayStat("skip (cannot read ${fs[i]})")
-            return
-        }
-        // @embed の入力は load の読みの要約と照合する（違えば load の後にファイルが変わった — 覚えない）
-        es := embedSum(fs[i], b)
-        if es != loadedSum(r, fs[i]) {
-            replayStat("skip (@embed input of ${fs[i]} changed after the load)")
+        // ファイルの要約は load が読んだ中身の鍵と @embed の要約から作り、読み直さない（load の後に替わったファイルで、古い中身の答えを
+        // 新しい中身の鍵で覚えない）。鍵の無いファイルがあれば覚えない
+        k := sumAt(r.files, r.fkeys, fs[i])
+        if k == "" {
+            replayStat("skip (no loaded key for ${fs[i]})")
             return
         }
         lenPut(mut v, bytes(fs[i]))
-        lenPut(mut v, bytes(hex.Format(hash.Sha256(b))))
-        lenPut(mut v, bytes(es))
+        lenPut(mut v, bytes(k))
+        lenPut(mut v, bytes(loadedSum(r, fs[i])))
     }
     lenPut(mut v, bytes("${len(ds)}"))
     for i <- iter.Range(0, len(ds)) {
-        sum := dirSum(ds[i])
+        // 一覧も load が読んだ時の鍵を使う（読み込みの後に足されたファイルで、古い答えを新しい一覧の鍵で覚えない）。load が読んでいない一覧
+        // （単一ファイルの entry のディレクトリ — 答えはその一覧に依らない）だけ、ここで読む
+        sum := if i < len(r.dkeys) && r.dkeys[i] != "" { r.dkeys[i] } else { dirSum(ds[i]) }
         if sum == "" {
             replayStat("skip (cannot list ${ds[i]})")
             return
@@ -1468,7 +1477,7 @@ func replayGet(dir string, key string) Replay {
         msgs = append(msgs, string(xs[q]) catch return noReplay())
         q += 1
     }
-    return Replay{true, CheckRes{code, out, freeze(msgs), freeze(files), []string{}}}
+    return Replay{true, CheckRes{code, out, freeze(msgs), freeze(files), []string{}, []string{}, []string{}}}
 }
 
 // 2 つの答えが同じか（終了コード・標準出力・診断の行）
@@ -1493,14 +1502,14 @@ func checkFrontR(entry string, tst bool, std map[string]string, wc bool) CheckRe
     cc := CkCache{ok: true, v: cv, pcs: pcs}
     loader.Stage("ck-load")
     if lerr != nil {
-        return withEmbeds(failRes(loadDiag(p0, std, lerr), userFiles(p0)), userEmbeds(p0))
+        return withKeys(withEmbeds(failRes(loadDiag(p0, std, lerr), userFiles(p0)), userEmbeds(p0)), p0)
     }
     p, _, nerr := infload.Infer(p0, loader.ReqOf(loader.ReqFs, entry, tst), std)
     loader.Stage("ck-nva")
     fs := userFiles(p)
     es := userEmbeds(p)
     if nerr != nil {
-        return withEmbeds(failRes(loadDiag(p, std, nerr), fs), es)
+        return withKeys(withEmbeds(failRes(loadDiag(p, std, nerr), fs), es), p)
     }
     n := nodeCount(p)
     bpc := n * 64 + 4 * task.MB
@@ -1529,9 +1538,9 @@ func checkFrontR(entry string, tst bool, std map[string]string, wc bool) CheckRe
     })
     if serr != nil {
         loader.ParFellBack("check", 3, "on the sequential path", "")
-        return withEmbeds(checkSeqR(p, std, wc, fs, cc), es)
+        return withKeys(withEmbeds(checkSeqR(p, std, wc, fs, cc), es), p)
     }
-    return withEmbeds(frontRes(r, fs), es)
+    return withKeys(withEmbeds(frontRes(r, fs), es), p)
 }
 
 // 3 つの子の結果を逐次の優先順で 1 つに
@@ -1563,9 +1572,9 @@ func frontRes(r FrontRes, fs []string) CheckRes {
         return failRes(r.msgs[0], fs)
     }
     if r.kind == 2 {
-        return CheckRes{1, []byte{}, r.msgs, fs, []string{}}
+        return CheckRes{1, []byte{}, r.msgs, fs, []string{}, []string{}, []string{}}
     }
-    return CheckRes{if verdictOk(r.out) { 0 } else { 1 }, r.out, r.msgs, fs, []string{}}
+    return CheckRes{if verdictOk(r.out) { 0 } else { 1 }, r.out, r.msgs, fs, []string{}, []string{}, []string{}}
 }
 
 // checkFrontの逐次の経路（子が死んだときの走らせ直し — ParCheck → analyzer → checkの順。名前付き実引数の変換の後のpから）
@@ -1582,7 +1591,7 @@ func checkSeqAt(p loader.Program, std map[string]string, wc bool, fs []string, c
     }
     az := analyzeAllC(p, std, if cc.v.on { lower.BcGammaCache(cc.v, checkCacheDir(wc)) } else { desugar.TyCacheOff() })
     if len(az.errs) > 0 {
-        return CheckRes{1, []byte{}, az.errs, fs, []string{}}, az.at
+        return CheckRes{1, []byte{}, az.errs, fs, []string{}, []string{}, []string{}}, az.at
     }
     r, cerr := checkWC(p, wc, cc)
     if cerr != nil {
@@ -1597,7 +1606,7 @@ func checkSeqAt(p loader.Program, std map[string]string, wc bool, fs []string, c
         ms = append(ms, x)
     }
     ok := verdictOk(out)
-    return CheckRes{if ok { 0 } else { 1 }, out, freeze(ms), fs, []string{}}, if ok { diag.None() } else { desugar.UnpackPos(checker.At(r)) }
+    return CheckRes{if ok { 0 } else { 1 }, out, freeze(ms), fs, []string{}, []string{}, []string{}}, if ok { diag.None() } else { desugar.UnpackPos(checker.At(r)) }
 }
 
 // ParCheck の拒否の診断（"" = 受理）

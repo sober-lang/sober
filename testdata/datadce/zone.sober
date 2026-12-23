@@ -5,7 +5,7 @@ package main
 import "std/time"
 
 func main() {
-    z, _ := time.LoadZone("Asia/Tokyo")
+    z := time.LoadZone("Asia/Tokyo") catch panic(InvariantBroken{})
     t := time.Now()
     println(time.FormatRFC3339(t, time.OffsetAt(z, t)))
 }

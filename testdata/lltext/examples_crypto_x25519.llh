@@ -1,5 +1,5 @@
-@@full	e5ff071c0f4fc34f	13958	440569
-@globals	fa01c60496248184	77	2655
+@@full	a2d6092cf45f5eed	13983	441236
+@globals	ad04d879caa382ce	77	2655
 main.key	1cf5bc7fcd0b85a0	267	8822
 main.main	5204b571f0dd31e2	1364	51687
 main.pairWant	24e331d90e99f0c6	145	4516
@@ -10,7 +10,7 @@ rt.copy	3de19df856ca0737	27	640
 rt.copy8	6216afe5d066d160	29	700
 rt.cstr	f8d93d3f89a5ba01	66	1569
 rt.depth_report	7626a2fd3dcb25e4	169	5192
-rt.err_relocate	5fc0b25b7882807c	8	227
+rt.err_relocate	53a0187cf00f29f0	8	227
 rt.extend8	d53e9ae3a3f525f5	41	1172
 rt.flush	62dd0e169a766cae	72	1742
 rt.grow_try	ef13bd6fe60bb8b3	87	2222
@@ -56,5 +56,5 @@ std/crypto/x25519.ladderStep	b219952a460e61f6	156	5950
 std/crypto/x25519.pack	9c77325a06469e27	1171	37917
 std/crypto/x25519.unpack	9c1d1c7033f78f2e	344	10367
 std/hex.Format	04aa1d4369f6bd9f	417	14122
-std/hex.Parse	e31eaed4f991f237	639	21213
+std/hex.Parse	47dc61063014d208	664	21880
 std/hex.nib	98785d2691aa09f7	104	2287

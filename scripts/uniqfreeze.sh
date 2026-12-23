@@ -13,7 +13,7 @@ source scripts/gatelib.sh
 ROOT=$(pwd)
 SOBER=${SOBER:-./bin/sober}
 SOBER_CHECK=${SOBER_CHECK:-$ROOT/lean/.lake/build/bin/sober-check}
-[ -x "$SOBER_CHECK" ] || { echo "error: $SOBER_CHECK not found (cd lean && lake build)"; exit 1; }
+[ -x "$SOBER_CHECK" ] || { echo "error: $SOBER_CHECK not found (run scripts/leanbin.sh)"; exit 1; }
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 fail=0
@@ -33,7 +33,7 @@ while read -r s; do
     "$SOBER" check "$s" > /dev/null 2>&1 || { [ "${GATES_ALL:-0}" = 1 ] && continue; echo "FAIL $s: analyzer / check rejects a representative"; fail=1; continue; }
     # check が通った代表のコア JSON が取れない・形が違う代表は名前を残す（scripts/omit/uniqfreeze.list と照合 — 件数の減少に失敗が隠れない）
     "$SOBER" check "$s" --core-json > "$W/one" 2> /dev/null || { echo "$s" >> "$W/omitted"; continue; }
-    [[ $(head -c 8 "$W/one") == '{"defs"'* ]] || { echo "$s" >> "$W/omitted"; continue; }
+    [[ $(head -c 8 "$W/one") == '{"defs"'* || $(head -c 7 "$W/one") == '{"tys"'* ]] || { echo "$s" >> "$W/omitted"; continue; }
     tr -d '\n' < "$W/one" >> "$W/pos.ndjson"; echo >> "$W/pos.ndjson"; echo "$s" >> "$W/pos.names"
 done < "$W/pos.list"
 cat "$W/neg.ndjson" "$W/pos.ndjson" | "$SOBER_CHECK" --uniq-batch > "$W/out" || { echo "FAIL: sober-check --uniq-batch"; exit 1; }

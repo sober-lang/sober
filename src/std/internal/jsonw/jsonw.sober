@@ -4,10 +4,11 @@ package jsonw
 // 型ごとの変換が書く量の上界を数え（文字列は長さ + 2 — 中身は走査しない）、Growで1本確保し、位置pから書いて次の位置を返す。
 // 定数の綴り（キー・区切り・true / false）はテンプレートが8バイトのワードに埋め込んでPut / Put2 / Put3で書き込む（ワードの後ろの余りは次の書き込みが上書きする。上界は末尾に8バイトの余白を持つ）。
 // Growは拡張した領域をゼロで初期化しない（組み込みgrow_nozero）。その不変条件「拡張した領域のうちFinishが返す [0, p) は、読み出される前に全部書き込まれる」を、次の形で保つ:
-//   ① バッファへの書き込みと書き込み位置の更新は、このpackageの基本操作（Put・Put2・Put3・Byte・Int・Str・Float）だけが行う。テンプレートは基本操作の結果を次の位置にする
+//   ① バッファへの書き込みと書き込み位置の更新は、このpackageの基本操作（Put・Put2・Put3・PutU・Put2U・Put3U・Byte・Int・Str・Float）だけが行う。テンプレートは基本操作の結果を次の位置にする
 //   ② 基本操作は位置pから [p, p + w) を書き込み、p + k（k ≤ w）を返す。書き込んでいないバイトを飛び越えて位置を進めない。Put系のkは、テンプレート（wordsOf）が
-//      チャンクの綴りの長さ`min(残り, 8m)`を定数で渡す（実行時には検査しない。検査の分で`$jsonWrite`が大きくなり、Strのインライン展開が外れる）。他は形から
-//   ③ 書き込みはpから始まり、最初のp = 0。よって [0, p) は全部書き込まれている。上界を越える書き込みは境界の検査でOverflow
+//      チャンクの綴りの長さ`min(残り, 8m)`を定数で渡す（実行時には検査しない。検査の分で`$jsonWrite`が大きくなり、Strのインライン展開が外れる）。int の速い経路を書き下した形は、桁数 d（≤ 8）を渡す。他は形から
+//   ③ 書き込みはpから始まり、最初のp = 0。よって [0, p) は全部書き込まれている。上界を越える書き込みは、書く前の境界の検査でOverflow（PutU 系は検査を持たず、区間の先頭の Room が区間の全部の書き込みを先に見る）
+//   ④ −1を返した後の位置は使わない。テンプレートは −1をそのまま根まで返し、根のAPIはバッファを捨てる。よって −1の前に書いたバイト（Strの途中まで）は出力に出ない
 // 検査のビルド（--rt-mutant=94）は拡張した領域を特定の値（0xA5）で埋める。出力にその値が出れば、書き込まれていないバイトが残っている（scripts/jsonmark.sh）。
 // エスケープの要る文字列・JSONに書けないfloatに当たると −1を返し、根のAPIはbuilderのパス（std/jsonのPut…）でやり直す（出力は同じ）
 
@@ -31,11 +32,11 @@ func sysLoad32(b []byte, i int) int
 // FIXME(const-slice-rebuild): constのスライスは参照するたびに組み立て直される。組み立て直しが消えたら、constのスライスの表を添字で引く形に戻す。
 const pairs = "0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849505152535455565758596061626364656667686970717273747576777879808182838485868788899091929394959697989900"
 
-// エスケープの要らない区間の長さ（std/json の sysClean と同じ組み込み）
-@intrinsic("jclean")
-func sysClean(b []byte) int
+// src の全バイトを dst[at : at + len(src)] へ写し、src の中で最初にエスケープの要るバイトの位置を返す組み込み（無ければ len(src)。dst の境界は検査しない。呼び手が見る）
+@intrinsic("jcopy")
+func sysCopy(dst []byte, at int, src []byte) int
 
-// ゼロで初期化しないバッファの拡張（意味はゼロで初期化する拡張と同じ。拡張した領域は読み出される前に全部書き込まれる、という不変条件を、このpackageの形〔先頭のコメントの ①〜③〕が保つ）
+// ゼロで初期化しないバッファの拡張（意味はゼロで初期化する拡張と同じ。拡張した領域は読み出される前に全部書き込まれる、という不変条件を、このpackageの形〔先頭のコメントの ①〜④〕が保つ）
 @intrinsic("grow_nozero")
 func sysGrowNoZero(b []byte, n int) mut []byte
 
@@ -86,6 +87,36 @@ func Put3(b mut []byte, p int, v0 int, v1 int, v2 int, k int) int {
     return p + k
 }
 
+// 区間の先頭の検査: 位置 p から n バイトとワードの余白8バイトが b に収まる（収まらなければ Overflow）。生成する $jsonWrite が、
+// 入れ子の呼び出しで区切った区間ごとに1回呼び、区間の中は PutU 系で書く（n は区間の上界 — 区間が進める量の和以上）
+@effects(panic)
+func Room(b mut []byte, p int, n int) {
+    if p < 0 || p > len(b) - n - 8 {
+        overflow(p, len(b))
+    }
+}
+
+// Put の検査なしの形（Room で見た区間の中だけで使う。b[p:p+8] は Room の n と余白の内側）
+func PutU(b mut []byte, p int, v int, k int) int {
+    _ = sysStore64(b, p, v)
+    return p + k
+}
+
+// Put2 の検査なしの形
+func Put2U(b mut []byte, p int, v0 int, v1 int, k int) int {
+    _ = sysStore64(b, p, v0)
+    _ = sysStore64(b, p + 8, v1)
+    return p + k
+}
+
+// Put3 の検査なしの形
+func Put3U(b mut []byte, p int, v0 int, v1 int, v2 int, k int) int {
+    _ = sysStore64(b, p, v0)
+    _ = sysStore64(b, p + 8, v1)
+    _ = sysStore64(b, p + 16, v2)
+    return p + k
+}
+
 // b[p] にcを書き込んで`p + 1`を返す
 @effects(panic)
 func Byte(b mut []byte, p int, c byte) int {
@@ -97,6 +128,11 @@ func Byte(b mut []byte, p int, c byte) int {
 @effects()
 func IntSize(n int) int {
     return if n >= 0 && n < 100000000 { 8 } else { 20 }
+}
+
+// 0〜99 の i の2桁の綴り（10の位が最下位のバイト）を詰めた値。生成する $jsonWrite が int の速い経路を書き下すときに使う
+func Pair(i int) int {
+    return sysLoad32(bytes(pairs), 2 * i) & 65535
 }
 
 func overflow(p int, n int) {
@@ -163,29 +199,51 @@ func Int(b mut []byte, p int, n int) int {
     return intSlow(mut b, p, n)
 }
 
-// Int の遅い道（負と 10^8 以上）。別の関数にして、速い道に作業の列の深度の出し入れを持ち込まない
+// Int の遅い道（負と 10^8 以上）。別の関数にして、速い道に作業の列の深度の出し入れを持ち込まない。
+// 確保しない（b へ直に書く）: 呼び手のループの要約が「確保しうる」に倒れないように
 @effects(panic)
 func intSlow(b mut []byte, p int, n int) int {
-    return raw(mut b, p, bytes(convert.FormatInt(n)))
+    if n == -9223372036854775807 - 1 {
+        return raw(mut b, p, bytes("-9223372036854775808"))
+    }
+    mut q := p
+    mut v := n
+    if v < 0 {
+        b[q] = '-'
+        q += 1
+        v = 0 - v
+    }
+    mut d := 1
+    mut t := v
+    while t >= 10 {
+        t = t / 10
+        d += 1
+    }
+    if q < 0 || q > len(b) - d {
+        overflow(q, len(b))
+    }
+    mut i := q + d
+    while v >= 10 {
+        i -= 1
+        b[i] = byte(48 + v % 10)
+        v = v / 10
+    }
+    b[i - 1] = byte(48 + v)
+    return q + d
 }
 
-// p から引用符つきの s を書いて次の位置（上界 len + 2）。エスケープの要るバイトがあれば何も書かずに −1
+// p から引用符つきの s を書いて次の位置（上界 len + 2）。エスケープの要るバイトがあれば、[p, p + n + 1) を書いた後に −1（書いたバイトは出力に出ない。先頭のコメントの ④）
 @effects(panic)
 func Str(b mut []byte, p int, s string) int {
     sb := bytes(s)
     n := len(sb)
-    if sysClean(sb) != n {
-        return 0 - 1
-    }
     if p < 0 || p > len(b) - n - 2 {
         overflow(p, len(b))
     }
     b[p] = '"'
     g := p + 1
-    mut j := 0
-    while j < n {
-        b[g + j] = sb[j]
-        j += 1
+    if sysCopy(b, g, sb) != n {
+        return 0 - 1
     }
     b[g + n] = '"'
     return g + n + 1

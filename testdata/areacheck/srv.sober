@@ -145,7 +145,7 @@ func padSum(p Pad) int {
 }
 
 // 境の題材（argv[3] = edge-in / edge-out — rt.task_new_inの帯の判定 task.sober bandFits）: 本体の枠 + 入口の枠 + 88がTCB_TOP_ROOMにちょうど入る形と、
-// 枠が1段（16 B）大きくて入らない形。ServeConnの呼び出しをまたいで生きる124 / 126ワードで枠を合わせる（scripts/areacheck.shがframe-statで境にあることを確かめる。
+// 枠が1段（16 B）大きくて入らない形。ServeConnの呼び出しをまたいで生きる116 / 118ワードで枠を合わせる（scripts/areacheck.shがframe-statで境にあることを確かめる。
 // ServeConnの側の枠が変われば合わせ直す）
 type Ein struct {
     a P8
@@ -162,7 +162,6 @@ type Ein struct {
     l P8
     s P8
     t P8
-    ab P8
     u int
     v int
     w int
@@ -176,7 +175,7 @@ type Eout struct {
 }
 
 func ein(x int) Ein {
-    return Ein{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24), e: p8(x + 32), f: p8(x + 40), g: p8(x + 48), h: p8(x + 56), i: p8(x + 64), j: p8(x + 72), k: p8(x + 80), l: p8(x + 88), s: p8(x + 104), t: p8(x + 112), ab: p8(x + 128), u: x + 120, v: x + 121, w: x + 122, x: x + 123}
+    return Ein{a: p8(x), b: p8(x + 8), c: p8(x + 16), d: p8(x + 24), e: p8(x + 32), f: p8(x + 40), g: p8(x + 48), h: p8(x + 56), i: p8(x + 64), j: p8(x + 72), k: p8(x + 80), l: p8(x + 88), s: p8(x + 104), t: p8(x + 112), u: x + 120, v: x + 121, w: x + 122, x: x + 123}
 }
 
 func eout(x int) Eout {
@@ -184,7 +183,7 @@ func eout(x int) Eout {
 }
 
 func einSum(q Ein) int {
-    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d) + p8Sum(q.e) + p8Sum(q.f) + p8Sum(q.g) + p8Sum(q.h) + p8Sum(q.i) + p8Sum(q.j) + p8Sum(q.k) + p8Sum(q.l) + p8Sum(q.s) + p8Sum(q.t) + p8Sum(q.ab) + q.u + q.v + q.w + q.x
+    return p8Sum(q.a) + p8Sum(q.b) + p8Sum(q.c) + p8Sum(q.d) + p8Sum(q.e) + p8Sum(q.f) + p8Sum(q.g) + p8Sum(q.h) + p8Sum(q.i) + p8Sum(q.j) + p8Sum(q.k) + p8Sum(q.l) + p8Sum(q.s) + p8Sum(q.t) + q.u + q.v + q.w + q.x
 }
 
 func eoutSum(q Eout) int {
@@ -210,14 +209,30 @@ func dpadSum(q Dpad) int {
     return p8Sum(q.a) + p8Sum(q.b) + q.c + q.d + q.e + q.f
 }
 
+// 題材の経路の表。far は、要求の処理が触るスタックのページでミュータント65・66と比べるので、行のハンドラとして書く（NewTableのhandler: で受けると、
+// dispatchとunroutedを通る分だけ要求の最中のスタックが深くなり、ミュータント65が足すページを元から触る）
+func rows() []http.server.Route {
+    return []http.server.Route{
+        http.server.Route{method: "GET", path: "/ok", handler: route},
+        http.server.Route{method: "GET", path: "/panic", handler: route},
+        http.server.Route{method: "GET", path: "/ledger", handler: route},
+        http.server.Route{method: "GET", path: "/inl/*rest", handler: route},
+        http.server.Route{method: "GET", path: "/big/*rest", handler: route},
+        http.server.Route{method: "GET", path: "/hold/*rest", handler: route},
+        http.server.Route{method: "GET", path: "/sleep/*rest", handler: route},
+    }
+}
+
 func serve(serveMs int, mode string) error? {
     gzw := task.NewLocal((w mut compress.flate.Work) => compress.flate.NewWork(mut w))
+    lt := http.server.NewTable(rows())
+    rt0 := http.server.NewTable(handler: (r http.server.Request) => route(r))
     for l <- net.Listen("127.0.0.1:0")? {
         println("ready ${net.Port(l)}")
         if mode == "edge-in" {
             _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
                 q := ein(serveMs)
-                e := http.server.ServeConn(c, (r http.server.Request) => if r.path == "/ledger" { ledgerText() } else { route(r) })
+                e := http.server.ServeConn(c, lt)
                 if einSum(q) == 0 - 1 {
                     println("pad")
                 }
@@ -226,7 +241,7 @@ func serve(serveMs int, mode string) error? {
         } else if mode == "edge-out" {
             _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
                 q := eout(serveMs)
-                e := http.server.ServeConn(c, (r http.server.Request) => if r.path == "/ledger" { ledgerText() } else { route(r) })
+                e := http.server.ServeConn(c, lt)
                 if eoutSum(q) == 0 - 1 {
                     println("pad")
                 }
@@ -236,7 +251,7 @@ func serve(serveMs int, mode string) error? {
             _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
                 p := pad(serveMs)
                 p2 := pad(serveMs + 72)
-                e := http.server.ServeConn(c, (r http.server.Request) => if r.path == "/ledger" { ledgerText() } else { route(r) }, maxBody: 65536, compression: http.server.Gzip{}, work: gzw)
+                e := http.server.ServeConn(c, lt, maxBody: 65536, compression: http.server.Gzip{}, work: gzw)
                 if padSum(p) + padSum(p2) == 0 - 1 {
                     println("pad")
                 }
@@ -245,7 +260,7 @@ func serve(serveMs int, mode string) error? {
         } else {
             _, _ = task.Run((s task.Scope) => net.Serve(l, (c net.Conn) => {
                 q := dpad(serveMs)
-                e := http.server.ServeConn(c, (r http.server.Request) => route(r))
+                e := http.server.ServeConn(c, rt0)
                 if dpadSum(q) == 0 - 1 {
                     println("pad")
                 }

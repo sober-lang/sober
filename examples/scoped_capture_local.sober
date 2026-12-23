@@ -1,0 +1,69 @@
+package main
+
+// A lambda given to a @scoped parameter can capture local strings, slices and maps, alone or together with a domain
+// (docs/spec/12-annotations A-24). The data is copied to where the call's result lives; the domain is shared
+
+import "std/iter"
+import "std/task"
+
+@scoped
+type H func(x int) string
+
+type S struct {
+    name string
+    h H
+}
+
+type St struct {
+    n int
+}
+
+func keep(name string, h H) []S {
+    return []S{S{name: name, h: h}}
+}
+
+func again(h H, n int) []S {
+    return if n == 0 { keep("again", h) } else { again(h, n - 1) }
+}
+
+func show(ss []S) {
+    println(ss[0].name, ss[0].h(1))
+}
+
+// the result leaves the function that made the captured string
+func made(q string) []S {
+    p := "${q}!"
+    return keep(p, (x) => "${p}${x}")
+}
+
+func locals(q string) {
+    p := "${q}?"
+    xs := []string{p, "b"}
+    m := map[string]string{"k": p}
+    show(keep("string", (x) => p))
+    show(keep("slice", (x) => xs[x]))
+    show(keep("map", (x) => { v := m["k"]; if v != nil { v } else { "none" } }))
+    h := H((x) => "${p}${x}")
+    show(keep("value", h))
+    show(again((x) => p, 2))
+    for i <- iter.Range(0, 2) {
+        w := "${p}${i}"
+        show(keep("loop", (x) => w))
+    }
+    mut ss := keep("mut", (x) => p)
+    show(ss)
+    ss = keep("mut2", (x) => "k")
+    show(ss)
+}
+
+func main() {
+    show(made("a"))
+    locals("a")
+    r := task.Run((s) => {
+        d := task.NewDomain(s, St{n: 5})
+        p := "d${len(bytes("ab"))}"
+        show(keep("domain", (x) => "${p}${task.Read(d, (st St) => st.n)}"))
+        0
+    }) catch -1
+    println(r)
+}

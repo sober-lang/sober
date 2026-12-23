@@ -1,0 +1,26 @@
+package main
+
+// The state of a domain cannot hold another domain: the state can outlive the scope that made it
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type Box struct {
+    d task.Domain[St]
+    n int
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        _, _ = task.Run((s2) => {
+            d := task.NewDomain(s2, St{n: 5})
+            o := task.NewDomain(s, Box{d: d, n: 0})
+            task.Read(o, (b Box) => b.n)
+        })
+        1
+    })
+    println(r)
+}

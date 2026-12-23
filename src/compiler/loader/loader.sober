@@ -100,10 +100,12 @@ type Program struct {
     // 組み込み error の variant（ロード順 × ファイル順 × 宣言順）
     err_name []string
     err_pkg []int
-    // ファイルのパスとstdのフラグ（treesと同じ順 — 診断の位置を引くためにソースを読み直す: SourceFs）
+    // ファイルのパスとstdのフラグ（treesと同じ順）
     file_path []string
     file_std []bool
-    // std のソースの表（LoadFs / LoadView に渡された焼き込み — lower が panic の点の行・列を出すのに SourceFs で読み直す）
+    // 読み込みが読んだ利用者のファイルの中身の鍵（パス → 鍵。file_path と契約の検査が読んだファイル — 診断の位置は鍵が合う中身でだけ数える: SourceFs・srcsink.sober）
+    src_keys map[string]string
+    // std のソースの表（LoadFs / LoadView に渡された焼き込み — lower が panic の点の行・列を出すのに SourceFs で引く）
     std_src map[string]string
     // 値の位置のラムダの捕捉の表（loader/fnval.sober。ラムダは [cap_file, cap_node] で引き、
     // 捕捉の名前はcap_names[cap_lo, cap_hi)。捕捉0本でも「値の位置」のマークとして載る — desugar / lowerが同じ判定を読む）
@@ -271,28 +273,35 @@ func readPath(full string) ([]byte, bool) {
 // 1 ファイル 1 region（language.md 21 節の「長寿命の結果 + フェーズ scratch」）: ソースのバイト列・字句列・parser の作業領域は
 // この関数の region に置いて捨て、戻りの境界コピーで木（節の表とデータプール）だけを呼び手へ持ち出す
 // fi は Program でのこのファイルの番号（文法に合わない拒否の位置 = 最遠到達の近似 parser.FarthestTok — 呼び手は fi 番目にこのファイルのパスを置いた located を返す）
-func parseFile(m Manifest, fsm bool, sm map[string]string, path string, std bool, fi int, pc PCache) (ast.Tree, PcPut, error?) {
+func parseFile(m Manifest, fsm bool, sm map[string]string, path string, std bool, fi int, pc PCache) (ast.Tree, PcPut, string, error?) {
     src, ok := readSrc(m, fsm, sm, path, std)
     if !ok {
-        return ast.Tree{[]ast.Node{}, []int{}, 0 - 1}, pcNone(), diag.ReadFail{at: diag.None()}
+        return ast.Tree{[]ast.Node{}, []int{}, 0 - 1}, pcNone(), "", diag.ReadFail{at: diag.None()}
     }
+    return parseSrcC(src, path, std, fi, pc)
+}
+
+// parseFile の読んだ後（読んだ中身 src から — 速い経路は鍵に使った中身をそのまま渡す。読み直すと鍵と木が別の中身になる）
+func parseSrcC(src []byte, path string, std bool, fi int, pc PCache) (ast.Tree, PcPut, string, error?) {
+    // 呼び手が Program に持たせる中身の鍵（診断の位置を数える前の照合 — srcsink.sober。持たないファイルは ""）
+    kept := if keepSrc(path, std) { SrcKey(src) } else { "" }
     // parseのキャッシュ（pcache.sober — 格納場所を使うbuildだけ。当たりは字句・構文・catchExprsを飛ばす）
     kk := if pc.on { pcKey(src) } else { PcKey{0, 0} }
     e := if pc.on { pcFind(pc, kk.a, kk.b) } else { 0 - 1 }
     if e >= 0 && !pc.vfy {
         ht, hok := pcDec(pc, e)
         if hok {
-            return ht, PcPut{1, kk.a, kk.b, []byte{}, path}, nil
+            return ht, PcPut{1, kk.a, kk.b, []byte{}, path}, kept, nil
         }
     }
     t, perr := parseSrc(src, fi)
     if perr != nil {
-        return t, pcNone(), perr
+        return t, pcNone(), kept, perr
     }
     // catch式・列の要素のフィールドへの代入を既存の形へ変換する（catchx.sober・elemassign.sober — 以降のフェーズは変換した後の木だけを読む）。格納場所を使わないパスは束縛せずに返す（束縛すると木を
     // この関数のregionに作ってから変換するので、境界コピーが1回増える — 自己buildで +0.03 G）
     if !pc.on {
-        return surfaceRewrites(t), pcNone(), nil
+        return surfaceRewrites(t), pcNone(), kept, nil
     }
     ct := surfaceRewrites(t)
     v := pcEnc(ct)
@@ -306,7 +315,7 @@ func parseFile(m Manifest, fsm bool, sm map[string]string, path string, std bool
             st = if rok && pcTreeEq(rt, ct) { 3 } else { 4 }
         }
     }
-    return ct, PcPut{st, kk.a, kk.b, v, path}, nil
+    return ct, PcPut{st, kk.a, kk.b, v, path}, kept, nil
 }
 
 // ソースsrcの字句 + 構文（loaderの変換〔catchExprs〕の前の木）
@@ -377,24 +386,45 @@ func litOut(src []byte, x lexer.Token) int {
 
 // parseFileの変換の前の木（格納場所を使わないパス — 小分けのcheckの視点のtarget。変換した木は呼び手がcatchExprsで作る）
 @errors(diag.ReadFail, diag.LeadingZero, diag.LitRange, diag.Escape, diag.GrammarMismatch)
-func parseFileRaw(m Manifest, fsm bool, sm map[string]string, path string, std bool, fi int) (ast.Tree, error?) {
+// 2つ目の戻り = 呼び手が Program に持たせる中身の鍵（parseFile と同じ — 持たないファイルは ""）
+func parseFileRaw(m Manifest, fsm bool, sm map[string]string, path string, std bool, fi int) (ast.Tree, string, error?) {
     src, ok := readSrc(m, fsm, sm, path, std)
     if !ok {
-        return ast.Tree{[]ast.Node{}, []int{}, 0 - 1}, diag.ReadFail{at: diag.None()}
+        return ast.Tree{[]ast.Node{}, []int{}, 0 - 1}, "", diag.ReadFail{at: diag.None()}
     }
-    return parseSrc(src, fi)
+    t, err := parseSrc(src, fi)
+    return t, if keepSrc(path, std) { SrcKey(src) } else { "" }, err
 }
 
 // package のディレクトリ dir の .sober ファイル（ファイル名順）。Manifest なら一覧のうち dirname が dir のもの（一覧の順）、
 // fsm（LoadFs）なら io.ReadDir の通常ファイルで .sober で終わるもの（Zig 版 readPkgDir と同じ規則 — ReadDir は名前のバイト順）。
 // fsmのstdは焼き込んだ表smのキーから（keysmのフェーズ — stage2はcwdのstd/ に依存しない）
 func dirFiles(m Manifest, fsm bool, sm map[string]string, dir string) []string {
+    return dirFilesL(m, fsm, sm, dir).files
+}
+
+// dirFiles と、読んだディレクトリの一覧の鍵（files = dirFiles の値・dir = 一覧を読んだディレクトリ・key = ListKey の形〔fsm で std でない
+// ディレクトリだけ。ほかは ""〕— 答えの再生がディレクトリの一覧を覚える時に読み直さないため）
+type DirList struct {
+    files []string
+    dir string
+    key string
+}
+
+func dirFilesL(m Manifest, fsm bool, sm map[string]string, dir string) DirList {
+    mut d := dir
     for i <- iter.Range(0, len(m.dbl_t)) {
         if m.dbl_t[i] == dir {
-            return pkgFiles(m, fsm, sm, m.dbl_d[i])
+            d = m.dbl_d[i]
         }
     }
-    return noTests(m, dir, pkgFiles(m, fsm, sm, dir))
+    if fsm && !isStd(d) {
+        ld := modDir(m.mod, d)
+        all := readPkgDir(ld)
+        return DirList{if d != dir { all } else { noTests(m, dir, all) }, ld, listKeyOf(all)}
+    }
+    all := pkgFiles(m, fsm, sm, d)
+    return DirList{if d != dir { all } else { noTests(m, dir, all) }, "", ""}
 }
 
 // `_test.sober` と `_double.sober` のファイルを除いた列（テストのビルドの対象 m.test の package の `_test.sober` は残す — testmain.sober。
@@ -485,7 +515,7 @@ func Load(m Manifest) (Program, error?) {
     // 型引数の推論（compiler/infload）を通らない入口なので、型引数の字面の無い print.Log / json.Encode は保留にせずに止める
     mut s := m
     s.inf = infStrict()
-    return load(s, false, map[string]string{}, PcOff(), mut sink)
+    return load(s, false, map[string]string{}, PcOff(), mut sink, false)
 }
 
 // stage2 の CLI の入口: entry（.sober ファイルか main package のディレクトリ — cwd 相対）から、package のディレクトリを
@@ -497,51 +527,94 @@ func LoadFs(entry string, sm map[string]string) (Program, error?) {
         return loadDouble(entry, sm, InfOff())
     }
     mut sink := PcSink{}
-    return load(Manifest{entry, "", []string{}, "", "", false, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, PcOff(), mut sink)
+    return load(Manifest{entry, "", []string{}, "", "", false, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, PcOff(), mut sink, false)
 }
 
 // LoadFsにparseのキャッシュの読みの表pcを足したもの（buildの格納場所を使うパス — appがlower.BcParseViewで組む）。
-// ファイルごとの読みの結果はsinkへ（lowerが書きのバッチへ）。test = テストのビルド（LoadTestFs — キャッシュは使わない）
+// ファイルごとの読みの結果はsinkへ（lowerが書きのバッチへ）。test = テストのビルド（LoadTestFs — キャッシュは使わない）。
+// reachOff = loader に届く rt のミュータント dest-reach-none（FinX.reachOff。呼び手は parse のキャッシュを切って渡す — pc が切れていれば package の
+// 仕上げの格納場所も使わない）
 @errors(diag.ReadFail, diag.GrammarMismatch, diag.NoPkgDir, diag.Mod, diag.ImportPath, diag.NoStd, diag.EmbedReceiver, diag.EmbedPattern, diag.EmbedNoMatch, diag.EmbedRead, diag.EmbedFileUtf8, diag.EmbedTooLarge, diag.PkgName, diag.RefCollide, diag.NotImported, diag.ImportCycle, diag.Noinline, diag.ErrorHoldsError, diag.RecursiveType, diag.ConstExpr, diag.LocalBuiltin, diag.LocalImport, diag.InternalImport, diag.LocalTop, diag.TParamBuiltin, diag.TParamTop, diag.DeclBuiltin, diag.VariantDup, diag.TopDup, diag.Shadow, diag.PureExprStmt, diag.NilCase, diag.NamedArg, diag.CatchLhs, diag.MultiBind, diag.MutAlias, diag.ForFallible, diag.FnArg, diag.FnOpt, diag.FnCap, diag.Sealed, diag.Identity, diag.PanicLabel, diag.LeadingZero, diag.LitRange, diag.Escape, diag.AssertOutsideTest, diag.Layout, diag.TypeDecl, diag.JsonShape, diag.Intrinsic, diag.Par, diag.TestSignature, diag.Double, diag.Logs, diag.Cell)
-func LoadFsC(entry string, sm map[string]string, pc PCache, test bool, sink mut PcSink) (Program, error?) {
+func LoadFsC(entry string, sm map[string]string, pc PCache, test bool, sink mut PcSink, reachOff bool) (Program, error?) {
     if test {
         return LoadTestFs(entry, sm)
     }
     if doubleDir(Manifest{}, true, sm, entry) {
         return loadDouble(entry, sm, InfOff())
     }
-    return load(Manifest{entry, "", []string{}, "", "", false, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, pc, mut sink)
+    return load(Manifest{entry, "", []string{}, "", "", false, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, pc, mut sink, reachOff)
 }
 
 // LoadFsのカバレッジの計装つき（利用者の非テストのファイルの分岐にカウンタ — coverx.sober。parseのキャッシュは使わない）
 @errors(diag.ReadFail, diag.GrammarMismatch, diag.NoPkgDir, diag.Mod, diag.ImportPath, diag.NoStd, diag.EmbedReceiver, diag.EmbedPattern, diag.EmbedNoMatch, diag.EmbedRead, diag.EmbedFileUtf8, diag.EmbedTooLarge, diag.PkgName, diag.RefCollide, diag.NotImported, diag.ImportCycle, diag.Noinline, diag.ErrorHoldsError, diag.RecursiveType, diag.ConstExpr, diag.LocalBuiltin, diag.LocalImport, diag.InternalImport, diag.LocalTop, diag.TParamBuiltin, diag.TParamTop, diag.DeclBuiltin, diag.VariantDup, diag.TopDup, diag.Shadow, diag.PureExprStmt, diag.NilCase, diag.NamedArg, diag.CatchLhs, diag.MultiBind, diag.MutAlias, diag.ForFallible, diag.FnArg, diag.FnOpt, diag.FnCap, diag.Sealed, diag.Identity, diag.PanicLabel, diag.LeadingZero, diag.LitRange, diag.Escape, diag.AssertOutsideTest, diag.Layout, diag.TypeDecl, diag.JsonShape, diag.Intrinsic, diag.Par, diag.Double, diag.Logs, diag.Cell)
 func LoadFsCover(entry string, sm map[string]string) (Program, error?) {
     mut sink := PcSink{}
-    return load(Manifest{entry, "", []string{}, "", "", true, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, PcOff(), mut sink)
+    return load(Manifest{entry, "", []string{}, "", "", true, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, PcOff(), mut sink, false)
 }
 
 // LoadFsの mutation testing の変換つき（mutx.sober — 全部のミュータントを1本に。開発のAPI `sober build --mutate` — 型付けが通るかの検査）
 @errors(diag.ReadFail, diag.GrammarMismatch, diag.NoPkgDir, diag.Mod, diag.ImportPath, diag.NoStd, diag.EmbedReceiver, diag.EmbedPattern, diag.EmbedNoMatch, diag.EmbedRead, diag.EmbedFileUtf8, diag.EmbedTooLarge, diag.PkgName, diag.RefCollide, diag.NotImported, diag.ImportCycle, diag.Noinline, diag.ErrorHoldsError, diag.RecursiveType, diag.ConstExpr, diag.LocalBuiltin, diag.LocalImport, diag.InternalImport, diag.LocalTop, diag.TParamBuiltin, diag.TParamTop, diag.DeclBuiltin, diag.VariantDup, diag.TopDup, diag.Shadow, diag.PureExprStmt, diag.NilCase, diag.NamedArg, diag.CatchLhs, diag.MultiBind, diag.MutAlias, diag.ForFallible, diag.FnArg, diag.FnOpt, diag.FnCap, diag.Sealed, diag.Identity, diag.PanicLabel, diag.LeadingZero, diag.LitRange, diag.Escape, diag.AssertOutsideTest, diag.Layout, diag.TypeDecl, diag.JsonShape, diag.Intrinsic, diag.Par, diag.Double, diag.Logs, diag.Cell)
 func LoadFsMutate(entry string, sm map[string]string) (Program, error?) {
     mut sink := PcSink{}
-    return load(Manifest{entry, "", []string{}, "", "", true, []string{}, 1, []string{}, []string{}, NoMod(), []string{}}, true, sm, PcOff(), mut sink)
+    return load(Manifest{entry, "", []string{}, "", "", true, []string{}, 1, []string{}, []string{}, NoMod(), []string{}}, true, sm, PcOff(), mut sink, false)
 }
 
-// LoadFs で読んだ Program p の f 番目のファイルのソースを読み直す（診断の位置を引く — 読めなければ ok = false）
+// Program p の f 番目のファイルの中身（診断の位置を引く — std は焼き込みの表 sm から。無ければ ok = false）。
+// 利用者のファイルは読み直し、読み込みが読んだ中身の鍵と合うときだけ返す（判定の後に替わった中身で位置を数えない — 替わったかは SourceChanged）
 func SourceFs(p Program, f int, sm map[string]string) ([]byte, bool) {
     if f < 0 || f >= len(p.file_path) {
         return []byte{}, false
     }
-    return readSrc(Manifest{p.file_path[f], "", []string{}, "", "", false, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, p.file_path[f], p.file_std[f])
+    if f < len(p.file_std) && p.file_std[f] {
+        v := sm[p.file_path[f]]
+        if v != nil {
+            return bytes(v), true
+        }
+        return []byte{}, false
+    }
+    k := p.src_keys[p.file_path[f]]
+    if k == nil {
+        return []byte{}, false
+    }
+    b, ok := readPath(p.file_path[f])
+    if !ok || SrcKey(b) != k {
+        return []byte{}, false
+    }
+    return b, true
 }
 
-func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSink) (Program, error?) {
+// p の f 番目のファイルが、読み込みの後に替わったか（消えた・読めない場合も含む。中身の鍵を持たないファイルは偽）
+func SourceChanged(p Program, f int) bool {
+    if f < 0 || f >= len(p.file_path) || f < len(p.file_std) && p.file_std[f] {
+        return false
+    }
+    k := p.src_keys[p.file_path[f]]
+    if k == nil {
+        return false
+    }
+    b, ok := readPath(p.file_path[f])
+    return !ok || SrcKey(b) != k
+}
+
+// reachOff = FinX.reachOff（ミュータント dest-reach-none — LoadFsC の呼び手だけが立てる）。
+// 戻りの Program は、読んだ利用者のファイルの中身を持つ（拒否の Program も — 診断の位置を数える）
+func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSink, reachOff bool) (Program, error?) {
+    mut ss := SrcSink{}
+    p, err := loadIn(m0, fsm, sm, pc, mut sink, reachOff, mut ss)
+    return withSrc(p, mut ss), err
+}
+
+func loadIn(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSink, reachOff bool, ss mut SrcSink) (Program, error?) {
     // 起点のsober.mod（mod.sober — fsmのパスだけ。Manifestのパス〔compiler/tools〕は持たない）
     mut m := m0
     if fsm {
-        md, mpath, merr := ReadMod(sm)
+        md, mpath, msrc, merr := ReadMod(sm)
         if merr != nil {
+            srcPut(mut ss, mpath, false, SrcKey(msrc))
             return located([]string{mpath}, []bool{false}), merr
+        }
+        for i <- iter.Range(0, len(md.files)) {
+            srcPut(mut ss, md.files[i], false, md.fkeys[i])
         }
         m.mod = md
     }
@@ -551,9 +624,14 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
     mut fastOk := false
     mut fastVk := mut []PcPut{}
     if capAll {
-        fp, fok := fastLoad(m, fsm, sm, pc, mut sink)
+        fp, fok := fastLoad(m, fsm, sm, pc, mut sink, mut ss)
         if fok && !pc.vfy {
             return fp, nil
+        }
+        // 下の全体の経路は読み直すので、速い経路が取った鍵は捨てる（Program は全体の経路が読んだ中身の鍵を持つ — sober.mod は読み直さないので積み直す）
+        ss = SrcSink{}
+        for i <- iter.Range(0, len(m.mod.files)) {
+            srcPut(mut ss, m.mod.files[i], false, m.mod.fkeys[i])
         }
         // 検証モード（SOBER_CACHE_VERIFY）: 速い経路の結果を、下の全体の経路の結果とバイトで比べる。値は全体の経路で作り直して書き、
         // 格納場所の同じ鍵の値と違えば lower の書き込みの検証が stale として止める
@@ -576,7 +654,8 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
     main := "main"
     entryIsFile := if fsm { !isDir(m.entry) } else { has(m.files, m.entry) }
     if entryIsFile {
-        t, pp, perr := parseFile(m, fsm, sm, m.entry, false, 0, pc)
+        t, pp, src, perr := parseFile(m, fsm, sm, m.entry, false, 0, pc)
+        srcPut(mut ss, m.entry, false, src)
         if perr != nil {
             fpath = append(fpath, m.entry)
             fstd = append(fstd, false)
@@ -593,13 +672,16 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
         fpath = append(fpath, m.entry)
         fstd = append(fstd, false)
     } else {
-        fs := dirFiles(m, fsm, sm, m.entry)
+        dl := dirFilesL(m, fsm, sm, m.entry)
+        srcPut(mut ss, dl.dir, false, dl.key)
+        fs := dl.files
         if len(fs) == 0 {
             return Program{}, diag.NoPkgDir{at: diag.None()}
         }
         mut i := 0
         while i < len(fs) {
-            t, pp, perr := parseFile(m, fsm, sm, fs[i], false, len(trees), pc)
+            t, pp, src, perr := parseFile(m, fsm, sm, fs[i], false, len(trees), pc)
+            srcPut(mut ss, fs[i], false, src)
             if perr != nil {
                 fpath = append(fpath, fs[i])
                 fstd = append(fstd, false)
@@ -699,7 +781,9 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
             p := pending[j]
             if !has(freeze(seen), p) {
                 seen = append(seen, p)
-                fs := if pr.on { pr.fss[j] } else { dirFiles(mm, fsm, sm, p) }
+                dl := if pr.on { pr.dls[j] } else { dirFilesL(mm, fsm, sm, p) }
+                srcPut(mut ss, dl.dir, false, dl.key)
+                fs := dl.files
                 if len(fs) == 0 {
                     if doubleDir(m, fsm, sm, p) {
                         return located(freeze(fpath), freeze(fstd)), diag.Double{at: importAt(freeze(trees), p), kind: 12}
@@ -710,7 +794,8 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
                     return located(freeze(fpath), freeze(fstd)), diag.NoPkgDir{at: importAt(freeze(trees), p)}
                 }
                 for q <- iter.Range(0, len(fs)) {
-                    t, pp, perr := preOr(pr, pk, mm, fsm, sm, fs[q], isStd(p), len(trees), pc)
+                    t, pp, src, perr := preOr(pr, pk, mm, fsm, sm, fs[q], isStd(p), len(trees), pc)
+                    srcPut(mut ss, fs[q], isStd(p), src)
                     pk += 1
                     if perr != nil {
                         fpath = append(fpath, fs[q])
@@ -737,7 +822,7 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
     }
     Stage("parsed")
     cfs := contractFiles(m, fsm, sm, wire)
-    dts, derr := dblCheck(m, fsm, sm, wire, freeze(trees), freeze(fpkg), freeze(fpath), freeze(dblFile), freeze(dblRef))
+    dts, derr := dblCheck(m, fsm, sm, wire, freeze(trees), freeze(fpkg), freeze(fpath), freeze(dblFile), freeze(dblRef), mut ss)
     if derr != nil {
         for i <- iter.Range(0, len(cfs)) {
             fpath = append(fpath, cfs[i])
@@ -745,7 +830,7 @@ func load(m0 Manifest, fsm bool, sm map[string]string, pc PCache, sink mut PcSin
         }
         return located(freeze(fpath), freeze(fstd)), derr
     }
-    mut fx := FinX{all: capAll}
+    mut fx := FinX{all: capAll, reachOff: reachOff}
     r0, err := finish(dts, freeze(fpkg), freeze(fpath), freeze(fstd), freeze(cov), m.cover, m.mutate, m.mod, m.inf, mut fx)
     // 速い経路が使えなかったビルド: 全体の仕上げの結果から全 package の値を作って置き、dest の下流の旗を名前で足す（fastload.sober）
     mut r := r0
@@ -818,7 +903,12 @@ func finish(trees00 []ast.Tree, fpkg []string, fpath []string, fstd []bool, cov 
     // 型の別名（alias.sober — language.md 32 節）: 別名を指す名前を実体の名前へ変換し・定義型の下地を検査する。以降のフェーズは変換した後の木（trees1）だけを読む
     //（別名の宣言は検査のバッチの後で剥がす — 名前の規則が別名の名前を型の名前として見る）
     // 複数セグメントの修飾子の畳み（qualfold.sober — `http.server.Serve` の頭を1つの参照名に。以降のフェーズは1レベルの修飾参照だけを見る）
-    trees1, atab, alerr := aliasAll(qualFoldAll(trees, fpkg), fpkg)
+    // 明示の型引数（tyargs.sober）: 関数と型の名前に付いた添字を型の並びの節にする。別名の変換・layout・jsonshapeはこの節から型を読む
+    treesT, tlerr := tyArgsAll(qualFoldAll(trees, fpkg), fpkg)
+    if tlerr != nil {
+        return located(fpath, fstd), tlerr
+    }
+    trees1, atab, alerr := aliasAll(treesT, fpkg)
     if alerr != nil {
         return located(fpath, fstd), alerr
     }
@@ -852,7 +942,7 @@ func finish(trees00 []ast.Tree, fpkg []string, fpath []string, fstd []bool, cov 
     // 拒否・子の死は下の逐次の経路（拒否の診断は逐次の経路が返す）
     keep := fx.tgt != "" || fx.all
     patch := !fx.all && !fx.nopatch
-    ftp := finTreesTry(lay, covOn, mutate, keep, patch)
+    ftp := finTreesTry(lay, covOn, mutate, keep, patch, fx.reachOff)
     mut ts := ftp.trees
     mut pre := ftp.pre
     // 計装の無いbuildの計装の結果（coverAllのoff — 点は無い）
@@ -884,7 +974,7 @@ func finish(trees00 []ast.Tree, fpkg []string, fpath []string, fstd []bool, cov 
             return located(lay.path, lay.std), aerr
         }
         // 宛先構築のマーク（dest.sober: returnに流れ着くリテラル・補間・連結をlowerが呼び手のregionに作る）
-        ts = destMarksAll(ts2, patch)
+        ts = destMarksAll(ts2, patch, fx.reachOff)
         if keep {
             pre = ts2
         }
@@ -1017,7 +1107,7 @@ func finish(trees00 []ast.Tree, fpkg []string, fpath []string, fstd []bool, cov 
     Stage("f-done")
     return Program{cx.trees, cx.file_pkg, pt.path, pnames, cx.pkg_lo, cx.pkg_hi, cx.imp_pkg, cx.imp_ref, cx.imp_path,
         fs.file, fs.node, fs.expands, fs.mut_def, fs.closed, fs.has_try, fs.clo, fs.chi, fs.callees,
-        cs.file, cs.node, cs.value, cs.has, cs.dict, et.name, et.pkg, lay.path, lay.std, map[string]string{},
+        cs.file, cs.node, cs.value, cs.has, cs.dict, et.name, et.pkg, lay.path, lay.std, map[string]string{}, map[string]string{},
         fv.cap_file, fv.cap_node, fv.cap_lo, fv.cap_hi, fv.cap_names, fv.cap_brw,
         fv.cap_pend, oz.zdecl, cvo.pts, cvo.key, []string{}, []int{}, logsOut, lay.pend, ""}, nil
 }

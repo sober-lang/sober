@@ -1,0 +1,120 @@
+package aead
+
+// 長さの合わない ctx（空・短い）は、専用命令が範囲の外を読む前に添字の検査で panic にする（AES-GCM と ChaCha20-Poly1305 の各4つの入口）。
+// panic は子の task の死として見る。検査は専用命令より前にあるので、専用命令の無い機械でも同じ形で落ちる。長さの合う鍵は落ちない
+
+import "std/iter"
+import "std/task"
+
+func zs(n int) []byte {
+    mut b := mut []byte{}
+    for _ <- iter.Range(0, n) {
+        b = append(b, byte(0))
+    }
+    return freeze(b)
+}
+
+func TestGcmShortCtx() {
+    nonce := zs(NonceSize)
+    shorts := [][]byte{zs(0), zs(2), zs(GcmCtxSize - 1)}
+    for ctx <- shorts {
+        _, e1 := task.Run((s task.Scope) => {
+            _ = task.Spawn(s, () => {
+                _, c := GcmSealTo(ctx, nonce, []byte{}, zs(32), []byte{}, []byte{})
+                c
+            })
+            0
+        })
+        assert(e1 != nil)
+        _, e2 := task.Run((s task.Scope) => {
+            _ = task.Spawn(s, () => {
+                mut d := mut []byte{}
+                for _ <- iter.Range(0, 64) {
+                    d = append(d, byte(0))
+                }
+                GcmSealInto(ctx, nonce, []byte{}, zs(16), []byte{}, []byte{}, mut d, 0)
+            })
+            0
+        })
+        assert(e2 != nil)
+        _, e3 := task.Run((s task.Scope) => {
+            _ = task.Spawn(s, () => {
+                _, c := GcmOpenAt(ctx, nonce, []byte{}, zs(48), 0, 48)
+                c
+            })
+            0
+        })
+        assert(e3 != nil)
+        _, e4 := task.Run((s task.Scope) => {
+            _ = task.Spawn(s, () => {
+                mut d := mut []byte{}
+                for _ <- iter.Range(0, 64) {
+                    d = append(d, byte(0))
+                }
+                GcmOpenAtInto(ctx, nonce, []byte{}, zs(48), 0, 48, mut d, 0)
+            })
+            0
+        })
+        assert(e4 != nil)
+    }
+}
+
+func TestChaChaShortCtx() {
+    nonce := zs(NonceSize)
+    shorts := [][]byte{zs(0), zs(1), zs(ChaChaKeySize - 1)}
+    for ctx <- shorts {
+        _, e1 := task.Run((s task.Scope) => {
+            _ = task.Spawn(s, () => {
+                _, c := ChaChaSealTo(ctx, nonce, []byte{}, zs(32), []byte{}, []byte{})
+                c
+            })
+            0
+        })
+        assert(e1 != nil)
+        _, e2 := task.Run((s task.Scope) => {
+            _ = task.Spawn(s, () => {
+                mut d := mut []byte{}
+                for _ <- iter.Range(0, 64) {
+                    d = append(d, byte(0))
+                }
+                ChaChaSealInto(ctx, nonce, []byte{}, zs(16), []byte{}, []byte{}, mut d, 0)
+            })
+            0
+        })
+        assert(e2 != nil)
+        _, e3 := task.Run((s task.Scope) => {
+            _ = task.Spawn(s, () => {
+                _, c := ChaChaOpenAt(ctx, nonce, []byte{}, zs(48), 0, 48)
+                c
+            })
+            0
+        })
+        assert(e3 != nil)
+        _, e4 := task.Run((s task.Scope) => {
+            _ = task.Spawn(s, () => {
+                mut d := mut []byte{}
+                for _ <- iter.Range(0, 64) {
+                    d = append(d, byte(0))
+                }
+                ChaChaOpenAtInto(ctx, nonce, []byte{}, zs(48), 0, 48, mut d, 0)
+            })
+            0
+        })
+        assert(e4 != nil)
+    }
+    // 長さの合う鍵は落ちない（tag の合わない暗号文は ErrAuth）
+    k, c := ChaChaPrepare(zs(ChaChaKeySize))
+    assert(c == 0)
+    _, e5 := task.Run((s task.Scope) => {
+        _ = task.Spawn(s, () => {
+            _, c5 := ChaChaOpenAt(k, nonce, []byte{}, zs(48), 0, 48)
+            c5
+        })
+        0
+    })
+    assert(e5 == nil)
+    _, e := ChaChaOpenAt(k, nonce, []byte{}, zs(48), 0, 48)
+    assert(e == ErrAuth)
+    _, kc := ChaChaPrepare(zs(16))
+    assert(kc == ErrKeyLength)
+}

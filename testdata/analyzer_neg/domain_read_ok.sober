@@ -1,0 +1,38 @@
+package main
+
+// 受理の例: Readとwhen: の本体で、状態を読む・写してから変える
+
+import "std/task"
+
+type Buf struct {
+    items mut []string
+    n int
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Buf{items: mut []string{"a", "b"}, n: 1})
+        a := task.Read(d, (st Buf) => {
+            mut xs := clone(st.items)
+            xs[0] = "n=${st.n}"
+            xs = append(xs, "c")
+            mut ns := mut []int{}
+            ns = append(ns, st.n)
+            ns[0] += len(st.items)
+            len(xs) + len(bytes(st.items[0])) + ns[0]
+        })
+        b := task.Update(d, (st mut Buf) => {
+            ys := clone(st.items)
+            zs := append(ys, "d")
+            st.n += len(zs)
+            st.n
+        })
+        c := task.Read(d, (st Buf) => {
+            mut k := st.n
+            k += len(append(clone(st.items), "e"))
+            k
+        })
+        a + b + c
+    })
+    println(r, e == nil)
+}

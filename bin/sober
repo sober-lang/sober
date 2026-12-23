@@ -39,6 +39,9 @@ if [ "${1:-}" = watch ] && [ -n "${SOBER_WATCH_REF:-}" ]; then
     [ $# = 1 ] || { echo "sober: watch takes one entry" >&2; exit 1; }
     exec "$SOBER_WATCH_REF" watch "$1"
 fi
+# 時間を測る実行が走っている間は、ビルドと検査を始めない（scripts/stagelib.sh の runlock。git config sober.runlock が無い機械では何もしない）。
+# run と watch は入れない: 走り続けるプログラムが、測る側をいつまでも待たせる
+case "${1:-}" in build | check | test | fuzz) source "$ROOT/scripts/stagelib.sh"; runlock "${BASH_SOURCE[0]}" "$@" ;; esac
 # stage2 の鮮度の確認（compiler/ + std/ + 鎖の内容ハッシュ — 1 回 約 0.35 s）。SOBER_STAGE2_CHECKED=1 は「呼び手が確認済みで、走っている間は木を変えない」の印
 # （gates.sh・regen.sh・optdiff.sh が最初に 1 回確かめて立てる — 1 回 11 ms の呼び出しに毎回 0.35 s を払わない。足回りの便）
 if [ -z "${SOBER_STAGE2_CHECKED:-}" ]; then

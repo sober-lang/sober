@@ -29,10 +29,11 @@ handshakeの途中で接続が閉じた（相手の切断・転送路の失敗�
 ```sober
 type Config struct {
     chain [][]byte
-    key crypto.rsa.PrivateKey
+    key crypto.rsa.PrivateKey?
     ec []byte
     alpn []string
     allow12 bool
+    seal configSeal
 }
 ```
 
@@ -40,6 +41,7 @@ type Config struct {
 
 フィールド:
 
+- `key` — 葉の鍵が RSA ならその鍵（nil = ec の ECDSA）
 - `ec` — 葉の鍵が P-256 の ECDSA ならそのスカラー（空 = key の RSA）
 
 ## Roots
@@ -53,37 +55,55 @@ type Roots struct {
 
 足す信頼の起点（ParseRoots が作る — 封の型。中身は読めた CERTIFICATE の列）
 
-## BadRoots
+## MissingCertificate
 
 ```sober
-type BadRoots error
+type MissingCertificate error
 ```
 
-ParseRootsのPEMが読めない（CERTIFICATEのチャンクが無い・チャンクのDERが証明書の形でない）
+PEMにCERTIFICATEのチャンクが1つも無い（Parseの証明書のチェーン・ParseRootsの起点）
+
+## MissingKey
+
+```sober
+type MissingKey error
+```
+
+Parseの鍵のPEMにチャンクが1つも無い
+
+## MalformedCertificate
+
+```sober
+type MalformedCertificate error {
+    index int
+}
+```
+
+CERTIFICATEのチャンクのDERが証明書の形でない。index = PEMの中のCERTIFICATEのチャンクの番号（0から）
 
 ## Parse
 
 ```sober
-@errors(crypto.pem.Bad, crypto.rsa.BadKey)
+@errors(crypto.pem.MissingEnd, crypto.pem.MalformedBase64, MissingCertificate, MissingKey, crypto.rsa.MalformedKey, crypto.rsa.NotRsaKey, crypto.rsa.KeyTooSmall, crypto.rsa.InvalidKey)
 @effects()
 func Parse(certPem string, keyPem string) (Config, error?)
 ```
 
-PEMの証明書のチェーン（CERTIFICATEが1つ以上 — 葉が先頭）とPKCS#8の鍵のConfig（ALPNの既定 = http/1.1 — 変えるならAlpn）。鍵は RSA か P-256 の ECDSA で、種類から署名とTLS 1.2のスイートの集合が決まる（ECDSA の鍵 = ECDHE-ECDSA のスイート・ecdsa\_secp256r1\_sha256）。どちらとしても読めなければ crypto.rsa.BadKey
+PEMの証明書のチェーン（CERTIFICATEが1つ以上 — 葉が先頭）とPKCS#8の鍵のConfig（ALPNの既定 = http/1.1 — 変えるならAlpn）。鍵は RSA か P-256 の ECDSA で、種類から署名とTLS 1.2のスイートの集合が決まる（ECDSA の鍵 = ECDHE-ECDSA のスイート・ecdsa\_secp256r1\_sha256）。どちらとしても読めなければ crypto.rsa のラベル
 
-失敗のラベル: `crypto.pem.Bad`・`crypto.rsa.BadKey`
+失敗のラベル: `crypto.pem.MissingEnd`・`crypto.pem.MalformedBase64`・[`MissingCertificate`](#missingcertificate)・[`MissingKey`](#missingkey)・`crypto.rsa.MalformedKey`・`crypto.rsa.NotRsaKey`・`crypto.rsa.KeyTooSmall`・`crypto.rsa.InvalidKey`
 
 ## ParseRoots
 
 ```sober
-@errors(BadRoots)
+@errors(crypto.pem.MissingEnd, crypto.pem.MalformedBase64, MissingCertificate, MalformedCertificate)
 @effects()
 func ParseRoots(pem string) (Roots, error?)
 ```
 
-PEMの文字列pemのCERTIFICATEのチャンクを全部読んだ信頼の起点（私的PKIのCA — 外部ファイルを読むインターフェースは作らない。読めないチャンクが1つでもあればBadRoots）
+PEMの文字列pemのCERTIFICATEのチャンクを全部読んだ信頼の起点（私的PKIのCA — 外部ファイルを読むインターフェースは作らない。PEMの誤りは crypto.pem のラベル・証明書として読めないチャンクは MalformedCertificate{index}・CERTIFICATEが無ければ MissingCertificate）
 
-失敗のラベル: [`BadRoots`](#badroots)
+失敗のラベル: `crypto.pem.MissingEnd`・`crypto.pem.MalformedBase64`・[`MissingCertificate`](#missingcertificate)・[`MalformedCertificate`](#malformedcertificate)
 
 ## Alpn
 
@@ -106,26 +126,38 @@ TLS 1.2 のクライアントも受ける Config（既定は 1.3 だけ）。古
 ## Load
 
 ```sober
-@errors(crypto.pem.Bad, crypto.rsa.BadKey, strings.BadUtf8, io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired)
+@errors(crypto.pem.MissingEnd, crypto.pem.MalformedBase64, MissingCertificate, MissingKey, crypto.rsa.MalformedKey, crypto.rsa.NotRsaKey, crypto.rsa.KeyTooSmall, crypto.rsa.InvalidKey, strings.MalformedUtf8, io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired)
 @effects(io, nondet)
 func Load(certPath string, keyPath string) (Config, error?)
 ```
 
 Parse のファイル版（certPath / keyPath を読む）
 
-失敗のラベル: `crypto.pem.Bad`・`crypto.rsa.BadKey`・`strings.BadUtf8`・`io.NotFound`・`io.Denied`・`io.Other`・`io.Timeout`・`io.Expired`
+失敗のラベル: `crypto.pem.MissingEnd`・`crypto.pem.MalformedBase64`・[`MissingCertificate`](#missingcertificate)・[`MissingKey`](#missingkey)・`crypto.rsa.MalformedKey`・`crypto.rsa.NotRsaKey`・`crypto.rsa.KeyTooSmall`・`crypto.rsa.InvalidKey`・`strings.MalformedUtf8`・`io.NotFound`・`io.Denied`・`io.Other`・`io.Timeout`・`io.Expired`
 
 ## Serve
 
 ```sober
-@errors(net.Bad, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@errors(net.MalformedAddr, net.AddrInUse, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, panic, nondet)
-func Serve(addr string, cfg Config, k func(c net.Conn) error?, budget int?, conns int?, reject string?, region int?, headWait int?) error?
+func Serve(addr string, cfg Config, k func(c net.Conn) error?, budget int?, conns int?, reject string?, region int?, headWait int?, stop (func())?, drain int?) error?
 ```
 
-addr で待ち受け、接続ごとに handshake を済ませてから k を走らせる（接続 1 本 = task 1 本 — net.Serve と同じ admission・k の失敗と死は吸収）。handshake の失敗は alert を送って閉じ、k は呼ばない。k が返ったら（error を返しても）close\_notify を送って閉じる。k が死んだときは close\_notify を送らずに閉じるconns・reject・regionはnet.Serveへそのまま（意味も既定もnet.Serveと同じ）。budgetは接続1本の宣言（既定 64 KiB）にwaitStackを足してnet.Serveへ渡す。headWait = 接続を受けてからhandshakeが済むまでの上限（task.MS・既定30秒・0以下は開いた時点で期限切れ）。期限が来たら何も送らずに閉じ、kは呼ばない。kの中のhttp.server.ServeConnは、入った時刻から自分のheadWait: を数える（handshakeの分は数えない）kは接続のtaskの本体に展開される。kのラムダの中にhttp.server.ServeConnを直に書くと、要求を待つ接続はスタックを持たずに眠る（net.Serveと同じ）。名前つきの関数を呼ぶだけのkでは、待ちがその関数の中になり、待っている接続ごとにスタックのページが残る
+addr で待ち受け、接続ごとに handshake を済ませてから k を走らせる（接続 1 本 = task 1 本 — net.Serve と同じ admission・k の失敗と死は吸収）。handshake の失敗は alert を送って閉じ、k は呼ばない。k が返ったら（error を返しても）close\_notify を送って閉じる。k が死んだときは close\_notify を送らずに閉じるconns・reject・regionはnet.Serveへそのまま（意味も既定もnet.Serveと同じ）。budgetは接続1本の宣言（既定 64 KiB）にwaitStackを足してnet.Serveへ渡す。drain・stopもnet.Serveと同じ（止めるときに閉じる接続には、close\_notifyを送ってから閉じる）。headWait = 接続を受けてからhandshakeが済むまでの上限（task.MS・既定30秒・0以下は開いた時点で期限切れ）。期限が来たら何も送らずに閉じ、kは呼ばない。kの中のhttp.server.ServeConnは、入った時刻から自分のheadWait: を数える（handshakeの分は数えない）kは接続のtaskの本体に展開される。kのラムダの中にhttp.server.ServeConnを直に書くと、要求を待つ接続はスタックを持たずに眠る（net.Serveと同じ）。名前つきの関数を呼ぶだけのkでは、待ちがその関数の中になり、待っている接続ごとにスタックのページが残る
 
-失敗のラベル: `net.Bad`・`io.Closed`・`io.Timeout`・`io.Expired`・`io.Denied`・`io.Other`
+失敗のラベル: `net.MalformedAddr`・`net.AddrInUse`・`io.Closed`・`io.Timeout`・`io.Expired`・`io.Denied`・`io.Other`
+
+## ServeOn
+
+```sober
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, panic, nondet)
+func ServeOn(lfd int, cfg Config, k func(c net.Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?, headWait int?, stop (func())?, drain int?) error?
+```
+
+Serve の受け付けの所だけ（lfd = net.ListenOn の待ち受け）。std の外からは呼べない（loader が拒否する — 利用者は fd を持たない）
+
+失敗のラベル: `io.Closed`・`io.Timeout`・`io.Expired`・`io.Denied`・`io.Other`
 
 ## Overflow
 

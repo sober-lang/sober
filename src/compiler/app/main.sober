@@ -67,11 +67,13 @@ const ECheckStop = cli.Env{name: "SOBER_CHECK_STOP", help: "stop check after the
 const EL0 = cli.Env{name: "SOBER_L0", help: "0 turns the baked L0 table off", dev: true}
 const ESelfKey = cli.Env{name: "SOBER_SELF_KEY", help: "the compiler key of the caches (default the key baked in at build time, else the hash of the running executable)", dev: true}
 const ECacheStat = cli.Env{name: "SOBER_CACHE_STAT", help: "1 prints the hits and misses of the caches", dev: true}
+const EDevAfterLoad = cli.Env{name: "SOBER_DEV_AFTER_LOAD", help: "a file that is replaced by <file>.next right after loading (tests a file changing during a command)", dev: true}
 const ECacheFsck = cli.Env{name: "SOBER_CACHE_FSCK", help: "1 checks every pack of the build cache", dev: true}
 const EPkgCache = cli.Env{name: "SOBER_PKG_CACHE", help: "0 turns the per-package bundles of the build cache off", dev: true}
 const ESumCheck = cli.Env{name: "SOBER_SUM_CHECK", help: "1 rebuilds the package summaries of hit bundles and compares them with the cache", dev: true}
 const ESumConst = cli.Env{name: "SOBER_SUM_CONST", help: "check compares the facts each pass reads from the package summaries of hit bundles with the facts computed from the bodies", dev: true}
 const EK0Log = cli.Env{name: "SOBER_K0_LOG", help: "1 prints the packages whose bundle key K0 hit with another check value, 2 also every missed bundle", dev: true}
+const EEnvKeyFuel = cli.Env{name: "SOBER_ENVKEY_FUEL", help: "the struct nesting limit of the closure env table summary in the bundle key (default 8 — smaller values run the summary used when the limit runs out)", dev: true}
 const EDkAudit = cli.Env{name: "SOBER_DKAUDIT", help: "audit the def keys of the check cache", dev: true}
 const EDsMemo = cli.Env{name: "SOBER_DESUGAR_MEMO", help: "0 turns off the memo tables of the desugarer (field lookup by name, split types) to compare with them on", dev: true}
 const ETyAudit = cli.Env{name: "SOBER_TYAUDIT", help: "audit the type store", dev: true}
@@ -86,7 +88,8 @@ const EPkgDeclStat = cli.Env{name: "SOBER_PKG_DECL_STAT", help: "1 prints the de
 const EPkgDeclCheck = cli.Env{name: "SOBER_PKG_DECL_CHECK", help: "1 runs both the decl-tree path and the whole path and compares the outputs byte for byte", dev: true}
 const EFinishDie = cli.Env{name: "SOBER_FINISH_DIE", help: "1 kills the children of the parallel finish phases (checks, rules and tree transforms — the fallback net)", dev: true}
 const EParcheckDie = cli.Env{name: "SOBER_PARCHECK_DIE", help: "1 kills the children of the parallel ParCheck walks (the fallback net)", dev: true}
-const EJsonwMut = cli.Env{name: "SOBER_JSONW_MUT", help: "1 / 2 / 3 mutate the JSON writer template (skip a byte / over-advance / over-advance without the generation check; used by the jsonmark check)", dev: true}
+const EJsonwMut = cli.Env{name: "SOBER_JSONW_MUT", help: "1..7 mutate the JSON writer template (1 skip a byte · 2 over-advance · 3 over-advance without the generation checks · 4 undercount the bounds · 5 undercount without the segment check · 6 over-advance with only the segment check · 7 check the written length against the bounds at run time; used by the jsonmark check)", dev: true}
+const ECoreJsonNoRef = cli.Env{name: "SOBER_COREJSON_NOREF", help: "1 prints the core JSON without the type table (every type written out; the corejson check compares the expanded table against it)", dev: true}
 const ECacheMerge = cli.Env{name: "SOBER_CACHE_MERGE", help: "1 merges the packs of the generation into one at the end of the build (the bake step of scripts/stage2.sh)", dev: true}
 const EBakeStd = cli.Env{name: "SOBER_BAKE_STD", help: "1 writes only the cache values of std and rt (the bake step of scripts/stage2.sh)", dev: true}
 const EEmbedSkew = cli.Env{name: "SOBER_EMBED_SKEW", help: "1 shifts the @embed contents as loaded (a file changed after the load — the hermetic check)", dev: true}
@@ -100,6 +103,7 @@ const ESpawncheckAll = cli.Env{name: "SOBER_SPAWNCHECK_ALL", help: "1 checks eve
 const EParStats = cli.Env{name: "SOBER_PAR_STATS", help: "1 prints the witnesses of the parallel paths", dev: true}
 const EBuildRoute = cli.Env{name: "SOBER_BUILD_ROUTE", help: "1 prints the budget of the child task that runs build as one stderr line", dev: true}
 const EIrinlOrder = cli.Env{name: "SOBER_IRINL_ORDER", help: "the order of the IR inliner", dev: true}
+const EIrinlOff = cli.Env{name: "SOBER_IRINL_OFF", help: "build: =1 skips the IR inliner (other passes unchanged — the inline-off kind of scripts/optdiff.sh; turns the build cache off)", dev: true}
 const ENoretOrder = cli.Env{name: "SOBER_NORET_ORDER", help: "1 reverses the order of the non-returning call pass", dev: true}
 const ESpecOrder = cli.Env{name: "SOBER_SPEC_ORDER", help: "1 reverses the input order of the constant argument specialization", dev: true}
 const ERflowOrder = cli.Env{name: "SOBER_RFLOW_ORDER", help: "1 reverses the judge and rewrite order of the region flow pass", dev: true}
@@ -121,6 +125,10 @@ const EYdGrow = cli.Env{name: "SOBER_YD_GROW", help: "with SOBER_DEST=new, =1 le
 const EYdInl = cli.Env{name: "SOBER_YD_INL", help: "with SOBER_DEST=new, =0 makes the dest analysis treat calls to inlined functions and their values as unknown (no summary)", dev: true}
 const ERsinkStat = cli.Env{name: "SOBER_RSINK_STAT", help: "print how many loop region enters stay at the loop body head or move to a later point", dev: true}
 const ERsinkMut = cli.Env{name: "SOBER_RSINK_MUT", help: "mutant for the gate check: move loop region enters past an allocation point (1 = verified, 2 = unverified)", dev: true}
+const ETyFindMut = cli.Env{name: "SOBER_TYFIND_MUT", help: "mutant for the gate check: cut stops the search inside a type after 8 levels, 1 to 9 makes that kind of search find nothing", dev: true}
+const EDomReadMut = cli.Env{name: "SOBER_DOMREAD_MUT", help: "mutant for the gate check: 1 skips the read-only rule of task.Read bodies and when: conditions", dev: true}
+const EFlowCutMut = cli.Env{name: "SOBER_FLOWCUT_MUT", help: "mutant for the gate check: 1 stops following values through local names after a fixed number of steps", dev: true}
+const ECaptureMut = cli.Env{name: "SOBER_CAPTURE_MUT", help: "mutant for the gate check: 1 finds the captures of a child task by recursion", dev: true}
 const ERawExpand = cli.Env{name: "SOBER_RAW_EXPAND", help: "1 expands at every call site without the passes (optdiff, regionbound)", dev: true}
 const EChainRev = cli.Env{name: "SOBER_CHAINREV", help: "reverse the chains of functions and globals (1 both, 2 functions, 3 globals)", dev: true}
 const ERuleordOff = cli.Env{name: "SOBER_RULEORD_OFF", help: "1 keeps the discovery order of the chains", dev: true}
@@ -314,8 +322,8 @@ const Sober = cli.App{
     summary: "the Sober compiler",
     commands: []cli.Command{Build, Run, Check, Test, Fuzz, Watch, Fmt, Iface, Fix, Doc, Outline, CacheInfo, CacheGc, Lex, Parse},
     env: []cli.Env{EBuildCache, ECache, ECacheMax, ECacheGens, EWatchMs, EWatchQuiet, EWatchBuild, EWatchTest, ELowerSplit, ETaskRegion, ECheckCache, ECheckReplay, EVerify, EStages,
-        EBuildPar, EDesugarPar, ECheckStop, EL0, ESelfKey, ECacheStat, ECacheFsck, EPkgCache, ESumCheck, ESumConst, EK0Log, EDkAudit, EDsMemo, ETyAudit, ETyOrder, ETyPadA, ETyPadB, EPkgFin, EPkgFinStat, EPkgFinVerify, EPkgDecl, EPkgDeclStat, EPkgDeclCheck, EFinishDie, EParcheckDie, EJsonwMut,
-        EEmbedSkew, EBakeStd, ECacheMerge, ELowerDie, ELowerRev, EXparDie, EXparCeil, ECheckDie, ESpawncheckDie, ESpawncheckAll, EParStats, EBuildRoute, EIrinlOrder, ENoretOrder, ESpecOrder, ERflowOrder, EIrTags, ENoRflow, ERflowMeter, ERflowWhy, EDvfy, EDvfyFn, EDvfyMeter, EDvmTrace, EDest, EDestConv, EDestCheck, EDestSum, EDestProf, EYdWhy, EYdInl, EYdGrow, ERsinkStat, ERsinkMut, ERawExpand, EChainRev, ERuleordOff, ERuleordNorenum,
+        ECoreJsonNoRef, EBuildPar, EDesugarPar, ECheckStop, EL0, ESelfKey, ECacheStat, EDevAfterLoad, ECacheFsck, EPkgCache, ESumCheck, ESumConst, EK0Log, EEnvKeyFuel, EDkAudit, EDsMemo, ETyAudit, ETyOrder, ETyPadA, ETyPadB, EPkgFin, EPkgFinStat, EPkgFinVerify, EPkgDecl, EPkgDeclStat, EPkgDeclCheck, EFinishDie, EParcheckDie, EJsonwMut,
+        EEmbedSkew, EBakeStd, ECacheMerge, ELowerDie, ELowerRev, EXparDie, EXparCeil, ECheckDie, ESpawncheckDie, ESpawncheckAll, EParStats, EBuildRoute, EIrinlOrder, EIrinlOff, ENoretOrder, ESpecOrder, ERflowOrder, EIrTags, ENoRflow, ERflowMeter, ERflowWhy, EDvfy, EDvfyFn, EDvfyMeter, EDvmTrace, EDest, EDestConv, EDestCheck, EDestSum, EDestProf, EYdWhy, EYdInl, EYdGrow, ERsinkStat, ERsinkMut, EFlowCutMut, ECaptureMut, EDomReadMut, ETyFindMut, ERawExpand, EChainRev, ERuleordOff, ERuleordNorenum,
         ERuleordStats, ENumOff, EXdbg, ENumNoPatch, ERaCheck, ERaDump, ESlotPoison, ERegionPoison, EMemrepMut, EStrix, ESymsMn, ECover, EMutateOne, ETestRtMutant},
 }
 
@@ -449,19 +457,34 @@ func whereOff(p loader.Program, std map[string]string, at diag.Pos, off int) str
         if ok {
             return diag.WhereOff(p.file_path[at.file], src, at.tok, off)
         }
+        if loader.SourceChanged(p, at.file) {
+            return diag.WhereChanged(p.file_path[at.file])
+        }
     }
     return "token ${at.tok}"
 }
 
-// 位置 at の `<path>:<行>:<列>`（diag.Where — ファイルが引けなければ `token <tok>`）
+// 位置 at の `<path>:<行>:<列>`（diag.Where — 読み込みの後にファイルが替わっていれば diag.WhereChanged・ファイルが引けなければ `token <tok>`）
 func where(p loader.Program, std map[string]string, at diag.Pos) string {
     if at.file >= 0 {
         src, ok := loader.SourceFs(p, at.file, std)
         if ok {
             return diag.Where(p.file_path[at.file], src, at.tok)
         }
+        if loader.SourceChanged(p, at.file) {
+            return diag.WhereChanged(p.file_path[at.file])
+        }
     }
     return "token ${at.tok}"
+}
+
+// 開発用の口（ゲートtestreplay の最後の節）: 読み込みの直後に、ファイル SOBER_DEV_AFTER_LOAD.next を SOBER_DEV_AFTER_LOAD へ置き換える。
+// 読み込みから答えを覚えるまでの間にファイルが替わる形を、時間に依らずに作る（未設定なら何もしない）
+func devAfterLoad() {
+    v, err := os.Getenv("SOBER_DEV_AFTER_LOAD")
+    if err == nil && v != nil && v != "" {
+        _ = os.Rename(v + ".next", v)
+    }
 }
 
 // build の entry を読む（test なら package のテストのビルド — loader.LoadTestFs）。名前付き関数型を通した呼び出しの名前付き実引数は
@@ -591,14 +614,21 @@ func exeMemo(kind string) string {
     return k
 }
 
-// package k の入力の要約（ソースのファイルの列と @embed の入力 — 全体の Program p から。ファイルの順は load の順 = パスの順）
+// package k の入力の要約（ソースのファイルの列と @embed の入力 — 全体の Program p から。ファイルの順は load の順 = パスの順）。
+// 利用者のファイルは load が読んだ中身の鍵を使い、読み直さない（load の後に替わったファイルで、古い中身の実行ファイルを新しい中身の鍵で覚えない）。
+// 鍵の無いファイル（合成のファイル・テストの合成の main — 他の入力から決まる）は印だけ
 func pkgDigest(p loader.Program, k int, std map[string]string) []byte {
     mut out := mut []byte{}
     for f <- iter.Range(0, len(p.file_path)) {
         if p.file_pkg[f] == k {
-            src, ok := loader.SourceFs(p, f, std)
             lenPut(mut out, bytes(p.file_path[f]))
-            lenPut(mut out, if ok { hash.Sha256(src) } else { bytes("!read") })
+            if p.file_std[f] {
+                src, ok := loader.SourceFs(p, f, std)
+                lenPut(mut out, if ok { hash.Sha256(src) } else { bytes("!read") })
+            } else {
+                key := p.src_keys[p.file_path[f]]
+                lenPut(mut out, bytes(if key != nil { key } else { "!read" }))
+            }
             // @embed の入力は load の木から取る（ファイルを読み直さない — 鍵と、木に入った中身・指紋が load の同じ読みになる）
             m := if f < len(p.trees) { loader.EmbedDigest(p.trees[f]) } else { []byte{} }
             if len(m) > 0 {

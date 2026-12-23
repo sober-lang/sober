@@ -1,7 +1,7 @@
 package loader
 
 // 関数の表: callees / has_try（本体の木から導出 — Zig 版は cst_to_ast が数える）、expands の確定（関数型の引数 — 名前付き関数型を含む —
-// か mut 引数を持つ関数）、markMutDefs（mut 引数だけが展開の理由の関数のうち、package 内の呼び出しグラフで自分へ戻れるもの・`@noinline` を付けたものを Def にする）
+// か mut 引数を持つ関数・std/http/server の ServeConn と h2Child）、markMutDefs（mut 引数だけが展開の理由の関数のうち、package 内の呼び出しグラフで自分へ戻れるもの・`@noinline` を付けたものを Def にする）
 
 import "std/builder"
 import "ast"
@@ -237,6 +237,12 @@ func scanFuncs(cx Cx) Funcs {
                     fu = true
                 }
                 p += 1
+            }
+            // FIXME(F-shallowfn1): 浅い待ちと深い待ちの選びをコンパイラが本体の枠の大きさで決める形が入ったら、この条件を消す
+            // 接続を受ける関数は、呼び出しの点（net.Serve の接続の task の本体）へ必ず展開する。要求を待つ所が本体の中に無いと、待つ接続がスタックを持ち続ける（浅い待ちにならない）
+            // HTTP/2 のストリームの子の本体（h2Child）も、子の task の本体へ展開する。展開しないと region の深さが1つ増え、要求ごとの task の開始とスロットの確保が増える
+            if cx.pkg_path[pk] == "std/http/server" && (StrIs(t, fd.a, "ServeConn") || StrIs(t, fd.a, "serveConnAny") || StrIs(t, fd.a, "h2Child")) {
+                fu = true
             }
             names, tr := scanBody(t, fd.e)
             builder.Push(mut clo, builder.Len(mut all))

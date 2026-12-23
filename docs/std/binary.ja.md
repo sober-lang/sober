@@ -22,7 +22,7 @@ b[i]〜b[i + 7] の 8 バイトを little-endian で読んだ int（b[i] が最�
 func MatchLen(b []byte, i int, j int, n int) int
 ```
 
-b[i:i+n] と b[j:j+n] の先頭からの一致の長さ（0〜n — 最初に食い違うバイトの位置・全部一致なら n）。区間は重なってよい。n が 0〜len(b)、i と j が 0〜len(b) − n の外なら panic(arg.OutOfRange)（n・i・j の順に見て、最初に外れた引数の名前。検査は 1 か所 — 読むのは 2 つの区間の中だけ）。最初の食い違いで止まるので時間は一致の長さに依る（秘密の比較には使わない — 定数時間の比較は std/crypto/ct）
+b[i:i+n] と b[j:j+n] の先頭からの一致の長さ（0〜n — 最初に食い違うバイトの位置・全部一致なら n）。区間は重なってよい。n が 0〜len(b)、i と j が 0〜len(b) − n の外なら panic(arg.OutOfRange)（n・i・j の順に見て、最初に外れた引数の名前。検査は 1 か所 — 読むのは 2 つの区間の中だけ）。最初の食い違いで止まるので時間は一致の長さに依る（秘密の比較には使わない — 定数時間の比較は crypto.Equal）
 
 ## AppendWord
 

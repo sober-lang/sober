@@ -374,8 +374,8 @@ func Clone(a mut Arena, s string) string {
     return bytesToString(freeze(c))
 }
 
-// psをsepで繋いだstring（Goのstrings.Joinと同じ）。片の長さの和を1回だけコピーする — 素直な `s = s + sep + p` の繰り返しは
-// コピーが積もる（先端一致のconcatのin-place成長はまだ無い）。積みは1本の列の先端なのでコピーが起きない
+// psをsepで繋いだstring（Goのstrings.Joinと同じ）。片の長さの和を1回だけコピーする — `s = s + sep + p` の繰り返しは、
+// 毎回 s の全体をコピーする（その場で伸びるのは `s = s + x` の形だけ）。Joinの積みは1本の列の先端なのでコピーが起きない
 @effects()
 func Join(ps []string, sep string) string {
     sb := bytes(sep)
@@ -403,8 +403,8 @@ func Join(ps []string, sep string) string {
 // ── UTF-8 の妥当性（「文字列の妥当性」は strings の語彙圏 — std/utf8 ではなくここに置く）。Go の unicode/utf8.Valid が
 // 仕様のオラクル（scripts/utf8_oracle.ts）。`string(b)` の裏方（std/internal/utf8.Parse）と検査済みのビュー（std/utf8.Check）もこの IndexInvalid を使う ──
 
-// 不正な UTF-8（pos = 最初の不正なシーケンスの先頭バイトのオフセット）
-type BadUtf8 error {
+// バイト列が UTF-8 でない（pos = 最初の不正なシーケンスの先頭バイトのオフセット）
+type MalformedUtf8 error {
     pos int
 }
 

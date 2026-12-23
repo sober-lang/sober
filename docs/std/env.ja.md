@@ -4,7 +4,7 @@
 
 `import "std/env"`
 
-環境変数の宣言の表: プログラムが読む環境変数を const の表で宣言し（StrVar・IntVar・BoolVar・Table）、Load が入場で 1 回だけ全部を読んで検査し、凍った値の表（Values）を返す。値は宣言の const を把手にして引く（Str・StrOpt・Int・IntOpt・Bool — 綴りの誤りはコンパイルで落ち、値の型は把手の型で決まる）。表面は表に全部ある（Spec — 表の JSON）。値の規則: 空の値（`NAME=`）は無いのと同じ・真偽は `1` / `true` が真・`0` / `false` / 無い が偽・それ以外は BadValue。例: examples/env\_table.sober
+環境変数の宣言の表: プログラムが読む環境変数を const の表で宣言し（StrVar・IntVar・BoolVar・Table）、Load が入場で 1 回だけ全部を読んで検査し、凍った値の表（Values）を返す。値は宣言の const を把手にして引く（Str・StrOpt・Int・IntOpt・Bool — 綴りの誤りはコンパイルで落ち、値の型は把手の型で決まる）。表面は表に全部ある（Spec — 表の JSON）。値の規則: 空の値（`NAME=`）は無いのと同じ・真偽は `1` / `true` が真・`0` / `false` / 無い が偽・それ以外は InvalidValue。例: examples/env\_table.sober
 
 ## StrVar
 
@@ -88,10 +88,10 @@ type Missing error {
 
 opt でも def つきでもない変数が無い
 
-## BadValue
+## InvalidValue
 
 ```sober
-type BadValue error {
+type InvalidValue error {
     name string
     word string
     want string
@@ -100,10 +100,10 @@ type BadValue error {
 
 値が受けられない（want = 受ける値の説明 — `an integer`・`an integer in 1..65535`・`1, true, 0 or false`）
 
-## BadUtf8
+## MalformedUtf8
 
 ```sober
-type BadUtf8 error {
+type MalformedUtf8 error {
     name string
 }
 ```
@@ -135,26 +135,26 @@ type Misdeclared panic {
 ## Load
 
 ```sober
-@errors(Missing, BadValue, BadUtf8)
+@errors(Missing, InvalidValue, MalformedUtf8)
 @effects(io, panic)
 func Load(t Table) (Values, error?)
 ```
 
 t の変数を全部プロセスの環境から読んで検査する（誤りは宣言の順で最初の 1 つ）。入場（main の頭）で 1 回呼んで、値の表を渡して使う
 
-失敗のラベル: [`Missing`](#missing)・[`BadValue`](#badvalue)・[`BadUtf8`](#badutf8)
+失敗のラベル: [`Missing`](#missing)・[`InvalidValue`](#invalidvalue)・[`MalformedUtf8`](#malformedutf8)
 
 ## Parse
 
 ```sober
-@errors(Missing, BadValue)
+@errors(Missing, InvalidValue)
 @effects(panic)
 func Parse(t Table, pairs []string) (Values, error?)
 ```
 
 tの変数をpairs（`NAME=value` の列 — environと同じ形・同名は最初の1つ）から読んで検査する（Loadの中身 — テストと再現のAPI）
 
-失敗のラベル: [`Missing`](#missing)・[`BadValue`](#badvalue)
+失敗のラベル: [`Missing`](#missing)・[`InvalidValue`](#invalidvalue)
 
 ## Format
 

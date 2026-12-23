@@ -1,0 +1,24 @@
+package server
+
+import "std/internal/mux"
+import "std/io"
+
+// 枠を書いた偽の Out（HTTP/2 の記録 rm を持つ）を sendRec に渡すと、席を取らず・emit を呼ばずに io.Expired で断る
+func TestForgedOutSlot() {
+    slots := []int{0 - 1, internal.mux.Slots, 1 << 40}
+    for slot <- slots {
+        mut o := Out{rm: internal.mux.Of([]int{0}), rsid: 1, rslot: slot}
+        mut called := mut []int{0}
+        e := sendRec(0, "", "", 0, 0, mut o, (out, b) => {
+            called[0] += 1
+            nil
+        })
+        bad := switch e {
+        case nil: false
+        case io.Expired{}: true
+        default: false
+        }
+        assert(bad)
+        assert(called[0] == 0)
+    }
+}

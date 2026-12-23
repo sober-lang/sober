@@ -1,6 +1,6 @@
 package lower
 
-// AES-128-GCMの塊（std/crypto/aesgcm）: 組み込みの鍵4つ。cpuaes = この機械で塊を使えるか（0 / 1 — rt.cpuのフラグのbit 1・clmul.sober）・
+// AES-128-GCMの塊（std/internal/aead — 公開の包みはstd/crypto/aesgcm）: 組み込みの鍵4つ。cpuaes = この機械で塊を使えるか（0 / 1 — rt.cpuのフラグのbit 1・clmul.sober）・
 // aeskey(key, 表)・aesctr(状態, src, dst, n)・aesghash(状態, p, n)・aestag(状態, dst)・aesseal / aesopen(状態, src, dst, n)（引数は全部番地と長さの int — 書くのは表・状態・dst だけ）。
 // IRはOpSyscallのb = AES_B（c = 種類）: 番地を通して読み書きする不透明なopなので、エフェクトの扱いはsyscallと同じ（vcall〔b = 1〕の前例 —
 // 新しいopにすると最適化の各パスのエフェクトの列に1ワードずつ足すことになり、漏れが誤コンパイルになる）。x86の最適化のバックエンドのELFのパスでだけ

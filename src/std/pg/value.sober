@@ -1,7 +1,7 @@
 package pg
 
 // 値の表現（引数と結果の両方）と、PostgreSQLのbinary形式との変換。結果の列はBindで列ごとに形式を選ぶ（第一陣の型 = binary・他 = text）。
-// 引数はサーバが Describe で返した型に合わせて符号化し、合わない組み合わせは BadArg（Int → int2 / int4 の範囲外も）
+// 引数はサーバが Describe で返した型に合わせて符号化し、合わない組み合わせは ArgTypeMismatch（Int → int2 / int4 の範囲外も）
 
 import "std/internal/pgwire"
 import "std/iter"
@@ -93,7 +93,7 @@ func intOf(b []byte) int {
     return if u >= 32768 { u - 65536 } else { u }
 }
 
-// 列の値 b（形式 fmt = 0 text / 1 binary・型 oid）の Value。形が型に合わなければ ok = false（Protocol）
+// 列の値 b（形式 fmt = 0 text / 1 binary・型 oid）の Value。形が型に合わなければ ok = false（ProtocolViolation）
 func decode(oid int, fmt int, b []byte) (Value, bool) {
     if fmt == 0 {
         s := string(b) catch return Unknown{oid: oid, text: ""}, false
@@ -342,7 +342,7 @@ func textArg(s string) internal.pgwire.Arg {
     return internal.pgwire.Arg{null: false, bin: false, b: catB([]byte{}, bytes(s))}
 }
 
-// x を型 oid の引数に（合わなければ ok = false — BadArg）
+// x を型 oid の引数に（合わなければ ok = false — ArgTypeMismatch）
 func encode(oid int, x Value) (internal.pgwire.Arg, bool) {
     switch x {
     case Null{}: return internal.pgwire.Arg{null: true, bin: false, b: []byte{}}, true

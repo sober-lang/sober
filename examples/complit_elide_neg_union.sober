@@ -1,0 +1,13 @@
+package main
+
+// 型を省いた `{…}` は、要素の型が union だと、どの variant の値か決まらないので書けない（variant の名前を書く: `Dot{x: 1}`）
+
+type Shape union {
+    Dot { x int }
+    Line { a int; b int }
+}
+
+func main() {
+    shapes := []Shape{{x: 1}}
+    println("${len(shapes)}")
+}

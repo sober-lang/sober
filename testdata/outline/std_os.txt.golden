@@ -10,7 +10,7 @@ src/std/os/os.sober  package os
   func sysStat(path string) int  @intrinsic("stat")  :32-33
   func sysSleep(ms int) int  @intrinsic("sleep")  :35-36
   func sysEnviron() []byte  @intrinsic("environ")  :38-39
-  func Args() ([]string, error?)  @errors(strings.BadUtf8) @effects(io)  :47-64
+  func Args() ([]string, error?)  @errors(strings.MalformedUtf8) @effects(io)  :47-64
   func Run(path string, args []string) (int, error?)  @errors(io.NotFound, io.Denied, io.Other) @effects(block, io)  :70-87
   func RunTo(path string, args []string, out string, errOut string) (int, error?)  @errors(io.NotFound, io.Denied, io.Other) @effects(block, io)  :92-104
   func RunToEnv(path string, args []string, env []string, out string, errOut string) (int, error?)  @errors(io.NotFound, io.Denied, io.Other) @effects(block, io)  :109-122
@@ -28,11 +28,14 @@ src/std/os/os.sober  package os
   func ModTime(path string) (int, error?)  @errors(io.NotFound, io.Denied, io.Other) @effects(io)  :283-291
   func Sleep(ms int)  @effects(block)  :295-298
   func SleepExpired(ms int) bool  @effects(block)  :301-304
-  func Alarm(ms int)  @effects(io)  :308-319
-  func Monotonic() int  @effects(io)  :322-331
-  func word(b []byte, at int) int  :334-340
-  func Getenv(name string) (string?, error?)  @errors(strings.BadUtf8) @effects(io)  :344-362
-  func keyIs(b []byte, start int, end int, nb []byte) bool  :365-375
-  func argz(b mut []byte, s string) bool  :378-388
-  func errOf(e int) error  :391-399
-  func AppendFile(path string, b []byte) error?  @errors(io.NotFound, io.Denied, io.Other) @effects(io)  :404-433
+  func Terminated()  @effects(block, io)  :309-320
+  func sysNetOp(op int, fd int, a int, b int) int  @intrinsic("net_op")  :323-324
+  func sysWaitFd(fd int, ev int) int  @intrinsic("wait_fd")  :326-327
+  func Alarm(ms int)  @effects(io)  :331-342
+  func Monotonic() int  @effects(io)  :345-354
+  func word(b []byte, at int) int  :357-363
+  func Getenv(name string) (string?, error?)  @errors(strings.MalformedUtf8) @effects(io)  :367-385
+  func keyIs(b []byte, start int, end int, nb []byte) bool  :388-398
+  func argz(b mut []byte, s string) bool  :401-411
+  func errOf(e int) error  :414-422
+  func AppendFile(path string, b []byte) error?  @errors(io.NotFound, io.Denied, io.Other) @effects(io)  :427-456

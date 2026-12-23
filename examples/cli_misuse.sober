@@ -2,7 +2,7 @@ package main
 
 // Misuse of a command line with std/cli: Parse returns an error label with the argument's index (argument 0 is the program name),
 // and Format turns it into the message cli.Main prints to stderr (exit code 2). The seven labels: UnknownFlag and UnknownCommand
-// (with a nearest spelling within edit distance 2), MissingValue, BadValue (with what it wants), Missing, Extra, Duplicate.
+// (with a nearest spelling within edit distance 2), MissingValue, InvalidValue (with what it wants), Missing, Extra, Duplicate.
 // The reserved spellings (--help, -h, --help=dev, --version, --cli-spec) come back as Request — a document, not an error.
 // Callers that use Parse directly match the labels and pick the command with cli.Is.
 
@@ -22,23 +22,25 @@ const Clean = cli.Command{name: "clean", summary: "remove the outputs"}
 const Tool = cli.App{name: "tool", version: "2.0", summary: "a build tool", commands: []cli.Command{Build, Clean}}
 
 func try(args []string) {
-    r, e := cli.Parse(Tool, args)
-    if e == nil {
-        println("ok build=${cli.Is(r, Build)} clean=${cli.Is(r, Clean)}")
-        return
+    switch cli.Parse(Tool, args) {
+    case r, nil: println("ok build=${cli.Is(r, Build)} clean=${cli.Is(r, Clean)}")
+    case _, e: report(args, e)
     }
+}
+
+func report(args []string, e error) {
     kind := switch e {
     case cli.UnknownFlag{arg, word, near}: "UnknownFlag at ${arg}"
     case cli.UnknownCommand{arg, word, near}: "UnknownCommand at ${arg}"
     case cli.MissingValue{arg, flag}: "MissingValue at ${arg}"
-    case cli.BadValue{arg, flag, word, want}: "BadValue at ${arg}"
+    case cli.InvalidValue{arg, flag, word, want}: "InvalidValue at ${arg}"
     case cli.Missing{flag}: "Missing " + flag
     case cli.Extra{arg, word}: "Extra at ${arg}"
     case cli.Duplicate{arg, flag, first}: "Duplicate at ${arg} (first ${first})"
     case cli.Request{word}: "Request " + word
     }
     println("-- " + kind)
-    println(strings.TrimSuffix(cli.Format(Tool, r, e), "\n"))
+    println(strings.TrimSuffix(cli.Format(Tool, args, e), "\n"))
 }
 
 func main() {

@@ -1,0 +1,23 @@
+package main
+
+// 負例: 状態を、中身に書ける関数へimmの引数で渡す
+
+import "std/task"
+
+type Buf struct {
+    items mut []string
+    n int
+}
+
+func set(b Buf) int {
+    b.items[0] = b.items[1]
+    return b.n
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Buf{items: mut []string{"a", "b"}, n: 1})
+        task.Read(d, (st Buf) => set(st))
+    })
+    println(r, e == nil)
+}

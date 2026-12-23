@@ -1,0 +1,2 @@
+sober: desugar error at examples/task_neg_run_union.sober:17:21 (TypeMismatch): task.Run returns the zero value of its result type when it fails, and this type has none (it contains a union or a function value) — return a T? from the body (nil when it fails) and check it after the error
+exit=1

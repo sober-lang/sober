@@ -3,7 +3,7 @@
 # 呼び出しの実引数に使う関数・秘密を持つフィールドのスロット・違反・要約）をtestdata/secretdump/<名前>.txtとバイト一致で照合する。
 # 入力 = examples/secret_*.sober と std の全 package（合成の main — 違反 0 件の証人）と compiler/ 自身（自己の要約の行だけ — 源が 0 本 = 「compiler/ は秘密に触らない」の証人）。
 #
-#   scripts/secretdump.sh [--regen]
+#   scripts/secretdump.sh [--regen | --sem <dir>]
 # ゴールデンの並びを呼び手のロケールに依らせない
 export LC_ALL=C.UTF-8
 set -uo pipefail
@@ -16,6 +16,8 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 regen=0
 [ "${1:-}" = "--regen" ] && regen=1
+# --sem <dir>: ゴールデンと比べず、dump を <dir> へ書く（scripts/semdump.sh が意味の形に直して比べる）
+[ "${1:-}" = "--sem" ] && { regen=1; G=$2; }
 mkdir -p "$G"
 fail=0
 n=0

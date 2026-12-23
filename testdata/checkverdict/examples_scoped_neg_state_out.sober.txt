@@ -1,0 +1,2 @@
+sober: load error at examples/scoped_neg_state_out.sober:23:36: this state holds a domain that does not live as long as the new domain: it belongs to an inner scope, and the state would keep it after that scope exits. Rewrite: make both domains on the same scope, or make the inner one first on the outer scope
+exit=1

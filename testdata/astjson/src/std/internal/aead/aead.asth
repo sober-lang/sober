@@ -1,0 +1,10 @@
+@@full	7f15334f2e4e6e06	172	2837
+@head	85a4e85f8cbe469f	0	31
+const ErrAuth	d559cbcde48462d6	3	105
+const ErrKeyLength	a634e609924bafe1	3	110
+const ErrNoHardware	068bcf153d3e8583	3	111
+const ErrNonceLength	28ccd96c07ec2921	3	112
+const ErrRange	6549383cc6332e8e	3	106
+const ErrTruncated	4b4f86eb360280ec	3	110
+const NonceSize	c818f8d4966074d1	1	50
+const Overhead	11f7e67e5cb5e1c0	1	49

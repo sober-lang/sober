@@ -207,7 +207,7 @@ func hintOf(e error?) string {
     mut out := ""
     switch e {
     case nil: {}
-    case Server{code, message, detail, constraint, hint}: out = "${code}:${hint}"
+    case ErrorResponse{code, message, detail, constraint, hint}: out = "${code}:${hint}"
     default: {}
     }
     return out
@@ -217,7 +217,7 @@ func msgOf(e error?) string {
     mut out := ""
     switch e {
     case nil: {}
-    case Server{code, message, detail, constraint, hint}: out = "${code} ${message}"
+    case ErrorResponse{code, message, detail, constraint, hint}: out = "${code} ${message}"
     default: {}
     }
     return out
@@ -226,7 +226,7 @@ func msgOf(e error?) string {
 func stateOf(e error?) string {
     switch e {
     case nil: return "nil"
-    case Server{code, message, detail, constraint, hint}: return "${code}"
+    case ErrorResponse{code, message, detail, constraint, hint}: return "${code}"
     case Aborted{}: return "aborted"
     default: {}
     }
@@ -375,7 +375,7 @@ func TestOracle() {
         poolCases(at, Policy{password: password, extraRoots: roots}, "${name}-tls")
         poolCases(at, Policy{password: password, dangerouslyPlaintext: true}, "${name}-plain")
         we := Open(at, (c) => {}, policy: Policy{password: "wrong-${password}", extraRoots: roots})
-        assert(stateOf(we) == "28P01", "wrong password ${name}")
+        assert(stateOf(we) == "28P01", "wrong password is ErrorResponse 28P01 ${name}")
         n += 1
     }
     assert(n > 0, "servers")

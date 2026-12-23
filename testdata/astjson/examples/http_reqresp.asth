@@ -1,8 +1,8 @@
-@@full	edfbf9a1c6d3380d	2595	78211
+@@full	b33468ba0e0ecedd	2559	76779
 @head	958fa381f8f85c8a	0	389
 func create	e0b5327ee5a7e2fa	53	2175
 func login	d4c4c9028dd4e915	24	947
-func main	79433c41a2f791af	133	5614
+func main	970a5c8104c37403	127	5388
 func or	01410288ef3a70dd	13	459
 func readAll	f5c560cbc949d739	28	1057
 func removeAll	587e7712509490fc	18	694

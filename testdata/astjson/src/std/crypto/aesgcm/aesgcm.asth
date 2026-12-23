@@ -1,25 +1,22 @@
-@@full	da29e8f0c320f12f	8030	215921
-@head	f7e2a46e28186357	29	2139
+@@full	d56adf74ae7fcdad	1940	45870
+@head	c6c4eafaa2c141af	0	74
 const KeySize	9b101d928db4f31e	1	48
 const NonceSize	c818f8d4966074d1	1	50
 const Overhead	11f7e67e5cb5e1c0	1	49
-const stAd	105b6ae5a20a1083	1	45
-const stEdge	27ab06bbd541cd82	1	47
-const stKey	e078881a51b7caf3	1	46
-const stTag	df371b9586a15533	1	46
-const tblSize	d1d9506e0a0100e5	1	49
-func Available	458655cc8ea670c8	6	271
+func Available	6053c0a5be688fb2	6	297
 func Open	641ab4dcc8acb86b	28	1084
-func OpenAt	1588552db027a704	86	3014
-func OpenAtInto	700a250bf10d0f6e	286	9390
-func Prepare	29ee51843b7244d5	46	1784
+func OpenAt	cb988496a8c188c7	39	1489
+func OpenAtInto	4f3a5a151f531b85	42	1620
+func Prepare	1757039c2b4bb686	40	1819
 func Seal	f4ad80491e5ebd9d	28	1114
-func SealInto	e83c3c5229111a03	264	8682
-func SealTo	82e1d60c3fcead02	296	9702
-func newState	f4a66f1b10813504	171	5696
-func putEdge	40429b3430ec7e8c	65	2269
-func zeros	fa54ac2b7606b305	25	928
-type Auth	b6aa9187acc6f12a	1	65
-type BadSize	707547808861de14	1	68
-type Key	ba0a52a03e694679	3	149
+func SealInto	96a7bd605b7f4e33	29	1278
+func SealTo	0b313d7a45ca1d24	39	1565
+func openErr	730b4fe1963b2601	32	1327
+type Key	e491143b6e8eeabc	4	202
 type NoHardware	ff8b4806d02b82e4	1	71
+type SliceOutOfRange	7634bc4cebc08979	1	76
+type TagMismatch	88e5329fea4e3644	1	72
+type Truncated	28284f8427f3ee88	1	70
+type WrongKeyLength	fe9f47b2dfc1839f	1	75
+type WrongNonceLength	06d894744b59b51a	1	77
+type keySeal	271d06f5c85289c1	1	69

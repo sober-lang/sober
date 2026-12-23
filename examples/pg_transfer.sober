@@ -50,7 +50,7 @@ func transferRetry(c pg.Conn, from int, to int, amount int) error? {
 func serialization(e error?) bool {
     return switch e {
     case nil: false
-    case pg.Server{code, message, detail, constraint, hint}: code == "40001"
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: code == "40001"
     default: false
     }
 }
@@ -79,17 +79,19 @@ func bank(c pg.Conn) {
 func describe(e error?) string {
     switch e {
     case nil: return "ok"
-    case pg.Server{code, message, detail, constraint, hint}: return "server error ${code}"
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: return "server error ${code}"
     default: {}
     }
     return "other error"
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     oe := pg.Open(env.Str(e, Url), bank, policy: policyOf(e))
     if oe != nil {

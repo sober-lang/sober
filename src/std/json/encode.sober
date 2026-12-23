@@ -15,8 +15,8 @@ type NotFinite panic {
     field string
 }
 
-// フィールドfieldのJSONのキー（renameの対応が無ければフィールド名のまま。renameは省略可能な引数〔map[K]V?〕にしない — mapのT? は
-// 実引数に map を渡すと build が拒否・絞って使うと check が拒否する言語の穴がある。対応なしは空の map）
+// フィールドfieldのJSONのキー（renameの対応が無ければフィールド名のまま）。
+// 対応を付けないときは、空の map を渡す
 @effects()
 func KeyOf(rename map[string]string, field string) string {
     // 対応なし（Decode / Encode — 空の辞書）は引かない（フィールドごとのmapの引きがデコードの +3%だった）
@@ -172,11 +172,22 @@ func PutValue(o mut builder.Builder[byte], x Value) {
     }
 }
 
+// 2つのstructのフィールドを、1つのオブジェクトに続けて書く値。aのフィールドを宣言の順に書き、続けてbのフィールドを書く。
+// 元のstructに欄を足して応答にするとき、全部の欄を持つ型を別に宣言しなくてよい（structのフィールド・[]T・T? の中にも、根の型にも置ける）。
+// 3つ以上はMergedを入れ子にする。Decodeは、同じオブジェクトからAとBのフィールドを読む。
+// AとBに同じ名前のフィールドがあれば、Encode・Decodeの呼び出しをコンパイルの時点で断る（diag.JsonShape kind 12）。
+// EncodeWith・DecodeWithの辞書は両方のフィールドに掛かる。辞書の値どうしの重なりは、1つのstructのときと同じく検査しない
+// 例: examples/json_merged.sober
+type Merged[A, B] struct {
+    a A
+    b B
+}
+
 // 以下はloaderが合成するAPI（stdに実体は無い — 呼び出しは型ごとの変換の関数へ変換される）
 
 // 合成: func Encode[T](v T) string
-// vのJSON（空白なし・フィールドは宣言の順・`U?` のnilはnull）。Tの範囲はDecodeと同じ + 裸のjson.Valueのフィールド・T = json.Value（値の木 — 印字はFormatと同じ規則）。
-// float の NaN / ±Inf は panic(NotFinite)。Tはvの型から推論する（json.Encode(v)。明示のjson.Encode[T](v)も同じ）。
+// vのJSON（空白なし・フィールドは宣言の順・`U?` のnilはnull）。Tの範囲はDecodeと同じ（根の `[]U` を含む） + 裸のjson.Valueのフィールド・T = json.Value（値の木 — 印字はFormatと同じ規則）。
+// float の NaN / ±Inf は panic(NotFinite)。Tはvの型から推論する（json.Encode(v)。vが `[]U` でも同じ。明示のjson.Encode[T](v)も同じ）。
 // ジェネリック関数の中で型パラメータの値は渡せない（変換の関数を型ごとに合成するため）
 // 例: examples/json_encode.sober
 

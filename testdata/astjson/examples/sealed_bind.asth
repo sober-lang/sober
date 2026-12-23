@@ -1,0 +1,10 @@
+@@full	1dc3497cb59dd871	1850	49802
+@head	8a2f0a63ff7eb878	0	132
+func first	739edda269ffa961	11	445
+func main	3e37c678ec43af84	13	459
+func pass	6fcf0274c7406723	14	508
+func show	bf31bd997f96a4f6	215	6737
+func size	915e143d53a974d0	19	646
+func sizeOr	4c9ffd324373b08f	18	633
+func word	59b926dad808b919	18	715
+type Word	0400bf183c682955	3	163

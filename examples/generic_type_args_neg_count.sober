@@ -1,0 +1,11 @@
+package main
+
+// 負例（拒否）: 明示の型引数の数は、型パラメータの数と等しい
+
+func first[A, B](a A, b B) A {
+    return a
+}
+
+func main() {
+    println(first[int](1, 2))
+}

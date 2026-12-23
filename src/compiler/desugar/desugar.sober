@@ -21,6 +21,14 @@ func defOf(st mut S, fi int, ienv int) (int, error?) {
     st.taskFloor = 0
     saved_ps := st.parScope1
     st.parScope1 = 0
+    saved_dh := st.domHome
+    st.domHome = 0
+    saved_idf := st.inlDomFloor
+    st.inlDomFloor = 0
+    saved_tv := st.tvOn
+    st.tvOn = tvAtCaller(mut st, fi)
+    saved_do := st.domOn
+    st.domOn = pkgDomOn(mut st, fnPkg(mut st, fi), ienv)
     // 出所の追跡: Defの本体の根（戻りのラベル・仮引数のlet）の出所は関数の頭（戻りの型の食い違いは関数の頭で特定する — buildのMissingと同じ点）
     saved_op := st.opos
     if st.track {
@@ -29,6 +37,10 @@ func defOf(st mut S, fi int, ienv int) (int, error?) {
     defer {
         st.taskFloor = saved_tf
         st.parScope1 = saved_ps
+        st.domHome = saved_dh
+        st.inlDomFloor = saved_idf
+        st.tvOn = saved_tv
+        st.domOn = saved_do
         st.opos = saved_op
     }
     pk := fnPkg(mut st, fi)
@@ -82,6 +94,7 @@ func defOf(st mut S, fi int, ienv int) (int, error?) {
         dd := declOfTypeExpr(mut st, pk, nB(nodeOf(mut st, prm)))
         el := elemDeclOfTypeExpr(mut st, pk, nB(nodeOf(mut st, prm)))
         eb = bind(mut st, eb, sA(nodeOf(mut st, prm)), 0, mutable, dd, latTy(mut st, vtys, 0), el, 0, if mutable { TyRef(-1) } else { latTy(mut st, vtys, 0) }, mutable && teSplits(mut st, pk, st.tenv, nB(nodeOf(mut st, prm))), SurfaceOf(mut st, pk, nB(nodeOf(mut st, prm))))
+        setBindTe(mut st, eb, TeRef{n: nB(nodeOf(mut st, prm)), pk: pk, env: st.tenv})
     } else if np >= 2 {
         for i <- iter.Range(0, np) {
             prm := latN(mut st, ps, i)
@@ -90,6 +103,7 @@ func defOf(st mut S, fi int, ienv int) (int, error?) {
             dd := declOfTypeExpr(mut st, pk, nB(nodeOf(mut st, prm)))
             el := elemDeclOfTypeExpr(mut st, pk, nB(nodeOf(mut st, prm)))
             eb = bind(mut st, eb, sA(nodeOf(mut st, prm)), d, mutable, dd, latTy(mut st, vtys, i), el, 0, if mutable { TyRef(-1) } else { latTy(mut st, vtys, i) }, mutable && teSplits(mut st, pk, st.tenv, nB(nodeOf(mut st, prm))), SurfaceOf(mut st, pk, nB(nodeOf(mut st, prm))))
+            setBindTe(mut st, eb, TeRef{n: nB(nodeOf(mut st, prm)), pk: pk, env: st.tenv})
             d += 1
         }
     }
@@ -430,11 +444,39 @@ func JsonK(p loader.Program, e2s bool, excl []int, ks []int) ([]byte, error?) {
     // 実測の最大は約 200 対（compiler/tools の大きいもの）
     st.jstk = listN(mut st, 65536)
     st.jlab = listN(mut st, 4096)
+    // 型の表（json.sober の tyJson）: 1周目は捨てる出力に印字して型の出現と大きさを数え、2周目は表に載せた型を参照で印字する。
+    // SOBER_COREJSON_NOREF=1 は表なし（照合の口 — 表ありを展開した値がこれと一致すること）
+    mut tys := []int{}
+    if !pcEnv("SOBER_COREJSON_NOREF") {
+        st.jty = 1
+        mut scratch := mut []byte{}
+        jsonProgram(mut st, mut scratch, defs, root, []int{})
+        tys = jtySelect(mut st)
+        st.jty = if len(tys) == 0 { 0 } else { 2 }
+    }
     mut out := mut []byte{}
-    if st.ndef + st.nlifted == 0 {
+    jsonProgram(mut st, mut out, defs, root, tys)
+    out = append(out, 10)
+    return freeze(out), nil
+}
+
+// コアの JSON の本体（tys = 型の表に載せた型の添字 — 空なら表なしの今の形）
+func jsonProgram(st mut S, out mut []byte, defs ListRef, root CoreRef, tys []int) {
+    if st.ndef + st.nlifted == 0 && len(tys) == 0 {
         exprJson(mut st, mut out, root)
     } else {
-        obuf.Lit(mut out, "{\"defs\":[")
+        out = append(out, 123)
+        if len(tys) > 0 {
+            obuf.Lit(mut out, "\"tys\":[")
+            for k <- iter.Range(0, len(tys)) {
+                if k > 0 {
+                    out = append(out, 44)
+                }
+                jtyEntryJson(mut st, mut out, tys[k])
+            }
+            obuf.Lit(mut out, "],")
+        }
+        obuf.Lit(mut out, "\"defs\":[")
         tr := trustDefs(mut st)
         mut i := 0
         mut kc := 0
@@ -461,8 +503,6 @@ func JsonK(p loader.Program, e2s bool, excl []int, ks []int) ([]byte, error?) {
         exprJson(mut st, mut out, root)
         out = append(out, 125)
     }
-    out = append(out, 10)
-    return freeze(out), nil
 }
 
 // check の経路の差分オラクル（`sober check --typer-diff`）: 表層型検査器を走らせてから脱糖し、exprSty との突き合わせの数を返す

@@ -18,7 +18,7 @@
 | package | 用途 | 主なもの |
 |---|---|---|
 | [`std/utf8`](../std/utf8.ja.md) | 検査済みのUTF-8の見方 | `Check`（全体を1回検査して見方 `View` を得る）・`Str`（検査済みの見方から部分列をコピーせずに取る）・`Bytes` |
-| [`std/strings`](../std/strings.ja.md) | 文字列の操作 | `Contains`・`HasPrefix`・`HasSuffix`・`Index`・`IndexByte`・`Count`・`LastIndex`・`Cut`・`CutLast`・`Split`・`Fields`・`TrimPrefix`・`TrimSuffix`・`TrimSpace`・`Replace`・`ToLower`・`ToUpper`・`EqualFold`・`Join`・`Clone`・UTF-8の検査 `Valid`・`IndexInvalid`（誤りのラベル `BadUtf8`）（`Cut` などで切った片は検査し直さない — 区切りに一致した位置は必ず文字の境界。空白と大文字小文字はASCIIだけを見る — Unicodeのcase foldingは対象外） |
+| [`std/strings`](../std/strings.ja.md) | 文字列の操作 | `Contains`・`HasPrefix`・`HasSuffix`・`Index`・`IndexByte`・`Count`・`LastIndex`・`Cut`・`CutLast`・`Split`・`Fields`・`TrimPrefix`・`TrimSuffix`・`TrimSpace`・`Replace`・`ToLower`・`ToUpper`・`EqualFold`・`Join`・`Clone`・UTF-8の検査 `Valid`・`IndexInvalid`（誤りのラベル `MalformedUtf8`）（`Cut` などで切った片は検査し直さない — 区切りに一致した位置は必ず文字の境界。空白と大文字小文字はASCIIだけを見る — Unicodeのcase foldingは対象外） |
 | [`std/builder`](../std/builder.ja.md) | 列の組み立て | `Builder[T]` に `Push`・`PushAll`・`PushString` で積み、`Build` で取り出す |
 | [`std/convert`](../std/convert.ja.md) | 数と文字列の変換 | `FormatInt`・`ParseInt`・`ParseFloat`・`FormatFloat`・`FormatFixed`・`ParseBool`・`FormatBool` |
 | [`std/hex`](../std/hex.ja.md) | 16進 | `Format`・`Parse` |
@@ -35,7 +35,7 @@
 | [`std/sort`](../std/sort.ja.md) | 並べ替え | `Order`（0..n−1を比較のクロージャ `less(a, b)` の順に並べた添字の列 — 安定。比べ方と元の列は呼び手が持つ）・`OrderUnstable`（同じ形で等しい要素の順を約束しない代わりに速い — 決定的） |
 | [`std/table`](../std/table.ja.md) | 大きな表（固定長のチャンクの列 — 伸ばしてもコピーが起きない） | `Table[T]` に `Push`・`Get`・`Set`・`Len`、`Freeze` で不変の `Frozen[T]` に |
 | [`std/pool`](../std/pool.ja.md) | ハンドルで引く貸し借りのプール | `Acquire`・`Release`・`Get`・`Set` |
-| [`std/json`](../std/json.ja.md) | JSONの読み書き | `Parse` で文書 `Doc` を得て `At`（1階層開くビュー `Value`）/ `Get` / `Items` / `Need*` / `ParseString`・`ParseInt`・`ParseFloat`・`ParseBool` で読む・`Put*` で書く・型への変換は `json.Decode[T]` / `json.Encode[T]` |
+| [`std/json`](../std/json.ja.md) | JSONの読み書き | `Parse` で文書 `Doc` を得て `At`（1階層開くビュー `Value`）/ `Get` / `Items` / `Need*` / `ParseString`・`ParseInt`・`ParseFloat`・`ParseBool` で読む・`Put*` で書く・型への変換は `json.Decode[T]` / `json.Encode[T]`（根がスライスでもよい）・2つのstructを1つのオブジェクトにする `json.Merged[A, B]` |
 
 slice（`[]T`）とmap（`map[K]V`）は言語の組み込みです（`append`・`len`・`freeze`・`clone`〔浅いコピーをmutで返す〕・`m[k]` の引きは `T?`）。
 
@@ -62,8 +62,9 @@ slice（`[]T`）とmap（`map[K]V`）は言語の組み込みです（`append`�
 
 | package | 用途 | 主なもの |
 |---|---|---|
-| [`std/compress/flate`](../std/compress-flate.ja.md) | DEFLATE（RFC 1951）の符号と復号 | `Encode(data, level)`（level 0〜9 — zlibと同じ目盛り・既定の目安は6。同じ入力なら常に同じバイト列）・`Decode(data, maxSize:)`（出力の上限 — 信頼できない入力には必ず渡す。越えたら `TooLarge`・壊れた列は `Bad`） |
-| [`std/compress/gzip`](../std/compress-gzip.ja.md) | gzip（RFC 1952）の符号と復号 | `Encode(data, level)`（頭10バイト + DEFLATE + CRC-32 + 長さ。HTTPの `Content-Encoding: gzip` の本文）・`Decode(data, maxSize:)`（CRC-32と長さを照合・複数メンバは繋ぐ・包みの誤りは `compress.gzip.Bad`） |
+| [`std/compress/flate`](../std/compress-flate.ja.md) | DEFLATE（RFC 1951）の符号と復号 | `Encode(data, level)`（level 0〜9 — zlibと同じ目盛り・既定の目安は6。同じ入力なら常に同じバイト列）・`Decode(data, maxSize:)`（出力の上限 — 信頼できない入力には必ず渡す。越えたら `TooLarge`・壊れた列は `Malformed`・途中で切れた入力は `Truncated`） |
+| [`std/compress/gzip`](../std/compress-gzip.ja.md) | gzip（RFC 1952）の符号と復号 | `Encode(data, level)`（頭10バイト + DEFLATE + CRC-32 + 長さ。HTTPの `Content-Encoding: gzip` の本文）・`Decode(data, maxSize:)`（CRC-32と長さを照合・複数メンバは繋ぐ・包みの誤りは `compress.gzip.MalformedHeader`・`Truncated`・`ChecksumMismatch`） |
+| [`std/compress/zlib`](../std/compress-zlib.ja.md) | zlib（RFC 1950）の符号と復号 | `Encode(data, level)`（ヘッダ2バイト + DEFLATE + Adler-32。HTTPの `Content-Encoding: deflate` の本文）・`Decode(data, maxSize:)`（ヘッダとAdler-32を照合・ヘッダの誤りは `compress.zlib.MalformedHeader`・切り詰めは `Truncated`・Adler-32 の不一致は `ChecksumMismatch`） |
 
 ## ネットワーク
 
@@ -71,9 +72,9 @@ slice（`[]T`）とmap（`map[K]V`）は言語の組み込みです（`append`�
 |---|---|---|
 | [`std/net`](../std/net.ja.md) | TCP | `for l <- net.Listen(addr)?`・`for c <- net.Accept(l)?`・`for c <- net.Dial(addr)?`（本体を抜けたら閉じる）・`for chunk <- net.Recv(c)?`・`Send`・接続1本 = task 1本で走らせる `Serve`・このプロセスのServeが待たせている接続の数と待ち行列の大きさの和を返す `Waiting` |
 | [`std/http`](../std/http.ja.md) | サーバとクライアントが共に使うHTTPの語彙 | `Field`（ヘッダの1本）・`StatusCode` と型つきのconst（`http.OK` …）・`BadHeader` |
-| [`std/http/server`](../std/http-server.ja.md) | HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2） | `ServeConn`（netの接続に — tls.Serveが渡すTLSの接続も同じ。`proto:` でHTTP/2）・`SetCookie`（Response.cookies — Secure / HttpOnly / SameSite=Laxが既定）・`Request` / `Response`・`Text` / `Json` / `Status`・`Header` / `Query` / `Form` / `Multipart`（ファイルのアップロード）/ `JsonDoc`・ルーター `Route` + `Mount` / `Merge` / `Dispatch` / `Param`・`Middleware`（`Before` / `After`）・レスポンスのgzipとstream |
-| [`std/http/client`](../std/http-client.ja.md) | HTTPのクライアント（httpsではALPNでHTTP/2も・TLSは常に検証 — 既定は1.3だけ） | 状態を持たない。リクエストごとの `Request(url, method:, headers:, body:, cookies:, policy:)`・方針のデータ `Policy`（ゼロ値が安全な既定: 本文の上限8 MiB・期限30秒・redirect 10回・`extraRoots`〔私的PKI — `tls.ParseRoots`〕・`proxy`〔`ParseProxy`〕/ `proxyAuth`・`dangerouslyAllowTls12`）・cookieは値（`CookieValue` で取り出し `cookies:` に載せる）・本文を切片で受ける `for part <- http.client.Stream(url)?`・keep-aliveのセッション `Open` の中の `Send`（Sessionは同一性の型）。誤りは `Dns`・`Tls`・`Timeout`・`TooManyRedirects`・`InsecureRedirect`・`BodyTooLarge`・`Closed`・`BadUrl`・`BadResponse`・`ProxyRefused`・`BadProxy`（ParseProxy） |
-| [`std/tls`](../std/tls.ja.md) | TLS 1.3のサーバ（`DangerouslyAllowTls12` で1.2のクライアントも） | `Serve`（handshakeが済んだ接続だけを渡す — 接続は `net.Conn` で、`net.Recv` / `net.Send` / `net.Put` + `net.Flush` が暗号化して読み書きする）・`Config` を `Load` / `Parse` で（葉の鍵はRSAかP-256のECDSA）・受けるALPNを替える `Alpn` と決まったプロトコルを読む `Protocol`・クライアントの信頼の起点に足す `Roots` を `ParseRoots` で（誤り `BadRoots`）。handshakeの誤り（`HandshakeFailed`・`Closed`）は `Serve` の中で吸収する |
+| [`std/http/server`](../std/http-server.ja.md) | HTTPのサーバ（既定はHTTP/1.1・`proto:` でHTTP/2） | `Serve`（待ち受けの列と経路の表を渡して動かす。TLS・HTTP/2・複数のポート）・`ServeConn`（netの接続に — tls.Serveが渡すTLSの接続も同じ。`proto:` でHTTP/2）・`SetCookie`（Response.cookies — Secure / HttpOnly / SameSite=Laxが既定）・`Request` / `Response`・`Text` / `Json` / `Status` / `WithHeader`・`Header` / `Query` / `Form` / `Multipart`（ファイルのアップロード）/ `JsonDoc`・ルーター `Route` + `Mount` / `Merge` / `NewTable` / `Param`・`Middleware`（`Before` / `After`）・レスポンスのgzipとstream |
+| [`std/http/client`](../std/http-client.ja.md) | HTTPのクライアント（httpsではALPNでHTTP/2も・TLSは常に検証 — 既定は1.3だけ） | 状態を持たない。リクエストごとの `Request(url, method:, headers:, body:, cookies:, policy:)`・方針のデータ `Policy`（ゼロ値が安全な既定: 本文の上限8 MiB・期限30秒・redirect 10回・`extraRoots`〔私的PKI — `tls.ParseRoots`〕・`proxy`〔`ParseProxy`〕/ `proxyAuth`・`dangerouslyAllowTls12`）・cookieは値（`CookieValue` で取り出し `cookies:` に載せる）・本文を切片で受ける `for part <- http.client.Stream(url)?`・keep-aliveのセッション `Open` の中の `Send`（Sessionは同一性の型）。誤りは `NoHost`・`HandshakeFailed`・`Timeout`・`TooManyRedirects`・`InsecureRedirect`・`MalformedRedirect`・`BodyTooLarge`・`Closed`・`MalformedUrl`・`CrossOrigin`（Send）・`MalformedResponse`・`ProxyRefused`・`MalformedProxyResponse`・`MalformedProxy`（ParseProxy） |
+| [`std/tls`](../std/tls.ja.md) | TLS 1.3のサーバ（`DangerouslyAllowTls12` で1.2のクライアントも） | `Serve`（handshakeが済んだ接続だけを渡す — 接続は `net.Conn` で、`net.Recv` / `net.Send` / `net.Put` + `net.Flush` が暗号化して読み書きする）・`Config` を `Load` / `Parse` で（葉の鍵はRSAかP-256のECDSA）・受けるALPNを替える `Alpn` と決まったプロトコルを読む `Protocol`・クライアントの信頼の起点に足す `Roots` を `ParseRoots` で（誤り `MissingCertificate`・`MalformedCertificate`・`crypto.pem` のラベル）。handshakeの誤り（`HandshakeFailed`・`Closed`）は `Serve` の中で吸収する |
 | [`std/pg`](../std/pg.ja.md) | PostgreSQLのクライアント（wire protocol 3.0 — TLS 1.3 + SCRAM-SHA-256-PLUSが既定） | `Open`（接続 `Conn`）・`Exec` / `Query` / `Script`（SQLの文面はconst仮引数）・行の読み `Col*`・トランザクション `Tx`・接続のプール `OpenPool` / `With`（[PostgreSQL](postgres.ja.md)） |
 
 ## 暗号

@@ -1,0 +1,17 @@
+@@full	780a47e382c1b54c	5304	196279
+@head	49eb972a6ee8cff8	3	506
+func Serve	67345ba3fe6838e0	382	13593
+func alpnOf	f9366edff24b81c1	31	1072
+func checkArgs	8a1414a7c8081897	18	752
+func closeFds	3b1350b0385c61e5	12	516
+func haltBy	550196f8d2daf6fc	22	786
+func haltFds	4d759771c2633d05	59	2014
+func serveBoth	e105580c99c1dec5	52	1883
+func serveOne	47246fc07a34d32f	248	8440
+func stopDied	df9c07d0788947fa	5	262
+func waitHalt	c065b63d248e3186	7	343
+type AcceptFailed	55c3ab2b5a13142a	3	174
+type Bound	a99bdbca33be464d	3	169
+type Listen	b98bd3f1c2b92925	30	1126
+type ListenDenied	40e46a1ebe0c75e1	2	124
+type ListenFailed	e139d31aeabd8507	3	174

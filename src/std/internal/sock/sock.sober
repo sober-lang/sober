@@ -66,7 +66,7 @@ func waitErr(w int) error {
 }
 
 // addrへ繋いだfd（std/netのDialで名前を引いて繋ぎ、その接続のfdをコピーして持つ — Dialのkを抜けると元のfdは閉じる。コピーはclose-on-exec）
-@errors(net.Bad, net.NoHost, net.NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@errors(net.MalformedAddr, net.MalformedHostName, net.NoHost, net.NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, nondet)
 func Dial(addr string) (int, error?) {
     mut fd := -1

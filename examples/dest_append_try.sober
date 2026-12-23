@@ -1,0 +1,127 @@
+package main
+
+// 返る列への追記（loader/dest.soberのフラグ3）と `?` の脱出: 追記の後に同じループの `?` で失敗する関数gには、フラグを立てない
+// （立てると、追記した子が宛先 = 呼び手のregionに残る — 失敗のたびに入力に比例する量）。mainはgを同じ深度で40回呼び、どれも失敗する。
+// scripts/iterregion.sh が件数を10倍にしてRSSの伸びを見る
+
+import "std/convert"
+import "std/iter"
+import "std/os"
+
+type Bad error {
+    code int
+}
+
+type N struct {
+    v int
+    pad []int
+    kids []N
+}
+
+func leafN(i int) N {
+    return N{v: i, pad: []int{i, i, i, i, i, i, i, i}, kids: []N{}}
+}
+
+func chk(i int, bad int) error? {
+    if i == bad {
+        return Bad{code: i}
+    }
+    return nil
+}
+
+// 追記の後に、同じループの ? で失敗しうる
+func g(n int, bad int) (N, error?) {
+    mut ks := mut []N{}
+    for i <- iter.Range(0, n) {
+        ks = append(ks, leafN(i))
+        chk(i, bad)?
+    }
+    return N{v: n, pad: []int{}, kids: freeze(ks)}, nil
+}
+
+func main() {
+    args, _ := os.Args()
+    n, _ := convert.ParseInt(args[1])
+    mut s := 0
+    t0, e0 := g(n, n - 1)
+    s = s + (if e0 != nil { 1 } else { t0.v })
+    t1, e1 := g(n, n - 1)
+    s = s + (if e1 != nil { 1 } else { t1.v })
+    t2, e2 := g(n, n - 1)
+    s = s + (if e2 != nil { 1 } else { t2.v })
+    t3, e3 := g(n, n - 1)
+    s = s + (if e3 != nil { 1 } else { t3.v })
+    t4, e4 := g(n, n - 1)
+    s = s + (if e4 != nil { 1 } else { t4.v })
+    t5, e5 := g(n, n - 1)
+    s = s + (if e5 != nil { 1 } else { t5.v })
+    t6, e6 := g(n, n - 1)
+    s = s + (if e6 != nil { 1 } else { t6.v })
+    t7, e7 := g(n, n - 1)
+    s = s + (if e7 != nil { 1 } else { t7.v })
+    t8, e8 := g(n, n - 1)
+    s = s + (if e8 != nil { 1 } else { t8.v })
+    t9, e9 := g(n, n - 1)
+    s = s + (if e9 != nil { 1 } else { t9.v })
+    t10, e10 := g(n, n - 1)
+    s = s + (if e10 != nil { 1 } else { t10.v })
+    t11, e11 := g(n, n - 1)
+    s = s + (if e11 != nil { 1 } else { t11.v })
+    t12, e12 := g(n, n - 1)
+    s = s + (if e12 != nil { 1 } else { t12.v })
+    t13, e13 := g(n, n - 1)
+    s = s + (if e13 != nil { 1 } else { t13.v })
+    t14, e14 := g(n, n - 1)
+    s = s + (if e14 != nil { 1 } else { t14.v })
+    t15, e15 := g(n, n - 1)
+    s = s + (if e15 != nil { 1 } else { t15.v })
+    t16, e16 := g(n, n - 1)
+    s = s + (if e16 != nil { 1 } else { t16.v })
+    t17, e17 := g(n, n - 1)
+    s = s + (if e17 != nil { 1 } else { t17.v })
+    t18, e18 := g(n, n - 1)
+    s = s + (if e18 != nil { 1 } else { t18.v })
+    t19, e19 := g(n, n - 1)
+    s = s + (if e19 != nil { 1 } else { t19.v })
+    t20, e20 := g(n, n - 1)
+    s = s + (if e20 != nil { 1 } else { t20.v })
+    t21, e21 := g(n, n - 1)
+    s = s + (if e21 != nil { 1 } else { t21.v })
+    t22, e22 := g(n, n - 1)
+    s = s + (if e22 != nil { 1 } else { t22.v })
+    t23, e23 := g(n, n - 1)
+    s = s + (if e23 != nil { 1 } else { t23.v })
+    t24, e24 := g(n, n - 1)
+    s = s + (if e24 != nil { 1 } else { t24.v })
+    t25, e25 := g(n, n - 1)
+    s = s + (if e25 != nil { 1 } else { t25.v })
+    t26, e26 := g(n, n - 1)
+    s = s + (if e26 != nil { 1 } else { t26.v })
+    t27, e27 := g(n, n - 1)
+    s = s + (if e27 != nil { 1 } else { t27.v })
+    t28, e28 := g(n, n - 1)
+    s = s + (if e28 != nil { 1 } else { t28.v })
+    t29, e29 := g(n, n - 1)
+    s = s + (if e29 != nil { 1 } else { t29.v })
+    t30, e30 := g(n, n - 1)
+    s = s + (if e30 != nil { 1 } else { t30.v })
+    t31, e31 := g(n, n - 1)
+    s = s + (if e31 != nil { 1 } else { t31.v })
+    t32, e32 := g(n, n - 1)
+    s = s + (if e32 != nil { 1 } else { t32.v })
+    t33, e33 := g(n, n - 1)
+    s = s + (if e33 != nil { 1 } else { t33.v })
+    t34, e34 := g(n, n - 1)
+    s = s + (if e34 != nil { 1 } else { t34.v })
+    t35, e35 := g(n, n - 1)
+    s = s + (if e35 != nil { 1 } else { t35.v })
+    t36, e36 := g(n, n - 1)
+    s = s + (if e36 != nil { 1 } else { t36.v })
+    t37, e37 := g(n, n - 1)
+    s = s + (if e37 != nil { 1 } else { t37.v })
+    t38, e38 := g(n, n - 1)
+    s = s + (if e38 != nil { 1 } else { t38.v })
+    t39, e39 := g(n, n - 1)
+    s = s + (if e39 != nil { 1 } else { t39.v })
+    println(s)
+}

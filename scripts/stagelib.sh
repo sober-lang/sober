@@ -1,10 +1,22 @@
 # stagelib: コンパイラ自身をビルドする手順の共通の部分（scripts/stage2.sh・scripts/stage3.sh・scripts/stages.shがsourceする）。
 # 配るstage3（release）と、固定点を確かめるstage3（stages）を、同じ関数で作るために1か所に置く。
 #
+#   runlock <スクリプト> [引数…]        重いビルドを、時間を測る実行と重ねない（git config sober.runlockがあるときだけ）
 #   stage_tree <木>                    compiler/* とstd/を木に写す（compiler/appのimportは木のルートからの相対）
 #   stage_l0 <コンパイラ> <木> <作業>   stdの全packageの.sobiを<木>/l0に書く（compiler/appが @embedで取り込むL0）
 #   stage_build <コンパイラ> <木> <出力>  <木>のcompiler/appを正規バックエンドでELFに（bin/soberの既定の形）
 #   stage_bake <コンパイラ> <木> <作業>  後段の関数キャッシュの値を<木>/bake/001.pack に（<コンパイラ>は<木>と同じソース・同じ鍵で建てた仮の形）
+
+# git config sober.runlock に書かれたコマンドがあれば、その下でスクリプトを最初から実行し直す。コマンドは、時間を測る実行が終わるのを待ってから
+# 引数のコマンドを実行する。実行の間は RUNLOCK_HELD を空でない値にして渡す（入れ子で呼ばれた側は、もう待たない）。設定が無い機械では何もしない。
+# 出力のロックを取る前に呼ぶ: ロックを持ったまま待つと、同じ木のロックを待つ計測とデッドロックになる
+runlock() {
+    local cmd
+    [ -z "${RUNLOCK_HELD:-}" ] || return 0
+    cmd=$(git -C "$(dirname "${BASH_SOURCE[0]}")" config --get sober.runlock 2> /dev/null) || return 0
+    [ -n "$cmd" ] || return 0
+    exec bash -c "$cmd"' "$@"' runlock bash "$@"
+}
 
 stage_tree() {
     mkdir -p "$1"

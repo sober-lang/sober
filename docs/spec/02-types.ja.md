@@ -85,7 +85,7 @@ T-14. 文字列補間 `"…${e}…"` の穴に置けるのはint・float・strin
 拒否: [`examples/interp_tparam_named.sober`](../../examples/interp_tparam_named.sober)・[`examples/byte_interp.sober`](../../examples/byte_interp.sober)
 決定: [language.md 24節](../language.md)
 
-T-15. stringの中身は見方を明示して読む: `bytes(s)` は同じバイト列のimm `[]byte` で、コピーしない。stringと `[]byte` は交わらない（相互の代入・引数渡しは不可）。戻し `string(b)` はimm `[]byte` を受け、UTF-8を検査して `(string, error?)` を返す（壊れていれば `strings.BadUtf8{pos}` — posは最初の不正なシーケンスの先頭）。mutの `[]byte` は `string(freeze(b))` と書く。
+T-15. stringの中身は見方を明示して読む: `bytes(s)` は同じバイト列のimm `[]byte` で、コピーしない。stringと `[]byte` は交わらない（相互の代入・引数渡しは不可）。戻し `string(b)` はimm `[]byte` を受け、UTF-8を検査して `(string, error?)` を返す（壊れていれば `strings.MalformedUtf8{pos}` — posは最初の不正なシーケンスの先頭）。mutの `[]byte` は `string(freeze(b))` と書く。
 例: [`examples/utf8_std.sober`](../../examples/utf8_std.sober)・[`examples/slice.sober`](../../examples/slice.sober)
 決定: [language.md 24節・27節・33節](../language.md)
 
@@ -122,8 +122,8 @@ T-21. structのリテラルは、位置で全部のフィールドを書くか�
 拒否: [`examples/partial_lit_nozero.sober`](../../examples/partial_lit_nozero.sober)・[`examples/composite_mixed.sober`](../../examples/composite_mixed.sober)・[`examples/composite_dup.sober`](../../examples/composite_dup.sober)・[`examples/composite_field_ty.sober`](../../examples/composite_field_ty.sober)
 決定: [language.md 15節・27節](../language.md)
 
-T-22. 封の型（フィールドの型に、宣言したpackageの非公開の型を持つstruct — 例: `utf8.View`・`json.Doc`）は、宣言したpackageの外ではフィールドつきのリテラル（部分・全部とも）で作れない。ゼロ値 `T{}` は作れる。
-拒否: [`examples/utf8_view_neg.sober`](../../examples/utf8_view_neg.sober)・[`examples/json_doc_forge.sober`](../../examples/json_doc_forge.sober)
+T-22. 封の型（フィールドの型に、宣言したpackageの非公開の型を持つstruct。例: `utf8.View`・`json.Doc`）は、宣言したpackageの外ではゼロ値を持たない。外では、封の型のリテラル（`T{}`・部分・全部）を書けない。封の型を（フィールド・型引数を通して推移的に）値で持つフィールドを、リテラルで省けない。`T?` のフィールド・slice / mapのフィールドは省ける。失敗の側の値の受け方は7章E-3。
+拒否: [`examples/utf8_view_neg.sober`](../../examples/utf8_view_neg.sober)・[`examples/json_doc_forge.sober`](../../examples/json_doc_forge.sober)・[`examples/sealed_neg_zero.sober`](../../examples/sealed_neg_zero.sober)・[`examples/sealed_neg_field.sober`](../../examples/sealed_neg_field.sober)・[`examples/forge_neg_aesgcm.sober`](../../examples/forge_neg_aesgcm.sober)
 決定: [language.md 15節](../language.md)
 
 T-23. 同一性の型（std/taskの `Scope`・`Handle`・`Sender`・`Receiver`・`Pool`・`Local`、std/ioの `File`・`Root`、std/netの `Listener`・`Conn`、std/http/clientの `Session` — 作る関数だけが本物を作る型）のゼロ値はstdの外で作れない。型そのもののリテラル `T{}` と、同一性の型を（フィールド・型引数を通して推移的に）持つフィールドを省いたリテラルを拒否する。`T?` のフィールド・slice / mapのフィールドは省ける。

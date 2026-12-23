@@ -22,7 +22,8 @@ func readAll(c net.Conn) string {
 }
 
 func main() {
-    e := net.Pair((c) => http.server.ServeConn(c, route), (c) => {
+    t := http.server.NewTable(handler: route)
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes("GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
         println(readAll(c))
     })

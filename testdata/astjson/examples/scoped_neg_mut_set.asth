@@ -1,0 +1,9 @@
+@@full	37f99224d93fec25	642	20523
+@head	0bae42038376bd8a	0	105
+func main	06f896b28fe6eaf0	56	2068
+func move	86faa1a14df35116	7	383
+func set	8abdbf7e561cf821	6	351
+func set2	2dbfffbd3de15d05	7	349
+type App	a15cdd42e6eea545	3	160
+type C	e6acc88f79fdd7f2	2	108
+type Handler	e7fe719dde7828d3	3	164

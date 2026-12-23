@@ -2,7 +2,7 @@ package main
 
 // PostgreSQL のガイド 6 節（docs/guide/postgres）: 接続のプール。pg.OpenPool の k の中で受けるリクエストごとに pg.With で 1 本借りる —
 // プールの値 p は関数の実引数にできるので、ハンドラは名前つきの関数のまま p を受ける。ここではリクエストをネットの代わりに決まった列で流す
-// （net.Pair — サーバーの側は `net.Serve(l, (c) => http.server.ServeConn(c, (r) => route(p, r)))` の接続と同じ形）。
+// （net.Pair。サーバーの側は、net.Serve で受けた接続と同じ形）。
 // 繋ぎ先は環境変数（PG_URL・PG_PASSWORD・PG_CA — examples/pg_shop と同じ）。scripts/pgoracle.sh が PostgreSQL 17 / 18 で走らせて出力を照合する
 
 import "std/convert"
@@ -69,10 +69,12 @@ func show(b []byte) error? {
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     reqs := "GET /item?id=1 HTTP/1.1\r\nHost: x\r\n\r\nGET /item?id=3 HTTP/1.1\r\nHost: x\r\n\r\nGET /item?id=9 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
     oe := pg.OpenPool(env.Str(e, Url), (p) => {
@@ -84,7 +86,8 @@ func main() int {
         if se != nil {
             println("with failed")
         } else {
-            ve := net.Pair((c) => http.server.ServeConn(c, (r) => route(p, r)), (c) => {
+            t := http.server.NewTable(handler: (r) => route(p, r))
+            ve := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })

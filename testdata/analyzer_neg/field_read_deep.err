@@ -1,0 +1,1 @@
+testdata/analyzer_neg/field_read_deep.sober:9:12: error: cannot read field `in` of `Box` outside package testdata/fieldpkg/deep — it holds mutable contents, and an alias of them outside the package would bypass the type's invariants (Analyzer)

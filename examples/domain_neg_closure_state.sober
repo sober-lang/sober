@@ -1,0 +1,28 @@
+package main
+
+// A lambda kept as a value cannot capture a domain: the state of a domain of an outer scope would keep it
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type H func(k int) int
+
+type Box struct {
+    hs []H
+    n int
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        _, _ = task.Run((s2) => {
+            d := task.NewDomain(s2, St{n: 5})
+            o := task.NewDomain(s, Box{hs: []H{(k) => task.Read(d, (st St) => st.n) + k}, n: 0})
+            task.Read(o, (b Box) => b.n)
+        })
+        1
+    })
+    println(r)
+}

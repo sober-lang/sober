@@ -33,7 +33,7 @@ func TestDestThroughArg() {
     // w の関数の順: Wrap・Keep・Drop
     // Dropは2つ目の仮引数nだけが戻り値に残る（1つ目の位置の実引数mk3には降りない）
     assert(sums[0] == 1 && sums[1] == 0 && sums[2] == 2)
-    out := destMarksAll([]ast.Tree{w, m}, false)
+    out := destMarksAll([]ast.Tree{w, m}, false, false)
     mo := out[1]
     // 仮引数を戻り値に残すWrapの実引数の呼び出しには印が付く
     assert(destMarkOf(mo, "mk1") == 1)

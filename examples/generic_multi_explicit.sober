@@ -1,0 +1,43 @@
+package main
+
+// 明示の型引数で呼んだ総称の関数の多値の束縛（`tx, rx := task.NewChannel[L](cap: 1)`・`_, b := mk[L](…)`）の後で、
+// 束縛した値の構造体の欄を読む形（ブロックの値の末尾でも）。check の脱糖も build と同じく束縛の型を知る
+
+import "std/task"
+
+type L struct {
+    v []int
+}
+
+type B[T] struct {
+    x T
+}
+
+func mk[T](x T) (int, B[T]) {
+    return 1, B[T]{x: x}
+}
+
+func main() int {
+    tx, rx := task.NewChannel[L](cap: 1)
+    task.Send(tx, L{v: []int{1}})
+    r := task.Recv(rx)
+    x := if r != nil { r.v } else { []int{-3} }
+    println(x[0])
+    _, b := mk[L](L{v: []int{2}})
+    println(b.x.v[0])
+    // ブロックの値の末尾で、ブロックの中の多値の束縛の欄を読む（ブロックの型の推論も束縛の宣言を知る）
+    y := if len(x) > 0 {
+        _, c := mk[L](L{v: []int{3}})
+        c.x.v[0]
+    } else {
+        0
+    }
+    println(y)
+    // task.Run の本体の末尾（本体の型を束縛の宣言から推論する）
+    z, _ := task.Run((s task.Scope) => {
+        _, c := mk[L](L{v: []int{4}})
+        c.x.v[0]
+    })
+    println(z)
+    return 0
+}

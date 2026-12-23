@@ -1,5 +1,5 @@
-@@full	cdc1730be98e9de1	10307	199136
-@globals	5e3fb4ffa80e4005	67	1651
+@@full	f03a68d9cf1a165c	10811	208512
+@globals	7cd78c58fba3ca40	68	1967
 main.main	854fdce681139ba2	343	8070
 main.show	0f76cb456212d8e0	119	2333
 rt.cat8	d7763d59e08dbc55	20	361
@@ -7,7 +7,7 @@ rt.copy	17b32315347f22b4	18	269
 rt.copy8	65f5b1aea0ea6a7f	18	268
 rt.cstr	adea5d2788671437	39	594
 rt.depth_report	82cf7487321a4fba	100	1902
-rt.err_relocate	cb43bcad7aa372ca	7	118
+rt.err_relocate	7228275456f61702	7	118
 rt.extend8	07eab8594a80add3	30	524
 rt.flush	beec28d2792e8799	43	659
 rt.grow_try	c7ef812fff069f0e	48	871
@@ -38,8 +38,9 @@ rt.write_fd	079b825360e0fd15	8	156
 rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	b4a2d4462970f03c	976	19097
 std/convert.FormatFloat	4c5df6b86a6fd8d9	23	496
-std/convert.ParseFloat	0e120365e37de223	243	4620
+std/convert.ParseFloat	65f2f766c20ecd7a	247	4757
 std/convert.fastFloat	d0ef51663897868a	712	12998
+std/convert.floatMalformedAt	f075c1440eaea7a9	499	8974
 std/internal/bigint.Add	0cecf1f3d85add7a	238	4496
 std/internal/bigint.BitLen	118ce98691878fa9	43	791
 std/internal/bigint.Cmp	cf068a518d861be2	138	2407

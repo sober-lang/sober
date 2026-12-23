@@ -1,0 +1,159 @@
+package main
+
+// A loop carries the label B backwards through 17 and 40 variables: the switch in the caller must still cover it
+type A error {}
+type B error {}
+
+func f17(k int) error? {
+    mut e0 := A{}
+    mut e1 := A{}
+    mut e2 := A{}
+    mut e3 := A{}
+    mut e4 := A{}
+    mut e5 := A{}
+    mut e6 := A{}
+    mut e7 := A{}
+    mut e8 := A{}
+    mut e9 := A{}
+    mut e10 := A{}
+    mut e11 := A{}
+    mut e12 := A{}
+    mut e13 := A{}
+    mut e14 := A{}
+    mut e15 := A{}
+    mut e16 := A{}
+    mut i := 0
+    while i < k {
+        e0 = e1
+        e1 = e2
+        e2 = e3
+        e3 = e4
+        e4 = e5
+        e5 = e6
+        e6 = e7
+        e7 = e8
+        e8 = e9
+        e9 = e10
+        e10 = e11
+        e11 = e12
+        e12 = e13
+        e13 = e14
+        e14 = e15
+        e15 = e16
+        e16 = B{}
+        i += 1
+    }
+    return e0
+}
+
+func f40(k int) error? {
+    mut e0 := A{}
+    mut e1 := A{}
+    mut e2 := A{}
+    mut e3 := A{}
+    mut e4 := A{}
+    mut e5 := A{}
+    mut e6 := A{}
+    mut e7 := A{}
+    mut e8 := A{}
+    mut e9 := A{}
+    mut e10 := A{}
+    mut e11 := A{}
+    mut e12 := A{}
+    mut e13 := A{}
+    mut e14 := A{}
+    mut e15 := A{}
+    mut e16 := A{}
+    mut e17 := A{}
+    mut e18 := A{}
+    mut e19 := A{}
+    mut e20 := A{}
+    mut e21 := A{}
+    mut e22 := A{}
+    mut e23 := A{}
+    mut e24 := A{}
+    mut e25 := A{}
+    mut e26 := A{}
+    mut e27 := A{}
+    mut e28 := A{}
+    mut e29 := A{}
+    mut e30 := A{}
+    mut e31 := A{}
+    mut e32 := A{}
+    mut e33 := A{}
+    mut e34 := A{}
+    mut e35 := A{}
+    mut e36 := A{}
+    mut e37 := A{}
+    mut e38 := A{}
+    mut e39 := A{}
+    mut i := 0
+    while i < k {
+        e0 = e1
+        e1 = e2
+        e2 = e3
+        e3 = e4
+        e4 = e5
+        e5 = e6
+        e6 = e7
+        e7 = e8
+        e8 = e9
+        e9 = e10
+        e10 = e11
+        e11 = e12
+        e12 = e13
+        e13 = e14
+        e14 = e15
+        e15 = e16
+        e16 = e17
+        e17 = e18
+        e18 = e19
+        e19 = e20
+        e20 = e21
+        e21 = e22
+        e22 = e23
+        e23 = e24
+        e24 = e25
+        e25 = e26
+        e26 = e27
+        e27 = e28
+        e28 = e29
+        e29 = e30
+        e30 = e31
+        e31 = e32
+        e32 = e33
+        e33 = e34
+        e34 = e35
+        e35 = e36
+        e36 = e37
+        e37 = e38
+        e38 = e39
+        e39 = B{}
+        i += 1
+    }
+    return e0
+}
+
+func name(e error) string {
+    return switch e {
+    case A{}: "A"
+    case B{}: "B"
+    }
+}
+
+func main() {
+    e := f17(17)
+    if e != nil {
+        s := switch e {
+        case A{}: "A"
+        }
+        println(s)
+    }
+    g := f40(40)
+    if g != nil {
+        s := switch g {
+        case A{}: "A"
+        }
+        println(s, name(g))
+    }
+}

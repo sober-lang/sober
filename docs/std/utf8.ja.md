@@ -4,7 +4,17 @@
 
 `import "std/utf8"`
 
-検査済みの UTF-8 のビュー（View — 全体を 1 回検査すれば、文字境界で切った部分列は検査し直さずに string にできる）。UTF-8 の妥当性の検査そのもの（Valid / IndexInvalid / BadUtf8）は std/strings、`string(b)` の裏方は std/internal/utf8
+検査済みの UTF-8 のビュー（View — 全体を 1 回検査すれば、文字境界で切った部分列は検査し直さずに string にできる）。UTF-8 の妥当性の検査そのもの（Valid / IndexInvalid / MalformedUtf8）は std/strings、`string(b)` の裏方は std/internal/utf8
+
+## NotCharBoundary
+
+```sober
+type NotCharBoundary error {
+    pos int
+}
+```
+
+Str の添字が文字の境界でない（バイト列そのものは正しい UTF-8。pos = 境界でない側の添字）
 
 ## View
 
@@ -20,14 +30,14 @@ type View struct {
 ## Check
 
 ```sober
-@errors(strings.BadUtf8)
+@errors(strings.MalformedUtf8)
 @effects(block)
 func Check(b []byte) (View, error?)
 ```
 
-b 全体を検査して View にする（不正なら最初の不正なシーケンスの位置の BadUtf8 — string(b) と同じ位置）
+b 全体を検査して View にする（不正なら最初の不正なシーケンスの位置の strings.MalformedUtf8 — string(b) と同じ位置）
 
-失敗のラベル: `strings.BadUtf8`
+失敗のラベル: `strings.MalformedUtf8`
 
 ## ASCII_FAST_MAX
 
@@ -49,14 +59,14 @@ View のバイト列（読むだけ）
 ## Str
 
 ```sober
-@errors(strings.BadUtf8)
+@errors(NotCharBoundary)
 @effects()
 func Str(v View, s int, i int) (string, error?)
 ```
 
-v の [s, i) を検査し直さずに string にする。s と i が文字境界でなければ strings.BadUtf8{pos: 境界でない側}（範囲外の添字は slice と同じく panic）
+v の [s, i) を検査し直さずに string にする。s と i が文字境界でなければ NotCharBoundary{pos: 境界でない側}（範囲外の添字は slice と同じく panic）
 
-失敗のラベル: `strings.BadUtf8`
+失敗のラベル: [`NotCharBoundary`](#notcharboundary)
 
 ## CHECK_GRAIN
 

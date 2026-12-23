@@ -1,0 +1,114 @@
+package lower
+
+// 入口の enter の前提の検査器: 入口で自分の region を開く関数（funcBody が入口の enter を置いた関数 — st.entOpen）は、その enter を
+// 入口のブロックに持つ（region.enter か、rlight が置き換えた軽い enter の呼び出し）。
+// 前提を読む解析: rlEnters（入口のブロックだけを見て「入口で開く関数か」を答える — rflow の nEnt・llCallees・rlOpenRet）、
+// llCallerDepth・llDefMap・llCallerBlocks（「入口のブロックの enter より前の region.depth = 呼び手の深度」。入口のブロックに enter があれば、
+// ほかのブロックの region.depth はどの経路でも enter の後なので、この分類が成り立つ）、loopLightModule（入口のブロックの外の enter を
+// ループの反復・式ブロックの入れ子の region とみなし、消すか軽くする）。前提が破れると、loopLight が関数自身の enter を消し、
+// 入口の深度からの算術（mut 実引数の行き先 = 入口の深度 + 1 など）が呼び先の region を指す（誤コンパイル）。
+// 入口の enter を消すパス（rflow の C1・葉の省略）は記録を外す。region を使わない関数（P0 — optRegionFree が enter と setdepth を全部消す）は
+// 記録を外さずに、検査で P0 の判定（F_RFREE）を見て除く（数が多く、記録の表の線形の探索を関数ごとに払わない）。spec の複製は元の記録を写す。
+// 対象外: 本体を下ろさなかった関数（要約の値を使うモード — bxsim。本体が無く、前提を読む解析の対象にもならない。spec が本体を
+// 要約の前の形から複製しても、元が記録に無いので複製も記録しない）
+// 掛ける点: 前提を読む解析が全部済んだ llight の段の後（既定の build でも — 移した形も消した形も、記録が残るので見える）
+
+import "desugar"
+import "std/io"
+import "std/iter"
+import "std/sort"
+import "std/table"
+
+// f を記録から外す（入口の enter を消したパスが呼ぶ）
+func entUnmark(st mut St, f FnRef) {
+    for k <- iter.Range(0, table.Len(mut st.entOpen)) {
+        if table.Get(mut st.entOpen, k) == int(f) {
+            table.Set(mut st.entOpen, k, -1)
+        }
+    }
+}
+
+// f が記録にあるか（spec の複製の数だけ呼ぶ — 線形）
+func entMarked(st mut St, f FnRef) bool {
+    for k <- iter.Range(0, table.Len(mut st.entOpen)) {
+        if table.Get(mut st.entOpen, k) == int(f) {
+            return true
+        }
+    }
+    return false
+}
+
+// 記録した関数 f の違反の文面（"" = 無し）
+func entFnMsg(st mut St, f FnRef) string {
+    b0 := irFnBHead(mut st, f)
+    if b0 == -1 {
+        return ""
+    }
+    if rlEnters(mut st, f) {
+        return ""
+    }
+    r := irFnRFree(mut st, f)
+    if r >= 0 && desugar.HeapGet(mut st.d, r) == 1 {
+        return ""
+    }
+    mut b := irBlkNext(mut st, b0)
+    while b != -1 {
+        mut i := irBlkIHead(mut st, b)
+        while i != -1 {
+            if irInsOp(mut st, i) == OpREnter || rlEnterCall(mut st, i) {
+                return "the entry enter is not in the entry block"
+            }
+            i = irInsNext(mut st, i)
+        }
+        b = irBlkNext(mut st, b)
+    }
+    return "the entry enter is gone"
+}
+
+// モジュールの記録した関数を全部検査する。違反は内部エラー（InvalidIR）
+func entVerify(st mut St, after string) {
+    if table.Len(mut st.entOpen) == 0 {
+        return
+    }
+    // 記録を昇順に並べて二分探索で引く（関数の記録の番地はヒープの添字で大きく、番地を鍵の map は密な表になりうる）
+    mut xs := mut []int{}
+    for k <- iter.Range(0, table.Len(mut st.entOpen)) {
+        v := table.Get(mut st.entOpen, k)
+        if v >= 0 {
+            xs = append(xs, v)
+        }
+    }
+    o := sort.Order(len(xs), (a, b) => xs[a] < xs[b])
+    mut ys := mut []int{}
+    for k <- iter.Range(0, len(o)) {
+        ys = append(ys, xs[o[k]])
+    }
+    mut f := st.fhead
+    while f != -1 {
+        if entIn(mut ys, int(f)) {
+            msg := entFnMsg(mut st, f)
+            if msg != "" {
+                mut out := mut []byte{}
+                printName(mut st, mut out, irFnName(mut st, f))
+                _ = io.WriteStderr(bytes("entvfy: ${string(freeze(out)) catch "?"}: ${msg}\n"))
+                panic(InvalidIR{after: after, fn: string(freeze(out)) catch "?", msg: msg})
+            }
+        }
+        f = irFnNext(mut st, f)
+    }
+}
+
+// 昇順の ys に v があるか
+func entIn(ys mut []int, v int) bool {
+    mut lo := 0
+    mut hi := len(ys)
+    while lo < hi {
+        m := (lo + hi) / 2
+        if ys[m] < v {
+            lo = m + 1
+        } else {
+            hi = m
+        }
+    }
+    return lo < len(ys) && ys[lo] == v
+}

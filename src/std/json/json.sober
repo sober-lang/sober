@@ -31,16 +31,24 @@ const kObj = 7      // a = kidsの先頭（キーの節b個、続けて値の節
 // 入れ子の深さの上限（配列とオブジェクトの開き — 防御の上限。読みは明示のスタックで再帰しないので、深さはスタックの長さにだけ効く）
 const MaxDepth = 1000
 
-// BadJson の kind（形の誤り・不正な UTF-8・MaxDepth を超えた入れ子・オブジェクトのキーの重複）
-const Syntax = 1
-const BadUtf8 = 2
-const TooDeep = 3
-const DuplicateKey = 4
-
-// 読めなかった位置（src 上のバイトオフセット）と種類（Syntax・BadUtf8・TooDeep・DuplicateKey）
-type BadJson error {
+// 入力が JSON の文法に合わない（後ろに何か残る・値の途中で終わるも）。pos = 読めなかった位置（src 上のバイトオフセット）
+type Malformed error {
     pos int
-    kind int
+}
+
+// 入力が UTF-8 でない。pos = 最初の不正なシーケンスの先頭
+type MalformedUtf8 error {
+    pos int
+}
+
+// 配列とオブジェクトの入れ子が MaxDepth を越えた（防御の上限）。pos = 越えた開きの位置
+type TooDeep error {
+    pos int
+}
+
+// オブジェクトに同じキーが 2 度ある（防御の既定 — 後勝ちと先勝ちで読み手が食い違う）。pos = 2 度目のキーの位置
+type DuplicateKey error {
+    pos int
 }
 
 // 読んだ文書: ノードの表（番号 = 添字。子は親より先に並ぶ — 根は最後）。書き換えない値なので task の子へそのまま渡せる（例: examples/json_put.sober）。作れるのは Parse だけ（証人 — 外から作った表を At に渡させない）:
@@ -113,12 +121,26 @@ func At(d Doc, n int) View {
 }
 
 // ノード n を根とする部分木を値の木に開く。節は子が親より先に並び、部分木は [最初の子孫, n] の連続した区間なので、
-// 区間を前から 1 回歩いて下から組む（再帰しない — 深さ MaxDepth の文書でもスタックと region の深度を使わない）
+// 区間を前から 1 回歩いて下から組む（再帰しない — 深さ MaxDepth の文書でもスタックと region の深度を使わない）。
+// オブジェクトのキーのノードは値にしない（built のその位置は読まれない — 名前は keysOf が作る）
 @effects()
 func Tree(d Doc, n int) Value {
     mut lo := n
     while (d.kind[lo] == kArr || d.kind[lo] == kObj) && d.b[lo] > 0 {
         lo = d.kids[d.a[lo]]
+    }
+    // キーのノードの印（ミュータント json-key-shift は印を値の側へ1つずらす — 最初の値が Null になる）
+    sh := if (stdMutant() & 131072) != 0 { 1 } else { 0 }
+    mut key := mut []bool{}
+    for i <- iter.Range(lo, n + 1) {
+        key = append(key, false)
+    }
+    for i <- iter.Range(lo, n + 1) {
+        if d.kind[i] == kObj {
+            for j <- iter.Range(d.a[i] + sh, d.a[i] + d.b[i] + sh) {
+                key[d.kids[j] - lo] = true
+            }
+        }
     }
     mut built := mut []Value{}
     for i <- iter.Range(lo, n + 1) {
@@ -137,6 +159,8 @@ func Tree(d Doc, n int) Value {
                 xs = append(xs, built[d.kids[j] - lo])
             }
             Object{names: keysOf(d, a, b), vals: freeze(xs)}
+        } else if key[i - lo] {
+            Null{}
         } else {
             leaf(d, i)
         }
@@ -469,13 +493,13 @@ func zeroFill(xs mut []int, n int) {
     }
 }
 
-// b 全体を 1 つの JSON の値として読む（前後の空白は可・後ろに何か残れば Syntax）
-@errors(BadJson)
+// b 全体を 1 つの JSON の値として読む（前後の空白は可・後ろに何か残れば Malformed）
+@errors(Malformed, MalformedUtf8, TooDeep, DuplicateKey)
 @effects()
 func Parse(b []byte) (Doc, error?) {
     bad := strings.IndexInvalid(b)
     if bad >= 0 {
-        return Doc{}, BadJson{pos: bad, kind: BadUtf8}
+        return Doc{}, MalformedUtf8{pos: bad}
     }
     nb := bound(b)
     // 列を1本ずつ確保しきる（交互に伸ばすと先端を失って2乗のコピー）
@@ -498,13 +522,13 @@ func Parse(b []byte) (Doc, error?) {
         if v < 0 {
             // 値の始まり
             if i >= len(b) {
-                return Doc{}, BadJson{pos: i, kind: Syntax}
+                return Doc{}, Malformed{pos: i}
             }
             c := b[i]
             if c == '[' || c == '{' {
                 depth += 1
                 if depth > MaxDepth {
-                    return Doc{}, BadJson{pos: i, kind: TooDeep}
+                    return Doc{}, TooDeep{pos: i}
                 }
                 put(mut st, sp, if c == '[' { kArr } else { kObj })
                 put(mut st, sp + 1, ft)
@@ -531,14 +555,14 @@ func Parse(b []byte) (Doc, error?) {
             } else if c == '"' {
                 e, hasEsc, at := strScan(b, i)
                 if e < 0 {
-                    return Doc{}, BadJson{pos: at, kind: Syntax}
+                    return Doc{}, Malformed{pos: at}
                 }
                 v = strNode(mut ns, mut esc, b, i, e, hasEsc)
                 i = e + 1
             } else if c == '-' || isDigit(c) {
                 e := numEnd(b, i)
                 if e < 0 {
-                    return Doc{}, BadJson{pos: i, kind: Syntax}
+                    return Doc{}, Malformed{pos: i}
                 }
                 v = node(mut ns, kNum, i, e, i)
                 i = e
@@ -552,7 +576,7 @@ func Parse(b []byte) (Doc, error?) {
                 v = node(mut ns, kNull, 0, 0, i)
                 i += 4
             } else {
-                return Doc{}, BadJson{pos: i, kind: Syntax}
+                return Doc{}, Malformed{pos: i}
             }
         } else if ft < 0 {
             done = true
@@ -563,7 +587,7 @@ func Parse(b []byte) (Doc, error?) {
             v = -1
             i = skipWs(b, i)
             if i >= len(b) {
-                return Doc{}, BadJson{pos: i, kind: Syntax}
+                return Doc{}, Malformed{pos: i}
             }
             arr := st[ft] == kArr
             c := b[i]
@@ -585,7 +609,7 @@ func Parse(b []byte) (Doc, error?) {
                 depth -= 1
                 i += 1
             } else {
-                return Doc{}, BadJson{pos: i, kind: Syntax}
+                return Doc{}, Malformed{pos: i}
             }
         }
         if v >= 0 {
@@ -593,7 +617,7 @@ func Parse(b []byte) (Doc, error?) {
         }
     }
     if i != len(b) {
-        return Doc{}, BadJson{pos: i, kind: Syntax}
+        return Doc{}, Malformed{pos: i}
     }
     n := ns.n
     fkd := freeze(ns.kind)
@@ -604,25 +628,25 @@ func Parse(b []byte) (Doc, error?) {
     d := Doc{src: b, esc: builder.Build(mut esc), kind: fkd[0:n], a: fa[0:n], b: fb[0:n], pos: fp[0:n], kids: fk[0:ns.nk], seal: sealed{}}
     dup := dupKey(d)
     if dup >= 0 {
-        return Doc{}, BadJson{pos: dup, kind: DuplicateKey}
+        return Doc{}, DuplicateKey{pos: dup}
     }
     return d, nil
 }
 
 // b[i] から オブジェクトのキーの文字列と ':' を読む: (キーのノード, ':' の後の位置)
-@errors(BadJson)
+@errors(Malformed)
 func readKey(ns mut nodes, esc mut builder.Builder[byte], b []byte, i int) (int, int, error?) {
     if i >= len(b) || b[i] != '"' {
-        return 0, 0, BadJson{pos: i, kind: Syntax}
+        return 0, 0, Malformed{pos: i}
     }
     e, hasEsc, at := strScan(b, i)
     if e < 0 {
-        return 0, 0, BadJson{pos: at, kind: Syntax}
+        return 0, 0, Malformed{pos: at}
     }
     k := strNode(mut ns, mut esc, b, i, e, hasEsc)
     j := skipWs(b, e + 1)
     if j >= len(b) || b[j] != ':' {
-        return 0, 0, BadJson{pos: j, kind: Syntax}
+        return 0, 0, Malformed{pos: j}
     }
     return k, skipWs(b, j + 1), nil
 }

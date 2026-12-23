@@ -1,0 +1,10 @@
+# incrwedit の必ず含める題材（自動の編集を当てる側 — incrbuild_ex の固定の組〔決まった編集の前後〕とは別）。1行 = 単一ファイルの main（作業木からの相対）
+# 束の鍵が依る物の種類ごとに1本: 経路の表のハンドラが main の struct を値で捕捉する形（F-envkey2）・名前付き関数型を宣言する package を共有する形（F-envkey1）・
+# 停止の部品を持つ形（事象の列 — needStop）・総称の実体をまたぐ形・union を値で捕捉する形・task.Spawn の子を持つ形（testdata/incrwedit — 捕捉と欄の型の編集の印つき）
+testdata/incrval/a/main.sober
+testdata/incrfnu/a/main.sober
+examples/http_h2c.sober
+examples/http_hello.sober
+testdata/incrwedit/gen/main.sober
+testdata/incrwedit/union/main.sober
+testdata/incrwedit/spawn/main.sober

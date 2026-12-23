@@ -7,11 +7,11 @@ import "std/internal/fcache"
 @intrinsic("par_ledger")
 func ledgerWord(k int) int
 
-// Staticのファイルの置き場（rootごとの領域の合計）
+// Staticのファイルのキャッシュ（rootごとの領域の合計）
 type StaticView struct {
     cap int  // 登録したrootのmemory: の和（バイト — 根の台帳に固定の項として足した量）
-    used int // 置き場が持っているバイト（全部のrootの記録の和）
-    miss int // 置き場から返せずにファイルを開いた回数の累計（無い〔404〕は数えない）
+    used int // キャッシュが持っているバイト（全部のrootの記録の和）
+    miss int // キャッシュから返せずにファイルを開いた回数の累計（無い〔404〕は数えない）
 }
 
 // HTTP/2のストリームの応答を置くバッファ（プロセスで1つ）

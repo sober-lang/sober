@@ -1,0 +1,36 @@
+package main
+
+// 根がsliceのJSON: json.Decode[[]T]・json.Encode[[]T]（language.md 16節2）。要素がstruct・入れ子のslice・intの形と、名前の対応つきの形
+
+import "std/json"
+
+type Item struct {
+    id int
+    name string
+    tags []string
+    note string?
+}
+
+func run() error? {
+    d := json.Parse(bytes("[{\"id\":1,\"name\":\"a\",\"tags\":[\"x\",\"y\"]},{\"id\":2,\"name\":\"b\\n\",\"tags\":[],\"note\":\"n\"}]"))?
+    xs := json.Decode[[]Item](d, json.Root(d))?
+    println("${len(xs)} ${xs[0].tags[1]} ${xs[1].id}")
+    println(json.Encode[[]Item](xs))
+    println(json.EncodeWith[[]Item](xs, map[string]string{"id": "ID"}))
+    e := json.Parse(bytes("[[1,2],[],[3]]"))?
+    ys := json.Decode[[][]int](e, json.Root(e))?
+    println("${len(ys)} ${ys[2][0]}")
+    println(json.Encode[[][]int](ys))
+    println(json.Encode[[]Item]([]Item{}))
+    f := json.Parse(bytes("{\"ID\":1}"))?
+    _, ferr := json.Decode[[]Item](f, json.Root(f))
+    println(if ferr == nil { "ok" } else { "not an array" })
+    return nil
+}
+
+func main() {
+    e := run()
+    if e != nil {
+        println("error")
+    }
+}

@@ -75,7 +75,7 @@ func domCall(st mut St, key int, args desugar.ListRef, at desugar.NodeRef) (int,
         // Await が満了で返す本体の値の穴埋め（呼び手は err を見る）— R のゼロ値
         t := yType(mut st, at)?
         z := newAgg(mut st, t)
-        zeroFill(mut st, z, 0, t)
+        zeroValue(mut st, z, 0, t, if st.domAt != -1 { desugar.NodeRef(st.domAt) } else { at }, 13)?
         return parOne(mut st, t, loadVal(mut st, z, 0, t)), nil
     }
     if key == desugar.PAR_DVIEW {

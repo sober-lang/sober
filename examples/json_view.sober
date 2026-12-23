@@ -35,10 +35,12 @@ func main() {
         println("read error")
         return
     }
-    d, err := json.Parse(b)
-    switch err {
-    case json.BadJson{pos, kind}: println("invalid at ${pos} (kind ${kind})")
-    case nil: {
+    switch json.Parse(b) {
+    case _, json.Malformed{pos}: println("invalid at ${pos}")
+    case _, json.MalformedUtf8{pos}: println("not UTF-8 at ${pos}")
+    case _, json.TooDeep{pos}: println("too deep at ${pos}")
+    case _, json.DuplicateKey{pos}: println("duplicate key at ${pos}")
+    case d, nil: {
         walk(d, json.Root(d), "$")
         println(json.Format(d, json.Root(d)))
         n := json.Get(d, json.Root(d), "name")

@@ -1,0 +1,5 @@
+serve: nil
+idle: false close=false done=false
+slow: true close=true done=true
+stop: answered
+done

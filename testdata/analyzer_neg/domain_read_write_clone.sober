@@ -1,0 +1,25 @@
+package main
+
+// 負例: 状態の列をcloneして、内側の列に書く（cloneは浅い写しで、内側の列は状態と共有する）
+
+import "std/task"
+
+type Buf struct {
+    grid mut []mut []string
+    n int
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Buf{grid: mut []mut []string{mut []string{"a", "b"}}, n: 1})
+        task.Read(d, (st Buf) => {
+            mut c := 0
+            for z <- clone(st.grid) {
+                z[0] = "n=${st.n}"
+                c += len(z)
+            }
+            c
+        })
+    })
+    println(r, e == nil)
+}

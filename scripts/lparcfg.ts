@@ -32,6 +32,7 @@ const ALLOW: Record<string, string> = {
   rtMatchLen: "cfg", rtJClean: "cfg",   // 展開後のフィールドの読みの巻き上げ（ldhoist.sober — ループの中で許す読むだけのrt）・lParCfgの15 / 16番
   rtStreq: "cfg",   // コピーの転送（cpfwd.sober — 読むだけのrt.str_eq）   // 展開後の上限の巻き上げ（rlim.sober — 種の番地 @rt.meta）   // ヘッダのループ昇格（hloop.sober — 許すrtの呼び出し・確保の根）   // UTF-8の境界の畳み（ubf.sober — Checkの呼び出しの点・boundaryのコピーのフラグの有無）
   rtPstr: "cfg", rtPqstr: "cfg",   // 展開後のSROA（sroa.sober — 読むだけのrtの関数の実引数を一時のスロットへ写す: rtReadOnly）・lParCfgの17 / 18番
+  rtJCopy: "cfg",   // 展開後のフィールドの読みの巻き上げ（ldhoist.sober — ループの中で許すrt。書くのは列のデータだけ）・lParCfgの19番
   lkid: "kid", lret: "kid",   // 群の子のフラグと呼び先の戻りの型の表（lFnRet — move.sober）
   lpty: "kid", vfyLast: "kid",   // B2の子の最後の検証（vfyFunc）: 呼び先の仮引数の型の表（lPtys）と、検証の形（子では常に最後の1回の形）
   bcAud: "ro",   // 扉の監査のフラグ（子では既定の偽 — 監査は束を回さない: lParOn）

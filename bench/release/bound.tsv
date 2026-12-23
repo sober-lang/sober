@@ -1,0 +1,27 @@
+# rps の行で、上限になる側（手で書く・本家の結果が更新されたら見直す欄）。scripts/benchmatrix.ts が線を作るときに読む
+# bound: server = サーバーのCPUが上限（rps を幅から作る線で判定）・client = クライアントが上限・db = データベースが上限（どちらも rps は −5% の見張り）・
+#        未確認 = 根拠が無い（rps は記録だけ・命令/要求と cycles/要求で判定）。固定レートと接続の行は rps で判定しないので書かない
+# 根拠の既定: 本家の結果 site/data/results/sober.json（本家 e5ffc4429・ファイルの最終更新 2026-12-12 bc18c51b9）の cpu の欄。本家はサーバーに64論理CPU（0-31,64-95）を
+#   割り当てるので上限は 6400%。その85%（5440%）以上を server とする
+# id	bound	basis
+baseline@4096	server	本家 cpu 6229.0% / 6400%（2026-12-12）
+limited-conn@4096	server	本家 cpu 5863.4% / 6400%（2026-12-12）
+async@32000	server	本家 cpu 5811.7% / 6400%（2026-12-12）
+json-comp@4096	server	本家 cpu 6547.8% / 6400%（2026-12-12）
+json-comp@16384	server	本家 cpu 6464.7% / 6400%（2026-12-12）
+json-tls@4096	server	本家 cpu 5708.6% / 6400%（2026-12-12）
+async-db@1024	db	本家 cpu 3299.3%（2026-12-12・サーバーは DB_SERVER_CPUS）。この機械では PostgreSQL が上限（report-bld-357・2026-12-13）
+baseline-h2c@256	client	本家 cpu 3083.5% / 6400%（2026-12-12）
+baseline-h2c@1024	client	本家 cpu 3179.1% / 6400%（2026-12-12）
+baseline-h2c@4096	client	本家 cpu 3159.1% / 6400%（2026-12-12）
+json-h2c@1024	server	本家 cpu 6346.9% / 6400%（2026-12-12）
+json-h2c@4096	server	本家 cpu 6311.5% / 6400%（2026-12-12）
+baseline-h2@256	client	本家 cpu 3229.1% / 6400%（2026-12-12）
+baseline-h2@1024	client	本家 cpu 3304.3% / 6400%（2026-12-12）
+static-h2@256	server	本家 cpu 6472.3% / 6400%（2026-12-12）
+static-h2@1024	server	本家 cpu 6449.3% / 6400%（2026-12-12）
+baseline-h2c@1024/c1	server	c1の構成（サーバー8論理CPU srv0-3,16-19）。srv_util = 1.00 の回だけを使う
+json-h2c@1024/c1	server	c1の構成（サーバー8論理CPU srv0-3,16-19）。srv_util = 1.00 の回だけを使う
+baseline-h2@1024/c1	server	c1の構成（サーバー8論理CPU srv0-3,16-19）。srv_util = 1.00 の回だけを使う
+static-h2@1024/c1	server	c1の構成（サーバー8論理CPU srv0-3,16-19）。srv_util = 1.00 の回だけを使う
+json@4096	server	手元の記録（run1・v0.7.12・2026-12-13）で、サーバーのCPU = rps 29,120 × 551.7 µs/要求 = 16.1 / 16論理CPU。本家の結果はまだ無い

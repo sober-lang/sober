@@ -1,4 +1,4 @@
-@@full	bb11293b637cab04	7319	212384
+@@full	e6c74060d1700348	7330	212757
 @head	44a637abaaf09be7	0	287
 const tApp	87329cc26894a4cf	11	496
 const tArgs	0d0aaa20d68f97c7	5	316
@@ -21,11 +21,11 @@ const tTag	099bab281198fbaa	4	243
 const tVerbose	19199822a2f95883	4	256
 func TestDist	a07fc9e1510e2a58	106	3256
 func TestFormat	ace2ba169624fbcd	60	2460
-func TestParseTable	9cc8e6af1562b5df	254	12085
+func TestParseTable	2db731c9c60c6c09	254	12109
 func TestUsage	580bdb23f1075d24	172	5909
 func TestValues	66dddfefe4a6b394	296	8800
 func argv	d23d69c7e8b8c4bc	10	436
-func formatOf	1ff8854b451aaff1	22	773
+func formatOf	95ed103fe1d12227	24	832
 func optS	6ed18cb79ace7f05	13	461
-func verdict	d22653b687850ecd	102	4469
+func verdict	ef9081a52eb7bba0	102	4477
 type pcase	74122162e8a23087	4	206

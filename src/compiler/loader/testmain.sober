@@ -37,15 +37,17 @@ func LoadTestFsMutate(pkg string, sm map[string]string, one int) (Program, error
 func loadTest(pkg string, sm map[string]string, cover bool, pats []string, mutate int, inf []string) (Program, error?) {
     // 1 回目: 名前を知るために、何も呼ばない main で読む（対象の package の _test.sober も読まれる）
     mut sink := PcSink{}
-    p0, err0 := load(Manifest{TestMainPath(), "", []string{}, pkg, testMain(pkg, []string{}), false, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, PcOff(), mut sink)
+    p0, err0 := load(Manifest{TestMainPath(), "", []string{}, pkg, testMain(pkg, []string{}), false, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}, true, sm, PcOff(), mut sink, false)
     if err0 != nil {
         return p0, err0
     }
     names, nerr := TestNames(p0, pkg)
     if nerr != nil {
-        return located(p0.file_path, p0.file_std), nerr
+        mut q := located(p0.file_path, p0.file_std)
+        q.src_keys = p0.src_keys
+        return q, nerr
     }
-    return load(Manifest{TestMainPath(), "", []string{}, pkg, testMain(pkg, names), cover || mutate != 0, pats, mutate, []string{}, []string{}, NoMod(), inf}, true, sm, PcOff(), mut sink)
+    return load(Manifest{TestMainPath(), "", []string{}, pkg, testMain(pkg, names), cover || mutate != 0, pats, mutate, []string{}, []string{}, NoMod(), inf}, true, sm, PcOff(), mut sink, false)
 }
 
 // p の package pkg の `_test.sober` にある `TestXxx()`（Test の後が小文字でない）の名前（宣言順）。

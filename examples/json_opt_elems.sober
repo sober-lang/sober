@@ -11,8 +11,7 @@ type R struct {
 }
 
 func main() {
-    d, err := json.Parse(bytes("{\"xs\": [1, null, 3], \"names\": [null, \"b\"]}"))
-    if err != nil {
+    d := json.Parse(bytes("{\"xs\": [1, null, 3], \"names\": [null, \"b\"]}")) catch {
         return
     }
     r, e := json.Decode[R](d, json.Root(d))

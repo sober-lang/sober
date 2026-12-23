@@ -27,14 +27,14 @@ t の RFC 3339（`YYYY-MM-DDThh:mm:ssZ`・オフセットが 0 でなければ�
 ## ParseRFC3339
 
 ```sober
-@errors(Bad)
+@errors(Malformed, FieldOutOfRange)
 @effects()
 func ParseRFC3339(s string) (Time, error?)
 ```
 
 s（RFC 3339 の date-time — `T` / `t`・`Z` / `z` / ±hh:mm・端数の秒は 1〜9 桁）の時刻
 
-失敗のラベル: [`Bad`](#bad)
+失敗のラベル: [`Malformed`](#malformed)・[`FieldOutOfRange`](#fieldoutofrange)
 
 ## FormatHTTP
 
@@ -48,14 +48,14 @@ t の HTTP の日付（IMF-fixdate — `Sun, 06 Nov 1994 08:49:37 GMT`・RFC 911
 ## ParseHTTP
 
 ```sober
-@errors(Bad)
+@errors(Malformed, FieldOutOfRange)
 @effects()
 func ParseHTTP(s string) (Time, error?)
 ```
 
 s の HTTP の日付（IMF-fixdate と、受け手が読む旧い 2 形 — rfc850 `Sunday, 06-Nov-94 08:49:37 GMT`〔2 桁の年は 70 未満を 20YY〕・asctime `Sun Nov  6 08:49:37 1994`。曜日の綴りは見るが日付との一致は問わない — RFC 9110 5.6.7）
 
-失敗のラベル: [`Bad`](#bad)
+失敗のラベル: [`Malformed`](#malformed)・[`FieldOutOfRange`](#fieldoutofrange)
 
 ## Nanosecond
 
@@ -126,13 +126,23 @@ type Instant struct {
 
 単調時計の読み（ns — 起点は不定で、同じプロセスの中の 2 つの差だけに意味がある）
 
-## Bad
+## Malformed
 
 ```sober
-type Bad error
+type Malformed error {
+    pos int
+}
 ```
 
-RFC 3339 / HTTP の日付が読めない
+RFC 3339 / HTTP の日付の綴りが形に合わない（区切り・数字の桁・月の名前・端数の秒の桁）。pos = 合わない最初の位置（長さが足りなければ入力の長さ・どの形にも合わなければ 0）
+
+## FieldOutOfRange
+
+```sober
+type FieldOutOfRange error
+```
+
+綴りは形に合うが、月・日・時・分・秒・時差の値が範囲の外（2 月 30 日・25 時など）
 
 ## Now
 
@@ -288,6 +298,7 @@ type Zone struct {
     idx []int
     hasRule bool
     rule Rule
+    seal zoneSeal
 }
 ```
 

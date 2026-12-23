@@ -1,0 +1,19 @@
+@@full	77df8fd3cbd2cc8a	2365	58807
+@head	4c6aa02d86733c90	0	177
+func both	03de517310c36d67	34	1226
+func chain	1c0974a0f6d4fff8	16	574
+func join	4a7d1e0a7b7c239f	13	543
+func main	cceb30e4d7dbea31	100	3072
+func multi	1ca0d28d8ea3d6e3	32	1221
+func pair	add4499ff6d6cd56	14	529
+func parse	73c9a9190996995b	11	423
+func plain	4f1b8ada80ce4cad	16	549
+func sealed	074d4372e733ad2b	34	1111
+func show	03f4a2dc7438a094	18	805
+func size	92a003d3984bd144	9	390
+func small	cba582b8044018c3	17	662
+func split	982634513014f065	12	456
+func twice	1f822e337192be5d	11	424
+func words	193744bf9c01d9fb	12	475
+func wrap	6d8e1bb7376b9ef8	14	581
+type TooBig	0d639d0ba73e0aa2	2	112

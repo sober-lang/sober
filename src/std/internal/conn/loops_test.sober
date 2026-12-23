@@ -1,0 +1,78 @@
+package conn
+
+import "std/internal/sys"
+import "std/task"
+
+// ループの本数は、1つのServeのlistenerを全部登録した所で、まとめて増える（途中の本数は見えない）。外すと1本ずつ減る。
+// fdは登録簿に載せるだけの番号で、開いたファイルではない
+func TestLoopCountWhole() {
+    r, e := task.Run((s task.Scope) => {
+        base := ledgerWord(0 - 17)
+        _ = sysNetOp(21, 900001, 0, 0)
+        _ = sysNetOp(21, 900002, 0, 0)
+        mid := ledgerWord(0 - 17) - base
+        _ = sysNetOp(21, 900003, 0, 3)
+        full := ledgerWord(0 - 17) - base
+        _ = sysNetOp(22, 900001, 0, 0)
+        _ = sysNetOp(22, 900002, 0, 0)
+        _ = sysNetOp(22, 900003, 0, 0)
+        none := ledgerWord(0 - 17) - base
+        mid * 100 + full * 10 + none
+    })
+    assert(e == nil && r == 30, "mid full none = ${r}")
+}
+
+// 登録簿は、ワーカー数 × listenerの数が大きくても全部を持つ（停止のリクエストとnet.Waitingは、登録簿のlistenerだけを見る）
+func TestRegistryHoldsAll() {
+    r, e := task.Run((s task.Scope) => {
+        base := ledgerWord(0 - 17)
+        mut fs := mut []int{}
+        while len(fs) < 3000 {
+            fs = append(fs, 900100 + len(fs))
+        }
+        all := freeze(fs)
+        lsnAdd(all, 0)
+        n := ledgerWord(0 - 17) - base
+        mut held := 0
+        while sysNetPeek(23, held, 0, 0) >= 0 {
+            held += 1
+        }
+        last := sysNetPeek(23, held - 1, 0, 0)
+        for f <- all {
+            _ = sysNetOp(22, f, 0, 0)
+        }
+        left := ledgerWord(0 - 17) - base + (if sysNetPeek(23, 0, 0, 0) >= 0 { 1 } else { 0 })
+        if n == 3000 && held == 3000 && last == 903099 && left == 0 { 0 } else { held }
+    })
+    assert(e == nil && r == 0, "held ${r} of 3000")
+}
+
+// 先に始まったServe（listener a）が本数1で大きさを計算した直後に、別のServe（listener b）が登録と置き直しを終える順を作る
+func backlogLate(n int, a int, b int) int {
+    if n == 1 {
+        lsnAdd([]int{b}, 0)
+        _ = internal.sys.Listen(a, 50)
+        _ = internal.sys.Listen(b, 50)
+    }
+    return 100 / n
+}
+
+// 並んで始まるServeがどの順で置いても、最後に残る待ち行列の大きさは、全部のlistenerの数で計算した値になる
+func TestBacklogLateServe() {
+    r, e := task.Run((s task.Scope) => {
+        // 127.0.0.1のport 0（sockaddr_in）
+        sa := []byte{2, 0, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}
+        a := ListenFd(sa, 0)
+        b := ListenFd(sa, 0)
+        lsnAdd([]int{a}, 0)
+        n, bk := backlogPlace((k) => backlogLate(k, a, b))
+        la := sysNetPeek(25, a, 1, 0)
+        lb := sysNetPeek(25, b, 1, 0)
+        _ = sysNetOp(22, a, 0, 0)
+        _ = sysNetOp(22, b, 0, 0)
+        CloseFd(a)
+        CloseFd(b)
+        "${n} ${bk} ${la} ${lb}"
+    })
+    assert(e == nil && r == "2 50 50 50", "count size a b = ${r}")
+}

@@ -1,0 +1,64 @@
+package main
+
+// 表の handler: 当たる行が無い要求（404・405 になる要求・CONNECT・ターゲット "*"）を受けるハンドラ。
+// 行と一緒に書けば、当たらない要求の答えを自分で決められる。行を書かずに handler: だけの表は、全部の要求を1つの関数で受ける。
+// ネットの代わりに net.Pair で繋いだ接続に要求の列を送り、レスポンスを印字する（行末の CR は外す）
+
+import "std/http/server"
+import "std/net"
+
+func hello(r http.server.Request) http.server.Response {
+    return http.server.Text("hello\n")
+}
+
+// 当たる行が無い要求の答え
+func notFound(r http.server.Request) http.server.Response {
+    return http.server.Response{status: 404, contentType: "text/plain", body: bytes("no ${r.method} ${r.path} here\n")}
+}
+
+// 経路を使わずに、全部の要求をこの関数で受ける
+func handle(r http.server.Request) http.server.Response {
+    return http.server.Text("${r.method} ${r.path}\n")
+}
+
+func show(b []byte) {
+    mut out := mut []byte{}
+    for x <- b {
+        if x != '\r' {
+            out = append(out, x)
+        }
+    }
+    println(string(freeze(out)) catch "?")
+}
+
+// 相手が閉じるまで受けたバイト列（最後の要求は Connection: close）
+func readAll(c net.Conn) []byte {
+    mut got := mut []byte{}
+    _ = net.Recv(c, (x) => {
+        for y <- x {
+            got = append(got, y)
+        }
+    })
+    return freeze(got)
+}
+
+func serve(t http.server.Table, reqs string) {
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
+        _ = net.Send(c, bytes(reqs))
+        show(readAll(c))
+    })
+    println(e == nil)
+}
+
+func main() {
+    reqs := "GET / HTTP/1.1\r\nHost: x\r\n\r\n" +
+        "GET /nope HTTP/1.1\r\nHost: x\r\n\r\n" +
+        "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n" +
+        "OPTIONS * HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    println("-- rows and handler: notFound")
+    serve(http.server.NewTable([]http.server.Route{http.server.Route{method: "GET", path: "/", handler: hello}}, handler: notFound), reqs)
+    println("-- handler: handle only")
+    serve(http.server.NewTable(handler: handle), reqs)
+    println("-- rows only (404 / 405 / 204 as before)")
+    serve(http.server.NewTable([]http.server.Route{http.server.Route{method: "GET", path: "/", handler: hello}}), reqs)
+}

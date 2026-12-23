@@ -4,7 +4,7 @@
 
 `import "std/uuid"`
 
-UUID（RFC 9562）。作り手は版 4（OS の乱数 122 bit）と版 7（UNIX 時刻のミリ秒 48 bit + 乱数 74 bit — 作った順に並ぶ・DB の主キー向き）。UUID は 16 バイトの値（比べるのは Equal・map の鍵には String の文字列を使う）。文字列は 8-4-4-4-12 の 16 進（書きは小文字・読みは大文字も受ける）
+UUID（RFC 9562）。作り手は版 4（OS の乱数 122 bit）と版 7（UNIX 時刻のミリ秒 48 bit + 乱数 74 bit — 作った順に並ぶ・DB の主キー向き）。UUID は 16 バイトの値（比べるのは Equal・map の鍵には Format の文字列を使う）。文字列は 8-4-4-4-12 の 16 進（書きは小文字・読みは大文字も受ける）
 
 ```sober
 id := uuid.NewV4()
@@ -23,13 +23,15 @@ type UUID struct {
 
 16バイトを big endian の64 bit 2ワードで（hi = 0〜7バイト目・lo = 8〜15バイト目）
 
-## Bad
+## Malformed
 
 ```sober
-type Bad error
+type Malformed error {
+    pos int
+}
 ```
 
-Parse の入力が 36 文字の 8-4-4-4-12 の 16 進でない
+Parse の入力が 36 文字の 8-4-4-4-12 の 16 進でない。pos = 合わない最初の文字の位置（長さが 36 でなければ入力の長さ）
 
 ## NewV4
 
@@ -70,11 +72,11 @@ func Format(u UUID) string
 ## Parse
 
 ```sober
-@errors(Bad)
+@errors(Malformed)
 @effects()
 func Parse(s string) (UUID, error?)
 ```
 
 8-4-4-4-12 の 16 進（大文字小文字どちらも）の UUID。版と変種は問わない
 
-失敗のラベル: [`Bad`](#bad)
+失敗のラベル: [`Malformed`](#malformed)

@@ -1,0 +1,32 @@
+package main
+
+// 呼び出し形の生成元が反復ごとに新しく作って渡す値（for の変数）は、子の task のラムダに捕捉させられない: 子は反復より長く生きうる
+// （slice の生成元の変数は slice と同じ region に居るので捕捉できる — spawn_for_capture）
+
+import "std/convert"
+import "std/task"
+
+type L struct {
+    name string
+    port int
+}
+
+func gen(n int, k func(L) bool) {
+    mut i := 0
+    while i < n {
+        if !k(L{name: "item-" + convert.FormatInt(i), port: i}) {
+            return
+        }
+        i += 1
+    }
+}
+
+func main() int {
+    _, _ = task.Run((s task.Scope) => {
+        for l <- gen(4) {
+            _ = task.Spawn(s, () => l.port)
+        }
+        0
+    })
+    return 0
+}

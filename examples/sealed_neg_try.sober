@@ -1,0 +1,19 @@
+package main
+
+import "std/utf8"
+
+// 負例: `?` の脱出が失敗の側に置いた値は読めない。外の封の型を値で持つ結果は、呼び手で `T?` になる（docs/spec/07-errors E-3）
+
+type Word struct {
+    v utf8.View
+}
+
+func word(b []byte) (Word, error?) {
+    v := utf8.Check(b)?
+    return Word{v: v}, nil
+}
+
+func main() {
+    w, _ := word([]byte{255})
+    println(len(utf8.Bytes(w.v)))
+}

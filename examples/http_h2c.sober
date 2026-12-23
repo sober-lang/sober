@@ -24,21 +24,15 @@ func route(r http.server.Request) http.server.Response {
     return http.server.Text("hello ${r.path}\n")
 }
 
-func both(c net.Conn) error? {
-    return http.server.ServeConn(c, route, proto: http.server.Both)
-}
-
-func only(c net.Conn) error? {
-    return http.server.ServeConn(c, route, proto: http.server.H2)
+// p = 応じるプロトコル: Both は前置きを見て HTTP/2 と HTTP/1.1 を選び、H2 は HTTP/2 だけに応じる
+func app(c net.Conn, t http.server.Table, p http.server.Proto) error? {
+    return http.server.ServeConn(c, t, proto: p)
 }
 
 func serve(port string, h2only bool) error? {
+    t := http.server.NewTable(handler: route)
     for l <- net.Listen("127.0.0.1:${port}")? {
-        if h2only {
-            net.Serve(l, only)?
-        } else {
-            net.Serve(l, both)?
-        }
+        net.Serve(l, (c) => app(c, t, if h2only { http.server.H2 } else { http.server.Both }))?
     }
     return nil
 }

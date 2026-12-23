@@ -2,7 +2,7 @@
 // 鍵が前回の PASS の記録と一致すれば HIT（scripts/gates.sh --memo が走らせずに飛ばす）。鍵は静的な宣言だけから導く — 実行時の観測（strace 等）は
 // 宣言の監査の道具で、鍵の経路には入れない（ナビ決定2026-10-27: openatがio_uringに載るとsyscallの観測は黙って欠ける）。
 //
-//   node scripts/gatememo.ts check <gate>…        鍵を計算してHIT / MISSを1行ずつ（MISSは最初にずれた成分を特定）。計算した成分はpendingへ
+//   node scripts/gatememo.ts check [--fresh-nondet] <gate>…  鍵を計算してHIT / MISSを1行ずつ（--fresh-nondet = @nondet は記録があっても MISS — 列車の level 2）（MISSは最初にずれた成分を特定）。計算した成分はpendingへ
 //   node scripts/gatememo.ts record <gate> <秒> <ログ>  PASS の後に呼ぶ: pending を記録へ（ログに環境の SKIP があれば記録しない）
 //   node scripts/gatememo.ts lint                  宣言の古び: スクリプトの本文から抽出したパスが宣言に覆われていなければ特定（静的・実行しない）
 //   node scripts/gatememo.ts selftest              M1 鍵の感度: 宣言・共通の各成分の中の 1 ファイルを 1 バイト変えた上書きで成分のハッシュが変わること + lint
@@ -117,6 +117,7 @@ function judge(meas: string[][], override?: Map<string, Buffer>): { fail: string
     for (const [f, it, c, v] of meas) {
         const l = lim.get(`${f} ${it} ${c}`);
         if (l === undefined || !NUM.test(l)) out.fail.push(`FAIL: ratchet — ${f} に ${it} ${c} の上限の行が無い（記録の実測 ${v} で再判定・再実行なし）`);
+        else if (Number(l) > 2 && Number(v) * 2 < Number(l)) out.fail.push(`FAIL: ratchet — ${f} ${it} ${c} = ${v} は線 ${l} の半分より小さい（記録の実測で再判定。測る物を取り違えていないか — gatelib.sh の ratchet_cmp と同じ見張り）`);
         else if (Number(v) > Number(l)) out.fail.push(`FAIL: ratchet — ${f} ${it} ${c} = ${v} > ${l}（記録の実測で再判定・再実行なし。正当な増えなら scripts/ratchet.ts retake で引き直す）`);
         else out.ok.push(`ratchet: ${f} ${it} ${c} = ${v} ≤ ${l}（記録の実測で再判定）`);
     }
@@ -211,11 +212,13 @@ function compHash1(rel: string, override?: Map<string, Buffer>): string {
 // ── 宣言 ──
 
 // place = 置き場所の表（@place <train|nightly>: — 札のないゲートは branch）・recheck = 2か所目で確かめる行（@recheck <場所>: <ゲート…|all> # 理由）・
+// heavy = @place train heavy:（重い組 — 枝は related で出た物だけを作者が回す）・watch = @watch <ゲート>: そのゲートが見ようとしている物のパスの glob（related が読む）
 // regen = 取り直しの道具が書くパス（@regen: — scripts/carry.ts が列車の上で merge 以外に変えてよいパスとして読む）
-type Deps = { paths: Map<string, string[]>; nondet: Set<string>; always: Set<string>; local: Set<string>; optional: Set<string>; mutants: Set<string>;
-    place: Map<string, string>; placeDup: string[]; recheck: { where: string; gates: string[]; why: string }[]; regen: string[]; lines: Set<string> };
+type Deps = { paths: Map<string, string[]>; nondet: Set<string>; always: Set<string>; local: Set<string>; optional: Set<string>; mutants: Set<string>; solo: Set<string>; quiet: Set<string>;
+    place: Map<string, string>; placeDup: string[]; recheck: { where: string; gates: string[]; why: string }[]; regen: string[]; lines: Set<string>;
+    heavy: Set<string>; watch: Map<string, string[]>; watchImports: Map<string, string[]> };
 function loadDeps(): Deps {
-    const d: Deps = { paths: new Map(), nondet: new Set(), always: new Set(), local: new Set(), optional: new Set(), mutants: new Set(), place: new Map(), placeDup: [], recheck: [], regen: [], lines: new Set() };
+    const d: Deps = { paths: new Map(), nondet: new Set(), always: new Set(), local: new Set(), optional: new Set(), mutants: new Set(), solo: new Set(), quiet: new Set(), place: new Map(), placeDup: [], recheck: [], regen: [], lines: new Set(), heavy: new Set(), watch: new Map(), watchImports: new Map() };
     for (const raw of fs.readFileSync(DEPS, "utf8").split("\n")) {
         const line = raw.replace(/#.*/, "").trim();
         if (!line) continue;
@@ -223,9 +226,13 @@ function loadDeps(): Deps {
         if (i < 0) throw new Error(`gatedeps.txt: no colon: ${raw}`);
         const k = line.slice(0, i).trim();
         const v = line.slice(i + 1).trim().split(/\s+/).filter(Boolean);
-        const pm = /^@place (train|nightly)$/.exec(k);
+        const pm = /^@place (train|nightly)( heavy)?$/.exec(k);
+        const wm = /^@watch (\S+)$/.exec(k);
+        const wim = /^@watch-imports (\S+)$/.exec(k);
         const rm = /^@recheck (\S+)$/.exec(k);
-        if (pm) v.forEach((g) => { if (d.place.has(g)) d.placeDup.push(g); d.place.set(g, pm[1]); });
+        if (pm) v.forEach((g) => { if (d.place.has(g)) d.placeDup.push(g); d.place.set(g, pm[1]); if (pm[2]) d.heavy.add(g); });
+        else if (wm) d.watch.set(wm[1], [...(d.watch.get(wm[1]) ?? []), ...v]);
+        else if (wim) d.watchImports.set(wim[1], v);
         else if (rm) d.recheck.push({ where: rm[1], gates: v, why: raw.includes("#") ? raw.slice(raw.indexOf("#") + 1).trim() : "" });
         else if (k === "@regen") d.regen.push(...v);
         else if (k === "@nondet") v.forEach((g) => d.nondet.add(g));
@@ -233,6 +240,12 @@ function loadDeps(): Deps {
         else if (k === "@local") v.forEach((g) => d.local.add(g));
         else if (k === "@lines") v.forEach((g) => d.lines.add(g));
         else if (k === "@mutants") v.forEach((g) => d.mutants.add(g));
+        // @treeseed = 種を木から導くゲート（gates.sh が所要の WARN の比べを広げる — 記録には影響しない）
+        else if (k === "@treeseed") { /* gates.sh が読む */ }
+        // @jobmem <MB> = 中の並列1本あたりのメモリの見込み（gates.sh が --jobs を下げる — 記録には影響しない）
+        else if (/^@jobmem [0-9]+$/.test(k)) { /* gates.sh が読む */ }
+        else if (k === "@solo") v.forEach((g) => d.solo.add(g));
+        else if (k === "@quiet") v.forEach((g) => d.quiet.add(g));
         // ?<パス> = 無くてもよい生成物（木によって有無が違う — out/bench の入力のデータなど）: 有れば中身、無ければ absent で鍵に入る。lint の存在の検査をしない
         else { v.filter((p) => p.startsWith("?")).forEach((p) => d.optional.add(p.slice(1))); d.paths.set(k, v.map((p) => p.replace(/^\?/, ""))); }
     }
@@ -248,7 +261,7 @@ function commonComps(): [string, string][] {
 function commonComps1(): [string, string][] {
     const c: [string, string][] = [];
     // stagelib.sh = stage2.sh・stage3.sh・stages.shがsourceするコンパイラ自身のビルドの手順（stage2を作る手順なので全ゲートに共通）
-    for (const p of ["scripts/gates.sh", "scripts/gatememo.ts", "scripts/gatedeps.txt", "scripts/stagelib.sh"]) c.push([p, compHash(p)]);
+    for (const p of ["scripts/gates.sh", "scripts/gatememo.ts", "scripts/gatedeps.txt", "scripts/stagelib.sh", "scripts/leanbin.sh"]) c.push([p, compHash(p)]);
     for (const p of gatelibClosure()) c.push([p, compHash(p)]);
     // stage2 = コンパイラと std のソース（中身）+ コンパイラの ELF の中身。out/stage2/.key は使わない — stage2.sh は入力の stat が変わらなければ
     // キーを計算し直さないので、キーの形式を変えた後も古い形式（絶対パス入り）のまま残る。ELF は木が違っても同じ入力ならバイト一致
@@ -350,6 +363,9 @@ function closure(entry: string[]): string[] {
         // stage2.sh の焼き込みの一覧（scripts/bake.list）が指す例題は、焼き込みの値を通してだけ stage2 の ELF に入る — その中身は記録の鍵の成分
         // out/stage2/sober2 が覆うので、一覧の中を辿らない（辿ると stage2.sh を呼ぶ全部のゲートが examples を言及したことになる）
         if (p === "scripts/bake.list" && !entry.includes(p)) continue;
+        // gates.sh と gatememo.ts は全部のゲートの台本を名指すので、中を辿らない（辿ると、ゲートの台本か一覧を1つ変えるだけで全部のゲートの鍵が変わる）。
+        // どちらも本文は全部のゲートの鍵の共通の成分に入っている
+        if ((p === "scripts/gates.sh" || p === "scripts/gatememo.ts") && !entry.includes(p)) continue;
         for (const m of mentions(p)) if (!seen.has(m)) todo.push(m);
     }
     for (const e of entry) if (!isFile(e)) seen.delete(e);
@@ -359,7 +375,7 @@ function closure(entry: string[]): string[] {
 const covered = (p: string, decl: string[]) => decl.some((d) => p === d || p.startsWith(`${d}/`));
 
 function extracted(g: string): string[] {
-    const common = new Set(gatelibClosure());
+    const common = new Set([...gatelibClosure(), "scripts/leanbin.sh"]);   // leanbin.sh は共通の成分（gates.sh が回の最初に呼ぶ）
     const cl = closure(entryOf(g));
     const extra = new Set<string>();
     for (const f of cl.filter(isFile)) {
@@ -369,6 +385,43 @@ function extracted(g: string): string[] {
     }
     const all = new Set([...cl, ...closure([...extra])]);
     return [...all].filter((p) => !common.has(p) && !entryOf(g).includes(p)).sort();
+}
+
+// ── related: 枝の変更が、重いゲート（@place train heavy）の見ようとしている物に当たるか ──
+// 枝の作者が候補の前に --gate で回す名前を出す（ユーザー決定 2026-12-19 20:05）。列車の level 2 が13本を全部回すので、ここは候補の前の絞り込みで、保証ではない。
+// 入力の閉包（ゲートが読む物の全部）ではなく、ゲートの目的（キャッシュの正しさ・検査器・バックエンド・ネットワーク・ミュータント）で見る物だけを数える:
+//   道具: gates.sh・gatememo・gatedeps・stagelib・contractok・gatelib の閉包 → 13本の全部（道具の誤りは全部のゲートに当たる）
+//   台本: ゲートの入口からの scripts の閉包（ゲート自身の変更）
+//   見る物: @watch <ゲート>: の glob（ゲートごとに宣言する）
+// glob: * = パスの1段の中・** = 段をまたぐ。取り直しの道具が書くパス（@regen — ゴールデン・上限値の表）だけの変更は数えない。どれにも当たらない変更は「無し」（列車が全部を回す）。
+const globRe = (g: string) => new RegExp(`^${g.replace(/\/$/, "").replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*")}(/|$)`);
+function related(base: string): string[] {
+    const d = loadDeps();
+    const git = (args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean);
+    const regen = d.regen.map(globRe);
+    const ch = [...new Set([...git(["diff", "--name-only", base]), ...git(["ls-files", "--others", "--exclude-standard"])])].filter((f) => !regen.some((r) => r.test(f)));
+    const tool = ["scripts/gates.sh", "scripts/gatememo.ts", "scripts/gatedeps.txt", "scripts/stagelib.sh", "scripts/contractok.sh", "scripts/leanbin.sh", ...gatelibClosure()];
+    const toolHit = ch.some((f) => tool.includes(f));
+    // 重い組の全部と、@watch・@watch-imports を持つ列車の側のゲート（reqinst・ringinst など — 上限値と比べる計測）。道具の変更で出すのは重い組だけ
+    const cand = [...d.place].filter(([g, p]) => p === "train" && (d.heavy.has(g) || d.watch.has(g) || d.watchImports.has(g))).map(([g]) => g);
+    return cand.filter((g) => (toolHit && d.heavy.has(g)) ||
+        closure(entryOf(g)).some((f) => ch.includes(f)) || [...(d.watch.get(g) ?? []), ...importGlobs(d.watchImports.get(g) ?? [])].map(globRe).some((r) => ch.some((f) => r.test(f))));
+}
+// @watch-imports <ゲート>: <entry…> — entry の .sober から import を辿って届く std の package と、entry の木の中の package を、見る物のパスにする（手で列挙しない）
+function soberImports(rel: string): string[] {
+    let t = ""; try { t = fs.readFileSync(path.join(ROOT, rel), "utf8"); } catch { return []; }
+    const out: string[] = [];
+    for (const m of t.matchAll(/^import\s+(?:\w+\s+)?"([^"]+)"/gm)) out.push(m[1]);
+    for (const m of t.matchAll(/^import\s*\(([\s\S]*?)\)/gm)) for (const n of m[1].matchAll(/"([^"]+)"/g)) out.push(n[1]);
+    return out;
+}
+function importGlobs(entries: string[]): string[] {
+    const pkgDir = (p: string) => (p.startsWith("std/") ? `src/${p}` : p);
+    const seen = new Set<string>(); const todo: string[] = [];
+    const files = (dir: string) => (gitList() ?? []).filter((f) => f.endsWith(".sober") && !f.endsWith("_test.sober") && path.dirname(f) === dir);
+    for (const e of entries) { const fs0 = e.endsWith(".sober") ? [e] : files(e); seen.add(path.dirname(fs0[0] ?? e)); for (const f of fs0) todo.push(...soberImports(f)); }
+    while (todo.length) { const p = todo.pop()!; const dir = pkgDir(p); if (seen.has(dir)) continue; seen.add(dir); for (const f of files(dir)) todo.push(...soberImports(f)); }
+    return [...seen].map((d) => `${d}/*.sober`);
 }
 
 // ── ゲートの一覧（gates.sh の ORDER）──
@@ -401,6 +454,10 @@ function recs(g: string): string[] { // 新しい順の記録のファイル
 
 function lint(d: Deps): string[] {
     const bad: string[] = [];
+    // 全部のゲートの鍵に入る gatelib.sh の閉包が、ゲートの入口の台本へ広がっていないこと（広がると、1つのゲートの変更で全部の記録が外れる）
+    const gl = gatelibClosure();
+    const wide = allGates().filter((g) => entryOf(g).some((e) => gl.includes(e)));
+    if (wide.length > 0) bad.push(`gatelib.sh: its closure (part of every gate's key) reaches the entry scripts of ${wide.length} gates (${wide.slice(0, 3).join(" ")} …) — a change to one of them would drop every record`);
     for (const g of allGates()) {
         const decl = d.paths.get(g);
         if (!decl) { bad.push(`${g}: no declaration (default = conservative)`); continue; }
@@ -428,6 +485,11 @@ function lint(d: Deps): string[] {
     // 置き場所の表: 札のゲートが実在する・1つのゲートに @place は1つ・@recheck は nightly / release で理由つき・@regen のパスが実在する
     for (const g of d.place.keys()) if (!allGates().includes(g)) bad.push(`@place: ${g} is not a gate`);
     for (const g of d.placeDup) bad.push(`@place: ${g} has more than one place`);
+    // 見る物の表: @watch のゲートは重い組・重い組はどれも @watch を持つ・glob はどれも木のファイルに当たる
+    for (const g of [...d.watch.keys(), ...d.watchImports.keys()]) if (d.place.get(g) !== "train") bad.push(`@watch: ${g} is not in @place train`);
+    for (const [g, es] of d.watchImports) for (const e of es) if (!exists(e)) bad.push(`@watch-imports ${g}: ${e} does not exist`);
+    for (const g of d.heavy) if (!d.watch.has(g)) bad.push(`@watch: heavy gate ${g} has no @watch line`);
+    { const all = gitList() ?? []; for (const [g, ps] of d.watch) for (const p of ps) { const r = globRe(p); if (!exists(p) && !all.some((f) => r.test(f))) bad.push(`@watch ${g}: ${p} matches no file`); } }
     for (const r of d.recheck) {
         if (r.where !== "nightly" && r.where !== "release") bad.push(`@recheck ${r.where}: the place must be nightly or release`);
         if (!r.why) bad.push(`@recheck ${r.where}: no reason (write it as a comment after the line)`);
@@ -532,14 +594,16 @@ function crossTree(d: Deps): number {
     return fail;
 }
 
-// 1本の判定: 行（HIT / REJUDGE / MISS）と、REJUDGE のときのログ。override = selftest の上書き（pending に書かない）
-function checkOne(g: string, d: Deps, stale: Set<string>, override?: Map<string, Buffer>): { line: string; log?: string } {
+// 1本の判定: 行（HIT / REJUDGE / MISS）と、REJUDGE のときのログ。override = selftest の上書き（pending に書かない）。
+// freshNondet = @nondet のゲートは記録があっても MISS（列車の level 2。合成が @nondet を同じコミットの記録でしか数えないのと揃える）
+function checkOne(g: string, d: Deps, stale: Set<string>, override?: Map<string, Buffer>, freshNondet = false): { line: string; log?: string } {
     let comps: [string, string][];
     try { comps = gateComps(g, d, override); } catch (e) { return { line: `MISS ${g} key error: ${(e as Error).message}` }; }
     const key = keyOf(comps);
     if (!override) writeAtomic(pendFile(g), JSON.stringify({ key, comps }));
     const nd = d.nondet.has(g) ? " [非決定の札]" : "";
     if (d.always.has(g)) return { line: `MISS ${g} always (@always)` };
+    if (freshNondet && d.nondet.has(g)) return { line: `MISS ${g} @nondet (--fresh-nondet: level 2 does not reuse the record)` };
     if (stale.has(g)) return { line: `MISS ${g} declaration is stale (gatememo lint)` };
     const h = readRec(g, key);
     if (h) {
@@ -566,11 +630,13 @@ function checkOne(g: string, d: Deps, stale: Set<string>, override?: Map<string,
     return { line: `MISS ${g} changed: ${diff.slice(0, 3).join(" ")}${diff.length > 3 ? ` (+${diff.length - 3})` : ""}` };
 }
 const rejudgeLog = (g: string) => path.join(MEMO, "rejudge", `${g}.log`);
-function cmdCheck(gates: string[]) {
+function cmdCheck(args: string[]) {
+    const fresh = args[0] === "--fresh-nondet";
+    const gates = fresh ? args.slice(1) : args;
     const d = loadDeps();
     const stale = new Set(lint(d).map((l) => l.split(":")[0]));
     for (const g of gates) {
-        const r = checkOne(g, d, stale);
+        const r = checkOne(g, d, stale, undefined, fresh);
         // REJUDGE = 記録の実測がいまの線を越えた（gates.sh はこのログをゲートのログにして FAIL にする — 再実行しない）
         if (r.log) writeAtomic(rejudgeLog(g), `${r.log}\n`);
         console.log(r.line);
@@ -704,17 +770,34 @@ function linesSelftest(d: Deps): number {
             say(r1.line.startsWith(`REJUDGE ${g} `) && (r1.log ?? "").includes(`${f0} ${it0} ${c0} = ${v0} >`), `${g}: a line lowered below the recorded measurement is not REJUDGE: ${r1.line}`);
             const r2 = checkOne(g, d, stale, up);
             say(r2.line.startsWith(`HIT ${g} `) && r2.line.includes("[re-judged]"), `${g}: raised lines are not HIT [re-judged]: ${r2.line}`);
+            // 線を実測の3倍（最低3）に上げると、半分の見張りで REJUDGE（測る物の取り違えの見張り — gatelib.sh の ratchet_cmp と同じ）
+            const far = new Map([[lf, Buffer.from(bump(lineText(lf), (v, i) => (i === 0 ? Math.max(Number(v0) * 3, 3) : v)))]]);
+            const r4 = checkOne(g, d, stale, far);
+            say(r4.line.startsWith(`REJUDGE ${g} `) && (r4.log ?? "").includes("半分より小さい"), `${g}: a line far above the recorded measurement is not REJUDGE by the half watch: ${r4.line}`);
             const { meas: _m, ...bare } = rec;
             writeAtomic(recFile(g, key), JSON.stringify(bare));
             const r3 = checkOne(g, d, stale, none);
             say(r3.line.startsWith(`MISS ${g} `), `${g}: a record without measurements is not MISS: ${r3.line}`);
             n++;
         }
+        // --fresh-nondet: @nondet のゲートは記録があっても MISS・それ以外は HIT のまま
+        const ndg = [...d.nondet].find((g) => !d.always.has(g) && !stale.has(g) && !d.lines.has(g));
+        const plg = allGates().find((g) => !d.nondet.has(g) && !d.always.has(g) && !d.lines.has(g));
+        for (const g of [ndg, plg]) {
+            if (!g) { say(false, "no gate for the --fresh-nondet check"); continue; }
+            const comps = gateComps(g, d, none);
+            const key = keyOf(comps);
+            writeAtomic(recFile(g, key), JSON.stringify({ key, comps, commit: "selftest", time: "selftest", secs: 0, last: "selftest" }));
+            const plain = checkOne(g, d, stale, none);
+            say(plain.line.startsWith(`HIT ${g} `), `${g}: a record is not HIT without --fresh-nondet: ${plain.line}`);
+            const fr = checkOne(g, d, stale, none, true);
+            say(fr.line.startsWith(`${g === ndg ? "MISS" : "HIT"} ${g} `), `${g}: --fresh-nondet gives ${fr.line}`);
+        }
     } finally {
         sharedRoot = saved;
         fs.rmSync(tmp, { recursive: true, force: true });
     }
-    console.log(`gatememo: lines — values and comments of ${LINES.join(" ")} outside every key, a new row changes the @lines gates, re-judging (HIT / REJUDGE / HIT [re-judged] / MISS) of ${n} @lines gates`);
+    console.log(`gatememo: lines — values and comments of ${LINES.join(" ")} outside every key, a new row changes the @lines gates, re-judging (HIT / REJUDGE / HIT [re-judged] / MISS) of ${n} @lines gates, --fresh-nondet (MISS for @nondet / HIT for the others)`);
     return fail;
 }
 
@@ -918,6 +1001,11 @@ switch (cmd) {
     case "meas": cmdMeas(rest); break;
     case "cover": console.log(coverOf(rest[0]).join("\n")); break;
     // 置き場所の表: place <train|nightly> = その場所の札のゲート（1行に1つ）・place regen = @regen のパス・place always / lines = @always / @lines のゲート（列車で持ち越さない）
-    case "place": { const d = loadDeps(); const w = rest[0]; console.log((w === "regen" ? d.regen : w === "always" ? [...d.always] : w === "lines" ? [...d.lines] : [...d.place].filter(([, p]) => p === w).map(([g]) => g)).join("\n")); break; }
+    // related <基点>: 枝の変更が入力になる重いゲート（関数 related の説明）。0本なら「無し」
+    case "related": {
+        if (!rest[0]) { console.error("usage: gatememo.ts related <基点>"); process.exit(2); }
+        const out = related(rest[0]); console.log(out.length ? out.join(" ") : "無し"); break;
+    }
+    case "place": { const d = loadDeps(); const w = rest[0]; console.log((w === "regen" ? d.regen : w === "always" ? [...d.always] : w === "lines" ? [...d.lines] : w === "solo" ? [...d.solo] : w === "quiet" ? [...d.quiet] : [...d.place].filter(([, p]) => p === w).map(([g]) => g)).join("\n")); break; }
     default: console.error("usage: gatememo.ts check|record|lint|selftest|extract …"); process.exit(2);
 }

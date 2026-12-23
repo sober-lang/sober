@@ -1,0 +1,10 @@
+package main
+
+// 負例: 外の封の型を `error?` と並べて受けた値は `T?` なので、nilを見ずに使えない（docs/spec/07-errors E-3）
+
+import "std/utf8"
+
+func main() {
+    v, e := utf8.Check([]byte{255})
+    println(len(utf8.Bytes(v)), e != nil)
+}

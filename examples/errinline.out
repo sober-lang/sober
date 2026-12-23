@@ -1,0 +1,14 @@
+bad 0: Pos(0)
+bad 1: Flag(false)
+bad 2: nil
+bad 3: Pos(3)
+wrap2 0: Step(0) <- Step(0) <- Pos(0)
+wrap2 1: Step(100) <- Step(10) <- Flag(false)
+wrap2 2: nil
+wrap2 3: Step(300) <- Step(30) <- Pos(3)
+union: Pos(7) Name(neg)
+deep: Pos(9)
+keep: 0 Pos(3)
+keep: 0 Flag(false)
+keep: 5 nil
+task:  Pos(6) Pos(9) sent true

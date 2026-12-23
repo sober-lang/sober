@@ -1,0 +1,34 @@
+package main
+
+// net.Pair を続けて呼ぶ: 組ごとにサーバー（ServeConn）が要求1本に答え、クライアントは相手が閉じるまで受ける。
+// 前の組が閉じた fd の番号は次の組で使い直されるので、前の組の後始末が次の組の接続に触らない事を、どのワーカー数でも同じ印字で見る
+
+import "std/http/server"
+import "std/net"
+
+func hello(r http.server.Request) http.server.Response {
+    return http.server.Text("hello\n")
+}
+
+func once(i int) {
+    t := http.server.NewTable(handler: hello)
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
+        _ = net.Send(c, bytes("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
+        mut got := 0
+        _ = net.Recv(c, (x) => {
+            got += len(x)
+        })
+        println("${i}: ${got > 0}")
+    })
+    if e != nil {
+        println("${i}: pair failed")
+    }
+}
+
+func main() {
+    mut i := 1
+    while i <= 16 {
+        once(i)
+        i += 1
+    }
+}

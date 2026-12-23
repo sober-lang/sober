@@ -1,0 +1,2 @@
+sober: load error at examples/domain_neg_closure_local.sober:16:23: this function type does not say that its values may hold a domain, so a lambda kept as its value cannot capture a task.Domain (or a value that holds one, such as pg.Pool) — add @scoped before the type declaration (@scoped type F func(…) R), or pass the domain as a parameter
+exit=1

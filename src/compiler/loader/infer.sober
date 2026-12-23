@@ -76,6 +76,7 @@ const ReqFsCover = 3   // LoadFsCover
 const ReqTestCover = 4 // LoadTestFsCover
 const ReqFsMutate = 5  // LoadFsMutate
 const ReqTestMutate = 6 // LoadTestFsMutate
+const ReqFsReachOff = 7 // LoadFsC(…, reachOff = true)（ミュータント dest-reach-none）
 
 type Req struct {
     kind int
@@ -136,7 +137,7 @@ func loadAgain(r Req, sm map[string]string, inf []string) (Program, error?) {
         return loadDouble(r.entry, sm, inf)
     }
     mut sink := PcSink{}
-    return load(Manifest{r.entry, "", []string{}, "", "", r.kind != ReqFs, []string{}, if r.kind == ReqFsMutate { 1 } else { 0 }, []string{}, []string{}, NoMod(), inf}, true, sm, PcOff(), mut sink)
+    return load(Manifest{r.entry, "", []string{}, "", "", r.kind != ReqFs && r.kind != ReqFsReachOff, []string{}, if r.kind == ReqFsMutate { 1 } else { 0 }, []string{}, []string{}, NoMod(), inf}, true, sm, PcOff(), mut sink, r.kind == ReqFsReachOff)
 }
 
 // 推論の対象のAPIの名前か（Decodeは型引数が結果にしか現れないので対象でない）

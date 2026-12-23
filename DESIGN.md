@@ -38,11 +38,11 @@ What it gives the user: rejection of unhandled errors, deterministic parallelism
 
 ## 4. The verification net — the density of oracles sets the pace of development
 
-Chosen: a change to the compiler goes in only after passing all of the following: the self-compilation fixed point, golden tests, agreement of observations with and without optimization, comparison against the frozen Zig version, independent oracles (Go, GNU as), and comparison against the formal model in Lean (`scripts/gates.sh --full`). The bootstrap has no seed binary and is built from Zig and source alone.
+Chosen: a change to the compiler goes in only after passing all of the following: the self-compilation fixed point, golden tests, agreement of observations with and without optimization, comparison against the frozen Zig version, independent oracles (Go, GNU as), and comparison against the formal model in Lean (`scripts/gates.sh --level 1`, and `--level 2` when it is merged). The bootstrap has no seed binary and is built from Zig and source alone.
 
 Rejected: an ad hoc net of "write as many tests as you can". Each kind of check in the net has its own independent oracle, and any one of them going off stops the change.
 
-What it gives the user: a compiler kept small (about 160,000 lines) that can be boldly reworked without breaking. The net itself is public, and anyone can run the same checks.
+What it gives the user: a compiler kept small (about 200,000 lines) that can be boldly reworked without breaking. The net itself is public, and anyone can run the same checks.
 
 → Design notes: [minimal](docs/design-notes/minimal.md)
 

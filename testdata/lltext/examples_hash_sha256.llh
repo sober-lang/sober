@@ -1,5 +1,5 @@
-@@full	0fbfb5362de86de6	13056	410108
-@globals	a2925c68159c222b	70	1998
+@@full	514b9af62e6f58e6	13065	410426
+@globals	737278ab86414c88	70	1998
 main.main	d9ef370c548662f2	721	26195
 main.pattern	2c74db59a5e44763	245	8079
 main.repeat	3a7363eb9da3e567	439	13817
@@ -37,7 +37,7 @@ rt.write_all	86bfd44897da62e9	58	1390
 rt.write_fd	50346736cb5c6f69	9	276
 rt.write_file	2426a5f18cf5ccce	75	2065
 sober_entry	745a659157ae2d4d	1863	51851
-std/crypto/sha256.New	ee892a3145adb07f	217	7732
+std/crypto/sha256.New	86a6a646eaa2f150	226	8050
 std/crypto/sha256.Sum	6c63c2c6e4a6402e	1328	43812
 std/crypto/sha256.Sum256	85a3fc189e379c32	135	5014
 std/crypto/sha256.Write	1cec67a22d7c1b45	163	5594

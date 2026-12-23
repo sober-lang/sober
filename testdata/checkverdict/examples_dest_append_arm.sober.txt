@@ -1,0 +1,4 @@
+sober: type error at examples/dest_append_arm.sober:1:1
+  in turnx: the value must not refer to a region that ends here (core rule: block)
+{"errors":[{"msg":"def error"}],"ok":false}
+exit=1

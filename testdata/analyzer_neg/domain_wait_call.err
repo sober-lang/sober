@@ -1,0 +1,1 @@
+testdata/analyzer_neg/domain_wait_call.sober:21:35: error: the body of a domain call (task.Update / task.Read / task.Await and its when:) may have the effect nondet via the call of 'main.look': it runs holding the domain, so it has no effects (no waiting, no io, no other domain, no explicit panic) (Analyzer)

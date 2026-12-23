@@ -1,0 +1,22 @@
+package main
+
+// A lambda kept as a value cannot capture a domain: a mut binding outside the scope would keep it
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type H func(k int) int
+
+func main() {
+    mut out := mut []H{}
+    _, _ = task.Run((s) => {
+        d := task.NewDomain(s, St{n: 5})
+        h := H((k) => task.Read(d, (st St) => st.n) + k)
+        out = append(out, h)
+        0
+    })
+    println(out[0](1))
+}

@@ -1,0 +1,1 @@
+sober: load error at testdata/analyzer_neg/task_neg_deep_chanhandle.sober:45:38: a channel payload cannot hold task.Scope, task.Handle or a channel endpoint (also inside struct fields, union variants, T? or slices) — they stay with the task that owns them. Send the data they are built from

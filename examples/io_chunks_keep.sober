@@ -12,6 +12,7 @@ import "std/os"
 type Keep struct {
     b []byte
     n int
+    held io.Bytes?
 }
 
 // 位置 i の既知のパターン（切片 1 つ目と 2 つ目で必ず違う値になる — 251 は 65536 と互いに素）
@@ -34,17 +35,17 @@ func run(p string) (bool, bool, bool, int, error?) {
     // 逃がす先 3 つ: 外の mut 変数・struct のフィールド・Bytes の値ごと
     mut raw := []byte{}
     mut box := Keep{b: []byte{}, n: 0}
-    mut held := io.Bytes{}
     mut k := 0
     for c <- io.Chunks(f)? {
         if k == 0 {
             raw = io.Raw(c)
             box.b = io.Raw(c)
-            held = c
+            box.held = c
         }
         k += 1
     }
-    return check(raw), check(box.b), check(io.Raw(held)), k, nil
+    h := box.held
+    return check(raw), check(box.b), check(if h != nil { io.Raw(h) } else { []byte{} }), k, nil
 }
 
 func main() int {

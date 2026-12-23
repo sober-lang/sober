@@ -1,0 +1,1 @@
+testdata/analyzer_neg/domain_wait_fn.sober:35:35: error: the body of a domain call (task.Update / task.Read / task.Await and its when:) may have the effect block via the call of 'main.call': it runs holding the domain, so it has no effects (no waiting, no io, no other domain, no explicit panic) (Analyzer)

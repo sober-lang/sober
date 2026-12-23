@@ -1,4 +1,4 @@
-@@full	07c81590ec13aa51	3408	62796
+@@full	b5a54ca011ec8188	3403	62685
 @globals	fdda0f51e95019d2	44	178
 main.main	683a51c298955b23	213	4341
 rt.cat8	d7763d59e08dbc55	20	361
@@ -37,4 +37,4 @@ rt.write_file	7b5c6fea05e73e3e	47	846
 sober_entry	017a210055670993	968	18950
 std/io.WriteStderr	a30e0511039b2566	144	2665
 std/io.WriteStdout	a5a1e5c1ac501de7	144	2665
-std/io.errOf	e0abc0f7d3aac949	134	2354
+std/io.errOf	e1e8e7ebdaf65765	129	2243

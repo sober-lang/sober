@@ -27,7 +27,7 @@ func FieldDesc(k int) int {
     case ESelector: fd6(1, 2, 0, 0, 0, 0)
     case ELambda | KCase: fd6(3, 1, 0, 0, 0, 0)
     case ESwitch: fd6(3, 3, 1, 0, 0, 0)
-    case EBlock | SRet | KBlock | BStruct | BUnion | BError | KPConst | BPanic | TTuple: fd6(3, 0, 0, 0, 0, 0)
+    case EBlock | SRet | KBlock | BStruct | BUnion | BError | KPConst | BPanic | TTuple | ETypeList: fd6(3, 0, 0, 0, 0, 0)
     case EFor: fd6(3, 0, 1, 0, 0, 0)
     case SBind: fd6(4, 0, 3, 0, 0, 0)
     case SAssign: fd6(3, 0, 3, 0, 0, 0)

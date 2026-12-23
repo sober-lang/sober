@@ -4,8 +4,7 @@ import "std/json"
 import "testdata/jsonpkg/model"
 
 func main() {
-    d, err := json.Parse(bytes("{\"id\": 7, \"name\": \"ann\", \"home\": {\"lat\": 35, \"lon\": 139}, \"visits\": [{\"lat\": 1, \"lon\": 2}], \"boss\": {\"id\": 1}}"))
-    if err != nil {
+    d := json.Parse(bytes("{\"id\": 7, \"name\": \"ann\", \"home\": {\"lat\": 35, \"lon\": 139}, \"visits\": [{\"lat\": 1, \"lon\": 2}], \"boss\": {\"id\": 1}}")) catch {
         return
     }
     u, derr := json.Decode[testdata.jsonpkg.model.User](d, json.Root(d))

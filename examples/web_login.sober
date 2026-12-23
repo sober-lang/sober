@@ -4,7 +4,7 @@ package main
 // ユーザーの行はハッシュの隣に世代を持ち、パスワードを変えると世代が進んで、それまでに発行したトークンは全部切れる（他の端末の古い cookie も）。
 // ユーザーの表はdomain（task.NewDomain）に置く: ServeConnのrouteは並行に呼ばれうる（HTTP/2のストリームごとの子task）ので、可変の表を捕獲できない。
 // domainの本体は先に確保した列の要素だけを書く（名前とハッシュのバイト・長さ・世代 — 表を伸ばさない。行の数の上限はmaxUsers）。
-// 後半の客は 2 台の端末（laptop / phone）の代役で、cookie は値として各端末が持つ（レスポンスから http.client.CookieValue で取り出し、次のリクエストの cookies: に載せる）
+// 後半のクライアントは 2 台の端末（laptop / phone）の代役で、cookie は値として各端末が持つ（レスポンスから http.client.CookieValue で取り出し、次のリクエストの cookies: に載せる）
 
 import "std/crypto/password"
 import "std/http"
@@ -170,7 +170,9 @@ func opened(k session.Key, r http.server.Request) (session.Unchecked?, string) {
     u, e := session.Open(k, raw, time.Now())
     if e != nil {
         return nil, switch e {
-            case session.Bad{}: "invalid session: log in"
+            case session.Malformed{}: "invalid session: log in"
+            case session.TagMismatch{}: "invalid session: log in"
+            case session.UnknownVersion{}: "invalid session: log in"
             case session.Expired{}: "session expired: log in again"
         }
     }
@@ -182,10 +184,7 @@ func checked(u session.Unchecked, row Row) (string, string) {
     if !row.found {
         return "", "unknown user: log in"
     }
-    c, es := session.Check(u, row.gen)
-    if es != nil {
-        return "", "session revoked (the password was changed): log in again"
-    }
+    c := session.Check(u, row.gen) catch return "", "session revoked (the password was changed): log in again"
     who, _ := session.Who(c)
     return who, ""
 }
@@ -196,9 +195,14 @@ func logout() http.server.Response {
     return http.server.Response{status: 200, contentType: "text/plain", body: bytes("bye"), cookies: []http.server.SetCookie{c}}
 }
 
-// 保存したハッシュとパスワードの照合（失敗は偽）
+// 保存したハッシュとパスワードの照合。保存した値が読めないときも偽（パスワードの不一致とは別のラベルなので、運用ではここでログに出せる）
 func verifyPw(stored string, pw string) bool {
-    return crypto.password.Verify(stored, pw) catch false
+    ok, e := crypto.password.Verify(stored, pw)
+    return switch e {
+    case nil: ok
+    case crypto.password.MalformedHash{}: false
+    case crypto.password.UnknownScheme{}: false
+    }
 }
 
 // nbの行（task.Readで表の写しを取り、写しの上で探す）
@@ -311,15 +315,15 @@ func serve(l net.Listener, n int) error? {
         }
         users := task.NewDomain(s, u)
         k := session.KeyNew()
-        serveWith(l, n, (r) => route(users, k, r)) catch 1
+        serveWith(l, n, http.server.NewTable(handler: (r) => route(users, k, r))) catch 1
     })
     return e
 }
 
-func serveWith(l net.Listener, n int, rt func(http.server.Request) http.server.Response) (int, error?) {
+func serveWith(l net.Listener, n int, table http.server.Table) (int, error?) {
     mut i := 0
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, rt)?
+        http.server.ServeConn(c, table)?
         i = i + 1
         if i == n {
             break
@@ -328,7 +332,7 @@ func serveWith(l net.Listener, n int, rt func(http.server.Request) http.server.R
     return 0, nil
 }
 
-// --- ここから客（端末の代役） ---
+// --- ここからクライアント（端末の代役） ---
 
 // リクエスト 1 本の結果（レスポンスの行と、Set-Cookie で渡された cookie の値 — 無ければ nil）
 type Reply struct {

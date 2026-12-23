@@ -1,0 +1,51 @@
+package main
+
+// 負例: 9レベル包んだチャネルの端点を、関数から返す
+
+import "std/task"
+
+type S0 struct {
+    v task.Sender[int]
+}
+
+type S1 struct {
+    v S0
+}
+
+type S2 struct {
+    v S1
+}
+
+type S3 struct {
+    v S2
+}
+
+type S4 struct {
+    v S3
+}
+
+type S5 struct {
+    v S4
+}
+
+type S6 struct {
+    v S5
+}
+
+type S7 struct {
+    v S6
+}
+
+type S8 struct {
+    v S7
+}
+
+func mk() S8 {
+    tx, rx := task.NewChannel[int](1)
+    _ = rx
+    return S8{v: S7{v: S6{v: S5{v: S4{v: S3{v: S2{v: S1{v: S0{v: tx}}}}}}}}}
+}
+
+func main() {
+    _ = mk()
+}

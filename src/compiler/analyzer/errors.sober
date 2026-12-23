@@ -212,15 +212,15 @@ func walkFn(az mut Az, fi int) {
     az.er.envCurN = 0
     mut again := true
     mut n := 0
-    while again && n < 16 {
+    while again && lsRound(mut az, n, az.er.envN) {
         az.er.envChanged = false
         az.er.llN = 0
         blockVal(mut az, body)
         again = az.er.envChanged
         n += 1
     }
-    if lsIsFlow(slotGet(mut az, fi)) {
-        addSlot(mut az, az.flowBase + fi, LSet{lo: table.Get(mut az.cand, fi), hi: 0})
+    if lsIsFlow(mut az, slotGet(mut az, fi)) {
+        addSlot(mut az, az.flowBase + fi, lsMk(mut az, table.Get(mut az.cand, fi), 0, 0, 0))
     }
 }
 
@@ -260,7 +260,7 @@ func evList(az mut Az, l desugar.ListRef) LSet {
         return lsNone()
     }
     for i <- iter.Range(0, desugar.LenL(mut az.d, l)) {
-        v = lsOr(v, ev(mut az, nat(mut az, l, i)))
+        v = lsOr(mut az, v, ev(mut az, nat(mut az, l, i)))
     }
     return v
 }
@@ -387,7 +387,7 @@ func ev(az mut Az, e desugar.NodeRef) LSet {
             evElems(mut az, desugar.ListRef(wx.b))
             L := labelOf(mut az, desugar.StrRef(wx.a))
             if az.trySink == 0 {
-                addSlot(mut az, az.cur, lsBit(L))
+                addSlot(mut az, az.cur, lsBit(mut az, L))
             }
             if L != -1 {
                 addSlot(mut az, az.nfn + L, m)
@@ -402,7 +402,7 @@ func ev(az mut Az, e desugar.NodeRef) LSet {
         return if s == -1 { lsNone() } else { readSlot(mut az, s) }
     case ast.EIf:
         ev(mut az, desugar.NodeRef(x.a))
-        return lsOr(blockVal(mut az, desugar.NodeRef(x.b)), elseVal(mut az, desugar.NodeRef(x.c)))
+        return lsOr(mut az, blockVal(mut az, desugar.NodeRef(x.b)), elseVal(mut az, desugar.NodeRef(x.c)))
     case ast.ESwitch:
         return switchVal(mut az, e, x)
     case ast.EBlock:
@@ -505,7 +505,7 @@ func composite(az mut Az, x ast.Node) LSet {
             table.Set(mut az.lit, L, 1)
         }
         evElems(mut az, els)
-        return lsBit(L)
+        return lsBit(mut az, L)
     }
     r := desugar.ResolveType(mut az.d, az.pk, name)
     body := if r.kind == desugar.TopType { desugar.NodeRef(node(mut az, desugar.NodeRef(r.idx)).c) } else { desugar.NodeRef(-1) }
@@ -572,7 +572,7 @@ func callVal(az mut Az, callee desugar.NodeRef, args desugar.ListRef, lhs desuga
     if lhs != -1 && !hole {
         argTo(mut az, fi, 0, lm)
         if (fl & 1) != 0 {
-            extra = lsOr(extra, flowArg(mut az, lhs, lm))
+            extra = lsOr(mut az, extra, flowArg(mut az, lhs, lm))
         }
         j = 1
     }
@@ -586,7 +586,7 @@ func callVal(az mut Az, callee desugar.NodeRef, args desugar.ListRef, lhs desuga
         m := if a == -1 { lm } else { ev(mut az, a) }
         argTo(mut az, fi, j, m)
         if j < PBITS && (fl & (1 << j)) != 0 {
-            extra = lsOr(extra, flowArg(mut az, if a == -1 { lhs } else { a }, m))
+            extra = lsOr(mut az, extra, flowArg(mut az, if a == -1 { lhs } else { a }, m))
         }
         j += 1
     }
@@ -603,7 +603,7 @@ func callVal(az mut Az, callee desugar.NodeRef, args desugar.ListRef, lhs desuga
         return lsNone()
     }
     if fd != -1 {
-        return lsOr(fnSet(mut az, fd), extra)
+        return lsOr(mut az, fnSet(mut az, fd), extra)
     }
     if fi == -2 {
         az.unknown += 1
@@ -617,7 +617,7 @@ func callVal(az mut Az, callee desugar.NodeRef, args desugar.ListRef, lhs desuga
     if fi == -1 || table.Get(mut az.errfn, fi) == 0 {
         return lsNone()
     }
-    return lsOr(fnLabels(mut az, fi), extra)
+    return lsOr(mut az, fnLabels(mut az, fi), extra)
 }
 
 // 節 e が局所の束縛のラムダの名前ならそのラムダの節（新しい順 — 兄弟のスコープの同じ名前は後の束縛。でなければ -1）
@@ -671,7 +671,7 @@ func fnLabels(az mut Az, fi int) LSet {
         // packageをまたぐ呼び出しは宣言を読む（決定E2 — 依存packageの中を解析しない29 節の合成と同じ答えになる。宣言と導出の食い違いは宣言側のpackageで拒否する）
         return declGet(mut az, fi)
     }
-    return lsNoFlow(readSlot(mut az, fi))
+    return lsNoFlow(mut az, readSlot(mut az, fi))
 }
 
 // 関数fiのFlow（packageをまたぐ宣言つきの呼び先は宣言の仮引数の名前 — 決定E2と同じ）
@@ -679,7 +679,7 @@ func flowOf(az mut Az, fi int) int {
     if declHas(mut az, fi) && desugar.FnAt(mut az.d, fi).pkg != desugar.FnAt(mut az.d, az.cur).pkg {
         return table.Get(mut az.dflow, fi)
     }
-    return readSlot(mut az, az.flowBase + fi).lo
+    return lsLo(mut az, readSlot(mut az, az.flowBase + fi))
 }
 
 // Flow の位置の実引数 a（集合 m — ラムダなら本体の値）の失敗のラベル: ラムダは本体の値・名前つき関数はその集合・
@@ -724,7 +724,7 @@ func argTo(az mut Az, fi int, j int, m LSet) {
 func switchVal(az mut Az, e desugar.NodeRef, x ast.Node) LSet {
     subs := desugar.ListRef(x.a)
     S0 := evList(mut az, subs)
-    S := if lsIsFlow(S0) { lsOr(lsNoFlow(S0), lsTop()) } else { S0 }
+    S := if lsIsFlow(mut az, S0) { lsOr(mut az, lsNoFlow(mut az, S0), lsTop()) } else { S0 }
     single := desugar.LenL(mut az.d, subs) == 1
     cs := desugar.ListRef(x.b)
     mut covered := lsNone()
@@ -741,8 +741,8 @@ func switchVal(az mut Az, e desugar.NodeRef, x ast.Node) LSet {
                 if L != -1 {
                     // 多値の subject（`case _, L{…}:` — check の断片外）は列ごとの集合を分けない: 記録は単一の subject だけ
                     isErr = single
-                    covered = lsOr(covered, lsBit(L))
-                    envAdd(mut az, desugar.StrRef(px.a), lsBit(L))
+                    covered = lsOr(mut az, covered, lsBit(mut az, L))
+                    envAdd(mut az, desugar.StrRef(px.a), lsBit(mut az, L))
                     labelFields(mut az, L, desugar.ListRef(px.c))
                 } else {
                     bindTop(mut az, p)
@@ -760,10 +760,10 @@ func switchVal(az mut Az, e desugar.NodeRef, x ast.Node) LSet {
                 }
             }
         }
-        v = lsOr(v, blockVal(mut az, desugar.NodeRef(c.b)))
+        v = lsOr(mut az, v, blockVal(mut az, desugar.NodeRef(c.b)))
     }
     hasDef := x.c != -1
-    v = lsOr(v, blockVal(mut az, desugar.NodeRef(x.c)))
+    v = lsOr(mut az, v, blockVal(mut az, desugar.NodeRef(x.c)))
     if az.rec {
         exhNote(mut az, e)
     }
@@ -786,10 +786,8 @@ func switchVal(az mut Az, e desugar.NodeRef, x ast.Node) LSet {
             }
         }
         table.Push(mut az.sw, int(e))
-        table.Push(mut az.sw, S.lo)
-        table.Push(mut az.sw, S.hi)
-        table.Push(mut az.sw, covered.lo)
-        table.Push(mut az.sw, covered.hi)
+        lsPush(mut az.sw, S)
+        lsPush(mut az.sw, covered)
         table.Push(mut az.sw, if hasDef { 1 } else { 0 })
         table.Push(mut az.swpk, az.pk)
     }
@@ -811,7 +809,7 @@ func labelFields(az mut Az, L int, fps desugar.ListRef) {
             m := if isCause { readSlot(mut az, az.nfn + L) } else { lsNone() }
             envAdd(mut az, desugar.StrRef(fp.a), m)
         } else if A != -1 {
-            envAdd(mut az, desugar.StrRef(node(mut az, sub).a), lsBit(A))
+            envAdd(mut az, desugar.StrRef(node(mut az, sub).a), lsBit(mut az, A))
             labelFields(mut az, A, desugar.ListRef(node(mut az, sub).c))
         } else {
             bindTop(mut az, sub)

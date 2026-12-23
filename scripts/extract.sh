@@ -26,9 +26,11 @@ trap 'rm -rf "$tmp"' EXIT
 # sober-extract・sober-gen: gatesの下（GATES_LEANTOOLS=1）は共有のビルドのフェーズがビルドした — ここでビルドすると、並走するtlsfsmの実行と競合してETXTBSYになる。
 # 単発の実行ではビルドする（Leanのソースが変わった後に古い道具で照合しない）
 if [ "${GATES_LEANTOOLS:-}" != 1 ]; then
-    (cd lean && lake build sober-extract sober-gen > "$tmp/lake.log" 2>&1) || { cat "$tmp/lake.log"; echo "FAIL: lake build sober-extract sober-gen"; exit 1; }
+    scripts/leanbin.sh > "$tmp/lake.log" 2>&1 || { cat "$tmp/lake.log"; echo "FAIL: scripts/leanbin.sh"; exit 1; }
 fi
-extract() { (cd lean && lake env .lake/build/bin/sober-extract "$@"); }
+# Lean の環境: 作業木の lib が新しければそれ、無ければ置き場の鍵の lib（scripts/leanbin.sh --leanpath — 新しい作業木に .lake/build/lib が無くても回る）
+LP=$(scripts/leanbin.sh --leanpath) || { echo "FAIL: extract — scripts/leanbin.sh --leanpath"; exit 1; }
+extract() { (cd lean && LEAN_PATH="$LP" .lake/build/bin/sober-extract "$@"); }
 
 if [ "$mode" = --regen ]; then
     extract > "$GEN_OUT"

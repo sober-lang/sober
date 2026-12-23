@@ -15,7 +15,7 @@ type ProxyRefused error {
 }
 
 // ParseProxy の文字列が http / https の URL（path なし・userinfo なし）でない
-type BadProxy error
+type MalformedProxy error
 
 // 通す proxy（ParseProxy が作る — 封の型。t = proxy の番地と TLS の有無）
 type Proxy struct {
@@ -26,13 +26,13 @@ type Proxy struct {
 type proxySeal struct {
 }
 
-// proxy の URL s（"http://host:port" か "https://host:port" — https なら proxy へも TLS）の Proxy。形が違えば BadProxy
-@errors(BadProxy)
+// proxy の URL s（"http://host:port" か "https://host:port" — https なら proxy へも TLS）の Proxy。形が違えば MalformedProxy
+@errors(MalformedProxy)
 @effects()
 func ParseProxy(s string) (Proxy, error?) {
     t, ok := parseTarget(s)
     if !ok || t.path != "/" {
-        return Proxy{t: badTarget(), seal: proxySeal{}}, BadProxy{}
+        return Proxy{t: badTarget(), seal: proxySeal{}}, MalformedProxy{}
     }
     return Proxy{t: t, seal: proxySeal{}}, nil
 }
@@ -75,7 +75,7 @@ func withProxyAuth(rt via, t target, fs []http.Field) []http.Field {
 }
 
 // 接続 conn（proxy か行き先へ Dial 済み）の上に経路の層を重ねる: proxy への TLS → CONNECT → 行き先への TLS（pa / pb = proxy / 行き先の握手の設定）
-@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, ProxyRefused, BadResponse)
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, ProxyRefused, MalformedProxyResponse)
 @effects(block, io, panic, nondet)
 func setupLink(conn net.Conn, blk []int, rt via, t target, pa internal.hsc.CParams, pb internal.hsc.CParams) error? {
     if rt.proxied && rt.px.tls {
@@ -97,14 +97,14 @@ func setupLink(conn net.Conn, blk []int, rt via, t target, pa internal.hsc.CPara
             st = scan(mut raw, len(raw), st, true, 0)
         }
         if st.hend < 0 || st.bad {
-            return BadResponse{}
+            return MalformedProxyResponse{}
         }
         if st.status < 200 || st.status > 299 {
             return ProxyRefused{status: st.status}
         }
         // トンネルの上で行き先が先に話すことは無い（TLS はクライアントが先）— 頭の後ろのバイトは形の誤り
         if len(raw) > st.hend {
-            return BadResponse{}
+            return MalformedProxyResponse{}
         }
     }
     if t.tls {

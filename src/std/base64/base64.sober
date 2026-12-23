@@ -1,13 +1,16 @@
 package base64
 
 // base64（RFC 4648）の符号化と復号: 標準の字母（RFC 4648 4 節 — 詰め '=' つき）の Encode ⇄ Decode と、URL・ファイル名に安全な字母（RFC 4648 5 節 — '-' '_'・詰めなし）の
-// EncodeUrl ⇄ DecodeUrl。復号は厳格（1 つのバイト列に綴りは 1 つ — 字母の外の文字・空白と改行・余計な詰め・最後の文字の使わない bit が 0 でない綴りは Bad）。
+// EncodeUrl ⇄ DecodeUrl。復号は厳格（1 つのバイト列に綴りは 1 つ — 字母の外の文字・空白と改行・余計な詰め・最後の文字の使わない bit が 0 でない綴りは Malformed）。
 // 表引きと分岐で読むので秘密の値（鍵）の定数時間のパスには使わない（std/cryptoの規律の外）
 
 import "std/iter"
 
-// Decode / DecodeUrl の入力が綴りの規則に合わない（字母の外の文字・長さ・詰めの位置と数・最後の文字の使わない bit が 0 でない — RFC 4648 3.3・3.5）
-type Bad error
+// Decode / DecodeUrl の入力が綴りの規則に合わない（字母の外の文字・長さ・詰めの位置と数・最後の文字の使わない bit が 0 でない — RFC 4648 3.3・3.5）。
+// pos = 規則に合わない最初のバイトの位置（長さの誤りは入力の長さ・使わない bit の誤りは最後の文字）
+type Malformed error {
+    pos int
+}
 
 // b の標準の字母の base64（4 文字ずつ・端は '=' で詰める — Go の base64.StdEncoding.EncodeToString と同じ綴り）
 //
@@ -26,12 +29,12 @@ func EncodeUrl(b []byte) string {
 }
 
 // 標準の字母の base64 の s のバイト列（長さは 4 の倍数・'=' の詰めは端の 1〜2 文字だけ — Encode の綴りだけを受ける）
-@errors(Bad)
+@errors(Malformed)
 @effects()
 func Decode(s string) ([]byte, error?) {
     b := bytes(s)
     if len(b) % 4 != 0 {
-        return []byte{}, Bad{}
+        return []byte{}, Malformed{pos: len(b)}
     }
     mut pad := 0
     while pad < 2 && pad < len(b) && b[len(b) - 1 - pad] == '=' {
@@ -40,26 +43,26 @@ func Decode(s string) ([]byte, error?) {
     n := len(b) - pad
     // 長さが 4 の倍数なので詰めは足りない文字の数ちょうど（"AA==" は 2・"AAA=" は 1）— 残るのは組の 1 文字だけの形（"A===" — 3 つ目の '=' は decode が弾く）
     if n % 4 == 1 {
-        return []byte{}, Bad{}
+        return []byte{}, Malformed{pos: n}
     }
-    out, ok := decode(b[0:n], false)
-    if !ok {
-        return []byte{}, Bad{}
+    out, at := decode(b[0:n], false)
+    if at >= 0 {
+        return []byte{}, Malformed{pos: at}
     }
     return out, nil
 }
 
 // URL・ファイル名に安全な字母の base64 の s のバイト列（詰めの '=' は受けない — EncodeUrl の綴りだけを受ける）
-@errors(Bad)
+@errors(Malformed)
 @effects()
 func DecodeUrl(s string) ([]byte, error?) {
     b := bytes(s)
     if len(b) % 4 == 1 {
-        return []byte{}, Bad{}
+        return []byte{}, Malformed{pos: len(b)}
     }
-    out, ok := decode(b, true)
-    if !ok {
-        return []byte{}, Bad{}
+    out, at := decode(b, true)
+    if at >= 0 {
+        return []byte{}, Malformed{pos: at}
     }
     return out, nil
 }
@@ -96,9 +99,9 @@ func encode(b []byte, alpha []byte, pad bool) []byte {
     return freeze(out)
 }
 
-// 詰めを除いた s（長さを 4 で割った余りは 0・2・3）の中身（第 2 の値 = 綴りが合う。url なら '-' '_' の字母・でなければ '+' '/'）。
+// 詰めを除いた s（長さを 4 で割った余りは 0・2・3）の中身（第 2 の値 = 綴りが合わない最初の位置・合えば -1。url なら '-' '_' の字母・でなければ '+' '/'）。
 // 端の 2 文字は 1 バイト・3 文字は 2 バイトで、最後の文字の使わない bit（4 bit / 2 bit）は 0（RFC 4648 3.5 — 綴りを 1 つに）
-func decode(s []byte, url bool) ([]byte, bool) {
+func decode(s []byte, url bool) ([]byte, int) {
     mut out := mut []byte{}
     full := len(s) / 4
     for g <- iter.Range(0, full) {
@@ -106,7 +109,7 @@ func decode(s []byte, url bool) ([]byte, bool) {
         for k <- iter.Range(0, 4) {
             d := sixBits(int(s[4 * g + k]), url)
             if d < 0 {
-                return []byte{}, false
+                return []byte{}, 4 * g + k
             }
             v = (v << 6) | d
         }
@@ -120,24 +123,24 @@ func decode(s []byte, url bool) ([]byte, bool) {
         for k <- iter.Range(0, rest) {
             d := sixBits(int(s[4 * full + k]), url)
             if d < 0 {
-                return []byte{}, false
+                return []byte{}, 4 * full + k
             }
             v = (v << 6) | d
         }
         if rest == 2 {
             if v & 15 != 0 {
-                return []byte{}, false
+                return []byte{}, len(s) - 1
             }
             out = append(out, byte((v >> 4) & 255))
         } else {
             if v & 3 != 0 {
-                return []byte{}, false
+                return []byte{}, len(s) - 1
             }
             out = append(out, byte((v >> 10) & 255))
             out = append(out, byte((v >> 2) & 255))
         }
     }
-    return freeze(out), true
+    return freeze(out), 0 - 1
 }
 
 // 字母の 1 文字の値（字母の外なら -1 — '=' も外）

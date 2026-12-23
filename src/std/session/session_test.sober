@@ -13,7 +13,9 @@ import "std/time"
 func kind(e error?) int {
     return switch e {
         case nil: 0
-        case Bad{}: 1
+        case Malformed{}: 1
+        case TagMismatch{}: 1
+        case UnknownVersion{}: 1
         case Expired{}: 2
         case Stale{}: 3
     }
@@ -184,7 +186,7 @@ func TestTamper() {
     assert(check(k, base64.EncodeUrl(freeze(x)), t0(), 1) == 1)
 }
 
-// 正しい鍵で封じても版が1でなければBad（形式替えの入口）
+// 正しい鍵で封じても版が1でなければUnknownVersion（形式替えの入口）
 func TestUnknownVersion() {
     k := key1()
     w, _ := base64.DecodeUrl(Seal(Mint(k, "alice", 1, t0(), 60)))
@@ -208,7 +210,7 @@ func TestUnknownVersion() {
     }
 }
 
-// 読めない raw の形は全部 Bad（空・字母の外・詰めの '='・標準の字母・長さ 4k + 1・頭とタグに足りない長さ）
+// 読めない raw の形は全部 Malformed（空・字母の外・詰めの '='・標準の字母・長さ 4k + 1・頭とタグに足りない長さ）
 func TestMalformed() {
     k := key1()
     good := Seal(Mint(k, "alice", 1, t0(), 60))
@@ -239,4 +241,43 @@ func TestZeroClaims() {
     assert(!ok && who == "")
     i, iok := Of(z)
     assert(!iok && i.subject == "" && i.id == "")
+}
+
+func openLabel(k Key, raw string) string {
+    _, e := Open(k, raw, t0())
+    return switch e {
+        case nil: "nil"
+        case Malformed{}: "Malformed"
+        case TagMismatch{}: "TagMismatch"
+        case UnknownVersion{}: "UnknownVersion"
+        case Expired{}: "Expired"
+    }
+}
+
+// Open の断る原因ごとのラベル
+func TestOpenLabels() {
+    k := key1()
+    raw := Seal(Mint(k, "alice", 5, t0(), 60))
+    assert(openLabel(k, raw) == "nil")
+    assert(openLabel(k, "!!") == "Malformed")
+    assert(openLabel(k, "") == "Malformed")
+    // 別の鍵で作ったトークン
+    assert(openLabel(KeyFrom(bytes("fedcba9876543210fedcba9876543210")), raw) == "TagMismatch")
+    // 版のバイトを替えてタグを付け直す（タグは合うが版を知らない）
+    w, _ := base64.DecodeUrl(raw)
+    n := len(w) - tagLen
+    mut body := mut []byte{}
+    for i <- iter.Range(0, n) {
+        body = append(body, if i == 0 { byte(int(w[0]) + 1) } else { w[i] })
+    }
+    b := freeze(body)
+    mut all := mut []byte{}
+    for x <- b {
+        all = append(all, x)
+    }
+    // 封じ直したタグは外へ出すトークンの一部（Mint と同じ祝福）
+    for x <- internal.bless.Bytes(crypto.hmac.Sum256(k.k, b)) {
+        all = append(all, x)
+    }
+    assert(openLabel(k, base64.EncodeUrl(freeze(all))) == "UnknownVersion")
 }

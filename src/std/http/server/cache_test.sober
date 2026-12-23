@@ -1,7 +1,7 @@
 package server
 
 // 認証の源のインターフェースと保存の方針の検査一式（white-box — 非公開のrequest / frameAt / checkField経由の頭）: Cookieの切り出し（RFC 6265 5.4の `; ` 区切り・
-// 前後の空白・`"` の囲み・名前の大文字小文字・`=` の無い組・2本のCookie行）・HeaderとHeaderListが認証のヘッダを読まない・HeaderListの順と小文字の名前・Authorization・Dispatchがルートの
+// 前後の空白・`"` の囲み・名前の大文字小文字・`=` の無い組・2本のCookie行）・HeaderとHeaderListが認証のヘッダを読まない・HeaderListの順と小文字の名前・Authorization・dispatchがルートの
 // cacheをcacheの無いレスポンスにだけコピーする
 
 import "std/http"
@@ -12,9 +12,7 @@ func rq(h string) Request {
     b := bytes(h)
     mut hs := mut []int{}
     f := frameAt(b, 0, 8192, 8192, mut hs)
-    r, e := request(b, f, freeze(hs))
-    assert(e == nil)
-    return r
+    return request(b, f, freeze(hs)) catch panic(InvariantBroken{})
 }
 
 // v が s か（nil は偽）
@@ -70,12 +68,12 @@ func TestHeaderList() {
 // どの行にも一致しないCONNECTは501・asterisk-formはOPTIONSだけ（204。ほかは400）
 func TestUnroutedMethod() {
     rs := []Route{Route{method: "GET", path: "/", handler: (r) => Text("ok"), middleware: []Middleware{}}}
-    assert(Dispatch(NewTable(rs), rq("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")).status == http.NotImplemented)
-    assert(Dispatch(NewTable(rs), rq("GET * HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.BadRequest)
-    assert(Dispatch(NewTable(rs), rq("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NoContent)
-    assert(Dispatch(NewTable(rs), rq("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")).headers == nil)
-    assert(Dispatch(NewTable(rs), rq("POST / HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.MethodNotAllowed)
-    assert(Dispatch(NewTable(rs), rq("GET /x HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
+    assert(dispatch(NewTable(rs), rq("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")).status == http.NotImplemented)
+    assert(dispatch(NewTable(rs), rq("GET * HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.BadRequest)
+    assert(dispatch(NewTable(rs), rq("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NoContent)
+    assert(dispatch(NewTable(rs), rq("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")).headers == nil)
+    assert(dispatch(NewTable(rs), rq("POST / HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.MethodNotAllowed)
+    assert(dispatch(NewTable(rs), rq("GET /x HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
 }
 
 func TestCacheDefault() {
@@ -96,14 +94,14 @@ func TestRouteCache() {
         Route{method: "GET", path: "/b", handler: (r) => Response{status: http.OK, contentType: "", body: []byte{}, cache: NoStore{}}, middleware: []Middleware{}, cache: Fresh{maxAge: 60}},
         Route{method: "GET", path: "/c", handler: (r) => Text("c"), middleware: []Middleware{}},
         Route{method: "GET", path: "/d", handler: (r) => Status(http.NotFound), middleware: []Middleware{}, cache: Fresh{maxAge: 60}}}
-    assert(cacheValue(Dispatch(NewTable(rs), rq("GET /a HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "max-age=60")
-    assert(cacheValue(Dispatch(NewTable(rs), rq("GET /b HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "no-store")
-    assert(cacheValue(Dispatch(NewTable(rs), rq("GET /c HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "private")
+    assert(cacheValue(dispatch(NewTable(rs), rq("GET /a HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "max-age=60")
+    assert(cacheValue(dispatch(NewTable(rs), rq("GET /b HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "no-store")
+    assert(cacheValue(dispatch(NewTable(rs), rq("GET /c HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "private")
     // 404には行の方針をコピーしない
-    assert(cacheValue(Dispatch(NewTable(rs), rq("GET /d HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "private")
+    assert(cacheValue(dispatch(NewTable(rs), rq("GET /d HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "private")
     // Mount はルートの cache を保つ
     m := Mount("/p", rs, []Middleware{})
-    assert(cacheValue(Dispatch(NewTable(m), rq("GET /p/a HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "max-age=60")
+    assert(cacheValue(dispatch(NewTable(m), rq("GET /p/a HTTP/1.1\r\nHost: x\r\n\r\n")).cache) == "max-age=60")
 }
 
 func TestUnstated() {
@@ -112,13 +110,13 @@ func TestUnstated() {
         Route{method: "GET", path: "/u", handler: (r) => Text("u"), middleware: []Middleware{}, cache: Unstated{}},
         Route{method: "GET", path: "/d", handler: (r) => Text("d"), middleware: []Middleware{}},
     }
-    u := Dispatch(NewTable(rs), rq("GET /u HTTP/1.1\r\nHost: x\r\n\r\n"))
+    u := dispatch(NewTable(rs), rq("GET /u HTTP/1.1\r\nHost: x\r\n\r\n"))
     assert(cacheLine(u.cache) == "")
     h := string(respHead(u, true, false, 0)) catch ""
     assert(h == "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\n")
     g := string(respHead(u, true, false, 2)) catch ""
     assert(!strings.Contains(g, "Cache-Control"))
-    d := Dispatch(NewTable(rs), rq("GET /d HTTP/1.1\r\nHost: x\r\n\r\n"))
+    d := dispatch(NewTable(rs), rq("GET /d HTTP/1.1\r\nHost: x\r\n\r\n"))
     assert(string(respHead(d, true, false, 0)) catch "" == "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: private\r\nContent-Length: 1\r\n\r\n")
 }
 

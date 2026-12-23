@@ -1,0 +1,9 @@
+@@full	06e35493e8061471	2318	65391
+@head	ad89a1bc7e9616d4	0	187
+func Decode	9b3d2bf13b45c696	191	6471
+func Encode	401f9e5005ff1cd9	13	627
+func EncodeWith	84b983dd38eaa607	123	4106
+func adler32	dce7836df05e171f	66	2204
+type ChecksumMismatch	dc6d23d43761cf27	1	77
+type MalformedHeader	f31c0f320907958f	1	76
+type Truncated	28284f8427f3ee88	1	70

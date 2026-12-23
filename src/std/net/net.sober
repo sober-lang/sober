@@ -54,7 +54,7 @@ type Listener struct {
     seal netSeal
 }
 
-// 接続（同一性の型 — Listener と同じ規則。Accept / Dial / Serve・tls.Serve の k の仮引数としてだけ生まれる）。
+// 接続（同一性の型 — Listener と同じ規則。Accept / Dial / Serve / Pair・tls.Serve の k の仮引数としてだけ生まれる）。
 // secはTLSの接続の状態（tls.Serveが渡す接続だけが要素を1つ持つ — 平文の接続は空）。Recv / Send / Put / Flushはsecを見てTLSの読み書きへ分ける。
 // 実体はstdの内側（組めるのはstdだけ — 接続の値を偽造できない）
 type Conn = internal.conn.Conn
@@ -64,8 +64,21 @@ type netSeal struct {
 }
 
 // addr の形の誤り。受ける形は "host:port"・"a.b.c.d:port"・"[IPv6]:port"・"[IPv6%zone]:port"（zone はインターフェースの名前か番号）と、Listen だけが受ける ":port" で、port は 0〜65535。
-// 角括弧の無い IPv6 の番地（"::1:80"）は誤り（どこまでがホストか決まらない）
-type Bad error
+// 角括弧の無い IPv6 の番地（"::1:80"）は誤り（どこまでがホストか決まらない）。Listen はホスト名を受けない（数字の番地か ":port"）
+type MalformedAddr error {
+    addr string
+}
+
+// Listen の addr のポートを、ほかのプロセスが使っている（bind か listen の EADDRINUSE）。
+// 同じユーザーの別の Sober のサーバーが使っているときは、この誤りにならず両方が受ける（Listen の SO_REUSEPORT）
+type AddrInUse error {
+    addr string
+}
+
+// Dial の addr のホスト名が DNS の名前の綴りでない（長さが 0 か 253 字を越える・ラベルの長さや文字の規則）。name = 渡したホスト名
+type MalformedHostName error {
+    name string
+}
 
 // addr の番地の sockaddr（IPv4 は sockaddr_in の 16 バイト・IPv6 は sockaddr_in6 の 28 バイト）。
 // 形の誤り・番地の綴りでないホスト（名前・空）・引けない zone は空
@@ -148,19 +161,30 @@ func zoneIndex(zone string) int {
 
 // addr で listen した Listener を 1 回だけ k に渡し（addr の "0.0.0.0:port" は IPv4 だけ・"[::]:port" は IPv6 だけ・ホストを省いた ":port" は両方。SO_REUSEADDR・SO_REUSEPORT・TCP_NODELAY・backlog 65535 — somaxconn へ詰める・Go と同じ）、k が返ったら閉じる。
 // SO_REUSEPORT は Serve のワーカーごとの listener（同じ番地に足す）のため: 同じ uid の別のプロセスも同じ port に bind でき、
-// 接続をカーネルの振り分けで分け合う（同じ番地の 2 つ目の起動は EADDRINUSE で落ちずに黙って一部を受ける・別の uid は bind できない — 安全性ガイド〔docs/guide/security.ja.md〕の「Sober が守らないもの」）
-@errors(Bad, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+// 接続をカーネルの振り分けで分け合う（同じ番地の 2 つ目の起動は AddrInUse にならずに黙って一部を受ける・別の uid は bind できない — 安全性ガイド〔docs/guide/security.ja.md〕の「Sober が守らないもの」）
+@errors(MalformedAddr, AddrInUse, io.Expired, io.Denied, io.Other)
 @effects(block, io, nondet)
 func Listen(addr string, k func(Listener)) error? {
+    fd := ListenOn(addr)?
+    defer internal.conn.CloseFd(fd)
+    k(Listener{fd: fd, seal: netSeal{}})
+    return nil
+}
+
+// Listen の開く所だけ（fd は呼び手が internal.conn.CloseFd で閉じる）。複数の待ち受けを全部開いてから受け始める http.server.Serve のため。
+// std の外からは呼べない（loader が拒否する — 利用者は fd を持たない）
+@errors(MalformedAddr, AddrInUse, io.Expired, io.Denied, io.Other)
+@effects(io, nondet)
+func ListenOn(addr string) (int, error?) {
     if sysDeadline() != 0 {
-        return io.Expired{}
+        return -1, io.Expired{}
     }
     // ホストを省いた ":port" はこのホストの全部の番地（dual-stack: IPv6 の socket で IPV6_V6ONLY = 0。IPv6 の無いカーネルでは IPv4 の 0.0.0.0）
     host, port, _, ok := internal.ip.SplitHostPort(addr)
     dual := ok && host == ""
     sa := if dual { sa6(internal.ip.Parse6("::"), port, 0) } else { sockaddr(addr) }
     if len(sa) == 0 {
-        return Bad{}
+        return -1, MalformedAddr{addr: addr}
     }
     mut fd := internal.conn.ListenFd(sa, if dual { 0 } else { 1 })
     // EAFNOSUPPORT
@@ -168,11 +192,19 @@ func Listen(addr string, k func(Listener)) error? {
         fd = internal.conn.ListenFd(sa4([]byte{0, 0, 0, 0}, port), 1)
     }
     if fd < 0 {
-        return internal.conn.ErrOf(0 - fd)
+        return -1, listenErr(addr, 0 - fd)
     }
-    defer internal.conn.CloseFd(fd)
-    k(Listener{fd: fd, seal: netSeal{}})
-    return nil
+    return fd, nil
+}
+
+// 待ち受けを開く失敗のラベル。socket・setsockopt・bind・listen の errno だけを受けるので、相手の切断や時間切れ（io.Closed・io.Timeout）は無い
+func listenErr(addr string, e int) error {
+    return switch e {
+    case 98: AddrInUse{addr: addr}
+    case 1: io.Denied{}
+    case 13: io.Denied{}
+    default: io.Other{errno: e}
+    }
 }
 
 // fd を Conn にして k に渡し、k が返るか本体が抜けたら閉じる
@@ -184,7 +216,13 @@ func giveConn(fd int, k func(Conn)) {
 // l が bind している port（"…:0" で listen したときの割り当ての読み — getsockname）
 @effects(io)
 func Port(l Listener) int {
-    sa := internal.conn.BoundAddr(l.fd)
+    return PortOn(l.fd)
+}
+
+// ListenOn の fd のポート。std の外からは呼べない（ListenOn と同じ）
+@effects(io)
+func PortOn(fd int) int {
+    sa := internal.conn.BoundAddr(fd)
     return if len(sa) != 16 && len(sa) != 28 { -1 } else { int(sa[2]) * 256 + int(sa[3]) }
 }
 
@@ -214,7 +252,7 @@ func Accept(l Listener, k func(Conn)) error? {
 
 // addr（"a.b.c.d:port"・"[IPv6]:port"・"ホスト名:port"）へ接続した Conn を 1 回だけ k に渡し、k が返ったら閉じる。ホスト名は /etc/hosts と
 // /etc/resolv.conf の nameserver で引いた番地へ順に繋ぐ（最初に繋がった 1 つ。名前の解決は dns.sober）
-@errors(Bad, NoHost, NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@errors(MalformedAddr, MalformedHostName, NoHost, NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, nondet)
 func Dial(addr string, k func(Conn)) error? {
     if sysDeadline() != 0 {
@@ -222,7 +260,7 @@ func Dial(addr string, k func(Conn)) error? {
     }
     host, port, zone, ok := internal.ip.SplitHostPort(addr)
     if !ok || host == "" {
-        return Bad{}
+        return MalformedAddr{addr: addr}
     }
     sa := sockaddr(addr)
     if len(sa) > 0 {
@@ -230,7 +268,7 @@ func Dial(addr string, k func(Conn)) error? {
     }
     // 番地の綴り（角括弧の IPv6）なのに sockaddr にならない = 引けない zone
     if strings.Contains(host, ":") || zone != "" {
-        return Bad{}
+        return MalformedAddr{addr: addr}
     }
     ips := resolveSys(host)?
     // 番地へ順に繋ぐ（最初に繋がった 1 つ — 全部だめなら最後の誤り）
@@ -401,11 +439,12 @@ func Recv(c Conn, k func([]byte)) error? {
             }
         }
         a := internal.conn.Again(n, c.fd, evIn)
+        // Halted: Serveが止まり始めた知らせ（std/http/serverの接続だけに届く）— 相手が閉じたのと同じに終わる
         if a < 0 {
-            return internal.conn.WaitErr(a)
+            return if a == internal.conn.Halted { nil } else { internal.conn.WaitErr(a) }
         }
         if a == 1 && n < 0 {
-            return internal.conn.ErrOf(0 - n)
+            return if n == internal.conn.Halted { nil } else { internal.conn.ErrOf(0 - n) }
         }
         if a == 1 && n == 0 {
             return nil
@@ -511,7 +550,7 @@ func Flush(c Conn) error? {
 
 // lの接続を受けるたびに接続1本 = task 1本でhを走らせる（acceptのループはstdが持つ — ワーカーごとに1本・lと同じ番地にSO_REUSEPORTで足したlistenerで受ける）。hは `func(c net.Conn) error?`
 // （名前つき関数をそのまま — `net.Serve(l, echo, …)`。η 展開 — language.md 25 節）。h の失敗は Serve が吸収する（接続を閉じて続ける — 数えるのは Serve のプールの Ledger の fail・死は died）。admission は名前つきプールのノード 1 つ
-// （天井 = バイト + ワーカー数 × ワーカーごとの作業の分 — 作業の分 = ワーカーで走っているtaskが予約を越えて借りる分）+ 接続ごとの SpawnIn（budget = 接続 1 本の上界・省略時は 64 * task.KB）。
+// （天井 = バイト + ワーカー数 × ワーカーごとの作業の分 — 作業の分 = ワーカーで走っているtaskが予約を越えて借りる分。足した分は入場に使わない）+ 接続ごとの SpawnIn（budget = 接続 1 本の上界・省略時は 64 * task.KB）。
 // 天井のバイトは、conns があれば conns × 2 × (budget + task.Fixed())（task.Fixed() = taskの固定費。本数の天井も conns。2倍のうち1つ分は接続ごとの進行の保証 —
 // 天井は、全部の接続が自分の子〔HTTP/2のストリームなど〕を1本ずつ、接続の予約と同じ大きさで同時に走らせる量を持つ。接続で埋まった天井でも子が入場できる。
 // 余白は接続ごとに取り分けず、天井の中で分け合う）、無ければ根の天井の残りから
@@ -521,7 +560,7 @@ func Flush(c Conn) error? {
 // （Ledger の evicted）。プロセス全体のメモリ上限に入らない接続は、reject の有無に依らず待たせずに断る（reject があれば送って閉じる・shed に数える）。
 // io_uring の経路でない構成（epoll の経路）も同じ形。listener の backlog は根の天井の残りから導いた値に置き直す。
 // task.Ledger() の pools には、このプロセスの Serve の全部（tls.Serve も）の親の節が1行ある（parent が -1・conns = 0）。h の死は Serve の scope が吸収して
-// Serve が閉じる（接続の task の登録簿 — 死んでも出口で閉じる）。Serve が返るのは listener の失敗か、Serve を包む scope の期限（accept の待ちが切れる）— 走っている接続の決着を待ってから。
+// Serve が閉じる（接続の task の登録簿 — 死んでも出口で閉じる）。Serve が返るのは listener の失敗か、Serve を包む scope の期限（accept の待ちが切れる）か、stop が返ったとき — 走っている接続の決着を待ってから。
 // accept の一時的な失敗（fd の上限 EMFILE・ENFILE・カーネルのメモリ ENOBUFS・ENOMEM — 5 ms から2倍ずつ・上限 1 秒待ってから・相手が去った ECONNABORTED — 待たずに）では
 // 返らずに受け直す（Ledger の Serve の行の acceptRetry に数える。資源が尽きた形は、続いた失敗の始まりに stderr へ1行 — 10 秒に1行まで）。
 // listenerの失敗は1つでも全部のループを止める（残りのlistenerをshutdown — 受けていないlistenerに接続が振られて残らないように）: 以後lはlistenしていない。
@@ -531,11 +570,16 @@ func Flush(c Conn) error? {
 // region = 接続の task の region 1 つの上限（既定 128 * task.MB・2 の冪に切り上げ・1 MiB〜512 MiB〔子の task の既定〕の外は panic(arg.OutOfRange)）: 超えると
 // その接続の task の死（RegionExceeded{cause: slot_capacity} — Serve が吸収し Ledger の died が数える）。小さいスロットは既定のスロットを割って深度ごとに 1 本
 // （接続数 × 深度ぶんの VA を減らす — language.md 11 節「接続の task の小さいスロット」）。
+// stop = 返ったら止め始める関数（Serve が立てた task の中で1回呼ぶ。`stop: os.Terminated` はシグナルで・domain を待つラムダは自分の条件で止める）。止め方: listener を
+// 閉じて新しい接続を断り、http.server.ServeConn の接続は、要求を待っているだけなら閉じ、処理中なら最後まで答えてから閉じる（ほかのハンドラの接続は待つ）。
+// drain（task.MS の倍数・既定 8 秒・0 は待たない・負は panic(arg.OutOfRange)）が過ぎたら、残りの接続の io の待ちを切る（走っている計算は止めない）。
+// それから nil を返す。SIGTERM・SIGINT が届いたときは、stop の有無に依らず、os.Terminated で待つ task がいなければ、プロセスの全部の Serve（tls.Serve も）が
+// 同じ段階を踏み、済むか drain が過ぎたらプロセスが終わる（Serve は返らない。終わり方はシグナルの既定の動作と同じ）。2回目のシグナルではすぐ終わる。
 // backlog = 接続の task とその子が列に積んでおける未着手の子の本数（1〜255・外は panic(arg.OutOfRange)・既定 255 — task.Run の backlog: と同じ。観測は task.Ledger() の backlog / backlogYield）
 @errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
 @effects(block, io, panic, nondet)
-func Serve(l Listener, h func(Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?) error? {
-    return internal.conn.Serve(l.fd, h, budget: budget, conns: conns, reject: reject, region: region, backlog: backlog)
+func Serve(l Listener, h func(Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?, stop (func())?, drain int?) error? {
+    return internal.conn.Serve(l.fd, h, budget: budget, conns: conns, reject: reject, region: region, backlog: backlog, stop: stop, drain: drain)
 }
 
 // 受け付けを待っている接続の数（読んだ時点の値）と、その上限

@@ -1,6 +1,6 @@
 package os
 
-// プロセスとOSのAPI: 引数（Args）・子プロセス（Run・RunTo・RunToEnv）・環境変数（Getenv）・ファイルの属性と名前（WriteMode・Mkdir・Rename・Remove・RemoveDir・ModTime）・スリープ（Sleep）・期限（Alarm）・単調時計（Monotonic）
+// プロセスとOSのAPI: 引数（Args）・子プロセス（Run・RunTo・RunToEnv）・環境変数（Getenv）・ファイルの書き足し（AppendFile）・ファイルの属性と名前（WriteMode・Mkdir・Rename・Remove・RemoveDir・ModTime）・スリープ（Sleep・SleepExpired）・停止のシグナルの待ち（Terminated）・期限（Alarm）・単調時計（Monotonic）
 
 import "std/strings"
 import "std/internal/sys"
@@ -43,8 +43,8 @@ func sysEnviron() []byte
 // プロセスの属性（language.md 28 節の追記 — R31）。ファイルシステムの操作は std/io
 
 // プログラムの引数（0番 = プログラム名 — Goのos.Argsと同じ並び）。呼ぶたびに呼び手のregionへコピーする。
-// string は UTF-8 検査済みなので、不正な UTF-8 の引数が 1 つでもあれば全体が strings.BadUtf8（入力次第で起きる = error — language.md 27 節）
-@errors(strings.BadUtf8)
+// string は UTF-8 検査済みなので、不正な UTF-8 の引数が 1 つでもあれば全体が strings.MalformedUtf8（入力次第で起きる = error — language.md 27 節）
+@errors(strings.MalformedUtf8)
 @effects(io)
 func Args() ([]string, error?) {
     // 「各引数のバイト + 0」の連結（C 文字列は 0 を含まないので区切りは曖昧にならない）
@@ -279,7 +279,7 @@ func RemoveDir(path string) error? {
 }
 
 // path の更新時刻（stat(2) の st_mtim — Unix エポック〔1970 年 1 月 1 日 UTC〕からの ns。シンボリックリンクは辿る。開いた File の同じ値は io.Stat の modTime）。
-// 失敗は io の errno のラベル（sober watch の mtime ポーリング・http.Static の Last-Modified）
+// 失敗は io の errno のラベル（sober watch の mtime ポーリング・http.server.Static の Last-Modified）
 @errors(io.NotFound, io.Denied, io.Other)
 @effects(io)
 func ModTime(path string) (int, error?) {
@@ -302,6 +302,29 @@ func Sleep(ms int) {
 func SleepExpired(ms int) bool {
     return sysSleep(if ms < 0 { 0 } else { ms }) == 110
 }
+
+// 停止のリクエスト（SIGTERM か SIGINT）が届くまで待つ。もう届いていればすぐ返る。待っている間に届いたシグナルではプロセスは終わらず、待っている全部の task に返る。
+// 2回目のシグナルでは、いつもすぐ終わる。だれも待っていない時に届いたシグナルは、走っている net.Serve があれば処理中を待ってから（net.Serve の drain:）、
+// 無ければすぐ、プロセスを終わらせる。囲む scope の期限（task.Run の deadline:）が来たときも返る
+@effects(block, io)
+func Terminated() {
+    // 待つ相手はプロセスに1つのeventfd。複製して待つ（epollの経路では、同じfdを同じワーカーの2つのtaskが待てない）
+    fd := sysNetOp(37, 0, 0, 0)
+    if fd < 0 {
+        return
+    }
+    d := internal.sys.Fcntl(fd, internal.sys.F_DUPFD_CLOEXEC, 0)
+    _ = sysWaitFd(d, 1)
+    _ = internal.sys.Close(d)
+    _ = sysNetOp(38, 0, 0, 0)
+}
+
+// rtの停止のリクエスト（op 37 = 待ちに入る → 待つfd・もう届いていれば負・op 38 = 待ちから出る。lower/stopsig.sober）
+@intrinsic("net_op")
+func sysNetOp(op int, fd int, a int, b int) int
+
+@intrinsic("wait_fd")
+func sysWaitFd(fd int, ev int) int
 
 // ms ミリ秒後に SIGALRM でプロセスを終わらせる（既定の動作のまま — 親から見た終了コードは 128 + 14 = 142。setitimer(2) の ITIMER_REAL）。
 // 張り直すと前の期限を置き換え、0 以下で解除する。std/task のプログラムでもどのワーカーに届いてもプロセスごと終わる（試行ごとの期限 — std/quick の fuzz のハング）
@@ -339,9 +362,9 @@ func word(b []byte, at int) int {
     return v
 }
 
-// 環境変数 name の値（無ければ nil — 空の値 `NAME=` は "" で、無いのと区別する）。値が不正な UTF-8 なら strings.BadUtf8
+// 環境変数 name の値（無ければ nil — 空の値 `NAME=` は "" で、無いのと区別する）。値が不正な UTF-8 なら strings.MalformedUtf8
 // （Args と同じ — 入力次第で起きる = error）。同名が複数あれば最初の 1 つ（getenv(3) と同じ）
-@errors(strings.BadUtf8)
+@errors(strings.MalformedUtf8)
 @effects(io)
 func Getenv(name string) (string?, error?) {
     b := sysEnviron()

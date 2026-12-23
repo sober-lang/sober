@@ -622,7 +622,7 @@ func ozDesc(x ast.Node) int {
     case ast.ESelector: 1 + 2 * 8
     case ast.ELambda | ast.KCase: 3 + 8
     case ast.ESwitch: 3 + 3 * 8 + 64
-    case ast.EBlock | ast.SRet | ast.KBlock | ast.BStruct | ast.BUnion | ast.BError | ast.KPConst | ast.TTuple: 3
+    case ast.EBlock | ast.SRet | ast.KBlock | ast.BStruct | ast.BUnion | ast.BError | ast.KPConst | ast.TTuple | ast.ETypeList: 3
     case ast.EFor: if x.b == 1 { 3 + 3 * 64 } else { 3 + 64 }
     case ast.SBind: 4 + 3 * 64
     case ast.SAssign: 3 + 3 * 64

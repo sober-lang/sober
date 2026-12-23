@@ -1,0 +1,154 @@
+package lower
+
+// 名前付き関数型の値のenvの形の表の、束の鍵へ入れる要約
+
+import "desugar"
+import "std/iter"
+
+// 値の位置のクロージャのenvの形の表（closPrep — プログラム全体の値の位置のラムダの捕捉から集める）の要約 [h1, h2]。
+// Fの値を作る・呼ぶ・運ぶpackageの機械語は、この表（Fごとのenvのunionのvariantの並びと語数・クロージャのstructにするか）に依る。
+// 表はpackageの外のラムダで変わるので、束の鍵（bxFlags）へ入れる。表が空なら [0, 0]（クロージャを持たないプログラムの鍵は変わらない）
+func closEnvKey(st mut St) []int {
+    // struct / union の入れ子の上限（SOBER_ENVKEY_FUEL — 開発の口: 小さくすると、尽きた時の要約の経路を例で回せる）
+    fe := lsEnvInt("SOBER_ENVKEY_FUEL")
+    fu := if fe > 0 { fe } else { 8 }
+    mut h1 := 0
+    mut h2 := 0
+    mut x := st.closKs - 1
+    while x >= 0 {
+        k := desugar.HeapGet(mut st.d, x + 1)
+        if k >= 0 {
+            dk := desugar.DeclKey(mut st.d, desugar.NodeRef(k))
+            h1 = ckM1(ckM1(h1, dk[0]), dk[1])
+            h2 = ckM2(ckM2(h2, dk[0]), dk[1])
+        } else {
+            h1 = ckM1(h1, k)
+            h2 = ckM2(h2, k)
+            fh := envFnTyHash(mut st, desugar.HeapGet(mut st.d, x + 4), fu)
+            h1 = ckM1(h1, fh)
+            h2 = ckM2(h2, fh)
+        }
+        h1 = ckM1(h1, desugar.HeapGet(mut st.d, x + 5))
+        h2 = ckM2(h2, desugar.HeapGet(mut st.d, x + 5))
+        ns := closNShapes(mut st, x)
+        h1 = ckM1(h1, ns)
+        h2 = ckM2(h2, ns)
+        for i <- iter.Range(0, ns) {
+            s := closShapeAt(mut st, x, i)
+            h1 = ckM1(h1, lenL(mut st, s))
+            h2 = ckM2(h2, lenL(mut st, s))
+            for j <- iter.Range(0, lenL(mut st, s)) {
+                th := envTyHash(mut st, latI(mut st, s, j), fu)
+                h1 = ckM1(h1, th)
+                h2 = ckM2(h2, th)
+            }
+        }
+        x = desugar.HeapGet(mut st.d, x) - 1
+    }
+    return []int{h1, h2}
+}
+
+// 型tの、読み込みの順に依らない要約（typeKey と同じ区別に、struct / union の値の形を足したもの）。fuel = struct / union の入れ子の上限（再帰型の止め —
+// 型の循環は struct / union を必ず通るので、そこでだけ減らす。尽きたら宣言の要約で代える）
+func envTyHash(st mut St, t int, fuel int) int {
+    k := desugar.HeapGet(mut st.d, t)
+    mut h := ckM1(CK_S1, k)
+    switch k {
+    case TNamed:
+        dk := desugar.DeclKey(mut st.d, hgetN(mut st, t + 2))
+        h = ckM1(ckM1(h, dk[0]), dk[1])
+    case TStruct | TUnion:
+        info := desugar.HeapGet(mut st.d, t + 1)
+        if desugar.HeapGet(mut st.d, info + SI_DECL) == -1 {
+            h = ckM1(h, -1)
+        } else {
+            h = ckM1(h, bxStrHash(mut st, desugar.HeapGet(mut st.d, info + SI_KEY)))
+            h = ckM1(h, envLayoutHash(mut st, k, info, fuel))
+        }
+    case TOpt:
+        h = ckM1(h, envTyHash(mut st, desugar.HeapGet(mut st.d, t + 1), fuel))
+    case TSlice:
+        h = ckM1(ckM1(ckM1(h, desugar.HeapGet(mut st.d, t + 2)), desugar.HeapGet(mut st.d, t + 3)), envElemHash(mut st, desugar.HeapGet(mut st.d, t + 1)))
+    case TMap:
+        h = ckM1(ckM1(ckM1(h, desugar.HeapGet(mut st.d, t + 3)), envElemHash(mut st, desugar.HeapGet(mut st.d, t + 1))), envElemHash(mut st, desugar.HeapGet(mut st.d, t + 2)))
+    case TFnv | TFunc:
+        nm := desugar.HeapGet(mut st.d, t + 3)
+        h = ckM1(h, desugar.HeapGet(mut st.d, t + 2))
+        if nm != 0 {
+            // 名前付き関数型は名前で決まる（値の形 = 表の記録で、表は全体で鍵に入る）
+            dk := desugar.DeclKey(mut st.d, desugar.NodeRef(nm - 1))
+            h = ckM1(ckM1(h, dk[0]), dk[1])
+        } else {
+            h = ckM1(h, envFnTyHash(mut st, desugar.HeapGet(mut st.d, t + 1), fuel))
+        }
+    case TMulti:
+        h = ckM1(h, -2)
+    default:
+        h = ckM1(h, 0)
+    }
+    return h
+}
+
+// sliceとmapの要素の型の要約: 要素はヒープにあって環境の語数と並びに入らないので、struct / union は名前（型表のキーの綴り — インスタンスの
+// 型引数を含む）だけで表す（要素のstructに欄を足しても、表の要約は変わらない）。要素を読む機械語は、要素の型を知る関数（main・総称の実体）の側にある
+func envElemHash(st mut St, t int) int {
+    k := desugar.HeapGet(mut st.d, t)
+    mut h := ckM1(CK_S1, k)
+    if k == TStruct || k == TUnion {
+        info := desugar.HeapGet(mut st.d, t + 1)
+        h = ckM1(h, if desugar.HeapGet(mut st.d, info + SI_DECL) == -1 { -1 } else { bxStrHash(mut st, desugar.HeapGet(mut st.d, info + SI_KEY)) })
+    } else if k == TSlice || k == TMap || k == TOpt {
+        h = ckM1(ckM1(h, envElemHash(mut st, desugar.HeapGet(mut st.d, t + 1))), if k == TMap { envElemHash(mut st, desugar.HeapGet(mut st.d, t + 2)) } else { 0 })
+    } else {
+        h = ckM1(h, envTyHash(mut st, t, 1))
+    }
+    return h
+}
+
+// struct / union の値の形の要約: 語数と、欄ごと（unionはvariantのタグごと）の語の位置と型の要約。値の語数と並びはこれで決まり、
+// 同じpackageのほかの宣言には依らない（mainに関数や型を足しても変わらない）。レイアウトが済んでいない型と、入れ子が深くて fuel が
+// 尽きた型は、たどれなかった印・語数・宣言の本体の要約で代える（欄が変われば変わる — 外れる側）
+func envLayoutHash(st mut St, k int, info int, fuel int) int {
+    if fuel <= 1 || desugar.HeapGet(mut st.d, info + SI_STATE) != LDone {
+        // 欄の型を全部たどれなかった印と、語数と、宣言の本体の要約（欄の追加・型の変更・順の入れ替えで必ず変わる）。インスタンスの型引数は型表のキーの側にある
+        mut h := ckM1(ckM1(CK_S1, -4), desugar.HeapGet(mut st.d, info + SI_WORDS))
+        d := desugar.HeapGet(mut st.d, info + SI_DECL)
+        if d >= 0 {
+            for w <- desugar.DeclBodyKey(mut st.d, desugar.NodeRef(d)) {
+                h = ckM1(h, w)
+            }
+        }
+        return h
+    }
+    mut h := ckM1(CK_S1, desugar.HeapGet(mut st.d, info + SI_WORDS))
+    fs := hgetL(mut st, info + SI_FIELDS)
+    h = ckM1(h, lenL(mut st, fs))
+    for i <- iter.Range(0, lenL(mut st, fs)) {
+        f := latI(mut st, fs, i)
+        if k == TStruct {
+            h = ckM1(ckM1(h, desugar.HeapGet(mut st.d, f + 2)), envTyHash(mut st, desugar.HeapGet(mut st.d, f + 1), fuel - 1))
+        } else {
+            h = ckM1(h, desugar.HeapGet(mut st.d, f + 1))
+            vfs := hgetL(mut st, f + 2)
+            h = ckM1(h, lenL(mut st, vfs))
+            for j <- iter.Range(0, lenL(mut st, vfs)) {
+                g := latI(mut st, vfs, j)
+                h = ckM1(ckM1(h, desugar.HeapGet(mut st.d, g + 2)), envTyHash(mut st, desugar.HeapGet(mut st.d, g + 1), fuel - 1))
+            }
+        }
+    }
+    return h
+}
+
+// 関数型（FnType: 仮引数の型の列・結果の型の列）の要約
+func envFnTyHash(st mut St, ft int, fuel int) int {
+    mut h := ckM1(CK_S1, 0 - 3)
+    for side <- iter.Range(0, 2) {
+        l := hgetL(mut st, ft + side)
+        h = ckM1(h, lenL(mut st, l))
+        for i <- iter.Range(0, lenL(mut st, l)) {
+            h = ckM1(h, envTyHash(mut st, latI(mut st, l, i), fuel))
+        }
+    }
+    return h
+}

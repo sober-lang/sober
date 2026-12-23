@@ -23,8 +23,11 @@ const ivSize = 16
 const hdrSize = 13
 const padWindow = 256
 
-// 鍵が合わない・暗号の専用命令が無い
-type BadKey error
+// MAC の算法の番号が MacSha1・MacSha256 のどちらでもない
+type UnknownMac error
+
+// MAC の鍵の長さが MacSize(alg) でない（AES の鍵の長さは crypto.aescbc.WrongKeyLength）
+type WrongKeyLength error
 
 // 断片の形・埋め草・MAC のどれかが合わない（区別しない）
 type BadMac error
@@ -33,7 +36,7 @@ type BadMac error
 type Keys struct {
     alg int
     mac []byte @secret
-    aes crypto.aescbc.Key
+    aes crypto.aescbc.Key? // nil = 作れなかった鍵（Newの失敗）
 }
 
 // MAC の長さ（SHA-1 は 20・SHA-256 は 32）
@@ -42,19 +45,22 @@ func MacSize(alg int) int {
 }
 
 // 1 方向の鍵（mac = MAC の鍵〔MacSize(alg) バイト〕・key = AES-128 の鍵）
-@errors(BadKey)
+@errors(UnknownMac, WrongKeyLength, crypto.aescbc.NoHardware, crypto.aescbc.WrongKeyLength)
 @secret(mac, key)
 @effects(!io, !block, !nondet)
 func New(alg int, mac []byte, key []byte) (Keys, error?) {
-    if (alg != MacSha1 && alg != MacSha256) || len(mac) != MacSize(alg) {
-        return Keys{alg: 0, mac: []byte{}, aes: crypto.aescbc.Key{tbl: []byte{}}}, BadKey{}
+    if alg != MacSha1 && alg != MacSha256 {
+        return Keys{alg: 0, mac: []byte{}, aes: nil}, UnknownMac{}
     }
-    a := crypto.aescbc.Prepare(key) catch return Keys{alg: 0, mac: []byte{}, aes: crypto.aescbc.Key{tbl: []byte{}}}, BadKey{}
+    if len(mac) != MacSize(alg) {
+        return Keys{alg: 0, mac: []byte{}, aes: nil}, WrongKeyLength{}
+    }
+    a := crypto.aescbc.Prepare(key)?
     return Keys{alg: alg, mac: mac, aes: a}, nil
 }
 
 // 平文 pt の断片（iv = 明示の IV〔予測できない値 — 呼び手が記録ごとに作る〕）。断片は相手へ送る値なので公開（@bless — aesgcm.SealTo と同じ）
-@errors(BadMac)
+@errors(BadMac, crypto.aescbc.WrongIvLength, crypto.aescbc.NotBlockAligned)
 @bless
 @effects(!io, !block, !nondet)
 func Seal(k Keys, seq int, typ int, ver int, iv []byte, pt []byte) ([]byte, error?) {
@@ -70,7 +76,11 @@ func Seal(k Keys, seq int, typ int, ver int, iv []byte, pt []byte) ([]byte, erro
     for i <- iter.Range(0, padv + 1) {
         body = append(body, byte(padv))
     }
-    ct := crypto.aescbc.Encrypt(k.aes, iv, freeze(body)) catch return []byte{}, BadMac{}
+    aes := k.aes
+    if aes == nil {
+        return []byte{}, BadMac{}
+    }
+    ct := crypto.aescbc.Encrypt(aes, iv, freeze(body))?
     return cat(iv, ct), nil
 }
 
@@ -83,7 +93,11 @@ func Open(k Keys, seq int, typ int, ver int, frag []byte) ([]byte, error?) {
     if l < 16 || l % 16 != 0 || l < ml + 1 {
         return []byte{}, BadMac{}
     }
-    p := crypto.aescbc.DecryptAt(k.aes, head(frag, ivSize), frag, ivSize, l) catch return []byte{}, BadMac{}
+    aes := k.aes
+    if aes == nil {
+        return []byte{}, BadMac{}
+    }
+    p := crypto.aescbc.DecryptAt(aes, head(frag, ivSize), frag, ivSize, l) catch return []byte{}, BadMac{}
     // 埋め草（末尾の窓 — 埋め草の長さ pad + 1 の中の全バイトが pad）
     pad := int(p[l - 1])
     mut good := leMask(pad + 1 + ml, l)
@@ -120,7 +134,7 @@ func Open(k Keys, seq int, typ int, ver int, frag []byte) ([]byte, error?) {
 }
 
 // encrypt_then_mac の断片（IV ‖ CBC(平文 ‖ 埋め草) ‖ MAC — 公開）
-@errors(BadMac)
+@errors(BadMac, crypto.aescbc.WrongIvLength, crypto.aescbc.NotBlockAligned)
 @bless
 @effects(!io, !block, !nondet)
 func SealEtm(k Keys, seq int, typ int, ver int, iv []byte, pt []byte) ([]byte, error?) {
@@ -132,7 +146,11 @@ func SealEtm(k Keys, seq int, typ int, ver int, iv []byte, pt []byte) ([]byte, e
     for i <- iter.Range(0, padv + 1) {
         body = append(body, byte(padv))
     }
-    ct := crypto.aescbc.Encrypt(k.aes, iv, freeze(body)) catch return []byte{}, BadMac{}
+    aes := k.aes
+    if aes == nil {
+        return []byte{}, BadMac{}
+    }
+    ct := crypto.aescbc.Encrypt(aes, iv, freeze(body))?
     c := cat(iv, ct)
     return cat(c, hmacPub(k.alg, k.mac, header(seq, typ, ver, len(c)), c)), nil
 }
@@ -152,7 +170,11 @@ func OpenEtm(k Keys, seq int, typ int, ver int, frag []byte) ([]byte, error?) {
     if !crypto.Equal(want, tail(frag, c)) {
         return []byte{}, BadMac{}
     }
-    p := crypto.aescbc.DecryptAt(k.aes, head(frag, ivSize), frag, ivSize, l) catch return []byte{}, BadMac{}
+    aes := k.aes
+    if aes == nil {
+        return []byte{}, BadMac{}
+    }
+    p := crypto.aescbc.DecryptAt(aes, head(frag, ivSize), frag, ivSize, l) catch return []byte{}, BadMac{}
     // MAC が合った後の埋め草は相手が作った値（秘密の面が無い）
     pad := internal.bless.Int(int(p[l - 1]))
     if pad + 1 > l {

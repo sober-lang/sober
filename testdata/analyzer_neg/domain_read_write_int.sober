@@ -1,0 +1,27 @@
+package main
+
+// 負例: 状態の別名を通して、数値を書く（メモリは壊れないが、Readは状態を変えない）
+
+import "std/task"
+
+type Buf struct {
+    items mut []string
+    n int
+}
+
+type Num struct {
+    xs mut []int
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Buf{items: mut []string{"a", "b"}, n: 1})
+        c := task.NewDomain(s, Num{xs: mut []int{1, 2}})
+        task.Read(d, (st Buf) => 0) + task.Read(c, (st Num) => {
+            ys := st.xs
+            ys[0] += 1
+            ys[0]
+        })
+    })
+    println(r, e == nil)
+}

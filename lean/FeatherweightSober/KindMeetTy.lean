@@ -420,7 +420,7 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
       | copyTo a2 _ r2 rb2 c2 =>
         obtain ⟨T, -, e1, e2, r⟩ := ihe a1 a2 hs hE.2 hΓ hΛ
         subst e1 e2
-        exact ⟨t₀, hE.1, rfl, rfl, .copyTo r hk (H.jumpRel r1 r2) (H.regionsBelow rb1 rb2) (H.chanFree c1 c2)⟩
+        exact ⟨t₀, hE.1, rfl, rfl, .copyTo r hk (H.jumpRel r1 r2) (H.regionsBelow rb1 rb2) (H.argFree c1 c2)⟩
   | jump n t₀ e ihe =>
     intro f b d Γ Λ t1 t2 h1 h2 hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf, Bool.and_eq_true] at hs hE
@@ -453,9 +453,9 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
         have wε := H.wm hE.1.2
         refine ⟨.union t₀ (.union .unit ((ε₀.tsubst (Kind.idArgs m)).relocR (d - 1))),
           by simp [Ty.tvWf, Ty.tvWf_relocR, hE.1.1, wε], ?_, ?_, ?_⟩
-        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.K1 wε), H.comp1]
-        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.K2 wε), H.comp2]
-        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.Km wε), H.compm]
+        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm (Ty.payFree_of_chanFree hcm) (H.K1 wε), H.comp1]
+        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm (Ty.payFree_of_chanFree hcm) (H.K2 wε), H.comp2]
+        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm (Ty.payFree_of_chanFree hcm) (H.Km wε), H.compm]
           exact .scope r (H.jumpRel r1 r2) (H.regionsBelow rb1 rb2) hmm hcm bd1
   | loc _ _ => intro f b d Γ Λ t1 t2 h1 h2 hs _ _ _; simp [Expr.src] at hs
   | slicev _ _ _ _ => intro f b d Γ Λ t1 t2 h1 h2 hs _ _ _; simp [Expr.src] at hs
@@ -505,7 +505,7 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
         obtain ⟨T, w, e1, e2, r⟩ := ihe a1 a2 hs hE hΓ hΛ
         subst e1 e2
         exact ⟨.ref mu _ T, by simpa [Ty.tvWf] using w, rfl, rfl,
-          .allocAt r (H.regionsBelow rb1 rb2) br1 rd1 (fun h => H.mutFree (mf1 h) (mf2 h)) (H.chanFree cf1 cf2)⟩
+          .allocAt r (H.regionsBelow rb1 rb2) br1 rd1 (fun h => H.mutFree (mf1 h) (mf2 h)) (H.argFree cf1 cf2)⟩
   | freeze e ihe =>
     intro f b d Γ Λ t1 t2 h1 h2 hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf] at hs hE
@@ -579,7 +579,7 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
       cases h2 with
       | mksliceAt rb2 _ _ mf2 cf2 =>
         exact ⟨.slice mu r t₀, by simpa [Ty.tvWf] using hE, rfl, rfl,
-          .mksliceAt (H.regionsBelow rb1 rb2) bd1 rd1 (fun h => H.mutFree (mf1 h) (mf2 h)) (H.chanFree cf1 cf2)⟩
+          .mksliceAt (H.regionsBelow rb1 rb2) bd1 rd1 (fun h => H.mutFree (mf1 h) (mf2 h)) (H.argFree cf1 cf2)⟩
   | fconv op e ihe =>
     intro f b d Γ Λ t1 t2 h1 h2 hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf] at hs hE
@@ -850,7 +850,7 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
         obtain ⟨rfl, rfl⟩ := hx2
         exact ⟨.map mu r (.prod K (.opt X)), by simpa [Ty.tvWf] using hE, rfl, rfl,
           .mkmapAt (H.keyOk ko1 ko2) (H.regionsBelow (A := .prod K (.opt X)) rb1 rb2) bd1 rd1
-            (fun h => H.mutFree (A := .prod K (.opt X)) (mf1 h) (mf2 h)) (H.chanFree (A := .prod K (.opt X)) cf1 cf2)⟩
+            (fun h => H.mutFree (A := .prod K (.opt X)) (mf1 h) (mf2 h)) (H.argFree (A := .prod K (.opt X)) cf1 cf2)⟩
   | newchan rc t₀ =>
     intro f b d Γ Λ t1 t2 h1 h2 _ hE _ _
     simp only [Expr.tvWf] at hE
@@ -863,11 +863,11 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
     intro f b d Γ Λ t1 t2 h1 h2 _ hE _ _
     simp only [Expr.tvWf] at hE
     cases h1 with
-    | newch br1 rd1 cp1 mf1 cf1 rb1 =>
+    | newch br1 rd1 cp1 mf1 cf1 rb1 hb1 =>
       cases h2 with
-      | newch _ _ _ mf2 cf2 rb2 =>
+      | newch _ _ _ mf2 cf2 rb2 hb2 =>
         exact ⟨.prod (.own .tx r t₀) (.own .rx r t₀), by simp [Ty.tvWf, hE], rfl, rfl,
-          .newch br1 rd1 cp1 (H.mutFree mf1 mf2) (H.chanFree cf1 cf2) (H.regionsBelow rb1 rb2)⟩
+          .newch br1 rd1 cp1 (H.mutFree mf1 mf2) (H.payFree cf1 cf2) (H.regionsBelow rb1 rb2) (H.homesBelow hb1 hb2)⟩
   | epV _ _ _ _ => intro f b d Γ Λ t1 t2 h1 h2 hs _ _ _; simp [Expr.src] at hs
   | domV _ _ _ => intro f b d Γ Λ t1 t2 h1 h2 hs _ _ _; simp [Expr.src] at hs
   | par a c iha ihc =>
@@ -980,12 +980,12 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
         obtain ⟨-, -, rfl⟩ := ec2
         simp only [Ty.tvWf] at wc
         have hmm := H.mutFree mf1 mf2
-        have hcm := H.chanFree cf1 cf2
+        have hcm := H.payFree cf1 cf2
         have wX := H.wm wc
-        refine ⟨.opt ((X.tsubst (Kind.idArgs m)).relocR (d - 1)), by simpa [Ty.tvWf, Ty.tvWf_relocR] using wX, ?_, ?_, ?_⟩
-        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.K1 wX), H.comp1]
-        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.K2 wX), H.comp2]
-        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.Km wX), H.compm]
+        refine ⟨.opt ((X.tsubst (Kind.idArgs m)).relocD (d - 1)), by simpa [Ty.tvWf, Ty.tvWf_relocD] using wX, ?_, ?_, ?_⟩
+        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocD _ hmm hcm (H.K1 wX), H.comp1]
+        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocD _ hmm hcm (H.K2 wX), H.comp2]
+        · simp only [Ty.tsubst]; rw [← Ty.tsubst_relocD _ hmm hcm (H.Km wX), H.compm]
           exact .recvE rc hmm hcm
       | recv c2 =>
         obtain ⟨Tc, -, ec1, ec2, -⟩ := ihc c1 c2 hs hE hΓ hΛ
@@ -1005,11 +1005,11 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
     intro f b d Γ Λ t1 t2 h1 h2 hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf, Bool.and_eq_true] at hs hE
     cases h1 with
-    | dnewE br1 rd1 i1 p1 =>
+    | dnewE br1 rd1 i1 p1 hb1 =>
       cases h2 with
-      | dnewE _ _ i2 p2 =>
+      | dnewE _ _ i2 p2 hb2 =>
         obtain ⟨Ti, wi, rfl, rfl, ri⟩ := ihi i1 i2 hs hE.2 hΓ hΛ
-        exact ⟨.dom r t₀, by simpa [Ty.tvWf] using hE.1, rfl, rfl, .dnewE br1 rd1 ri (H.payOk wi hE.1 p1 p2)⟩
+        exact ⟨.dom r t₀, by simpa [Ty.tvWf] using hE.1, rfl, rfl, .dnewE br1 rd1 ri (H.payOk wi hE.1 p1 p2) (H.homesBelow hb1 hb2)⟩
   | denter t₀ e ihe =>
     intro f b d Γ Λ t1 t2 h1 h2 hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf, Bool.and_eq_true] at hs hE
@@ -1023,12 +1023,12 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
         simp only [Ty.tsubst] at ra
         rw [H.inj2 ex ea2.2] at ra
         have hmm := H.mutFree mf1 mf2
-        have hcm := H.chanFree cf1 cf2
+        have hcm := H.payFree cf1 cf2
         have wX := H.wm hE.1
-        refine ⟨(t₀.tsubst (Kind.idArgs m)).relocR (d - 1), by rw [Ty.tvWf_relocR]; exact wX, ?_, ?_, ?_⟩
-        · rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.K1 wX), H.comp1]
-        · rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.K2 wX), H.comp2]
-        · rw [← Ty.tsubst_relocR_mc _ hmm hcm (H.Km wX), H.compm]
+        refine ⟨(t₀.tsubst (Kind.idArgs m)).relocD (d - 1), by rw [Ty.tvWf_relocD]; exact wX, ?_, ?_, ?_⟩
+        · rw [← Ty.tsubst_relocD _ hmm hcm (H.K1 wX), H.comp1]
+        · rw [← Ty.tsubst_relocD _ hmm hcm (H.K2 wX), H.comp2]
+        · rw [← Ty.tsubst_relocD _ hmm hcm (H.Km wX), H.compm]
           exact .denterE ra bd1 hmm hcm
   | dexit e v ihe ihv =>
     intro f b d Γ Λ t1 t2 h1 h2 hs hE hΓ hΛ
@@ -1202,7 +1202,7 @@ theorem meet_typing {k1 k2 m : List Kind} (H : MeetK k1 k2 m) {Δ : Defs} (hΔ :
             ((((Ty.prod Tt (.opt E0)).tsubst (Kind.idArgs m)).relocR ρs).tsubst (Kind.idArgs k)) =
               ((Ty.prod Tt (.opt E0)).tsubst (Kind.idArgs k)).relocR ρs := by
           intro k Kk ck
-          rw [← Ty.tsubst_relocR_mc _ hmm hcm (Kk wPm), ck]
+          rw [← Ty.tsubst_relocR_mc _ hmm (Ty.payFree_of_chanFree hcm) (Kk wPm), ck]
         rw [List.map_cons, List.map_nil, Ty.rehome_tsubst Ta (H.Km wa)] at rb
         refine ⟨.own .task ρs (((Ty.prod Tt (.opt E0)).tsubst (Kind.idArgs m)).relocR ρs),
           by simp [Ty.tvWf, Ty.tvWf_relocR, wPm], ?_, ?_, ?_⟩

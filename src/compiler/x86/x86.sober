@@ -883,7 +883,7 @@ func PalignrXXI(c mut table.Table[byte], x int, y int, imm int) {
     put(mut c, imm & 255)
 }
 
-// aesenc x, y（AESの1ラウンド — AES-NIのCPUだけ。std/crypto/aesgcmで使用）— 66 [REX] 0F 38 DC /r
+// aesenc x, y（AESの1ラウンド — AES-NIのCPUだけ。std/internal/aeadとstd/crypto/aescbcで使用）— 66 [REX] 0F 38 DC /r
 func AesencXX(c mut table.Table[byte], x int, y int) {
     sse38(mut c, 0xdc, x, y)
 }

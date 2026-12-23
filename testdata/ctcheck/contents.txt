@@ -1,20 +1,53 @@
-# 中身を読む比べの本数の表（scripts/ctcls.ts — 条件分岐の比べのオペランドの葉に、1バイトの読み〔byte〕か、番地 + 変数の添字の先の語の読み〔elem — rt の大域の表を除く〕がある比べのうち、
-# 値の範囲で結果が決まらない比べの数）。ctcheck は、照合する関数ごとの本数がこの表の数を越えたら赤（表に無い関数は 0）。行 = <関数> <本数> <種類と理由>
+# 中身を読む比べの本数の表（scripts/ctcls.ts — 条件分岐の比べのオペランドの葉に、1バイトの読み〔byte〕か、番地 + 変数の添字の先の語の読み〔elem — rt の管理の表とその記述子の欄を除く〕がある比べのうち、
+# 値の範囲で結果が決まらない比べの数）。照合するIRは関数の展開の直後（展開で呼び手に入った呼び先の比べも数える）。ctcheck は、照合する関数ごとの本数がこの表の数を越えたら赤（表に無い関数は 0）。行 = <関数> <本数> <種類と理由>
 # 種類: (a) 公開の値の読み・(b) どの入力でも同じ向き（範囲を道具が追えない分）・(c) 秘密のバイトで向きが変わりうるが許す比べ（許す理由を行に書く）
+# 「型タグ×N」= (a) rt.err_relocate の展開。region を出るときに、戻すエラー値を型で分けて中のポインタを再配置する（比べるのはエラー値の型。鍵やデータの中身ではない）
+# 「phiから分岐へ」= 短絡評価（&& と ||）の値をブロックの引数で受けていた分岐が、展開の直後のIRでは比べの直接の分岐になった形（比べの値と理由は展開の前と同じ）
+@main.negDescRead 1 負例（構造体の欄から読んだ列の番地の先の読み — rt の記述子の欄の読みと同じ形だが根が rt の大域でない。1以上であること）
 @main.negEqEarly 1 負例（a[i] != b[i] — 1以上であること）
-@std/crypto/password.argon2idKey 1 (c) 許す理由: Argon2id の後半の仕様どおりのデータ依存の参照。参照のワードを bless.Int で公開にしてから使う（lanes = 1 なら向きは常に同じ）
+@main.negEqInl 1 負例（展開される呼び先 negDiffAt の中の a[i] == b[i] — 展開の後のIRでだけ見える。1以上であること）
+@std/crypto/aescbc.DecryptAt 4 型タグ×4
+@std/crypto/aescbc.Encrypt 4 型タグ×4
+@std/crypto/hkdf.Expand 4 型タグ×4
+@std/crypto/password.Argon2id 4 型タグ×4
+@std/crypto/password.Pbkdf2 4 型タグ×4
+@std/crypto/rsa.pssEncode 4 型タグ×4
+@std/crypto/rsa.SignPKCS1v15 6 型タグ×6
+@std/crypto/rsa.SignPSS 6 型タグ×6
+@std/internal/cbcrec.New 6 型タグ×6
+@std/internal/cbcrec.Seal 4 型タグ×4
+@std/internal/cbcrec.SealEtm 4 型タグ×4
+@std/internal/hs.certificateVerify 6 型タグ×6
+@std/internal/pgwire.ScramStart 2 型タグ×2
+@std/internal/rec12.Open 10 型タグ×10
+@std/internal/aead.GcmOpenAtInto 1 (c) 許す理由: crypto.Equal（crypto/ct.sober:28）の展開。タグの照合の最後の1回の判定 d == 0（ループの中に分岐は無い・結果は相手に見える）
+@std/internal/aead.ChaChaOpenAt 1 (c) 許す理由: crypto.Equal の展開。タグの照合の最後の1回の判定
+@std/crypto/password.argon2idKey 2 (c) 許す理由: Argon2id の後半の仕様どおりのデータ依存の参照。参照のワードを bless.Int で公開にしてから使う（lanes = 1 なら向きは常に同じ）。展開の直後のIRでは分岐の複製で同じ比べ（argon2.sober:216-221）が2本
 @std/crypto/password.b2compress 16 (a) m[sigma[…]] の添字の範囲の検査（sigma は BLAKE2b の置換の定数の表）
+@std/crypto/password.Bcrypt 7 型タグ×6・(c) 許す理由: bcryptPwOk（password.sober:184）の展開。pw に NUL が無いかの OR の畳み込みを bless.Int で公開にした判定（結果は TooLong として外に出る）
+@std/crypto/password.Verify 3 型タグ×2・(c) 許す理由: 同じ（bcryptPwOk の展開）
+@std/crypto/rsa.DecryptPremaster 1 (a) bnLess(c, pub.n)（rsa/bn.sober:444・呼び出しは pkcs1.sober:71）の展開。暗号文と公開の法の比べ（crtPow の前）
 @std/crypto/x25519.pack 1 (b) byte(out[i]) の変換の範囲の検査（out[i] は 0〜7 ビット目だけ — 範囲を追えない語の読み）
-@std/internal/cbcrec.Open 1 (a) 定数時間でまとめたマスクの最後の判定（結論は警告として相手に見える）
-@std/internal/cbcrec.OpenEtm 3 (c) 許す理由: encrypt-then-MAC。MAC を先に定数時間で照合した後の埋め草（相手が作った値）を bless.Int で公開にしてから比べる
+@std/internal/cbcrec.Open 9 型タグ×8・(a) 定数時間でまとめたマスクの最後の判定 bless.Int(good) == 0（結論は警告として相手に見える）
+@std/internal/cbcrec.OpenEtm 12 型タグ×8・(c) 許す理由: encrypt-then-MAC。MAC を先に定数時間で照合した後の埋め草（相手が作った値）を bless.Int で公開にしてから、長さと各バイトを比べる（3本）・crypto.Equal の展開で MAC の照合の最後の1回の判定（1本）
 @std/internal/cbcrec.pads 1 (b) byte(key[i] ^ c) の変換の範囲の検査（c は 0x36 / 0x5c の実引数 — 範囲を追えない）
-@std/internal/hs.feedPlain12 3 (a) 平文のハンドシェイクの型と長さ（1.2）
+@std/internal/hs.feedPlain12 4 (a) 平文のハンドシェイクの型と長さ（1.2）。うち1本は CCS の中身 body[0] != 1 のphiから分岐へ
 @std/internal/hs.feedPlain 3 (a) 平文のハンドシェイクの型と長さ
 @std/internal/hs.feedSealed 1 (c) 許す理由: 復号した平文は record.Open の @bless で公開。ハンドシェイクの構文を長さで進める（長さはレコードの長さからも見える）
-@std/internal/hs.onSealedMsg 2 (c) 許す理由: 同じ（メッセージの型でプロトコルの状態を進める）
-@std/internal/p256.cat 5 (a) 部品の列（[][]byte）のヘッダ（長さと先頭の番地）
+@std/internal/hs.onClientHello 4 (a) ClientHello の内容（pickSuite・hasInt の展開と、共通の暗号スイートの有無・HRR の後のスイートの一致）
+@std/internal/hs.onFinished12 1 (c) 許す理由: crypto.Equal の展開。verify_data の照合の最後の1回の判定（結果は警告として相手に見える）
+@std/internal/hs.onSealedMsg 5 (c) 許す理由: 同じ（メッセージの型でプロトコルの状態を進める）。うち3本はphiから分岐へ（tFinished・tKeyUpdate・KeyUpdate の要求の欄）
+@std/internal/hsc.on12 6 (a) 平文のハンドシェイクのメッセージの型（1.2 のクライアント）。phiから分岐へ
+@std/internal/hsc.onClientSealed 7 (c) 許す理由: 復号した平文は @bless で公開。メッセージの型と KeyUpdate の要求の欄でプロトコルの状態を進める。phiから分岐へ
+@std/internal/hsc.onServerHello 2 (a) 平文の ServerHello（same の展開: セッションIDのエコーと HRR の印）
+@std/internal/p256.cat 5 (a) 部品の列（[][]byte）のヘッダ（長さと先頭の番地）と append の容量の検査
+@std/internal/p256.decodePoint 1 (a) 相手の公開の点の符号化の頭 b[0] != 4。phiから分岐へ
+@std/internal/p256.ParsePKCS8 6 (a) 秘密鍵の DER の構造（version・アルゴリズムと曲線の OID・鍵の後ろのタグ・BIT STRING の未使用ビット数）。鍵の32バイトは比べない
 @std/internal/pbkdf2.macPad 1 (b) byte(b ^ pad) の変換の範囲の検査（pad は実引数 — 範囲を追えない）
-@std/internal/record.open12Into 1 (a) レコードの頭の内容の型
+@std/internal/pgwire.ScramContinue 4 (a) サーバの平文の SCRAM のメッセージ（strings.HasPrefix の展開: "r=" と "i=" の頭）
+@std/internal/record.open12Into 2 (a) レコードの頭の内容の型（record12.sober:62 の式の前半と後半）
 @std/internal/record.OpenInto 1 (a) 外側のレコードの頭の内容の型
-@std/session.Open 1 (a) HMAC で照合した後のクッキーの版のバイト（クッキーは暗号化していない）
-@std/tls.recvNet 15 (a) レコードの頭の長さの欄（平文）と、それから計算した位置
+@std/pg.startup 1 (a) SSLRequest への返事 yes[0] != 'S'（平文）。phiから分岐へ
+@std/session.Open 12 型タグ×10・(a) HMAC で照合した後のクッキーの版のバイト（クッキーは暗号化していない）・(c) 許す理由: crypto.Equal の展開で HMAC の照合の最後の1回の判定
+@std/tls.newBlk 2 (a) ALPN の文字列の == "h2" / "http/1.1"（tls.sober:352。文字列の比べの展開で定数と直接比べる形）
+@std/tls.recvNet 18 (a) レコードの頭の長さの欄（平文）と、それから計算した位置。imin の展開2本と、CCS の型のphiから分岐へ1本を含む

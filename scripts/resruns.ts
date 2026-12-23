@@ -1,5 +1,5 @@
 // resilience の記録（gitの共通ディレクトリの res-runs.tsv・RES_RUNS で替えられる）を足す・持ち運ぶ・並べる。記録だけで、合否の線は引かない。
-//   node --experimental-strip-types scripts/resruns.ts add <版> <resilienceのJSON> [where]   JSONのHTTP/2の攻撃（bench/release/resh2.tsv）を1攻撃1行で足す。where = upstream（既定・本家のハーネス）か local（手元の客の写し）
+//   node --experimental-strip-types scripts/resruns.ts add <版> <resilienceのJSON> [where]   JSONの攻撃のうち正の一覧（bench/release/resattacks.tsv）にあるものを1攻撃1行で足す。where = upstream（既定・本家のハーネス）か local（手元の客の写し）
 //   node --experimental-strip-types scripts/resruns.ts import [ファイル（既定 標準入力）]      行を照合してから足す（別の機械から運ぶ）
 //   node --experimental-strip-types scripts/resruns.ts export <版>                           その版の行を標準出力へ
 //   node --experimental-strip-types scripts/resruns.ts table <前の版> <候補>                 2つの版の行を攻撃ごとに並べる（releaseok.sh が呼ぶ・終了コードは常に0）
@@ -21,7 +21,7 @@ export const parseRes = (cols: string[]): ResRun => {
   const vals = Object.fromEntries((f.vals ?? "").split(";").filter(Boolean).map((p) => { const i = p.indexOf("="); return [p.slice(0, i), p.slice(i + 1)]; }));
   return { date: cols[0], ver: f.ver, attack: f.attack, where: f.where, vals, run: f.run, src: f.src };
 };
-const FIELDS = ["verdict", "peak", "established", "reaped", "open_at_end", "frames_sent", "duration_s"];
+const FIELDS = ["verdict", "peak", "liveness_fail_pct", "recovery_s", "server_cpu", "established", "reaped", "open_at_end", "frames_sent", "duration_s"];
 const LOCAL = ["expired", "srvclosed"];
 
 // 本家のJSON（attacks.<名前>）から行を作る。攻撃が正の一覧に無いものは飛ばす
@@ -30,7 +30,7 @@ export function rowsFromJson(j: any, ver: string, where: string, run: string, sr
   for (const a of attacks) {
     const x = j?.attacks?.[a]; if (!x) continue;
     const c = x.client ?? {};
-    const v: Record<string, unknown> = { verdict: x.verdict, peak: x.peak_mem_mb, established: c.established, reaped: c.reaped, open_at_end: c.open_at_end, frames_sent: c.frames_sent, duration_s: x.duration_s };
+    const v: Record<string, unknown> = { verdict: x.verdict, peak: x.peak_mem_mb, liveness_fail_pct: x.liveness_fail_pct, recovery_s: x.recovery_s, server_cpu: x.server_cpu_cores, established: c.established, reaped: c.reaped, open_at_end: c.open_at_end, frames_sent: c.frames_sent, duration_s: x.duration_s };
     for (const k of LOCAL) if (c[k] !== undefined) v[k] = c[k];
     const vals = Object.entries(v).filter(([, y]) => y !== undefined && y !== null).map(([k, y]) => `${k}=${y}`).join(";");
     out.push([date, `ver=${ver}`, `attack=${a}`, `where=${where}`, `vals=${vals}`, `run=${run}`, `src=${src}`].join("\t"));
@@ -45,7 +45,7 @@ export function check(l: string, attacks: Set<string>, hasCommit: (c: string) =>
     !/^\d{4}-\d\d-\d\d[_T]\d\d:\d\d(:\d\d)?$/.test(r.date) ? `日時の形が違う（${r.date}）` :
     !/^[0-9a-f]{40}$/.test(r.ver ?? "") ? "ver= は40桁" :
     !hasCommit(r.ver) ? "ver= のコミットがこのリポジトリに無い" :
-    !attacks.has(r.attack) ? `attack=${r.attack} は正の一覧（bench/release/resh2.tsv）に無い` :
+    !attacks.has(r.attack) ? `attack=${r.attack} は正の一覧（bench/release/resattacks.tsv）に無い` :
     r.where !== "upstream" && r.where !== "local" ? `where=${r.where}（upstream か local）` :
     !r.vals.verdict ? "vals= に verdict が無い" :
     !r.run || !r.src ? "run= か src= が空" : "";
@@ -54,7 +54,7 @@ export function check(l: string, attacks: Set<string>, hasCommit: (c: string) =>
 // 攻撃ごとに、前の版と候補の全部の回を並べる（peak は同じ版の幅が大きいので中央値にまとめない）
 export function table(runs: ResRun[], attacks: string[], base: string, cand: string): string[] {
   const cols = [...FIELDS, ...LOCAL];
-  const out = [`resilience（HTTP/2 ${attacks.length} 種類・記録だけ・線なし）: 前の版 ${base.slice(0, 12)} / 候補 ${cand.slice(0, 12)}`, `  攻撃\t版\t回\twhere\t${cols.join("\t")}`];
+  const out = [`resilience（${attacks.length} 種類・記録だけ・線なし）: 前の版 ${base.slice(0, 12)} / 候補 ${cand.slice(0, 12)}`, `  攻撃\t版\t回\twhere\t${cols.join("\t")}`];
   for (const a of attacks) for (const [nm, v] of [["前", base], ["候補", cand]] as const) {
     const rs = runs.filter((r) => r.attack === a && r.ver === v);
     if (!rs.length) { out.push(`  ${a}\t${nm}\t-\t-\t記録なし`); continue; }
@@ -88,7 +88,7 @@ function selftest(): string[] {
   return f;
 }
 
-const attacksOf = () => lines(readFileSync("bench/release/resh2.tsv", "utf8")).map((l) => l.split("\t")[0]);
+const attacksOf = () => lines(readFileSync("bench/release/resattacks.tsv", "utf8")).map((l) => l.split("\t")[0]);
 export const resRunsFile = () => process.env.RES_RUNS ?? `${git("rev-parse", "--path-format=absolute", "--git-common-dir")}/res-runs.tsv`;
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -1,0 +1,32 @@
+package main
+
+// incrwedit の題材: 総称の関数（std/task の Map）の実体を、main の struct を値で捕捉するラムダでまたぐ形。
+// 編集の印: zzv（捕捉する struct の値）・zzCap（addcap が zzv.n に、dropcap が zzv.n を zzCap に書き換える）・zzt（chgfield が int を string に変える）
+
+import "std/task"
+
+type Conf struct {
+    zzt int
+    n int
+    k int
+}
+
+type Item struct {
+    n int
+    w int
+}
+
+const zzCap = 0
+
+func main() {
+    zzv := Conf{n: 3, k: 4, zzt: 5}
+    items := []Item{Item{n: 1, w: 2}, Item{n: 5, w: 6}}
+    rs, e := task.Map(items, (it Item) => it.n * zzv.k + zzCap)
+    rs2, e2 := task.Map(items, (it Item) => it.w + zzv.n)
+    rs3, e3 := task.Map(items, (it Item) => "${zzv.zzt}-${it.n}")
+    if e != nil || e2 != nil || e3 != nil {
+        println("err")
+    } else {
+        println("${rs[0]} ${rs[1]} ${rs2[0]} ${rs2[1]} ${rs3[1]}")
+    }
+}

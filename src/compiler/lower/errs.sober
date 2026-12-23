@@ -128,6 +128,18 @@ func labelToErr(st mut St, t int, v int) (Val, error?) {
     return Val{t: et, v: p}, nil
 }
 
+// フィールドが1ワードのスカラー（int・bool・byte・float・named scalar）1つだけのラベルか。こういうラベルは、列が空（len = 0）のとき
+// フィールドをerrorの値のワード1（列の先頭の番地のワード）に直に置き、セルを確保しない（深度のワードは0 — 境界のコピーは飛ばす）。
+// 直か、セルかは列の長さで決まる（len = 0 なら直・包み替えた連鎖とcauseのビューではセル）。タグはフィールドの型と位置を決めるだけ
+func errInline(st mut St, fields desugar.ListRef) bool {
+    if int(fields) < 0 || lenL(mut st, fields) != 1 {
+        return false
+    }
+    t := desugar.HeapGet(mut st.d, latI(mut st, fields, 0) + 1)
+    k := desugar.HeapGet(mut st.d, t)
+    return (k == TInt || k == TBool || k == TNamed || k == TByte || k == TFloat) && tWords(mut st, t) == 1
+}
+
 // error のラベルのリテラルの先頭のセル（region）を取る。inner >= 0 なら包み替え: 内側の error（inner 番地）の列の後ろに 1 セル足した新しい列
 // （immのappend — 最内regionへ全コピー + 1セル。内側の列が空〔フィールドなし・causeなし〕なら内側のタグだけのセルを先に置く）。
 // inner < 0でフィールドなし（has = false）ならセルは取らない（-1）。inner < 0でフィールドありは -2 — 呼び手がerrFreshでerrorの値ごと組む。(セル, 列の先頭〔i64〕, 列の長さ, 深度)
@@ -152,6 +164,8 @@ func errCells(st mut St, inner int, has bool) (int, int, int, int) {
     setCur(mut st, empty)
     p2 := regionAlloc(mut st, d, iconst(mut st, 2 * lw))
     store(mut st, p2, 0, load(mut st, inner, 0))
+    // 内側が直に置いたフィールド（ワード1）を持つラベルなら、そのフィールドもセルへ写す（フィールドの無いラベルではワード1は0で、セルの使わない語に入るだけ）
+    store(mut st, p2, 1, load(mut st, inner, 1))
     br(mut st, join, list3(mut st, p2, fieldPtr(mut st, p2, lw), iconst(mut st, 2)))
     setCur(mut st, some)
     gp, gd := grow(mut st, ih, lw, d, false)
@@ -229,10 +243,29 @@ func errMake(st mut St, tag int, np int, nl int, d int) (Val, error?) {
     return Val{t: et, v: p}, nil
 }
 
-// error（e番地）の先頭ラベルのセルの番地（列の末尾 — フィールドを持つラベルなら列は空でない）
+// error（e番地）の先頭ラベルのセルの番地（列の末尾 — フィールドを持つラベルなら列は空でない。errInline のラベルは列が空のことがある — errInlineField）
 func errTop(st mut St, e int) int {
     lw := tWords(mut st, errCellTy(mut st))
     return cellAt(mut st, itop(mut st, load(mut st, e, 1)), bin(mut st, BSub, load(mut st, e, 2), iconst(mut st, 1)), lw)
+}
+
+// 先頭ラベルがerrInlineの形のerror（e番地）のフィールドの値: 列が空ならワード1、でなければ末尾のセルのフィールド。
+// 番地でなく値を合流させる（eの番地を合流に流すと、errorの値がスロットに置かれたままになる）
+func errInlineField(st mut St, e int) int {
+    lw := tWords(mut st, errCellTy(mut st))
+    ln := load(mut st, e, 2)
+    direct := newBlock(mut st)
+    cells := newBlock(mut st)
+    join := newBlock(mut st)
+    r := param(mut st, join, TyI64)
+    condbr(mut st, cmp(mut st, CEq, ln, iconst(mut st, 0)), direct, -1, cells, -1)
+    setCur(mut st, direct)
+    br(mut st, join, list1(mut st, load(mut st, e, 1)))
+    setCur(mut st, cells)
+    c := cellAt(mut st, itop(mut st, load(mut st, e, 1)), bin(mut st, BSub, ln, iconst(mut st, 1)), lw)
+    br(mut st, join, list1(mut st, load(mut st, c, 1)))
+    setCur(mut st, join)
+    return r
 }
 
 // error の cause: e（error の値のアドレス）の 1 つ内側の error?。列の長さが 1 以下なら nil、
@@ -267,7 +300,8 @@ func causeOf(st mut St, e int, et int, lt int) int {
 func tryResults(st mut St, e desugar.NodeRef) (int, error?) {
     at := e
     call0 := nA(nodeOf(mut st, e))
-    if kindN(mut st, call0) != ast.ECall {
+    // 左が多値の段は段の節のまま来る（loader/tyargs.sober）
+    if kindN(mut st, call0) != ast.ECall && kindN(mut st, call0) != ast.EPipe {
         return 0, diag.Unsupported{at: posOf(mut st, at)}
     }
     ctx := desugar.HeapGet(mut st.d, st.rets + 1)
@@ -277,10 +311,6 @@ func tryResults(st mut St, e desugar.NodeRef) (int, error?) {
         return 0, diag.Mismatch{at: posOf(mut st, at)}
     }
     mut i := 0
-    while i < n - 1 {
-        requireZero(mut st, latI(mut st, rts, i), at)?
-        i += 1
-    }
     r := evalMulti(mut st, call0)?
     if r < 0 {
         return r, nil
@@ -299,16 +329,10 @@ func tryResults(st mut St, e desugar.NodeRef) (int, error?) {
     setCur(mut st, err_b)
     dst := if ctx >= 0 { desugar.HeapGet(mut st.d, ctx + IC_SLOT) } else { st.sret }
     mut off := 0
-    zero := iconst(mut st, 0)
     i = 0
     while i < n - 1 {
         rt := latI(mut st, rts, i)
-        mut w := 0
-        while w < tWords(mut st, rt) {
-            store(mut st, dst, off + w, zero)
-            w += 1
-        }
-        zeroFill(mut st, dst, off, rt)
+        zeroValue(mut st, dst, off, rt, at, 7)?
         off += tWords(mut st, rt)
         i += 1
     }

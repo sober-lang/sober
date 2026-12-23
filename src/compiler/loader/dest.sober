@@ -23,9 +23,9 @@ type Thr struct {
 
 // 全ファイルの関数にフラグを立てた木
 // patch が偽なら下流の使い方で決まる旗（destPatch）を足さない（package の値を作る全体の仕上げ — 全体の段で名前で足す）
-func destMarksAll(ts []ast.Tree, patch bool) []ast.Tree {
+func destMarksAll(ts []ast.Tree, patch bool, reachOff bool) []ast.Tree {
     vf := valueFns(ts)
-    rf, mas := appendTargets(ts)
+    rf, mas := appendTargets(ts, reachOff)
     sums := throughSums(ts)
     mask, tab, ent := fnTable(ts)
     mut out := mut []ast.Tree{}
@@ -148,7 +148,7 @@ func valueFns(ts []ast.Tree) []int {
 // 返る列へ追記する呼び出し（destAppendのフラグ3）の呼び先になりうる関数のフラグ（valueFnsと同じ番号・名前で引く — 同じ名前の別の関数にも
 // 付きうる〔保守側 — 余分に付いても入口の読みが少し増えるだけ〕。付け漏れは旗を読まないだけ — 宛先を使わず今の形に倒れる）
 // 関数ごとのフラグ3の節の列（valueFnsと同じ番号 — destFileが使う）も返す
-func appendTargets(ts []ast.Tree) ([]int, [][]int) {
+func appendTargets(ts []ast.Tree, reachOff bool) ([]int, [][]int) {
     mut n := 0
     for f <- iter.Range(0, len(ts)) {
         n += ast.ListLen(ts[f], ts[f].nodes[ts[f].file].d)
@@ -169,7 +169,7 @@ func appendTargets(ts []ast.Tree) ([]int, [][]int) {
         fns := t.nodes[t.file].d
         for k <- iter.Range(0, ast.ListLen(t, fns)) {
             fd := t.nodes[ast.ListAt(t, fns, k)]
-            ma := if fd.e >= 0 { destAppend(t, fd.e, sc) } else { []int{} }
+            ma := if fd.e >= 0 { destAppend(t, fd.e, sc, reachOff) } else { []int{} }
             mas = append(mas, ma)
             if fd.e >= 0 {
                 for j <- iter.Range(0, len(ma)) {
@@ -359,11 +359,14 @@ func destFunc(t ast.Tree, body int, sc []string, tail int, thr Thr) []int {
 // 本体 body の、ループの中で返る列 c へ追記する呼び出し `c = append(c, f(…))` の f(…) の節の列。追記した値はそのまま返る値の中に
 // 残るので、呼び出しの結果を関数の宛先に直に作っても反復ごとのゴミは生じない（深さの数だけの戻りのコピーが1回に減る）。
 // 返る列の条件（保守 — 宛先にゴミを残さない）:
-//   - 全ての return の式が c を直に含む（式の根から struct / slice のリテラルの要素・括弧・freeze の実引数だけを辿って着く —
-//     他の呼び出しの実引数に渡すだけの列は、その呼び出しがコピーして捨てうる）
+//   - return の式が c を直に含む（式の根から struct / slice のリテラルの要素・括弧・freeze の実引数だけを辿って着く —
+//     他の呼び出しの実引数に渡すだけの列は、その呼び出しがコピーして捨てうる）か、c を含まない return なら、関数の入口からその
+//     return へ至るどの経路も c への追記を通らない（appendOnlyReach）。c を直に含む return が少なくとも1つある
 //   - c はループの外で束縛され、代入は `c = append(c, …)` だけ（添字への格納・別の値の代入なし）・mut の実引数に渡さない・
-//     ラムダの中で代入しない（ラムダの中の return は数えるので、return を持つラムダがあれば多くは候補が落ちる）
-func destAppend(t ast.Tree, body int, sc []string) []int {
+//     ラムダの中で代入しない
+//   - 本体（ラムダの外）に `?` の脱出が無い（追記の後に `?` で失敗すると、宛先に作った子がどの値にも着かずに宛先のregionに残る —
+//     失敗のたびに入力に比例する量。scripts/iterregion.sh の dest_append_try が見る）
+func destAppend(t ast.Tree, body int, sc []string, reachOff bool) []int {
     mut st := mut []int{}
     mut sp := push2(mut st, 0, body, 0)
     mut rets := mut []int{}
@@ -371,6 +374,7 @@ func destAppend(t ast.Tree, body int, sc []string) []int {
     mut binds := mut []int{}
     mut mutArgs := mut []string{}
     mut tmp := mut []int{}
+    mut tried := false
     while sp > 0 {
         sp -= 2
         n := st[sp]
@@ -384,6 +388,8 @@ func destAppend(t ast.Tree, body int, sc []string) []int {
                     mutArgs = append(mutArgs, Name(t, t.nodes[r].a))
                 }
             }
+        } else if x.kind == ast.ETry && loop != 2 {
+            tried = true
         } else if x.kind == ast.SRet {
             rets = append(rets, n)
         } else if x.kind == ast.SAssign {
@@ -399,26 +405,33 @@ func destAppend(t ast.Tree, body int, sc []string) []int {
             sp = push2(mut st, sp, tmp[i], inner)
         }
     }
-    if len(rets) == 0 {
+    if len(rets) == 0 || tried {
         return []int{}
     }
-    // 1 本目の return の式が直に含む名前を候補に、他の return でも直に含むものだけ残す
+    // どれかの return の式に（式の switch・if・ブロックの末尾を辿って）着く名前を候補に
     mut cands := mut []string{}
-    r0 := t.nodes[rets[0]]
-    for i <- iter.Range(0, ast.ListLen(t, r0.a)) {
-        directNames(t, ast.ListAt(t, r0.a, i), mut cands)
+    for ri <- iter.Range(0, len(rets)) {
+        r0 := t.nodes[rets[ri]]
+        for i <- iter.Range(0, ast.ListLen(t, r0.a)) {
+            tailNames(t, ast.ListAt(t, r0.a, i), mut cands)
+        }
     }
     mut out := mut []int{}
     for ci <- iter.Range(0, len(cands)) {
         c := cands[ci]
-        if appendOnly(t, c, rets, asgs, binds, mutArgs) {
-            for i <- iter.Range(0, len(asgs)) {
-                if asgs[i] < 0 {
-                    v := appendedCall(t, t.nodes[-1 - asgs[i]], c, sc)
-                    if v >= 0 {
-                        out = append(out, v)
-                    }
+        // フラグを立てる呼び出しが無い候補は、条件を見ない（経路の判定の費用を、追記のある関数だけに払う）
+        mut vs := mut []int{}
+        for i <- iter.Range(0, len(asgs)) {
+            if asgs[i] < 0 {
+                v := appendedCall(t, t.nodes[-1 - asgs[i]], c, sc)
+                if v >= 0 {
+                    vs = append(vs, v)
                 }
+            }
+        }
+        if len(vs) > 0 && appendOnlyReach(t, c, body, rets, asgs, binds, mutArgs, reachOff) {
+            for i <- iter.Range(0, len(vs)) {
+                out = append(out, vs[i])
             }
         }
     }
@@ -455,7 +468,280 @@ func directNames(t ast.Tree, e0 int, ns mut []string) {
     }
 }
 
-// 列 c が「ループの外で束縛・代入は c = append(c, …) だけ・mut の実引数にならない・全ての return が直に含む」か
+// 列 c の return の条件: c を直に含まない return は、関数の入口からその return へ至るどの経路も c への追記を通らなければ許す
+// （destReach）— その return へ着いた実行では、宛先に何も作っていない。他の条件（束縛・代入・mut の実引数）は appendOnly
+func appendOnlyReach(t ast.Tree, c string, body int, rets []int, asgs []int, binds []int, mutArgs []string, reachOff bool) bool {
+    // 経路の判定は、c を含まない return があるときだけ歩く
+    mut hot := mut []int{}
+    mut walked := reachOff
+    mut keep := mut []int{}
+    mut hit := false
+    for i <- iter.Range(0, len(rets)) {
+        mut ns := mut []string{}
+        r := t.nodes[rets[i]]
+        for j <- iter.Range(0, ast.ListLen(t, r.a)) {
+            directNames(t, ast.ListAt(t, r.a, j), mut ns)
+        }
+        mut ts := mut []string{}
+        for j <- iter.Range(0, ast.ListLen(t, r.a)) {
+            tailNames(t, ast.ListAt(t, r.a, j), mut ts)
+        }
+        if destHas(mut ns, c) {
+            keep = append(keep, rets[i])
+            hit = true
+        } else if destHas(mut ts, c) && boundIn(t, r.a, c) {
+            // 式の switch / if / ブロックの末尾を辿って着く: c がその return の式の中で束縛されていれば、ほかの腕と
+            // ほかの return は c に触れない（字句の範囲）— 追記を通った経路は c を含む腕の値として返るだけ
+            hit = true
+        } else {
+            if !walked {
+                mut jmp := mut []int{}
+                destReach(t, body, c, false, 0, mut jmp, mut hot)
+                walked = true
+            }
+            if destHot(mut hot, rets[i]) {
+                return false
+            }
+        }
+    }
+    return hit && appendOnly(t, c, freeze(keep), asgs, binds, mutArgs)
+}
+
+// return の節 r が、追記を通りうる経路の行き先か（-2 は defer の中の追記 — 全部の return の後に走る）
+func destHot(hot mut []int, r int) bool {
+    for i <- iter.Range(0, len(hot)) {
+        if hot[i] == r || hot[i] == -2 {
+            return true
+        }
+    }
+    return false
+}
+
+// 経路の判定: 節 n を、入口の状態 in（ここまでの経路のどれかが c への追記 `c = append(c, …)` を通ったか）で歩き、追記を通りうる
+// 経路の行き先の return の節を hot へ足す。値は n を抜けて次の文へ進む経路のどれかが追記を通ったか（抜けない — return・break・
+// continue — なら偽）。
+//   - ブロック・束縛の値・return の値は順に。if の分岐どうしと switch の腕どうしは別の経路（出口で合わせる）
+//   - while・for は本体の出口と continue を先頭へ戻して不動点まで（真偽なので2回で止まる）。出口は先頭（条件・生成の尽き）と break。
+//     jmp は入れ子のレベル d ごとの break / continue の状態（2d・2d+1）
+//   - ラムダの本体は0回以上走るのでループと同じに歩く（break / continue は囲みのループのもの）
+//   - それ以外の節は、部分木に追記があれば、どの子も追記の後とみる（子の評価の順に頼らない）
+func destReach(t ast.Tree, n int, c string, in bool, d int, jmp mut []int, hot mut []int) bool {
+    if n < 0 {
+        return in
+    }
+    x := t.nodes[n]
+    k := x.kind
+    if k == ast.KBlock || k == ast.EBlock {
+        return destReachList(t, x.a, c, in, d, mut jmp, mut hot)
+    } else if k == ast.SExpr || k == ast.EParen {
+        return destReach(t, x.a, c, in, d, mut jmp, mut hot)
+    } else if k == ast.SBind {
+        return destReachList(t, x.c, c, in, d, mut jmp, mut hot)
+    } else if k == ast.SRet {
+        if destReachList(t, x.a, c, in, d, mut jmp, mut hot) {
+            hot = append(hot, n)
+        }
+        return false
+    } else if k == ast.SBreak || k == ast.SContinue {
+        if in {
+            destJmp(mut jmp, d)
+            jmp[2 * d + (if k == ast.SBreak { 0 } else { 1 })] = 1
+        }
+        return false
+    } else if k == ast.SAssign && selfAppend(t, x, c) {
+        destReachKids(t, n, c, in, d, mut jmp, mut hot)
+        return true
+    } else if k == ast.SDefer {
+        if destAppendIn(t, n, c) {
+            hot = append(hot, -2)
+        }
+        return destReachKids(t, n, c, in, d, mut jmp, mut hot)
+    } else if k == ast.EIf {
+        g := destReach(t, x.a, c, in, d, mut jmp, mut hot)
+        a := destReach(t, x.b, c, g, d, mut jmp, mut hot)
+        b := if x.c >= 0 { destReach(t, x.c, c, g, d, mut jmp, mut hot) } else { g }
+        return a || b
+    } else if k == ast.ESwitch {
+        g := destReachList(t, x.a, c, in, d, mut jmp, mut hot)
+        mut out := if x.c >= 0 { destReach(t, x.c, c, g, d, mut jmp, mut hot) } else { g }
+        for i <- iter.Range(0, ast.ListLen(t, x.b)) {
+            if destReach(t, t.nodes[ast.ListAt(t, x.b, i)].b, c, g, d, mut jmp, mut hot) {
+                out = true
+            }
+        }
+        return out
+    } else if k == ast.SWhile || k == ast.EFor {
+        // 先頭の前: for の生成の元（1回だけ評価）
+        mut s := in
+        if k == ast.EFor {
+            for i <- iter.Range(0, ast.ListLen(t, x.a)) {
+                if destReach(t, t.nodes[ast.ListAt(t, x.a, i)].b, c, s, d, mut jmp, mut hot) {
+                    s = true
+                }
+            }
+        }
+        e := d + 1
+        destJmp(mut jmp, e)
+        mut h := s
+        mut out := s
+        mut rounds := 0
+        while rounds < 3 {
+            jmp[2 * e] = 0
+            jmp[2 * e + 1] = 0
+            mut g := h
+            if k == ast.SWhile {
+                g = destReach(t, x.a, c, h, e, mut jmp, mut hot)
+            } else {
+                for i <- iter.Range(0, ast.ListLen(t, x.a)) {
+                    if destReachList(t, t.nodes[ast.ListAt(t, x.a, i)].c, c, g, e, mut jmp, mut hot) {
+                        g = true
+                    }
+                }
+            }
+            bo := if k == ast.SWhile { destReach(t, x.b, c, g, e, mut jmp, mut hot) } else if x.b == 0 { destReach(t, x.c, c, g, e, mut jmp, mut hot) } else { destReachList(t, x.c, c, g, e, mut jmp, mut hot) }
+            out = g || h || jmp[2 * e] == 1
+            nh := s || bo || g && k == ast.EFor || jmp[2 * e + 1] == 1
+            if nh == h {
+                break
+            }
+            h = nh
+            rounds += 1
+        }
+        return out
+    } else if k == ast.ELambda {
+        mut h := in
+        mut rounds := 0
+        while rounds < 3 {
+            bo := destReach(t, x.b, c, h, d, mut jmp, mut hot)
+            nh := in || bo
+            if nh == h {
+                break
+            }
+            h = nh
+            rounds += 1
+        }
+        return h
+    }
+    return destReachKids(t, n, c, in, d, mut jmp, mut hot)
+}
+
+// 文の列 l を順に
+func destReachList(t ast.Tree, l int, c string, in bool, d int, jmp mut []int, hot mut []int) bool {
+    mut s := in
+    for i <- iter.Range(0, ast.ListLen(t, l)) {
+        s = destReach(t, ast.ListAt(t, l, i), c, s, d, mut jmp, mut hot)
+    }
+    return s
+}
+
+// 節 n の子を、部分木に追記があれば全部「追記の後」の状態で歩く。値は抜けた後の状態
+func destReachKids(t ast.Tree, n int, c string, in bool, d int, jmp mut []int, hot mut []int) bool {
+    s := in || destAppendIn(t, n, c)
+    mut tmp := mut []int{}
+    m := pushKids(mut tmp, 0, t, t.nodes[n])
+    for i <- iter.Range(0, m) {
+        destReach(t, tmp[i], c, s, d, mut jmp, mut hot)
+    }
+    return s
+}
+
+// 部分木 n に c への追記の代入があるか
+func destAppendIn(t ast.Tree, n int, c string) bool {
+    mut st := mut []int{}
+    mut tmp := mut []int{}
+    mut sp := push(mut st, 0, n)
+    while sp > 0 {
+        sp -= 1
+        e := st[sp]
+        if e < 0 {
+            continue
+        }
+        x := t.nodes[e]
+        if x.kind == ast.SAssign && selfAppend(t, x, c) {
+            return true
+        }
+        m := pushKids(mut tmp, 0, t, x)
+        for i <- iter.Range(0, m) {
+            sp = push(mut st, sp, tmp[i])
+        }
+    }
+    return false
+}
+
+// jmp をレベル d の break / continue の欄まで伸ばす
+func destJmp(jmp mut []int, d int) {
+    while len(jmp) < 2 * d + 2 {
+        jmp = append(jmp, 0)
+    }
+}
+
+// 式 e から、directNames の辿り方に加えて、式の switch の腕（case の本体と default）・else のある if の両方の分岐・ブロックの末尾の式文を辿って着く名前を ns へ
+func tailNames(t ast.Tree, e0 int, ns mut []string) {
+    mut st := mut []int{}
+    mut sp := push(mut st, 0, e0)
+    while sp > 0 {
+        sp -= 1
+        e := st[sp]
+        if e < 0 {
+            continue
+        }
+        x := t.nodes[e]
+        if x.kind == ast.ESwitch {
+            for i <- iter.Range(0, ast.ListLen(t, x.b)) {
+                sp = push(mut st, sp, t.nodes[ast.ListAt(t, x.b, i)].b)
+            }
+            sp = push(mut st, sp, x.c)
+        } else if x.kind == ast.EIf && x.c >= 0 {
+            sp = push(mut st, sp, x.b)
+            sp = push(mut st, sp, x.c)
+        } else if x.kind == ast.EBlock || x.kind == ast.KBlock {
+            n := ast.ListLen(t, x.a)
+            last := if n > 0 { ast.ListAt(t, x.a, n - 1) } else { -1 }
+            if last >= 0 && t.nodes[last].kind == ast.SExpr {
+                sp = push(mut st, sp, t.nodes[last].a)
+            }
+        } else {
+            directNames(t, e, mut ns)
+            if x.kind == ast.EComposite {
+                for i <- iter.Range(0, ast.ListLen(t, x.b)) {
+                    sp = push(mut st, sp, t.nodes[ast.ListAt(t, x.b, i)].b)
+                }
+            }
+        }
+    }
+}
+
+// 名前 c が、式の列 l の中の束縛の文で束縛されるか
+func boundIn(t ast.Tree, l int, c string) bool {
+    mut st := mut []int{}
+    mut tmp := mut []int{}
+    mut sp := 0
+    for i <- iter.Range(0, ast.ListLen(t, l)) {
+        sp = push(mut st, sp, ast.ListAt(t, l, i))
+    }
+    while sp > 0 {
+        sp -= 1
+        n := st[sp]
+        if n < 0 {
+            continue
+        }
+        x := t.nodes[n]
+        if x.kind == ast.SBind {
+            for j <- iter.Range(0, ast.ListLen(t, x.a)) {
+                if Name(t, ast.ListAt(t, x.a, j)) == c {
+                    return true
+                }
+            }
+        }
+        m := pushKids(mut tmp, 0, t, x)
+        for i <- iter.Range(0, m) {
+            sp = push(mut st, sp, tmp[i])
+        }
+    }
+    return false
+}
+
+// 列 c が「ループの外で束縛・代入は c = append(c, …) だけ・mut の実引数にならない・rets の全部の return が直に含む」か
 func appendOnly(t ast.Tree, c string, rets []int, asgs []int, binds []int, mutArgs []string) bool {
     for i <- iter.Range(0, len(mutArgs)) {
         if mutArgs[i] == c {

@@ -1,0 +1,18 @@
+package main
+
+// One function answers every request: a table with no rows and a handler. ready: runs once, after every port is open
+
+import "std/http/server"
+
+func handle(r http.server.Request) http.server.Response {
+    return http.server.Text("${r.method} ${r.path}\n")
+}
+
+func main() {
+    t := http.server.NewTable(handler: handle)
+    ls := []http.server.Listen{{addr: ":8080"}}
+    e := http.server.Serve(ls, t, ready: (open) => println("listening on port ${open[0].port}"))
+    if e != nil {
+        println("the server stopped")
+    }
+}

@@ -123,8 +123,8 @@ func main() int {
         s = e + 1
         n += 1
         resp := {
-            d, perr := json.Parse(line)
-            if perr != nil {
+            d, _ := json.Parse(line)
+            if d == nil {
                 errs[0] = errs[0] + 1
                 json.Encode[ErrResp](ErrResp{id: nil, status: "error", code: "json"})
             } else {

@@ -1,0 +1,23 @@
+package main
+
+// The state of a domain cannot hold another domain inside a slice
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type Box struct {
+    ds []task.Domain[St]
+    n int
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        d := task.NewDomain(s, St{n: 5})
+        o := task.NewDomain(s, Box{ds: []task.Domain[St]{d}, n: 0})
+        task.Read(o, (b Box) => b.n)
+    })
+    println(r)
+}

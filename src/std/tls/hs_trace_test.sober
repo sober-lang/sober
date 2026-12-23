@@ -57,7 +57,7 @@ func testZeros(n int) []byte {
 func testParams(name string) internal.hs.Params {
     cb, _ := crypto.pem.Parse(testFile(testCerts, "testdata/crypto/httparena-server.crt"))
     kb, _ := crypto.pem.Parse(testFile(testCerts, "testdata/crypto/httparena-server.key"))
-    k, _ := crypto.rsa.ParsePKCS8(kb[0].der)
+    k := crypto.rsa.ParsePKCS8(kb[0].der) catch panic(InvariantBroken{})
     suites := if name == "chacha" { []int{internal.record.ChaCha, internal.record.AesGcm} } else { []int{internal.record.AesGcm, internal.record.ChaCha} }
     return internal.hs.NewParams([][]byte{cb[0].der}, k, []string{"http/1.1"}, suites, bytes("sober-tls-trace-${name}"))
 }

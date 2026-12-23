@@ -1,0 +1,20 @@
+package main
+
+import "std/task"
+import "std/utf8"
+
+// 負例: task.Awaitの期限切れの結果も、外の封の型なら `T?`（docs/spec/07-errors E-3）
+
+type Gate struct {
+    n int
+}
+
+func main() {
+    good := utf8.Check(bytes("ab")) catch panic(InvariantBroken{})
+    _, _ = task.Run((s) => {
+        d := task.NewDomain(s, Gate{n: 0})
+        v, _ := task.Await(d, (st mut Gate) => good, when: (st Gate) => st.n == 1, wait: task.MS)
+        println(len(utf8.Bytes(v)))
+        0
+    })
+}

@@ -259,6 +259,25 @@ if [ "${INCR_SELF_ONLY:-0}" != 1 ] && [ "$MODE" != self ]; then
     else
         bad=$((bad + 1))
         echo "incrcheck domkeep: FAIL warm build: $gotb / warm check: $gotc"
+    fi    # checkとbuildを交互に回しても、互いの値を世代ごと捨てない（世代の大きさのしきい値は書き手ごとの満杯の和の4倍）。床を1 MiBにして、
+    # 小さい例題でもしきい値に届かせる。2回目のcheckとbuildが、1回目の値に当たること（判定やELFが正しいだけでは見えない — 当否を見る）
+    D=$W/alt
+    mkdir -p "$D/examples"
+    cp examples/web_server_hello.sober "$D/examples/"
+    alt=""
+    for s in check build check build; do
+        if [ $s = check ]; then
+            r=$(cd "$D" && env -u SOBER_CHECK_REPLAY SOBER_CACHE=$D/c SOBER_CACHE_STAT=1 SOBER_CACHE_FLOOR=1 "$C" check examples/web_server_hello.sober 2>&1 > /dev/null | grep -o 'check-replay [0-9]*/[0-9]*')
+        else
+            r=$(cd "$D" && env -u SOBER_CHECK_REPLAY SOBER_CACHE=$D/c SOBER_CACHE_STAT=1 SOBER_CACHE_FLOOR=1 SOBER_BUILD_CACHE=1 "$C" build examples/web_server_hello.sober -o "$D/x" 2>&1 > /dev/null | grep -o 'build-replay [0-9]*/[0-9]*')
+        fi
+        alt="$alt${alt:+ · }$r"
+    done
+    if [ "$alt" = "check-replay 0/1 · build-replay 0/1 · check-replay 1/1 · build-replay 1/1" ]; then
+        echo "incrcheck alternate: check and build share a generation without dropping each other ($alt)"
+    else
+        bad=$((bad + 1))
+        echo "incrcheck alternate: FAIL the second check or build missed ($alt — want 0/1, 0/1, 1/1, 1/1)"
     fi
 fi
 if [ $bad = 0 ]; then

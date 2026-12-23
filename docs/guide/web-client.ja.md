@@ -40,8 +40,9 @@ func fetch(base string) []string {
 
 func serve(l net.Listener, n int) error? {
     mut k := 0
+    t := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, t)?
         k = k + 1
         if k == n {
             break
@@ -88,7 +89,7 @@ content-type application/json
 // examples/web_client_errors.sober
 package main
 
-// Web クライアントのガイド 2 節: 失敗はラベルで分ける。誰も待っていない port は Closed・形の誤った URL は BadUrl・
+// Web クライアントのガイド 2 節: 失敗はラベルで分ける。誰も待っていない port は Closed・形の誤った URL は MalformedUrl・
 // 受けるだけでレスポンスを返さない相手は期限（Policy の timeout）で Timeout
 
 import "std/http/client"
@@ -99,10 +100,11 @@ func label(e error?) string {
     return switch e {
     case nil: "ok"
     case http.client.Closed{}: "Closed"
-    case http.client.BadUrl{}: "BadUrl"
+    case http.client.MalformedUrl{}: "MalformedUrl"
+    case http.client.MalformedRedirect{}: "MalformedRedirect"
     case http.client.Timeout{}: "Timeout"
-    case http.client.Dns{}: "Dns"
-    case http.client.Tls{}: "Tls"
+    case http.client.NoHost{}: "NoHost"
+    case http.client.HandshakeFailed{}: "HandshakeFailed"
     default: "other"
     }
 }
@@ -127,18 +129,21 @@ func main() {
 
 ```
 refused: Closed
-bad url: BadUrl
+bad url: MalformedUrl
 silent: Timeout
 ```
 
 | ラベル | 起きること |
 |---|---|
-| `http.client.Dns` | 名前が引けない（causeに `net.NoHost` など） |
-| `http.client.Tls` | TLSの失敗（証明書チェーンの検証・相手のalert — causeに内側の誤り） |
+| `http.client.NoHost` | 名前が引けない（causeに `net.NoHost` など） |
+| `http.client.HandshakeFailed` | TLSの失敗（証明書チェーンの検証・相手のalert — causeに内側の誤り） |
 | `http.client.Timeout` | リクエスト1本の期限（Policyの `timeout`）が過ぎた |
 | `http.client.Closed` | 相手が接続を拒んだ・レスポンスの途中で閉じた |
-| `http.client.BadUrl` | URLの形の誤り（schemeがhttp / httpsでない・userinfo・空白や制御文字） |
-| `http.client.BadResponse` | レスポンスの形の誤り |
+| `http.client.MalformedUrl` | URLの形の誤り（schemeがhttp / httpsでない・userinfo・空白や制御文字） |
+| `http.client.MalformedRedirect` | redirectの `Location` がURLの形でない（相手のサーバの誤りで、呼び手は直せない） |
+| `http.client.CrossOrigin` | `Session` の `Send` に別のoriginのURLを渡した |
+| `http.client.MalformedResponse` | レスポンスの形の誤り |
+| `http.client.MalformedProxyResponse` | proxyのCONNECTへの応答の形の誤り |
 | `http.client.BodyTooLarge` | 本文が上限（Policyの `maxBody`）を超えた |
 | `http.client.TooManyRedirects` | redirectが上限を超えた |
 | `http.client.InsecureRedirect` | httpsからhttpへのredirect（降格は追わない） |
@@ -171,7 +176,7 @@ redirectを追うとき、originが変われば `Authorization` と `Cookie` の
 package main
 
 // Web クライアントのガイド 4 節: ログインの状態は cookie の値として自分で持つ。外の API の代役は POST /login で
-// セッションの cookie を置き（Set-Cookie は型のフィールド cookies だけで書く）、GET /me はその cookie を読む。客はレスポンスから CookieValue で取り出し、
+// セッションの cookie を置き（Set-Cookie は型のフィールド cookies だけで書く）、GET /me はその cookie を読む。クライアントはレスポンスから CookieValue で取り出し、
 // 次のリクエストの cookies: に載せる — 載せたものだけが届く
 
 import "std/http/client"
@@ -203,8 +208,9 @@ func visit(base string) []string {
 
 func serve(l net.Listener, n int) error? {
     mut k := 0
+    t := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, t)?
         k = k + 1
         if k == n {
             break
@@ -283,8 +289,9 @@ func fetch(base string) []string {
 }
 
 func serve(l net.Listener) error? {
+    t := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, t)?
         break
     }
     return nil
@@ -354,8 +361,9 @@ func fetch(port int) []string {
 }
 
 func serveOne(l net.Listener) error? {
+    t := http.server.NewTable(handler: route)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, route)?
+        http.server.ServeConn(c, t)?
         break
     }
     return nil
@@ -438,8 +446,9 @@ func fetch(base string) []string {
 
 func serve(l net.Listener, n int) error? {
     mut k := 0
+    table := http.server.NewTable(handler: api)
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, api)?
+        http.server.ServeConn(c, table)?
         k = k + 1
         if k == n {
             break
@@ -485,8 +494,8 @@ may retry now: true
 
 ## 8. 私的PKIとproxy
 
-- 私的PKI: 社内のCAで署名したサーバには `http.client.Policy{extraRoots: tls.ParseRoots(pem)?}` で起点を足します。PEMが読めなければ `ParseRoots` が `tls.BadRoots` を返すので、リクエストを送る前に分かります。足した起点で止まるチェーンにはWebPKIの規則（CA/B）を掛けません。焼き込みのWebPKIのルート（Mozilla NSS）は残ったままです
-- proxy: `http.client.Policy{proxy: http.client.ParseProxy("http://proxy.internal:3128")?}`（形が違えば `http.client.BadProxy`）。httpsのリクエストはCONNECTのトンネルを通り、TLSは相手のサーバと直に結びます。`proxyAuth` には `Proxy-Authorization` の値そのもの（`"Basic …"`）を渡します。環境変数（`HTTPS_PROXY` など）は読みません
+- 私的PKI: 社内のCAで署名したサーバには `http.client.Policy{extraRoots: tls.ParseRoots(pem)?}` で起点を足します。PEMが読めなければ `ParseRoots` が `tls.MissingCertificate` か `tls.MalformedCertificate`（PEMの誤りは `crypto.pem` のラベル）を返すので、リクエストを送る前に分かります。足した起点で止まるチェーンにはWebPKIの規則（CA/B）を掛けません。焼き込みのWebPKIのルート（Mozilla NSS）は残ったままです
+- proxy: `http.client.Policy{proxy: http.client.ParseProxy("http://proxy.internal:3128")?}`（形が違えば `http.client.MalformedProxy`）。httpsのリクエストはCONNECTのトンネルを通り、TLSは相手のサーバと直に結びます。`proxyAuth` には `Proxy-Authorization` の値そのもの（`"Basic …"`）を渡します。環境変数（`HTTPS_PROXY` など）は読みません
 
 ## 9. 何を守っているか
 

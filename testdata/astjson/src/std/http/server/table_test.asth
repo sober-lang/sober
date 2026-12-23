@@ -1,14 +1,21 @@
-@@full	14a3352c438aa9f0	6076	205389
+@@full	c8ab34a52d32e7ef	9480	327756
 @head	bd3cb27a592fca27	0	230
-func TestTableDuplicateFirst	e35261159b48fd68	34	1208
-func TestTableFallback	c8a77a87c44d7ca2	80	2689
-func TestTableMany	27ac84f5deb2991b	63	2176
-func TestTableMatchesReference	6a602ca10d5a7a15	207	6916
+func TestTableDuplicateFirst	f92d7556f88e2e59	34	1208
+func TestTableFallback	814b9bd31a12fa6d	80	2689
+func TestTableHandler	1a46a6a4b9f901a6	97	3222
+func TestTableHandlerOnly	d71087113aa9165d	48	1744
+func TestTableLiteralSegment	6b8b9fbff29b288d	66	2274
+func TestTableMany	1d537e1111a35675	66	2280
+func TestTableMatchesReference	632773ae3d7afdd6	210	7020
+func TestTableMatchesReferenceDeep	e89b5b9fbe4991e7	273	8980
+func TestTableNoHandler	3435c078f7b95d1d	50	1792
 func TestTablePathLengths	9ccbd5b64223792f	154	4835
-func TestTableSameAsScan	b3b675af19cdaf7c	50	1736
-func TestTableSameHash	c17199ba8c9b5821	94	3084
-func lk	869db91fa8298dac	13	606
-func refScan	e92930f9f2598c2b	173	5657
+func TestTableSameAsScan	82fd963578e83e4b	53	1843
+func TestTableSameHash	8720a3425bf17ef1	97	3191
+func lk	3e632df2bad7901a	10	467
+func mounted	827f79072a8137e7	28	978
+func refScan	c7fafd7f799a1bbf	189	6113
 func row	af51ee52460c8a28	14	774
 func tableCases	d61a5cb0bfe8b89c	143	4381
 func tableReqs	5d98232edf7789f6	16	621
+func tfind	b0309be06b4c0e78	14	584

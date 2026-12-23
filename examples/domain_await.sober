@@ -1,7 +1,7 @@
 package main
 
 // task.Await takes one slot from a counter: it waits until when: is true, and waiting calls enter in arrival order. A wait longer
-// than wait: returns io.Expired (here a slot is free, so it does not wait)
+// than wait: returns io.Timeout (here a slot is free, so it does not wait)
 
 import "std/task"
 

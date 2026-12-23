@@ -1,0 +1,28 @@
+package main
+
+// The first web server of the guide: a table of routes, one port, and one line for each way it can fail to start.
+// http.server.Serve opens the port, answers each request with the row of the table that matches, and returns only when it stops
+
+import "std/http/server"
+import "std/net"
+
+func hello(r http.server.Request) http.server.Response {
+    return http.server.Text("hello")
+}
+
+func status(r http.server.Request) http.server.Response {
+    return http.server.Json("{\"ok\":true}")
+}
+
+func main() {
+    t := http.server.NewTable([]http.server.Route{
+        {method: "GET", path: "/", handler: hello},
+        {method: "GET", path: "/api/status", handler: status},
+    })
+    switch http.server.Serve([]http.server.Listen{{addr: ":8080"}}, t) {
+    case nil: {}
+    case net.AddrInUse{addr}: println("${addr} is already in use")
+    case http.server.ListenDenied{addr}: println("no permission to listen on ${addr}")
+    default: println("the server stopped")
+    }
+}

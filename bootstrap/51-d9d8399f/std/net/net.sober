@@ -1,0 +1,554 @@
+package net
+
+// TCP のリスナーと接続（language.md 28 節の net）: 寿命は for の本体で言う（閉じる関数は無い）。
+// `for l <- net.Listen(addr)? { … }`・`for c <- net.Dial(addr)? { … }`・`for c <- net.Accept(l)? { … }`（失敗しうる生成元 — language.md 7 節）は
+// 本体を抜けたら std が閉じる（Listen / Dial は 1 回だけ渡す・Accept は受けるたびに渡す — break で止める）。本体の `?` は囲む関数の失敗
+// （文形 for の規則 — 利用者のラムダは error? を返せないので k の形にはしない）。受信は `for chunk <- net.Recv(c)? { … }`（FIN = 列の終わり）・
+// 送信は `net.Send(c, b)?`（同期の写し）。socket の操作は std/internal/sys の型の付いた操作で書く。
+// 期限（task.Run の deadline:）は待ちも切る（待ちの途中で期限が来たら io.Expired）
+
+// socket は非ブロック: syscall が EAGAIN を返したら sysWaitFd で今の task を fd の readiness の待ちに入れ（ワーカーは他の task を回す —
+// rtのepollのパス）、起きたらやり直す。
+// net の ring のワーカー（カーネル ≥ 6.1）では送り・受け・accept・閉じが rt の中で ring に載る（sysNetOp / read_fd — EAGAIN を返さず rt が待つ）
+
+import "std/internal/conn"
+import "std/internal/ip"
+import "std/internal/sec"
+import "std/internal/sys"
+import "std/io"
+import "std/strings"
+import "std/task"
+
+@intrinsic("addr")
+func sysAddr(b []byte) int
+
+@intrinsic("read_fd")
+func sysReadFd(fd int, n int) []byte
+
+@intrinsic("errno")
+func sysErrno() int
+
+@intrinsic("deadline")
+func sysDeadline() int
+
+@intrinsic("wait_fd")
+func sysWaitFd(fd int, ev int) int
+
+@intrinsic("fd_own")
+func sysFdOwn(fd int) int
+
+// rtのnetのAPI（op 1 = 送り〔fd, 番地, 長さ → 送れた数 / 負のerrno〕・op 2 = 閉じ〔→ 0 / 負のerrno〕・
+// op 3 = accept〔listener → 受けたfd / 負のerrno〕・op 5 = 次のspawn 1回の格納場所のマーク〔fdの位置 = 行き先: k ≥ 0は自分を除いたk番目のワーカー・
+// -1は自分の実行待ちの列〕・op 6 = 次のspawn 1回のスロットの大きさのマーク〔fdの位置 = バイト〕・
+// op 8 = ワーカーの数）。net の ring のワーカーでは送りは SEND の完了待ち・閉じは受けの multishot RECV /
+// ACCEPT を止めてから close・accept は multishot ACCEPT の列から（待ちは rt の中 — EAGAIN を返さない）。他では sendto（MSG_NOSIGNAL）/ close / accept4
+@intrinsic("net_op")
+func sysNetOp(op int, fd int, a int, b int) int
+
+const evIn = 1
+const evOut = 4
+
+// listenしているsocket（同一性の型 — コピーできない・外へ出せない・give: で渡せない。fdの番号は封）
+type Listener struct {
+    fd int
+    seal netSeal
+}
+
+// 接続（同一性の型 — Listener と同じ規則。Accept / Dial / Serve・tls.Serve の k の仮引数としてだけ生まれる）。
+// secはTLSの接続の状態（tls.Serveが渡す接続だけが要素を1つ持つ — 平文の接続は空）。Recv / Send / Put / Flushはsecを見てTLSの読み書きへ分ける。
+// 実体はstdの内側（組めるのはstdだけ — 接続の値を偽造できない）
+type Conn = internal.conn.Conn
+
+// 封（非公開 — 外で値を書けない）
+type netSeal struct {
+}
+
+// addr の形の誤り。受ける形は "host:port"・"a.b.c.d:port"・"[IPv6]:port"・"[IPv6%zone]:port"（zone はインターフェースの名前か番号）と、Listen だけが受ける ":port" で、port は 0〜65535。
+// 角括弧の無い IPv6 の番地（"::1:80"）は誤り（どこまでがホストか決まらない）
+type Bad error
+
+// addr の番地の sockaddr（IPv4 は sockaddr_in の 16 バイト・IPv6 は sockaddr_in6 の 28 バイト）。
+// 形の誤り・番地の綴りでないホスト（名前・空）・引けない zone は空
+func sockaddr(addr string) []byte {
+    host, port, zone, ok := internal.ip.SplitHostPort(addr)
+    if !ok {
+        return []byte{}
+    }
+    if strings.Contains(host, ":") {
+        sc := zoneIndex(zone)
+        return if sc < 0 { []byte{} } else { sa6(internal.ip.Parse6(host), port, sc) }
+    }
+    return sa4(internal.ip.Parse4(host), port)
+}
+
+// 4 バイトの番地と port の sockaddr_in（番地が 4 バイトでなければ空）
+func sa4(a []byte, port int) []byte {
+    if len(a) != 4 {
+        return []byte{}
+    }
+    return []byte{2, 0, byte(port >> 8), byte(port & 0xff), a[0], a[1], a[2], a[3], 0, 0, 0, 0, 0, 0, 0, 0}
+}
+
+// 16 バイトの番地と port と scope の sockaddr_in6（family 10・flowinfo 0・scope_id はリトルエンディアン。番地が 16 バイトでなければ空）
+func sa6(a []byte, port int, sid int) []byte {
+    if len(a) != 16 {
+        return []byte{}
+    }
+    mut o := mut []byte{10, 0, byte(port >> 8), byte(port & 0xff), 0, 0, 0, 0}
+    for x <- a {
+        o = append(o, x)
+    }
+    o = append(o, byte(sid & 0xff))
+    o = append(o, byte((sid >> 8) & 0xff))
+    o = append(o, byte((sid >> 16) & 0xff))
+    o = append(o, byte((sid >> 24) & 0xff))
+    return freeze(o)
+}
+
+// zone の綴り → インターフェースの番号（空は 0・10 進の数字はその値・ほかは名前を SIOCGIFINDEX で引く。引けなければ -1）
+func zoneIndex(zone string) int {
+    z := bytes(zone)
+    if len(z) == 0 {
+        return 0
+    }
+    mut v := 0
+    mut digits := true
+    for c <- z {
+        if c < '0' || c > '9' {
+            digits = false
+        } else if digits {
+            v = v * 10 + int(c) - 48
+        }
+    }
+    if digits {
+        return if len(z) > 10 || v > 4294967295 { -1 } else { v }
+    }
+    // struct ifreq（名前 16 バイト〔NUL 終端〕+ ifr_ifindex）
+    if len(z) > 15 {
+        return -1
+    }
+    mut req := mut []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+    mut i := 0
+    while i < len(z) {
+        req[i] = z[i]
+        i += 1
+    }
+    // 番号の引きはどの family の socket でもよい
+    fd := internal.sys.Socket(internal.sys.AF_INET6, internal.sys.SOCK_DGRAM | internal.sys.SOCK_CLOEXEC, 0)
+    if fd < 0 {
+        return -1
+    }
+    r := internal.sys.Ioctl(fd, internal.sys.SIOCGIFINDEX, mut req)
+    _ = internal.sys.Close(fd)
+    return if r < 0 { -1 } else { int(req[16]) + int(req[17]) * 256 + int(req[18]) * 65536 + int(req[19]) * 16777216 }
+}
+
+// backlog を 65535 にする理由: 1024 は一斉の到着で溢れた客を SYN の再送で 1 秒止め（4096 接続で 72%）、その間の小さい作業集合と位相の揃いで速く・尻が綺麗に見えていた
+// （隠れたstall — 止まった客の待ちは客の遅延にも入らない）。65535のコスト（実働の接続が増える正直な作業集合の費用）はServeの配置が回収する
+
+// addr で listen した Listener を 1 回だけ k に渡し（addr の "0.0.0.0:port" は IPv4 だけ・"[::]:port" は IPv6 だけ・ホストを省いた ":port" は両方。SO_REUSEADDR・SO_REUSEPORT・TCP_NODELAY・backlog 65535 — somaxconn へ詰める・Go と同じ）、k が返ったら閉じる。
+// SO_REUSEPORT は Serve のワーカーごとの listener（同じ番地に足す）のため: 同じ uid の別のプロセスも同じ port に bind でき、
+// 接続をカーネルの振り分けで分け合う（同じ番地の 2 つ目の起動は EADDRINUSE で落ちずに黙って一部を受ける・別の uid は bind できない — 安全性ガイド〔docs/guide/security.ja.md〕の「Sober が守らないもの」）
+@errors(Bad, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, nondet)
+func Listen(addr string, k func(Listener)) error? {
+    if sysDeadline() != 0 {
+        return io.Expired{}
+    }
+    // ホストを省いた ":port" はこのホストの全部の番地（dual-stack: IPv6 の socket で IPV6_V6ONLY = 0。IPv6 の無いカーネルでは IPv4 の 0.0.0.0）
+    host, port, _, ok := internal.ip.SplitHostPort(addr)
+    dual := ok && host == ""
+    sa := if dual { sa6(internal.ip.Parse6("::"), port, 0) } else { sockaddr(addr) }
+    if len(sa) == 0 {
+        return Bad{}
+    }
+    mut fd := internal.conn.ListenFd(sa, if dual { 0 } else { 1 })
+    // EAFNOSUPPORT
+    if dual && fd == 0 - 97 {
+        fd = internal.conn.ListenFd(sa4([]byte{0, 0, 0, 0}, port), 1)
+    }
+    if fd < 0 {
+        return internal.conn.ErrOf(0 - fd)
+    }
+    defer internal.conn.CloseFd(fd)
+    k(Listener{fd: fd, seal: netSeal{}})
+    return nil
+}
+
+// fd を Conn にして k に渡し、k が返るか本体が抜けたら閉じる
+func giveConn(fd int, k func(Conn)) {
+    defer internal.conn.CloseFd(fd)
+    internal.conn.Give(fd, []internal.sec.State{}, k)
+}
+
+// l が bind している port（"…:0" で listen したときの割り当ての読み — getsockname）
+@effects(io)
+func Port(l Listener) int {
+    sa := internal.conn.BoundAddr(l.fd)
+    return if len(sa) != 16 && len(sa) != 28 { -1 } else { int(sa[2]) * 256 + int(sa[3]) }
+}
+
+// l の接続を受けるたびに k に渡し、k が返ったら閉じる（列は終わらない — 本体の break か失敗で止まる。
+// 接続ごとの task・admission は Serve〔4a-3〕）
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, nondet)
+func Accept(l Listener, k func(Conn)) error? {
+    while true {
+        if sysDeadline() != 0 {
+            return io.Expired{}
+        }
+        fd := sysNetOp(3, l.fd, 0, 0)
+        a := internal.conn.Again(fd, l.fd, evIn)
+        if a < 0 {
+            return internal.conn.WaitErr(a)
+        }
+        if a == 1 {
+            if fd < 0 {
+                return internal.conn.ErrOf(0 - fd)
+            }
+            giveConn(fd, k)
+        }
+    }
+    return nil
+}
+
+// addr（"a.b.c.d:port"・"[IPv6]:port"・"ホスト名:port"）へ接続した Conn を 1 回だけ k に渡し、k が返ったら閉じる。ホスト名は /etc/hosts と
+// /etc/resolv.conf の nameserver で引いた番地へ順に繋ぐ（最初に繋がった 1 つ。名前の解決は dns.sober）
+@errors(Bad, NoHost, NonASCIIHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, nondet)
+func Dial(addr string, k func(Conn)) error? {
+    if sysDeadline() != 0 {
+        return io.Expired{}
+    }
+    host, port, zone, ok := internal.ip.SplitHostPort(addr)
+    if !ok || host == "" {
+        return Bad{}
+    }
+    sa := sockaddr(addr)
+    if len(sa) > 0 {
+        return dialSa(sa, k)
+    }
+    // 番地の綴り（角括弧の IPv6）なのに sockaddr にならない = 引けない zone
+    if strings.Contains(host, ":") || zone != "" {
+        return Bad{}
+    }
+    ips := resolveSys(host)?
+    // 番地へ順に繋ぐ（最初に繋がった 1 つ — 全部だめなら最後の誤り）
+    if len(ips) == 0 {
+        return NoHost{}
+    }
+    mut sas := mut [][]byte{}
+    for a <- ips {
+        sas = append(sas, ipSa(a, port))
+    }
+    return dialAll(freeze(sas), k)
+}
+
+// sas へ順に繋ぎ、最初に繋がった 1 本を k に渡す（全部だめなら最後の誤り）。最後以外の試行は connect の待ちを 2 秒で打ち切って次へ進む
+// （RFC 8305 5 節の Connection Attempt Delay の上限値。経路が黒穴だと SYN の再送で 127 秒待つため）。最後の試行には上限を掛けない（scope の期限まで待つ）
+@errors(NoHost, io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func dialAll(sas [][]byte, k func(Conn)) error? {
+    mut i := 0
+    while i < len(sas) {
+        lastTry := i == len(sas) - 1
+        fd, e := connectFd(sas[i], if lastTry { 0 } else { 2000 * task.MS })
+        if e == nil {
+            giveConn(fd, k)
+            return nil
+        }
+        if lastTry || sysDeadline() != 0 {
+            return e
+        }
+        i += 1
+    }
+    return NoHost{}
+}
+
+// IPv6 と IPv4 の番地を交互に並べる（RFC 8305 4 節。IPv6 が先・同じ family の中は元の順）
+func interleave(ips [][]byte) [][]byte {
+    mut v6 := mut [][]byte{}
+    mut v4 := mut [][]byte{}
+    for a <- ips {
+        if len(a) == 16 {
+            v6 = append(v6, a)
+        } else {
+            v4 = append(v4, a)
+        }
+    }
+    mut o := mut [][]byte{}
+    mut i := 0
+    while i < len(v6) || i < len(v4) {
+        if i < len(v6) {
+            o = append(o, v6[i])
+        }
+        if i < len(v4) {
+            o = append(o, v4[i])
+        }
+        i += 1
+    }
+    return freeze(o)
+}
+
+// 引いた番地（4 か 16 バイト）と port の sockaddr
+func ipSa(a []byte, port int) []byte {
+    return if len(a) == 16 { sa6(a, port, 0) } else { sa4(a, port) }
+}
+
+// sockaddr sa へ繋いで k に渡す
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func dialSa(sa []byte, k func(Conn)) error? {
+    fd, e := connectFd(sa, 0)
+    if e != nil {
+        return e
+    }
+    giveConn(fd, k)
+    return nil
+}
+
+// connect の待ちの結果（r = 0 か負の errno・wfail = 待ち自身の失敗で r はその負の結果）
+type connRes struct {
+    r int
+    wfail bool
+}
+
+// sa へ繋いだ fd。capNs > 0 なら connect の待ちを capNs ns で打ち切る（task.Run の期限。打ち切りは io.Timeout・自分の期限が過ぎていれば io.Expired）
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func connectFd(sa []byte, capNs int) (int, error?) {
+    fd := internal.sys.Socket(internal.conn.Family(sa), internal.sys.SOCK_STREAM | internal.sys.SOCK_NONBLOCK | internal.sys.SOCK_CLOEXEC, 0)
+    if fd < 0 {
+        return -1, internal.conn.ErrOf(0 - fd)
+    }
+    // 非ブロックの connect は EINPROGRESS → 書けるようになるのを待って SO_ERROR で結果を読む
+    mut r := internal.sys.Connect(fd, sa)
+    if r == 0 - internal.sys.EINPROGRESS || r == 0 - internal.sys.EAGAIN || r == 0 - internal.sys.EINTR {
+        mut cr := connRes{r: -110, wfail: true}
+        if capNs > 0 {
+            x, te := task.Run((s) => connWait(fd), deadline: capNs)
+            cr = if te != nil { connRes{r: -110, wfail: true} } else { x }
+        } else {
+            cr = connWait(fd)
+        }
+        if cr.wfail {
+            // 待ちの失敗（-110 = 期限で切られた。自分の期限なら io.Expired・打ち切りなら io.Timeout）。connect 自身の ETIMEDOUT（相手の不達）は SO_ERROR → errOf の io.Timeout
+            _ = internal.sys.Close(fd)
+            return -1, internal.conn.WaitErr(cr.r)
+        }
+        r = cr.r
+    }
+    if r < 0 {
+        _ = internal.sys.Close(fd)
+        return -1, internal.conn.ErrOf(0 - r)
+    }
+    return fd, nil
+}
+
+// 非ブロックの connect の完了を待って SO_ERROR を読む
+@effects(block, io, nondet)
+func connWait(fd int) connRes {
+    w := sysWaitFd(fd, evOut)
+    if w < 0 {
+        return connRes{r: w, wfail: true}
+    }
+    mut v := mut []byte{0, 0, 0, 0}
+    mut ln := mut []byte{4, 0, 0, 0}
+    g := internal.sys.GetSockOpt(fd, internal.sys.SOL_SOCKET, internal.sys.SO_ERROR, mut v, mut ln)
+    return connRes{r: if g < 0 { g } else { 0 - (int(v[0]) + int(v[1]) * 256) }, wfail: false}
+}
+
+// c の受信を切片ずつ k へ渡す（失敗しうる生成元 — `for chunk <- net.Recv(c)? { … }`）。相手が閉じたら（FIN）列が終わる。
+// 切片はこの反復の region の []byte（1 回の read の分・最大 64 KiB）。
+// TLSの接続（tls.Serveが渡すc）では、切片は受けたrecordを開いた平文（1回のreadに揃ったrecordの分 — recordの途中は接続の状態に持ち越す）で、
+// 相手のclose_notifyで列が終わる。kがPutで積んだ分は、切片1つをkへ渡し終えるたびに送る。相手のfatal alertはio.Closed、
+// 壊れたrecord（こちらがalertを送って閉じる）はio.Other{errno: 71}（EPROTO）。breakで抜けた後も、次のRecvが続きを読む
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, nondet)
+func Recv(c Conn, k func([]byte)) error? {
+    // TLSの接続か（状態の値は本体の外の関数だけが読む — 平文の接続の展開の枠に状態を置かない）
+    tl := len(c.sec) > 0
+    // TLSの最初の周は読まずに、持ち越し（handshakeの残り・前のRecvの残り）だけを通す
+    mut pre := tl
+    while true {
+        if sysDeadline() != 0 {
+            return io.Expired{}
+        }
+        n := {
+            // nの上位のフラグ（1 << 40）= ringを通さないread（ringのREADは非ブロックのsocketでも中で待ち、期限で切れない — rtのread_fd）
+            b := if pre { []byte{} } else { sysReadFd(c.fd, 65536 + 1099511627776) }
+            e := if pre { 0 } else { sysErrno() }
+            if e != 0 {
+                0 - e
+            } else if len(b) == 0 && !pre {
+                0
+            } else {
+                x := if tl {
+                    // 平文は、この周のregionに置いた出口の列へ直に開く（返り値で受けると、開いた平文を呼び手のregionへ写すことになる）
+                    mut so := mut []byte{}
+                    sn := secOpen(c, b, mut so)
+                    sp := freeze(so)
+                    sp[0:sn]
+                } else { b }
+                if len(x) > 0 {
+                    k(x)
+                }
+                len(b) + 1
+            }
+        }
+        pre = false
+        if tl {
+            t := secAfter(c, n)
+            if t != 0 {
+                return secErr(t)
+            }
+        }
+        a := internal.conn.Again(n, c.fd, evIn)
+        if a < 0 {
+            return internal.conn.WaitErr(a)
+        }
+        if a == 1 && n < 0 {
+            return internal.conn.ErrOf(0 - n)
+        }
+        if a == 1 && n == 0 {
+            return nil
+        }
+    }
+    return nil
+}
+
+// TLSの受けの切片bを開いた平文をoutの先頭から書いた長さ（Recvの本体の外 — 平文の接続の展開に局所を増やさない）
+func secOpen(c Conn, b []byte, out mut []byte) int {
+    s := c.sec[0]
+    return s.ops.recv(s.st, c.fd, b, false, mut out)
+}
+
+// TLSの受けの1周の後: FIN（n = 0）ならrecordの途中で切れていないかを見る・平文をkへ渡し終えたら積んだ分を送る。
+// 結果 = 0（続く）か終わりの印（sec.Recv* — 4 = 積んだ分の送りの失敗）
+func secAfter(c Conn, n int) int {
+    s := c.sec[0]
+    if n == 0 {
+        mut o := mut []byte{}
+        _ = s.ops.recv(s.st, c.fd, []byte{}, true, mut o)
+    }
+    r := s.ops.code(s.st)
+    if r == internal.sec.RecvMore && n > 0 && s.ops.flush(s.st, c.fd, 1) < 0 {
+        return 4
+    }
+    return r
+}
+
+// TLSの受けの終わりの印 → Recvの結果
+func secErr(t int) error? {
+    return if t == internal.sec.RecvEnd { nil } else if t == internal.sec.RecvBad { io.Other{errno: 71} } else { io.Closed{} }
+}
+
+// TLSの送り（put = Putだけ・でなければPut + Flush。失敗はio.Closed）
+func secSend(c Conn, b []byte, put bool) error? {
+    s := c.sec[0]
+    return if s.ops.put(s.st, c.fd, b) < 0 || !put && s.ops.flush(s.st, c.fd, 0) < 0 { io.Closed{} } else { nil }
+}
+
+// TLSのFlush
+func secFlush(c Conn) error? {
+    s := c.sec[0]
+    return if s.ops.flush(s.st, c.fd, 0) < 0 { io.Closed{} } else { nil }
+}
+
+// b を全部 c へ送る（同期 — 短い書きは続きから・MSG_NOSIGNAL で相手が閉じた後の書きは io.Closed）。
+// TLSの接続ではapplicationのrecordにして送る（Put + Flush。空のbは送らない）
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, nondet)
+func Send(c Conn, b []byte) error? {
+    if sysDeadline() != 0 {
+        return io.Expired{}
+    }
+    if len(c.sec) > 0 {
+        return secSend(c, b, false)
+    }
+    mut off := 0
+    while off < len(b) {
+        r := sysNetOp(1, c.fd, sysAddr(b) + off, len(b) - off)
+        a := internal.conn.Again(r, c.fd, evOut)
+        if a < 0 {
+            return internal.conn.WaitErr(a)
+        }
+        if a == 1 && r < 0 {
+            return internal.conn.ErrOf(0 - r)
+        }
+        if r > 0 {
+            off += r
+        }
+    }
+    return nil
+}
+
+// bをcの送信バッファに積む（送りの2段階の1段目）。Flushか、Recvのkが戻ったときか、送信バッファに入らない次のPutが送る。
+// TLSの接続ではapplicationのrecordにして積む（入らなければ積んだ分を送ってからその場で送る — 順序は保つ）。平文の接続ではSendと同じ
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, nondet)
+func Put(c Conn, b []byte) error? {
+    if len(c.sec) > 0 {
+        return secSend(c, b, true)
+    }
+    return Send(c, b)
+}
+
+// cの送信バッファに積んだ分を送る（無ければ何もしない。平文の接続は積まないので何もしない）
+@errors(io.Closed)
+@effects(block, io, nondet)
+func Flush(c Conn) error? {
+    if len(c.sec) > 0 {
+        return secFlush(c)
+    }
+    return nil
+}
+
+// acceptのループはワーカーごとに1本（SO_REUSEPORT）: Serveはワーカーの数だけ同じ番地のlistenerを持ち（l + SO_REUSEPORTで足した分）、
+// ループkをワーカーkに置く（格納場所のマーク — net_op 5。lのループはServeを呼んだtaskのワーカーでその場で回す）。ループは自分のワーカーのringでacceptし
+// （multishot ACCEPT・epollのパスはaccept4 + そのワーカーのepoll）、受けた接続のtaskは自分のワーカーの実行待ちの列へ（受け箱・ウェイクアップを通らない）。
+// 配分はカーネルの振り分け（4-tuple のハッシュ）— 盗まない: 走り始めた task は盗めず、keep-alive では配置が接続の寿命いっぱい固定される。
+// 旧形（ループ1本 + 他のワーカーへ巡回で配る）はループ1本の直列が天井だった（≈ 6 µs/接続 — 64vcpuで16万接続/秒）。
+// ループをワーカーの数だけ同じlistenerに立てる形はkeep-aliveで退行して戻した（一斉の到着の間acceptで塞がったワーカーの分を少数のワーカーが盗んだ）—
+// listenerを分けた今の形はカーネルが一斉の到着も分けるので盗みの段階を通らない
+
+// lの接続を受けるたびに接続1本 = task 1本でhを走らせる（acceptのループはstdが持つ — ワーカーごとに1本・lと同じ番地にSO_REUSEPORTで足したlistenerで受ける）。hは `func(c net.Conn) error?`
+// （名前つき関数をそのまま — `net.Serve(l, echo, …)`。η 展開 — language.md 25 節）。h の失敗は Serve が吸収する（接続を閉じて続ける — 数えるのは Serve のプールの Ledger の fail・死は died）。admission は名前つきプールのノード 1 つ
+// （天井 = バイト + ワーカー数 × ワーカーごとの作業の分 — 作業の分 = ワーカーで走っているtaskが予約を越えて借りる分。足した分は入場に使わない）+ 接続ごとの SpawnIn（budget = 接続 1 本の上界・省略時は 64 * task.KB）。
+// 天井のバイトは、conns があれば conns × 2 × (budget + task.Fixed())（task.Fixed() = taskの固定費。本数の天井も conns。2倍のうち1つ分は接続ごとの進行の保証 —
+// 天井は、全部の接続が自分の子〔HTTP/2のストリームなど〕を1本ずつ、接続の予約と同じ大きさで同時に走らせる量を持つ。接続で埋まった天井でも子が入場できる。
+// 余白は接続ごとに取り分けず、天井の中で分け合う）、無ければ根の天井の残りから
+// listener の待ち行列とランタイムの列の分を引いた量（本数の天井なし — 入場はバイトの天井で決まる）。入れなければ reject の定数のバイト列を 1 回送って閉じる
+// （利用者のコードは走らせない）。reject を省けば、受けた接続を listener ごとのランタイムの列で待たせ、空きができたら列のいちばん新しい接続から入れる。
+// 列が上限に達したら1本を閉じる（shed に数える。まだ1バイトも受けていない接続の古い順、無ければ頭の近くで未読のバイト数がいちばん多い接続）。入場を待つ接続があるときは、受けの無い・遅い入場済みの接続から切って枠を取り戻す
+// （Ledger の evicted）。プロセス全体のメモリ上限に入らない接続は、reject の有無に依らず待たせずに断る（reject があれば送って閉じる・shed に数える）。
+// io_uring の経路でない構成（epoll の経路）も同じ形。listener の backlog は根の天井の残りから導いた値に置き直す。
+// task.Ledger() の pools には、このプロセスの Serve の全部（tls.Serve も）の親の節が1行ある（parent が -1・conns = 0）。h の死は Serve の scope が吸収して
+// Serve が閉じる（接続の task の登録簿 — 死んでも出口で閉じる）。Serve が返るのは listener の失敗か、Serve を包む scope の期限（accept の待ちが切れる）— 走っている接続の決着を待ってから。
+// accept の一時的な失敗（fd の上限 EMFILE・ENFILE・カーネルのメモリ ENOBUFS・ENOMEM — 5 ms から2倍ずつ・上限 1 秒待ってから・相手が去った ECONNABORTED — 待たずに）では
+// 返らずに受け直す（Ledger の Serve の行の acceptRetry に数える。資源が尽きた形は、続いた失敗の始まりに stderr へ1行 — 10 秒に1行まで）。
+// listenerの失敗は1つでも全部のループを止める（残りのlistenerをshutdown — 受けていないlistenerに接続が振られて残らないように）: 以後lはlistenしていない。
+// Serve が足した listener は Serve が閉じる・l は Listen が閉じる。
+// 始まりで、このプロセスの全部の Serve（tls.Serve も）の受け付けのループの計上の和（listener 1本につきワーカーごとに1本 × (16 KiB + task.Fixed())）が
+// プロセス全体のメモリ上限の1/8を越えたら、原因と必要な最小のメモリ制限（listener が1つ増えるごとの増分も）を stderr に1行出して、終了コード102で終える。
+// region = 接続の task の region 1 つの上限（既定 128 * task.MB・2 の冪に切り上げ・1 MiB〜512 MiB〔子の task の既定〕の外は panic(arg.OutOfRange)）: 超えると
+// その接続の task の死（RegionExceeded{cause: slot_capacity} — Serve が吸収し Ledger の died が数える）。小さいスロットは既定のスロットを割って深度ごとに 1 本
+// （接続数 × 深度ぶんの VA を減らす — language.md 11 節「接続の task の小さいスロット」）。
+// backlog = 接続の task とその子が列に積んでおける未着手の子の本数（1〜255・外は panic(arg.OutOfRange)・既定 255 — task.Run の backlog: と同じ。観測は task.Ledger() の backlog / backlogYield）
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+@effects(block, io, panic, nondet)
+func Serve(l Listener, h func(Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?) error? {
+    return internal.conn.Serve(l.fd, h, budget: budget, conns: conns, reject: reject, region: region, backlog: backlog)
+}
+
+// 受け付けを待っている接続の数（読んだ時点の値）と、その上限
+type WaitView struct {
+    waiting int // このプロセスの net.Serve・tls.Serve の全 listener の、受け付けの待ち行列の長さと、受けて入場していないランタイムの列の本数と、入場を待って受け付けのループが手に持っている接続の数の和
+    limit int // 全 listener の待ち行列の大きさの和（waiting がこれに張り付いていれば、新しい接続はカーネルが落として相手の SYN の再送で待つ）
+}
+
+// このプロセスの Serve が受け付けを待たせている接続の数（task.Ledger と同じく読んだ時点の値 — 入場が埋まると増える。スケールアウトの判断に読む）。
+// listener ごとに TCP_INFO（listener では tcpi_unacked = 待ち行列の長さ・tcpi_sacked = 大きさ）を 1 回読む。断った接続は task.Ledger() の shed
+@effects(nondet)
+func Waiting() WaitView {
+    c := internal.conn.WaitCounts()
+    return WaitView{waiting: c[0], limit: c[1]}
+}
+

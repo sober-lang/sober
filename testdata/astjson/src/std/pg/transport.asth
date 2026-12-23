@@ -1,4 +1,4 @@
-@@full	70a4544cbb7e0c8c	7495	205508
+@@full	33cc188f40d13a62	7501	205686
 @head	e7de60671a9a3980	12	1146
 const appCap	ef9045f7ea2151b3	1	50
 const appW	8a4c483fa37e99e4	5	168
@@ -37,7 +37,7 @@ func monoNs	816f75934ef67e55	10	456
 func newLink	92ad3964ca4feda8	23	827
 func nextMsg	2e90c45d06ad4048	127	4449
 func pull	bcffd30650a50460	169	5586
-func pullBy	e13bee0de91dfc27	87	3119
+func pullBy	425334456861a27c	89	3109
 func putBytes	776fdb05d86fe5b2	60	2049
 func putConn	e02a32b3627e112d	34	1316
 func rawPoll	d35bed54d6788184	12	488

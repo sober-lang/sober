@@ -1,0 +1,9 @@
+package main
+
+// 負例（拒否）: error? を返さない関数の中では、段の `?` は使えない（行き先が無い — docs/spec/07-errors E-7）
+
+import "std/convert"
+
+func main() {
+    println("1" |> convert.ParseInt()?)
+}

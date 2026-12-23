@@ -28,6 +28,7 @@ for i in $(seq "$N"); do urls+=("http://127.0.0.1:PORT/baseline11?a=$i&b=1"); do
 run() {
     local srv=$1; shift
     rm -f "$W/fl"
+    : > "$W/srv.out"
     env SOBER_WORKERS=2 SOBER_FLIGHT="$W/fl" DATASET_PATH=testdata/httpcheck/dataset.json "$@" "$srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
     local port=
@@ -72,6 +73,7 @@ judge base "$W/srv" || { echo "fusecheck: FAIL — the posted send is not taken 
 slow() {
     local name=$1 srv=$2 port= r rc
     # SOBER_CONN_DUMP（開発用）: task.Ledger()の読みのたびに、rtが期限の列の接続のtaskの状態（#conn の行）を標準エラーへ出す。止まったときの /ledger の読みが合図
+    : > "$W/srv.out"
     env SOBER_CONN_DUMP=1 SOBER_WORKERS=2 DATASET_PATH=testdata/httpcheck/dataset.json "$srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
     for _ in $(seq 600); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.05; done
@@ -102,6 +104,7 @@ slow base "$W/srv" || { echo "fusecheck: FAIL — a slow reader stalls or loses 
 held() {
     local name=$1 srv=$2 port= k ov
     rm -f "$W/fl"
+    : > "$W/srv.out"
     env SOBER_WORKERS=2 SOBER_FLIGHT="$W/fl" DATASET_PATH=testdata/httpcheck/dataset.json "$srv" 0 > "$W/srv.out" 2> "$W/srv.err" &
     SP=$!
     for _ in $(seq 600); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.05; done
@@ -124,6 +127,7 @@ held base "$W/srv" || { echo "fusecheck: FAIL — a held slow reader makes other
 gcount() { # <srv> <path> → "<応答の数> <集める送りの数>"
     local srv=$1 path=$2 port= r
     rm -f "$W/fl"
+    : > "$W/g.out"
     env SOBER_WORKERS=2 SOBER_MUX_POISON=1 SOBER_FLIGHT="$W/fl" "$srv" > "$W/g.out" 2> "$W/g.err" &
     SP=$!
     for _ in $(seq 100); do port=$(sed -n 's/^ready \([0-9]*\)$/\1/p' "$W/g.out"); [ -n "$port" ] && break; sleep 0.05; done

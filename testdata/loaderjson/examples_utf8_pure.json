@@ -476,7 +476,7 @@
       "pkg": "main"
     },
     {
-      "name": "BadUtf8",
+      "name": "MalformedUtf8",
       "pkg": "std/strings"
     }
   ]

@@ -3,6 +3,7 @@ package desugar
 // std の `@intrinsic("鍵")` の宣言（loader/intrinsic.sober の表）: 呼び出しの名前を現在の package の宣言で引いて鍵の番号へ。
 // 鍵の実装（コアの近似 — call.sober・結果の型 — infer / typer・rt の呼び出し — lower の ioBuiltin）は番号で分かれる
 
+import "ast"
 import "loader"
 import "std/iter"
 
@@ -131,4 +132,37 @@ func DomKey(st mut S, fi int) int {
     }
     n := fnName(mut st, fi)
     return if strIs(mut st, n, "Update") { 1 } else if strIs(mut st, n, "Read") { 2 } else if strIs(mut st, n, "Await") { 3 } else { 0 }
+}
+
+// プログラムがdomainの呼び出し（Update / Read / Await）を書いているか。名前の綴りを木の字句で比べ、合ったものだけ解決する
+// （domainを書かないプログラムのbuildも、この走査だけは払う）
+func HasDomCall(st mut S) bool {
+    for f <- iter.Range(0, st.nfile) {
+        t := st.trees[f]
+        for i <- iter.Range(0, len(t.nodes)) {
+            if t.nodes[i].kind == ast.ESelector && domCallName(t.data, t.nodes[i].b) && domCallAt(mut st, f, NodeRef(ABASE + f * FW + i)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// 木の文字列 b（[長さ, バイト…]）が Update / Read / Await か
+func domCallName(data []int, b int) bool {
+    if b < 0 {
+        return false
+    }
+    n := data[b]
+    return if n == 4 { dataIs(data, b + 1, bytes("Read")) } else if n == 5 { dataIs(data, b + 1, bytes("Await")) } else if n == 6 { dataIs(data, b + 1, bytes("Update")) } else { false }
+}
+
+// ファイルfの選択式nが、std/taskのdomainの関数か
+func domCallAt(st mut S, f int, n NodeRef) bool {
+    x := nodeOf(mut st, n)
+    if kindN(mut st, nA(x)) != ast.EIdent {
+        return false
+    }
+    g := ResolveSelFn(mut st, FilePkg(mut st, f), sA(nodeOf(mut st, nA(x))), sB(x))
+    return g >= 0 && DomKey(mut st, g) != 0
 }

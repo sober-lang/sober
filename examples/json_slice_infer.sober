@@ -1,0 +1,34 @@
+package main
+
+// 根がsliceのJSONの、型引数を書かない形: json.Encode(xs) は `[]U` の型引数をxsの型から推論する（language.md 16節）。
+// Uは、型引数を書く形と同じ範囲（struct・スカラー・入れ子のslice・`U?`・json.Value）
+
+import "std/json"
+
+type Item struct {
+    id int
+    name string
+    tags []string
+    note string?
+}
+
+func items() []Item {
+    return []Item{Item{id: 1, name: "a", tags: []string{"x"}, note: nil}, Item{id: 2, name: "b", tags: []string{}, note: "n"}}
+}
+
+func main() {
+    xs := items()
+    println(json.Encode(xs))
+    println(json.Encode(xs) == json.Encode[[]Item](xs))
+    println(json.Encode([]int{1, 2}), json.Encode([][]string{[]string{"p"}, []string{}}))
+    println(json.Encode([]bool{true, false}), json.Encode([]float{1.5}))
+    println(json.Encode([]int?{1, nil}))
+    println(json.Encode([]Item{}))
+    println(json.EncodeWith(xs[0:1], map[string]string{"id": "ID"}))
+    // structの根と、同じファイルで混ぜて使える
+    println(json.Encode(xs[1]))
+    mut ys := mut []int{}
+    ys = append(ys, 3)
+    println(json.Encode(ys))
+    println(json.Encode(freeze(ys)))
+}

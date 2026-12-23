@@ -1,0 +1,10 @@
+package main
+
+// 負例: 封の型のゼロ値は、宣言したpackageの外では作れない（docs/spec/02-types T-22）
+
+import "std/utf8"
+
+func main() {
+    v := utf8.View{}
+    println(len(utf8.Bytes(v)))
+}

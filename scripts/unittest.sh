@@ -21,27 +21,69 @@ ut_pass() {
     rm -f "$o"
     return 1
 }
+# テスト1本の時間の上限（秒）: `sober test` はテスト1本を1つのプロセス（<作業の場所>/t TestXxx …）で走らせる。越えたら名前を出して止める
+# （止まったテストは失敗として数えられる）。上限が無いと、眠ったまま起きないテストが、待ち行列の枠を持ち続ける。UT_TEST_MAX は見張り自身の試験用
+UT_TEST_MAX=${UT_TEST_MAX:-300}
+ut_watch() { # $1 = このスクリプトのpid（子孫のテストだけを見る）
+    while sleep 5; do
+        kill -0 "$1" 2> /dev/null || return
+        ps -eo pid=,ppid=,etimes=,args= | awk -v top="$1" -v lim="$UT_TEST_MAX" '
+            { pp[$1] = $2; if ($3 > lim && $4 ~ /\/t$/ && $5 ~ /^Test/) { c[$1] = $5; e[$1] = $3 } }
+            END { for (p in c) { q = p; while (q > 1 && q != top) q = pp[q]; if (q == top) print p, c[p], e[p] } }' |
+            while read -r p t e; do echo "FAIL: $t ran for more than ${UT_TEST_MAX} s (${e} s) and was killed"; kill -9 "$p" 2> /dev/null; done
+    done
+}
+ut_watch $$ &
+UT_WATCH=$!
+trap 'kill $UT_WATCH 2> /dev/null' EXIT
 [ "${#pkgs[@]}" -gt 0 ] || { echo "unittest: no package has _test.sober"; exit 1; }
-for p in "${pkgs[@]}"; do
-    "$SOBER" check "$p" --test > /dev/null || { echo "FAIL: check --test $p"; fail=1; }
-done
-"$SOBER" test "${pkgs[@]}" || fail=1
 # std の black-box の表駆動テスト（testdata/stdtest — cwd = ルート。std の中に置くと import が循環する: 補間 → std/strings・std/testing → std/io → std/utf8）
-cd "$ROOT"
 spkgs=()
-for d in testdata/stdtest/*/; do spkgs+=("${d%/}"); done
-for p in "${spkgs[@]}"; do
-    "$SOBER" check "$p" --test > /dev/null || { echo "FAIL: check --test $p"; fail=1; }
-done
-"$SOBER" test "${spkgs[@]}" || fail=1
+for d in "$ROOT"/testdata/stdtest/*/; do d=${d%/}; spkgs+=("testdata/stdtest/${d##*/}"); done
 # stdの中の _test.sober（white-box — stdの内側の実装〔std/internal/…〕を見る検査: std/tlsのhsの拒否・Goとの往復の再生・状態機械。cwd = ルート — @embedはルート相対）
 ipkgs=()
 for d in $(cd "$ROOT/src" && find std -name '*_test.sober' -printf '%h\n' | sort -u); do ipkgs+=("$d"); done
-for p in "${ipkgs[@]}"; do
-    "$SOBER" check "$p" --test > /dev/null || { echo "FAIL: check --test $p"; fail=1; }
-done
-# SOBER_MUX_POISON=1: 返した溜めのチャンクを塗る（返した後に読む・送る道 — 集める送りが参照する本文を送りの前に返す、など — が壊れたバイトとして見える）
-[ "${#ipkgs[@]}" -eq 0 ] || SOBER_MUX_POISON=1 "$SOBER" test "${ipkgs[@]}" || fail=1
+# check --test（テストのビルドが検査に通る事）: 判定はワーカー数に依らない（selfpar の網）ので、UT_JOBS 本（既定4）ずつ並べ、各々を SOBER_WORKERS=4 で回す。
+# 落ちた行は元の順で出す。$1 = cwd・残り = package
+ut_checks() {
+    local dir=$1 d i=0 p pids=()
+    shift
+    d=$(mktemp -d)
+    for p in "$@"; do
+        while [ "$(jobs -rp | grep -vx "$UT_WATCH" | wc -l)" -ge "${UT_JOBS:-4}" ]; do wait -n; done
+        ( cd "$dir" && SOBER_WORKERS=4 "$SOBER" check "$p" --test > /dev/null 2> "$d/$i.err" || echo "FAIL: check --test $p" > "$d/$i.fail" ) &
+        pids+=($!); i=$((i + 1))
+    done
+    for p in "${pids[@]}"; do wait "$p"; done
+    for ((i = 0; i < $#; i++)); do cat "$d/$i.err"; [ -f "$d/$i.fail" ] && { cat "$d/$i.fail"; fail=1; }; done
+    rm -rf "$d"
+}
+# --part plain = 素のテストだけ（ゲート unittest）・mut = ミュータントと別の構成の実行だけ・mut1 / mut2 = その前半 / 後半（ゲート unittest_mut / unittest_mut2）・既定 = 両方
+part=${2:-all}; [ "${1:-}" = --part ] || part=all
+if [ "$part" = all ] || [ "$part" = plain ]; then
+    ut_checks "$ROOT/src/compiler" "${pkgs[@]}"
+    ut_checks "$ROOT" "${spkgs[@]}" "${ipkgs[@]}"
+    "$SOBER" test "${pkgs[@]}" || fail=1
+    cd "$ROOT"
+    "$SOBER" test "${spkgs[@]}" || fail=1
+    # SOBER_MUX_POISON=1: 返した溜めのチャンクを塗る（返した後に読む・送る道 — 集める送りが参照する本文を送りの前に返す、など — が壊れたバイトとして見える）
+    [ "${#ipkgs[@]}" -eq 0 ] || SOBER_MUX_POISON=1 "$SOBER" test "${ipkgs[@]}" || fail=1
+    if [ "$part" = plain ]; then
+        echo "unittest: ${#pkgs[@]} compiler packages (${pkgs[*]}) + ${#spkgs[@]} std packages + ${#ipkgs[@]} std white-box — plain runs only (mutants: unittest_mut), fail=$fail"
+        [ "$fail" = 0 ]; exit
+    fi
+else
+    # 下のミュータントの実行は、落ちれば捕まえたと数える。テストが建たない package では、落ちたことを捕まえたことと見分けられないので、先に建つ事を見る
+    # （素のテストが通る事はゲート unittest が見る — 同じ組で走る）
+    ut_checks "$ROOT/src/compiler" "${pkgs[@]}"
+    ut_checks "$ROOT" "${ipkgs[@]}"
+fi
+cd "$ROOT"
+# ここまでで落ちていれば、下のミュータントと別の構成の実行はしない: テストが建たないpackageでは、落ちたことをミュータントを捕まえたことと見分けられず、
+# 建たないビルドを数十回くり返す
+[ "$fail" = 0 ] || { echo "unittest: the plain run failed, mutant runs skipped, fail=1"; exit 1; }
+# 前半（--part mut1 — ゲート unittest_mut）: 経路の表の木まで
+if [ "$part" != mut2 ]; then
 # ミュータント112（lease_op 12がTLSの受けの持ち越しの席を格納場所の深度でなく今の深度に確保する）をstd/tlsのTestNetConnが捕まえる
 SOBER_TEST_RT_MUTANT=112 "$SOBER" test --fresh --run TestNetConn std/tls > /dev/null 2>&1 && { echo "FAIL: mutant 112 (lease_op 12 allocates the TLS carry seat at the current depth) was not caught by TestNetConn"; fail=1; }
 # 240 = lease_op 12が席を記録した深度に確保する。std/tlsのopenConnが記録するのは自分のregionの深度で、openConnが返ると死ぬ
@@ -60,9 +102,20 @@ for m in 162 163; do
     [[ "$o" == *"exit 103"* ]] || { echo "FAIL: mutant $m (blob owner) was not stopped by the check build"; fail=1; }
 done
 # 直の受け（昇格前の子の終わりの合図を直の列へ）: 子を先に走らせる配置はM:Nにだけあるので、ワーカー4で走らせる（ゲートの既定はワーカー1）。
-# 165 = 終わりを兼ねない合図も直の列へ・166 = 列より先に直の列を取る
+# direct-nosplice = 独立したtaskへの切り替え（promote）のときに直接のキューを通常のキューへ繋がない・direct-noslot = 直接のキューへ積むときにスロットの数えを見ない・
+# direct-slotset = 直接のキューへ積むときにスロットの数えを足さずに1にする・166 = 通常のキューより先に直接のキューを取る
 SOBER_WORKERS=4 ut_pass "$SOBER" test --run TestDirect std/internal/mux || { echo "FAIL: TestDirect* (direct list) failed with SOBER_WORKERS=4"; fail=1; }
-SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=165 "$SOBER" test --fresh --run TestDirectPromote std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 165 (a non-final signal goes to the direct list) was not caught by TestDirectPromote"; fail=1; }
+# HTTP/2のストリームの子が直接のキューへ積む経路と切り替え（promote）の経路は、ワーカーが複数のときだけ通る。HTTP/2のテストがその経路を通ってクライアントへ同じものを返すことを、ワーカー4で見る
+SOBER_WORKERS=4 ut_pass "$SOBER" test --run TestH2Direct std/http/server || { echo "FAIL: TestH2Direct* (HTTP/2 children on the direct queue) failed with SOBER_WORKERS=4"; fail=1; }
+# ringへの提出の数え: 照合のビルド254では、提出の列の残りと未提出の数がいつも同じ（リングを使うstdのテスト全部で見る）。255 = 未提出の数を書く前に、期限の見回りがタイマーのSQEを積む
+# （数が1つ少ないまま残り、最後に積んだ送りや受けが提出されず、待つtaskが起きない）
+SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=254 ut_pass "$SOBER" test --fresh std/net std/tls std/internal/mux std/http/server || { echo "FAIL: std/net, std/tls, std/internal/mux or std/http/server failed in the submission count check build 254"; fail=1; }
+o=$(SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=255 "$SOBER" test --fresh --run TestH2DirectSame std/http/server 2>&1)
+[[ "$o" == *"exit 103"* ]] || { echo "FAIL: mutant 255 (an SQE queued before the unsubmitted count is stored) was not stopped by the check build"; fail=1; }
+SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=direct-nosplice "$SOBER" test --fresh --run TestDirectPromote std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant direct-nosplice (promotion does not move the direct queue in front of later messages) was not caught by TestDirectPromote"; fail=1; }
+SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=direct-noslot "$SOBER" test --fresh --run TestDirectSlot std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant direct-noslot (the direct queue ignores the one-data-message-per-slot count) was not caught by TestDirectSlot"; fail=1; }
+SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=direct-slotset "$SOBER" test --fresh --run TestDirectSlot std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant direct-slotset (the direct queue sets the slot count to 1 instead of adding 1) was not caught by TestDirectSlot"; fail=1; }
+SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=direct-slotset "$SOBER" test --fresh --run TestH2StaticHandOffCut std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant direct-slotset was not caught by TestH2StaticHandOffCut"; fail=1; }
 SOBER_WORKERS=4 SOBER_TEST_RT_MUTANT=166 "$SOBER" test --fresh --run TestDirectOrder std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 166 (take reads the direct list before the locked list) was not caught by TestDirectOrder"; fail=1; }
 # 記録の持ち主が積む（入場できずに縮退した子が接続のtaskの上で走る形）: 200 = 持ち主でも枠を待つ（自分を待って止まる — TestOwnerSlotの期限で落ちる）・
 # 201 = 持ち主でも溜めの空きを待つ（TestOwnerPoolFull）
@@ -74,6 +127,9 @@ SOBER_TEST_RT_MUTANT=236 "$SOBER" test --fresh --run TestH2StaticStale std/http/
 SOBER_TEST_RT_MUTANT=anchor-give-skip "$SOBER" test --fresh --run TestH2StaticHandOff std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant anchor-give-skip (the HTTP/2 connection does not give back a seat its child handed over) was not caught by TestH2StaticHandOff"; fail=1; }
 SOBER_TEST_RT_MUTANT=anchor-give-twice "$SOBER" test --fresh --run TestH2StaticHandOff std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant anchor-give-twice (the HTTP/2 connection gives a handed seat back twice) was not caught by TestH2StaticHandOff"; fail=1; }
 SOBER_TEST_RT_MUTANT=h2-reset-active "$SOBER" test --fresh --run TestH2CancelReopen std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant h2-reset-active (the HTTP/2 connection keeps counting a cancelled stream toward its concurrent streams) was not caught by TestH2CancelReopen"; fail=1; }
+SOBER_TEST_RT_MUTANT=h2-slots-full "$SOBER" test --fresh --run TestH2SlotsTo std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant h2-slots-full (the HTTP/2 connection takes the columns of every slot up front) was not caught by TestH2SlotsTo"; fail=1; }
+SOBER_TEST_RT_MUTANT=h2-slots-forget "$SOBER" test --fresh --run TestH2SlotsGrow std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant h2-slots-forget (the HTTP/2 connection loses the send windows when the slot columns grow) was not caught by TestH2SlotsGrow"; fail=1; }
+SOBER_TEST_RT_MUTANT=h2-wait-nocompact "$SOBER" test --fresh --run TestH2WaitCompact std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant h2-wait-nocompact (the HTTP/2 wait queue overwrites live entries when cancelled ones fill it) was not caught by TestH2WaitCompact"; fail=1; }
 SOBER_TEST_RT_MUTANT=h2-slot-refuse-count "$SOBER" test --fresh --run TestH2SlotShortNoClose std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant h2-slot-refuse-count (the HTTP/2 connection spends its reset budget on REFUSED_STREAM for a slot shortage) was not caught by TestH2SlotShortNoClose"; fail=1; }
 SOBER_TEST_RT_MUTANT=anchor-nomark "$SOBER" test --fresh --run TestHandOffKeepsHeld std/internal/fcache > /dev/null 2>&1 && { echo "FAIL: mutant anchor-nomark (the static cache's anchor does not put its mark on the lease chain) was not caught by TestHandOffKeepsHeld"; fail=1; }
 # 置き場の続けて引く口（Begin・GetIn・End）: fcache-end-keep = Endが席を返さない（TestBeginSameAsGet — 窓の64席が埋まり外れが増える）
@@ -82,6 +138,23 @@ SOBER_TEST_RT_MUTANT=fcache-end-keep "$SOBER" test --fresh --run TestBeginSameAs
 SOBER_TEST_RT_MUTANT=memo-nogen "$SOBER" test --fresh --run TestMemoMultiGen std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant memo-nogen (an HTTP/2 header-block memo entry hits without checking the table generation) was not caught by TestMemoMultiGen"; fail=1; }
 SOBER_TEST_RT_MUTANT=memo-wrongentry "$SOBER" test --fresh --run TestMemoMultiCycle std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant memo-wrongentry (an HTTP/2 header-block memo hit returns another entry's text) was not caught by TestMemoMultiCycle"; fail=1; }
 SOBER_TEST_RT_MUTANT=anchor-unanchor-first "$SOBER" test --fresh --run TestH2StaticHandOffCut std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant anchor-unanchor-first (the HTTP/2 connection gives its anchor back before the handed seats) was not caught by TestH2StaticHandOffCut"; fail=1; }
+# TLSの接続の受けの浅い待ち（F-tlspark1）: ワーカー2・ringの経路で、測る接続がringの経路で待つ回が来るまで張り直して形を見る。park-always-deep = 浅い待ちにできる点でも深い待ちにする
+SOBER_WORKERS=2 ut_pass "$SOBER" test --fresh --run TestTlsParkShallowRing std/http/server || { echo "FAIL: TestTlsParkShallowRing failed with SOBER_WORKERS=2"; fail=1; }
+SOBER_WORKERS=2 SOBER_TEST_RT_MUTANT=park-always-deep "$SOBER" test --fresh --run TestTlsParkShallowRing std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant park-always-deep (a connection that can park shallow parks deep) was not caught by TestTlsParkShallowRing"; fail=1; }
+# 待ち受けのループの本数: lsn-count-each = Serveのlistenerがそろう前に、1本ごとに本数へ足す（並んで始まる別のServeが途中の本数を読む）
+SOBER_TEST_RT_MUTANT=lsn-count-each "$SOBER" test --fresh --run TestLoopCountWhole std/internal/conn > /dev/null 2>&1 && { echo "FAIL: mutant lsn-count-each (a partly registered Serve shows in the listen loop count) was not caught by TestLoopCountWhole"; fail=1; }
+SOBER_TEST_RT_MUTANT=lsn-cap "$SOBER" test --fresh --run TestRegistryHoldsAll std/internal/conn > /dev/null 2>&1 && { echo "FAIL: mutant lsn-cap (listeners beyond 256 are left out of the registry) was not caught by TestRegistryHoldsAll"; fail=1; }
+# 経路の表の木（F-tblcost1）: 辿る順を :name → 静的 にする・pathが尽きた節点で *name の0個の一致を先に見る・HEADの外れでGETを辿らない
+# 捕まえた = テストが assert で落ちた（exit 101）。CPU の上限（ulimit -t 600 — 混雑で伸びる時間でなく、回り続けた量で切る）か見張りで殺された回は、
+# 捕まえたと数えず、理由つきで落とす
+for m in tbl-param-first tbl-wild-first tbl-head-noget; do
+    mo=$( (ulimit -t 600; SOBER_TEST_RT_MUTANT=$m "$SOBER" test --fresh --run TestTableMatchesReferenceDeep std/http/server 2>&1) ); mrc=$?
+    if [ $mrc -eq 0 ]; then echo "FAIL: mutant $m (route tree) was not caught by TestTableMatchesReferenceDeep"; fail=1
+    elif ! grep -q 'TestTableMatchesReferenceDeep (exit 101)' <<< "$mo"; then echo "FAIL: mutant $m (route tree): TestTableMatchesReferenceDeep did not end by an assert (rc=$mrc — killed by the CPU limit of 600 s or the watcher?): $(tail -c 300 <<< "$mo" | tr '\n' ' ')"; fail=1; fi
+done
+fi
+# 後半（--part mut2 — ゲート unittest_mut2）: 集める送りから終わりまで
+if [ "$part" != mut1 ]; then
 # 集める送り（netring.sober op 34〜36・HTTP/2の平文）: gather-small = 予約を5項に見る（波の途中で満ちて今の送りへ倒れる道を通す — 通る）・
 # gather-fallback-unordered = その上で倒れるとき積んだ分を先に送らない・gather-fallback-drop = 積めなかった本文を積めたことにする（どちらもTestH2GatherMixedが落ちる）
 # ワーカー数は明示する（ゲートの既定のSOBER_WORKERS=1では集める送りの道を通らず、ミュータントが見えない）
@@ -149,7 +222,39 @@ for mt in dvfy-cycle-pass:TestDvfyV4 dvfy-depth-pass:TestDvfyV5; do
     (cd "$ROOT/src/compiler" && SOBER_TEST_RT_MUTANT=${mt%%:*} "$SOBER" test --fresh --run ${mt#*:} lower > /dev/null 2>&1) && { echo "FAIL: mutant ${mt%%:*} (the dest verifier passes everything) was not caught by ${mt#*:}"; fail=1; }
 done
 SOBER_TEST_RT_MUTANT=164 "$SOBER" test --fresh --run TestBlobOwn std/internal/mux > /dev/null 2>&1 && { echo "FAIL: mutant 164 (a task end does not return its blob) was not caught by TestBlobOwn"; fail=1; }
+# conns: を書いたServeの天井の余白は入場に使わない（待っている間も借りを持つHTTP/2のストリームの子 — 天井がいちばん狭いW1で回す）:
+# 再現の形で切られない・serve-admit-margin（入場が余白まで使う）を捕まえる（W2で待つ子2本と待たない子2本が重なる形）・余白を越える形で切ったら標準エラーに1行出す
+for w in 1 2 4; do
+    SOBER_WORKERS=$w ut_pass "$SOBER" test --fresh --run TestH2StrmCeiling std/http/server || { echo "FAIL: TestH2StrmCeiling failed with SOBER_WORKERS=$w"; fail=1; }
+done
+SOBER_WORKERS=2 SOBER_TEST_RT_MUTANT=serve-admit-margin "$SOBER" test --fresh --run TestH2StrmCeiling std/http/server > /dev/null 2>&1 && { echo "FAIL: mutant serve-admit-margin (admission uses the borrow margin of net.Serve's ceiling) was not caught by TestH2StrmCeiling"; fail=1; }
+# 受信の上界は全体の上限（根）にだけ数える: rcv-node（プールの節にも数える前の形）では、epollの経路・ワーカー1本の examples/net_reject
+# （conns: 1）で1本目の接続も断られる（正しい形の出力は iouring・obs が SOBER_IO=1 W1 を含めて見る）
+SOBER_TEST_RT_MUTANT=tcap-invert "$SOBER" test --fresh --run TestServeNoConnsParallel std/net > /dev/null 2>&1 && { echo "FAIL: mutant tcap-invert (net.Serve without conns: admits one connection at a time) was not caught by TestServeNoConnsParallel"; fail=1; }
+nr=$(mktemp -d)
+"${STAGE2:-$ROOT/out/stage2/sober2}" build "$ROOT/examples/net_reject.sober" --rt-mutant=rcv-node -o "$nr/x" > /dev/null 2>&1 || { echo "FAIL: build of examples/net_reject with mutant rcv-node"; fail=1; }
+(cd "$nr" && SOBER_IO=1 SOBER_WORKERS=1 timeout 30 ./x > out 2>&1)
+cmp -s "$nr/out" "$ROOT/examples/net_reject.out" && { echo "FAIL: mutant rcv-node (the receive bound of an epoll-path connection is also counted on the pool node) was not caught by examples/net_reject"; fail=1; }
+rm -rf "$nr"
+# net の閉じは fd を今の task の登録簿から外す: pairfd（外さない前の形）では、task の出口の fd_drain が使い直した番号を閉じ、
+# 続けて呼ぶ net.Pair のどれかの組が空になる（既定の io・ワーカー4本 — 16組のどこかで当たる）
+pf=$(mktemp -d)
+# 直した形: どのワーカー数でも16組とも答えが届く（schedfuzz.list には入れない — parbudget の天井0で net.Pair の server の子が縮退する別の題材 F-pairgive1）
+"${STAGE2:-$ROOT/out/stage2/sober2}" build "$ROOT/examples/net_pair_repeat.sober" -o "$pf/ok" > /dev/null 2>&1 || { echo "FAIL: build of examples/net_pair_repeat"; fail=1; }
+for w in 2 4 8; do
+    (cd "$pf" && SOBER_WORKERS=$w timeout 30 ./ok > out 2>&1)
+    cmp -s "$pf/out" "$ROOT/examples/net_pair_repeat.out" || { echo "FAIL: examples/net_pair_repeat with SOBER_WORKERS=$w differs from its .out (a closed pair touched the next pair's fd)"; fail=1; }
+done
+"${STAGE2:-$ROOT/out/stage2/sober2}" build "$ROOT/examples/net_pair_repeat.sober" --rt-mutant=pairfd -o "$pf/x" > /dev/null 2>&1 || { echo "FAIL: build of examples/net_pair_repeat with mutant pairfd"; fail=1; }
+(cd "$pf" && SOBER_WORKERS=4 timeout 30 ./x > out 2>&1)
+cmp -s "$pf/out" "$ROOT/examples/net_pair_repeat.out" && { echo "FAIL: mutant pairfd (the net close leaves the fd on the task's chain) was not caught by examples/net_pair_repeat"; fail=1; }
+rm -rf "$pf"
+cw=$(mktemp -d)
+SOBER_WORKERS=1 "${STAGE2:-$ROOT/out/stage2/sober2}" test --fresh --run TestH2CeilCut std/http/server --work "$cw" > /dev/null 2>&1 || { echo "FAIL: TestH2CeilCut failed with SOBER_WORKERS=1"; fail=1; }
+grep -q '^sober: a task died at the memory ceiling of pool [0-9]* (ceiling [0-9]* bytes, in use [0-9]* bytes, borrowed [0-9]* bytes).*to at least [0-9]* KiB' "$cw/e" 2> /dev/null || { echo "FAIL: TestH2CeilCut: no memory-ceiling line on stderr"; fail=1; }
+rm -rf "$cw"
 # 着かないバイトの計量の自己検査と、宛先構築の解析の判定の突き合わせ（判定が内の点に着いたバイトが無い — scripts/dvmeter.sh）
 "$ROOT/scripts/dvmeter.sh" || fail=1
+fi
 echo "unittest: ${#pkgs[@]} compiler packages (${pkgs[*]}) + ${#spkgs[@]} std packages + ${#ipkgs[@]} std white-box (${ipkgs[*]}), fail=$fail"
 [ "$fail" = 0 ]

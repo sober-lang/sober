@@ -1,0 +1,28 @@
+package main
+
+// A domain itself can be sent on a channel made in the same scope
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        d := task.NewDomain(s, C{n: 7})
+        tx, rx := task.NewChannel[task.Domain[C]](1)
+        task.Send(tx, d)
+        g := task.Recv(rx)
+        if g == nil { -1 } else { task.Read(g, (st C) => st.n) }
+    })
+    println("${r} ${e == nil}")
+}

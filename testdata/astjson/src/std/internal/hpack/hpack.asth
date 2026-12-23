@@ -1,4 +1,4 @@
-@@full	6fbc0d4132501a00	23179	721334
+@@full	43850d83bb6d3215	23292	722414
 @head	e5c840b59e4ab612	0	100
 const Bad	19a1b1699607556e	1	43
 const CkName	15ab57279032199d	1	46
@@ -27,7 +27,7 @@ func Begin	a10f1c8cf2495166	18	768
 func Decode	4bda791678459b5f	124	4084
 func Field	24fc37be30a29903	67	2231
 func Fields	0b71bf6b9d1f1e66	11	481
-func Init	58fb343fa0ee36f1	65	2221
+func Init	b5ccab6269bd681d	41	1423
 func Mark	91f8990e4e40497d	23	889
 func Next	e7156b104c9e95fb	191	6086
 func Over	a5043bbca313d2d1	5	268
@@ -68,4 +68,6 @@ func staticName	01de565f5ec1e268	251	8641
 func staticValue	f492390abc96adad	251	8082
 func wCat	9cfc9d98b4f60e2f	71	2477
 func wRing	9a8073a534369085	42	1506
+func zeroBytes	b18602db73b85ad6	18	732
+func zeroInts	1ccfedc90424ca67	18	730
 type Dec	d394a42fc8bf064c	31	1499

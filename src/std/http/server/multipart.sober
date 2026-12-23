@@ -6,9 +6,22 @@ package server
 // 他の引数と同じく読み飛ばす）・入れ子の multipart（部分の本文のまま返す）・Content-Transfer-Encoding（解釈しない — RFC 7578 4.7 で非推奨）・
 // name / filename の % の復号（ブラウザが '"' CR LF を %22 %0D %0A にする — WHATWG HTML — のは戻さない。生のまま）
 
-// Multipart が読めない本文（Content-Type が multipart/form-data でない・boundary が無いか形が違う・境界の行や部分の頭の形の誤り・閉じの境界が無い・
-// 部分の数か部分の頭の大きさが上限を超える）。レスポンスはふつう400
-type BadMultipart error
+// リクエストに Content-Type が無いか、multipart/form-data でない。レスポンスはふつう 415
+type NotMultipart error
+
+// 部分の数が上限（limit = 1000）を越える。レスポンスはふつう 413
+type TooManyParts error {
+    limit int
+}
+
+// 部分のヘッダの大きさが上限（limit = 8192 バイト）を越える。レスポンスはふつう 413
+type PartHeaderTooLarge error {
+    limit int
+}
+
+// multipart/form-data の本文の形の誤り（boundary が無いか形が違う・境界の行や部分のヘッダの形の誤り・name / filename / Content-Type が UTF-8 でない・閉じの境界が無い）。
+// レスポンスはふつう 400
+type MalformedMultipart error
 
 // multipart/form-data の部分 1 つ（Multipart の結果 — 本文の順）
 type Part struct {
@@ -30,11 +43,11 @@ const multipartMaxParts = 1000
 const multipartMaxHead = 8192
 
 // r の本文（Content-Type が multipart/form-data — boundary つき）の部分の列（本文の順）。前置き（最初の境界の前）と後置き（閉じの境界の後）は読み飛ばす。
-// 境界の行の後の空白（transport-padding）は許し、行の終わりは CRLF だけ（LF だけは誤り）。部分の頭は `名前: 値` の行の並び（折り返しは誤り）で、
+// 境界の行の後の空白（transport-padding）は許し、行の終わりは CRLF だけ（LF だけは誤り）。部分のヘッダは `名前: 値` の行の並び（折り返しは誤り）で、
 // Content-Disposition（form-data・name 必須）はちょうど 1 本・Content-Type は 0 か 1 本・他の行は読み飛ばす。引数の値は token か quoted-string
 // （'\' は後ろが区切りの字〔'"' '\' など〕のときだけ外す — Windows のパスをそのまま送る古いブラウザの形を壊さない）・引数の名前は大小を無視・
 // 同じ引数が 2 つは誤り。name / filename は UTF-8 であること。部分の本文は次の「CRLF + "--" + boundary」の手前まで — その後ろが "--"（閉じ）か
-// 空白 + CRLF でなければ誤り（boundary が本文に出ている）。閉じの境界が無い・部分が 1000 を超える・部分の頭が 8 KiB を超える = 誤り。部分 0 個
+// 空白 + CRLF でなければ誤り（boundary が本文に出ている）。閉じの境界が無い・部分が 1000 を超える・部分のヘッダが 8 KiB を超える = 誤り。部分 0 個
 // （閉じの境界だけ）は空の列:
 //
 //     func upload(r http.server.Request) http.server.Response {
@@ -46,36 +59,36 @@ const multipartMaxHead = 8192
 //         }
 //         return http.server.Text("ok")
 //     }
-@errors(BadMultipart)
+@errors(NotMultipart, TooManyParts, PartHeaderTooLarge, MalformedMultipart)
 @effects()
 func Multipart(r Request) ([]Part, error?) {
     ct := Header(r, "content-type")
     if ct == nil {
-        return []Part{}, BadMultipart{}
+        return []Part{}, NotMultipart{}
     }
     return multipartOf(ct, r.body)
 }
 
 // Content-Type の値 ct と本文 body の部分の列（Multipart の中身）
-@errors(BadMultipart)
+@errors(NotMultipart, TooManyParts, PartHeaderTooLarge, MalformedMultipart)
 func multipartOf(ct string, body []byte) ([]Part, error?) {
     cb := bytes(ct)
     k0 := indexIn(cb, 0, len(cb), ';')
     k := if k0 < 0 { len(cb) } else { k0 }
     ms := skipOWS(cb, 0, k)
     if !eqFold(cb, ms, trimOWS(cb, ms, k), bytes("multipart/form-data")) {
-        return []Part{}, BadMultipart{}
+        return []Part{}, NotMultipart{}
     }
     bd, st := paramOf(cb, k, len(cb), bytes("boundary"), true)
     if st != 1 || !boundaryOk(bd) {
-        return []Part{}, BadMultipart{}
+        return []Part{}, MalformedMultipart{}
     }
     // 最初の境界: 本文の頭か、前置きの後の CRLF の直後
     mut p := 0
     if !startsDash(body, 0, bd) {
         d0 := delimAt(body, 0, bd)
         if d0 < 0 {
-            return []Part{}, BadMultipart{}
+            return []Part{}, MalformedMultipart{}
         }
         p = d0 + 2
     }
@@ -91,10 +104,10 @@ func multipartOf(ct string, body []byte) ([]Part, error?) {
             q += 1
         }
         if q + 2 > len(body) || body[q] != '\r' || body[q + 1] != '\n' {
-            return []Part{}, BadMultipart{}
+            return []Part{}, MalformedMultipart{}
         }
         if len(out) >= multipartMaxParts {
-            return []Part{}, BadMultipart{}
+            return []Part{}, TooManyParts{limit: multipartMaxParts}
         }
         ps := q + 2
         // 部分の頭
@@ -110,18 +123,19 @@ func multipartOf(ct string, body []byte) ([]Part, error?) {
             // 行の終わりの CRLF を ps + 上限 + 2 の手前までで探す — 頭（空行の CRLF を除く）が上限を超えると見つからない
             le := crlfAt(body, ls, ps + multipartMaxHead + 2)
             if le < 0 {
-                return []Part{}, BadMultipart{}
+                // 上限の手前で本文が終わったのは形の誤り（閉じの境界も無い）
+                return []Part{}, if ps + multipartMaxHead + 2 <= len(body) { PartHeaderTooLarge{limit: multipartMaxHead} } else { MalformedMultipart{} }
             }
             if le == ls {
                 break
             }
             // 行 [ls, le) — 折り返し・LF / CR だけ・NUL は誤り
             if body[ls] == ' ' || body[ls] == '\t' || !lineClean(body, ls, le) {
-                return []Part{}, BadMultipart{}
+                return []Part{}, MalformedMultipart{}
             }
             colon := indexIn(body, ls, le, ':')
             if colon <= ls || !tokenRun(body, ls, colon) {
-                return []Part{}, BadMultipart{}
+                return []Part{}, MalformedMultipart{}
             }
             vs := skipOWS(body, colon + 1, le)
             ve := trimOWS(body, vs, le)
@@ -130,38 +144,38 @@ func multipartOf(ct string, body []byte) ([]Part, error?) {
                 ts0 := indexIn(body, vs, ve, ';')
                 te := if ts0 < 0 { ve } else { ts0 }
                 if !eqFold(body, vs, trimOWS(body, vs, te), bytes("form-data")) {
-                    return []Part{}, BadMultipart{}
+                    return []Part{}, MalformedMultipart{}
                 }
                 nb, ns := paramOf(body, te, ve, bytes("name"), false)
                 fb, fs := paramOf(body, te, ve, bytes("filename"), false)
                 if ns < 0 || fs < 0 {
-                    return []Part{}, BadMultipart{}
+                    return []Part{}, MalformedMultipart{}
                 }
                 if ns == 1 {
-                    nv := string(nb) catch return []Part{}, BadMultipart{}
+                    nv := string(nb) catch return []Part{}, MalformedMultipart{}
                     name = nv
                     hasName = true
                 }
                 if fs == 1 {
-                    fv := string(fb) catch return []Part{}, BadMultipart{}
+                    fv := string(fb) catch return []Part{}, MalformedMultipart{}
                     filename = fv
                     hasFile = true
                 }
             } else if eqFold(body, ls, colon, bytes("content-type")) {
                 nType += 1
-                cv := string(body[vs:ve]) catch return []Part{}, BadMultipart{}
+                cv := string(body[vs:ve]) catch return []Part{}, MalformedMultipart{}
                 ctype = cv
             }
             ls = le + 2
         }
         if nDisp != 1 || nType > 1 || !hasName {
-            return []Part{}, BadMultipart{}
+            return []Part{}, MalformedMultipart{}
         }
         bs := ls + 2
         // 部分の本文 = 次の区切り（CRLF + "--" + boundary）の手前まで
         d := delimAt(body, bs, bd)
         if d < 0 {
-            return []Part{}, BadMultipart{}
+            return []Part{}, MalformedMultipart{}
         }
         if hasFile {
             out = append(out, Part{name: name, filename: filename, contentType: ctype, body: body[bs:d]})
@@ -171,7 +185,7 @@ func multipartOf(ct string, body []byte) ([]Part, error?) {
         // 次の境界の後ろ（"--" か 空白 + CRLF — それ以外 = boundary が本文に出ている）は繰り返しの頭で見る
         p = d + 2
     }
-    return []Part{}, BadMultipart{}
+    return []Part{}, MalformedMultipart{}
 }
 
 // b[p:] が "--" + bd で始まるか

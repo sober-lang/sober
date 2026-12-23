@@ -525,10 +525,7 @@ func parScope(st mut St, fi int, pk int, args desugar.ListRef, at desugar.NodeRe
         setCur(mut st, qEnd)
         store(mut st, qFlag, 0, iconst(mut st, 1))
         za := newAgg(mut st, t)
-        for w <- iter.Range(0, tWords(mut st, t)) {
-            store(mut st, za, w, zero)
-        }
-        zeroFill(mut st, za, 0, t)
+        zeroValue(mut st, za, 0, t, at, 14)?
         endsAdd(mut st, ends, cur(mut st), t, loadVal(mut st, za, 0, t))
         _, jv := joinArms(mut st, ends, t)
         x = Val{t: t, v: jv}
@@ -656,17 +653,11 @@ func parScope(st mut St, fi int, pk int, args desugar.ListRef, at desugar.NodeRe
     br(mut st, bEnd, -1)
     setCur(mut st, bFail)
     // 失敗: (ゼロ値, 子の err)
-    for w <- iter.Range(0, tWords(mut st, t)) {
-        store(mut st, ts, w, zero)
-    }
-    zeroFill(mut st, ts, 0, t)
+    zeroValue(mut st, ts, 0, t, at, 14)?
     storeVal(mut st, es, 0, eT, loadVal(mut st, fe, 0, eT))
     br(mut st, bEnd, -1)
     setCur(mut st, bDead)
-    for w <- iter.Range(0, tWords(mut st, t)) {
-        store(mut st, ts, w, zero)
-    }
-    zeroFill(mut st, ts, 0, t)
+    zeroValue(mut st, ts, 0, t, at, 14)?
     cv := newAgg(mut st, cT)
     store(mut st, cv, 0, cause)
     el := node(mut st, ast.KElem, at, int(strLit(mut st, "cause")), node(mut st, EVal, at, cT, cv, 0, 0), 0, 0)
@@ -1515,8 +1506,10 @@ func parNewChan(st mut St, pk int, args desugar.ListRef, at desugar.NodeRef, cal
     }
     capN := nodeOf(mut st, latN(mut st, args, 0)).a
     ix := nB(nodeOf(mut st, callee0))
-    tn := node(mut st, ast.TName, ix, nodeOf(mut st, ix).a, 0, 0, 0)
-    t := resolveType(mut st, st.curPkg, desugar.NodeRef(tn), false)?
+    if kindN(mut st, ix) != ast.ETypeList || lenL(mut st, lA(nodeOf(mut st, ix))) != 1 {
+        return 0, diag.Par{at: posOf(mut st, at), kind: 13}
+    }
+    t := resolveType(mut st, st.curPkg, latN(mut st, lA(nodeOf(mut st, ix)), 0), false)?
     txT := desugar.HeapGet(mut st.d, parInfo(mut st, pk, "Sender", t, at)? + SI_TY)
     rxT := desugar.HeapGet(mut st.d, parInfo(mut st, pk, "Receiver", t, at)? + SI_TY)
     tw := if tWords(mut st, t) < 1 { 1 } else { tWords(mut st, t) }

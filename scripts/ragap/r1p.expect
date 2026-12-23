@@ -6,7 +6,10 @@ httparena std/internal/deflate.symbols 417920 326147
 httparena std/internal/deflate.pick 42112 28928
 httparena std/internal/deflate.lazy 4900943 2401608
 httparena std/http/server.frameAt 28901 7435
-httparena std/http/server.Dispatch 1727 1190
+# Dispatch の ls: 机上 1296・コンパイラ 1300・食い違い4（F-ragapls1 の4件目・元は未特定）— コンパイラの値を書く
+# 2026-12-21 引き上げ（train188・fix-rowcopy1 — Dispatch が middleware のある行を chain に渡す時に行を写さない。ユーザー決定 09:08 案A・取り直した main.prof の写しで実測）: init 1822 → 1829・ls 1300 → 1455（コンパイラの値）
+# 2026-12-21 枝1（NewTable の handler: — 同上・ナビ承認 21:42）: init 1829 → 1832・ls 1455 → 1393（コンパイラの値）
+httparena std/http/server.dispatch 1832 1393
 httparena std/http/server.hostCheck 0 0
 httparena std/http/server.request 2688 2188
-httparena std/utf8.Check 849 592
+httparena std/utf8.Check 847 592

@@ -17,22 +17,32 @@ type Block struct {
 
 1つのPEMのチャンク（label = BEGINの後ろの名前・der = 中身）
 
-## Bad
+## MissingEnd
 
 ```sober
-type Bad error
+type MissingEnd error {
+    label string
+}
 ```
 
-PEM の形が違う（BEGIN と END が対にならない・base64 の綴りが違う）
+BEGIN の行に対になる END の行（同じ label）が無い
+
+## MalformedBase64
+
+```sober
+type MalformedBase64 error
+```
+
+BEGIN と END の間の本文が base64 の綴りでない
 
 ## Parse
 
 ```sober
-@errors(Bad)
+@errors(MissingEnd, MalformedBase64)
 @effects(!io, !block, !nondet)
 func Parse(text string) ([]Block, error?)
 ```
 
 textの中のPEMのチャンクの全部（チャンクの外の行は無視 — RFC 7468の説明文の扱い）
 
-失敗のラベル: [`Bad`](#bad)
+失敗のラベル: [`MissingEnd`](#missingend)・[`MalformedBase64`](#malformedbase64)

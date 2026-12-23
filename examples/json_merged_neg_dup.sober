@@ -1,0 +1,18 @@
+package main
+
+import "std/json"
+
+// 負例: json.Mergedの2つのstructに同じ名前のフィールドがある（diag.JsonShape — 1つのオブジェクトに同じキーが2回出る）
+
+type Item struct {
+    id int
+    total int
+}
+
+type Total struct {
+    total int
+}
+
+func main() {
+    println(json.Encode(json.Merged[Item, Total]{a: Item{id: 1, total: 2}, b: Total{total: 3}}))
+}

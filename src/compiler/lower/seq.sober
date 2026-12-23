@@ -204,6 +204,10 @@ func buildTaskSeqRun(st mut St) {
     frameDrop(mut st, frame, itop(mut st, load(mut st, frame, FR_SREC)), zero)
     // 計上の返し: 入場したtaskの終わりと同じadmitReturn（ワーカーごとの溜めを通す — 子ごとに根と節へロックつきの加算をしない）
     ow := load(mut st, p, TC_ONW)
+    // 返すのはPの上の子の量なので、P自身の受信の上界の印（ONW_RCV）を外して返す（owの書き戻しで戻る）
+    if st.poolOn && st.areaOn && !mutIs(st.rtMut, "rcv-node") {
+        store(mut st, p, TC_ONW, bin(mut st, BAnd, ow, iconst(mut st, -1 - ONW_RCV)))
+    }
     admitReturn(mut st, p)
     store(mut st, p, TC_ONW, ow)
     pstatCall(mut st, st.rtPstatEnd, list1(mut st, c))

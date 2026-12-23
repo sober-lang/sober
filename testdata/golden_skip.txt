@@ -17,3 +17,9 @@ examples/web_server_tls.sober
 examples/pg_shop.sober
 examples/pg_transfer.sober
 examples/pg_pool.sober
+# http.server.Serve を使う例は、TLS と HTTP/2 のサーバの閉包を丸ごと持ち、1 本で irtext 8〜12 MB・lltext 24〜35 MB になる。閉包は例どうしで同じなので、
+# 1 本（examples/http_hello）だけを残す — 例の差（main）は obs と checkverdict が見る
+examples/http_serve_ports.sober
+examples/web_server_handle.sober
+examples/web_server_pool.sober
+examples/web_server_serve.sober

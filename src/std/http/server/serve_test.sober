@@ -1,0 +1,238 @@
+package server
+
+// Serve: 全部を開いてから1回だけready・どれか1つが終われば全部を止める・返る誤りの原因と番地
+
+import "std/internal/conn"
+import "std/internal/sys"
+import "std/io"
+import "std/net"
+import "std/os"
+import "std/task"
+
+type svSeen struct {
+    // readyで受けたポート（0 = まだ）と、止める合図
+    a int
+    b int
+    calls int
+    stop bool
+}
+
+func svEcho(r Request) Response {
+    return Text("sv ${r.path}")
+}
+
+func svLab(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case net.MalformedAddr{addr}: "MalformedAddr ${addr}"
+    case net.AddrInUse{addr}: "AddrInUse ${addr}"
+    case ListenDenied{addr}: "ListenDenied ${addr}"
+    case ListenFailed{addr, errno}: "ListenFailed ${addr} ${errno}"
+    case AcceptFailed{addr, errno}: "AcceptFailed ${addr} ${errno}"
+    case io.Expired{}: "Expired"
+    }
+}
+
+// portへ平文のHTTP/1.1で1件送り、ステータスの3桁を返す（繋がらなければ "-"）
+func svGet(port int, host string?) string {
+    mut got := mut []byte{}
+    e := net.Dial("${if host != nil { host } else { "127.0.0.1" }}:${port}", (c) => {
+        _ = net.Send(c, bytes("GET /x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
+        _ = net.Recv(c, (b) => {
+            for y <- b {
+                got = append(got, y)
+            }
+        })
+    })
+    return if e != nil || len(got) < 12 { "-" } else { string(freeze(got)[9:12]) catch "-" }
+}
+
+// 自分のプロセスのfdのうち、portで待ち受けているものを閉じさせる（受け付けの失敗を起こす）
+func svBreak(port int) {
+    mut fd := 3
+    while fd < 200 {
+        sa := internal.conn.BoundAddr(fd)
+        if len(sa) == 16 && int(sa[2]) * 256 + int(sa[3]) == port {
+            _ = internal.sys.Shutdown(fd, internal.sys.SHUT_RD)
+        }
+        fd += 1
+    }
+}
+
+// 2つの待ち受けで立て、両方が答えた後に終わらせる。how: 1 = stopが返る・2 = 2つ目の受け付けが失敗する・3 = 何もしない（包むscopeの期限）
+func svRun(how int) []string {
+    t := NewTable(handler: svEcho)
+    mut out := mut []string{}
+    v, _ := task.Run((s) => {
+        d := task.NewDomain(s, svSeen{a: 0, b: 0, calls: 0, stop: false})
+        peer := task.Spawn(s, () => {
+            a, b := svPorts(d)
+            r := "${svGet(a)} ${svGet(b, host: "127.0.0.2")}"
+            if how == 1 {
+                _ = task.Update(d, (st mut svSeen) => {
+                    st.stop = true
+                    0
+                })
+            } else if how == 2 {
+                svBreak(b)
+            }
+            r
+        })
+        mut lab := ""
+        if how == 3 {
+            _, _ = task.Run((s2) => {
+                lab = svServe(d, t)
+                0
+            }, deadline: 700 * task.MS)
+        } else {
+            _, _ = task.Run((s2) => {
+                lab = svServe(d, t)
+                0
+            }, deadline: 8000 * task.MS)
+        }
+        got := task.Join(peer)
+        a, b := svPorts(d)
+        // 返った後は、どちらのポートも閉じている
+        []string{got, lab, "${svGet(a)} ${svGet(b, host: "127.0.0.2")}", "${task.Read(d, (st svSeen) => st.calls)}"}
+    })
+    for x <- v {
+        out = append(out, x)
+    }
+    return freeze(out)
+}
+
+func svServe(d task.Domain[svSeen], t Table) string {
+    ls := []Listen{Listen{addr: "127.0.0.1:0"}, Listen{addr: "127.0.0.2:0", proto: Both, conns: 100}}
+    e := Serve(ls, t, stop: () => svStop(d), drain: 2000 * task.MS, ready: (open) => {
+        _ = task.Update(d, (st mut svSeen) => {
+            st.a = open[0].port
+            st.b = open[1].port
+            st.calls += 1
+            0
+        })
+    })
+    return svLab(e)
+}
+
+func svPorts(d task.Domain[svSeen]) (int, int) {
+    _, _ = task.Await(d, (st mut svSeen) => 0, when: (st svSeen) => st.calls > 0, wait: 5000 * task.MS)
+    return task.Read(d, (st svSeen) => st.a), task.Read(d, (st svSeen) => st.b)
+}
+
+func svStop(d task.Domain[svSeen]) {
+    _, _ = task.Await(d, (st mut svSeen) => 0, when: (st svSeen) => st.stop, wait: 60000 * task.MS)
+}
+
+func TestServeStop() {
+    r := svRun(1)
+    assert(r[0] == "200 200" && r[1] == "nil" && r[2] == "- -" && r[3] == "1", "${r[0]} | ${r[1]} | ${r[2]} | ${r[3]}")
+}
+
+func TestServeAcceptFails() {
+    r := svRun(2)
+    assert(r[0] == "200 200" && r[1] == "AcceptFailed 127.0.0.2:0 22" && r[2] == "- -", "${r[0]} | ${r[1]} | ${r[2]}")
+}
+
+func TestServeDeadline() {
+    r := svRun(3)
+    assert(r[0] == "200 200" && r[1] == "Expired" && r[2] == "- -", "${r[0]} | ${r[1]} | ${r[2]}")
+}
+
+// 1つでも開けなければ、readyを呼ばず、1つも受けずに返る。開けていた待ち受けは閉じる
+func TestServeOpenFails() {
+    t := NewTable(handler: svEcho)
+    mut port := 0
+    e0 := net.Listen("127.0.0.1:0", (l) => {
+        port = net.Port(l)
+    })
+    assert(e0 == nil)
+    first := "127.0.0.1:${port}"
+    mut called := false
+    e := Serve([]Listen{Listen{addr: first}, Listen{addr: "nohost:1"}}, t, ready: (open) => {
+        called = true
+    })
+    assert(svLab(e) == "MalformedAddr nohost:1", svLab(e))
+    assert(!called)
+    assert(svGet(port) == "-")
+    // 番地がこの機械に無い
+    e2 := Serve([]Listen{Listen{addr: "203.0.113.9:1"}}, t)
+    assert(svLab(e2) == "ListenFailed 203.0.113.9:1 99", svLab(e2))
+    // SO_REUSEPORT を立てていない待ち受けが使っている
+    fd := internal.sys.Socket(internal.sys.AF_INET, internal.sys.SOCK_STREAM | internal.sys.SOCK_CLOEXEC, 0)
+    assert(internal.sys.Bind(fd, []byte{2, 0, byte(port / 256), byte(port % 256), 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}) == 0)
+    assert(internal.sys.Listen(fd, 1) == 0)
+    e3 := Serve([]Listen{Listen{addr: first}}, t)
+    _ = internal.sys.Close(fd)
+    assert(svLab(e3) == "AddrInUse ${first}", svLab(e3))
+}
+
+func TestServeAlpn() {
+    assert(len(alpnOf(nil)) == 1 && alpnOf(nil)[0] == "http/1.1")
+    assert(len(alpnOf(H1)) == 1 && alpnOf(H1)[0] == "http/1.1")
+    assert(len(alpnOf(H2)) == 1 && alpnOf(H2)[0] == "h2")
+    assert(len(alpnOf(Both)) == 2 && alpnOf(Both)[0] == "h2")
+}
+
+type svBoom panic{}
+
+// stop の関数が死んだら、すぐ止め始め、止まり終えてから呼び手も死ぬ（期限まで待たない）
+func TestServeStopDies() {
+    t := NewTable(handler: svEcho)
+    t0 := os.Monotonic()
+    _, e := task.Run((s) => {
+        _ = task.Spawn(s, () => {
+            _ = Serve([]Listen{Listen{addr: "127.0.0.1:0"}}, t, stop: () => {
+                _ = panic(svBoom{})
+            })
+            0
+        })
+        0
+    }, deadline: 9000 * task.MS)
+    died := switch e {
+    case nil: false
+    case task.ChildDied{}: true
+    default: false
+    }
+    assert(died)
+    assert(os.Monotonic() - t0 < 4000 * task.MS, "${os.Monotonic() - t0}")
+}
+
+// 範囲の外の引数は、1つも開かずに呼び手の panic になる（受け付けの task の死として捨てない）
+func svOutOfRange(which int) (bool, bool) {
+    t := NewTable(handler: svEcho)
+    mut opened := false
+    mut died := false
+    _, _ = task.Run((s) => {
+        d := task.NewDomain(s, svSeen{a: 0, b: 0, calls: 0, stop: false})
+        h := task.Spawn(s, () => {
+            bad := switch which {
+            case 0: Listen{addr: "127.0.0.2:0", region: 1}
+            case 1: Listen{addr: "127.0.0.2:0", backlog: 300}
+            default: Listen{addr: "127.0.0.2:0"}
+            }
+            _ = Serve([]Listen{Listen{addr: "127.0.0.1:0"}, bad}, t, drain: if which == 2 { -1 } else { 0 }, ready: (open) => {
+                _ = task.Update(d, (st mut svSeen) => {
+                    st.calls += 1
+                    0
+                })
+            })
+            0
+        })
+        died = switch task.Try(h) {
+        case task.Ok{v}: false
+        case task.Failed{}: false
+        case task.Died{}: true
+        }
+        opened = task.Read(d, (st svSeen) => st.calls) > 0
+        0
+    }, deadline: 3000 * task.MS)
+    return died, opened
+}
+
+func TestServeOutOfRange() {
+    ks := []int{0, 1, 2}
+    for i <- ks {
+        died, opened := svOutOfRange(i)
+        assert(died && !opened, "${i}: died=${died} opened=${opened}")
+    }
+}

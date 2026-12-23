@@ -36,8 +36,11 @@ K=21000
 # readyの後に perf stat --per-thread を付け、K本を送り終えたら止める。数えられたスレッドが1本でなければ（2本に割れた・どれも数えない）失敗
 meas() {
     local srv=$1 subj=$2 o=$W/run sp pt port i
+    # 前の回の出力を消してから起動する（同じファイルを使い回す。背景の起動が切り詰める前に、前のサーバーの ready を読まない）
+    : > "$o.out"
+    : > "$o.err"
     SOBER_WORKERS=2 SOBER_MDWE=0 SOBER_IO_TRACE=1 TLS_CERT=/nonexistent TLS_KEY=/nonexistent \
-        taskset -c "$CS" "$srv" 0 0 > "$o.out" 2> "$o.err" &
+        taskset -c "$CS" "$srv" 0 0 0 0 > "$o.out" 2> "$o.err" &
     sp=$!
     port=""
     for i in $(seq 1200); do
@@ -55,7 +58,7 @@ meas() {
     # perfが付くまで待つ（付く前のリクエストは数えない — 付いた印は出力のファイルが無いので、短く待つ）
     sleep 0.3
     NODE_NO_WARNINGS=1 taskset -c "$CC" node --experimental-strip-types scripts/reqinst.ts cli "$port" "$K" "$subj" 1 2> "$o.cli" \
-        || { echo "ringinst: 客が失敗（$subj 束 $K）: $(cat "$o.cli")" >&2; kill -INT $pt; kill $sp 2> /dev/null; wait; return 1; }
+        || { echo "ringinst: 客が失敗（$subj 束 $K・ポート $port・サーバは$(kill -0 $sp 2> /dev/null && echo 生きている || echo 終わっている)）: $(cat "$o.cli") / サーバの出力: $(tail -c 300 "$o.out" "$o.err")" >&2; kill -INT $pt; kill $sp 2> /dev/null; wait; return 1; }
     kill -INT $pt
     wait $pt 2> /dev/null
     kill -TERM $sp
@@ -90,7 +93,8 @@ for subj in "${subjs[@]}"; do
     mt=$(metric "$mode")
     ratchet_cmp bench/ratchet.txt "ring/$subj" "$mt" "$v"; rc=$?
     lim=$RATCHET_LIM
-    if [ $rc = 2 ]; then
+    if [ $rc = 3 ]; then lfail=$((lfail + 1))
+    elif [ $rc = 2 ]; then
         echo "FAIL ring/$subj $mt = $v（ワーカー$mode）— bench/ratchet.txt に行が無い"; lfail=$((lfail + 1))
     elif [ $rc = 1 ]; then
         echo "FAIL ring/$subj $mt = $v > $lim（ワーカー$mode・bench/ratchet.txt — ring の道の要求 1 件の固定費の増え。正当なら実測 + 2 で引き直して事後追認）"; lfail=$((lfail + 1))

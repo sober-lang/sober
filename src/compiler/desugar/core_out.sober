@@ -79,8 +79,8 @@ func WithCoreOpt[T](p loader.Program, excl []int, only int, trust bool, stopAt i
     st.only = only
     st.onlySet = only >= 0
     st.trustStd = trust
-    // env の形の前走り（工程 4 B1）は区間なし — 区間の子どうしで U が揃う（子ごとに同じ前走りを走らせ直す — 決定的）
-    loadShapes(mut st, shapesFor(p, !rng.flat, excl, only, trust))
+    // env の形の前走りは区間なし — 区間の子どうしで U が揃う。親が求めた形があれば読む
+    loadShapes(mut st, if len(rng.shapes) > 0 { rng.shapes[0] } else { shapesFor(p, !rng.flat, excl, only, trust) })
     defs, root, err := run(mut st)
     if err != nil {
         return zr(st.rejDef), err
@@ -155,6 +155,8 @@ type DefRng struct {
     fz []TyFrozen
     // flat = E2-S で上げない形（開発用 `check --core-json-expanded` の kind の推論 — 同じ形の Def の順で kind を出す）
     flat bool
+    // shapes（空でなければ1つ）= 親が求めた env の形（ShapesOf）。区間に依らないので、区間の子と kind の推論は前走りをせずに読む
+    shapes [][]int
 }
 
 // 拒否の診断のやり直し: 区間を使わず、出所を追跡し、名前付きの Def の関数表の添字（Core.DefFn）を出す
@@ -174,12 +176,22 @@ func FlatRng() DefRng {
 
 // r に出所の追跡を立てた区間
 func Tracked(r DefRng) DefRng {
-    return DefRng{set: r.set, lo: r.lo, hi: r.hi, root: r.root, plan: r.plan, track: true, skip: r.skip, lazy: r.lazy, lu: r.lu, aud: r.aud, gen: r.gen, kinds: r.kinds}
+    return DefRng{set: r.set, lo: r.lo, hi: r.hi, root: r.root, plan: r.plan, track: true, skip: r.skip, lazy: r.lazy, lu: r.lu, aud: r.aud, gen: r.gen, kinds: r.kinds, shapes: r.shapes}
 }
 
 // r に親が推論した kind（関数表の添字の並び）を持たせた区間
 func WithKinds(r DefRng, ks []int) DefRng {
-    return DefRng{set: r.set, lo: r.lo, hi: r.hi, root: r.root, plan: r.plan, track: r.track, skip: r.skip, lazy: r.lazy, lu: r.lu, aud: r.aud, gen: r.gen, kinds: ks}
+    return DefRng{set: r.set, lo: r.lo, hi: r.hi, root: r.root, plan: r.plan, track: r.track, skip: r.skip, lazy: r.lazy, lu: r.lu, aud: r.aud, gen: r.gen, kinds: ks, shapes: r.shapes}
+}
+
+// r に親が求めた env の形（ShapesOf）を持たせた区間
+func WithShapes(r DefRng, sh []int) DefRng {
+    return DefRng{set: r.set, lo: r.lo, hi: r.hi, root: r.root, plan: r.plan, track: r.track, skip: r.skip, lazy: r.lazy, lu: r.lu, aud: r.aud, gen: r.gen, kinds: r.kinds, shapes: [][]int{sh}}
+}
+
+// 1周の区間の全部が読む env の形（E2-S で上げる形の脱糖の前走り。excl・only・trust は区間の子と同じ値）
+func ShapesOf(p loader.Program, excl []int, only int, trust bool) []int {
+    return shapesFor(p, true, excl, only, trust)
 }
 
 // 型パラメータを持つ Def の本体だけを脱糖する（区間なし・根なし）。d = 親の計画（参照の辺があれば、表層型検査を総称関数から届く関数に絞る）
@@ -189,7 +201,7 @@ func GenRng(d DefPlan) DefRng {
 
 // r に、呼び手が同じ Program で型付けた店を載せる区間（表層型検査器を飛ばす）
 func WithAdopt(r DefRng, fz TyFrozen) DefRng {
-    return DefRng{set: r.set, lo: r.lo, hi: r.hi, root: r.root, plan: r.plan, track: r.track, skip: r.skip, lazy: r.lazy, lu: r.lu, aud: r.aud, gen: r.gen, kinds: r.kinds, fz: []TyFrozen{fz}}
+    return DefRng{set: r.set, lo: r.lo, hi: r.hi, root: r.root, plan: r.plan, track: r.track, skip: r.skip, lazy: r.lazy, lu: r.lu, aud: r.aud, gen: r.gen, kinds: r.kinds, fz: []TyFrozen{fz}, shapes: r.shapes}
 }
 
 // 区間 r の計画

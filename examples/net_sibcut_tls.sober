@@ -20,8 +20,7 @@ func file(p string) string {
 }
 
 func main() {
-    cfg, e := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key"))
-    if e != nil {
+    cfg := tls.Parse(file("testdata/crypto/httparena-server.crt"), file("testdata/crypto/httparena-server.key")) catch {
         println("parse failed")
         return
     }
@@ -86,6 +85,7 @@ func label(e error?) string {
     case io.Closed{}: "closed"
     case io.Denied{}: "denied"
     case io.Other{errno}: "errno ${errno}"
-    case net.Bad{}: "bad"
+    case net.MalformedAddr{}: "bad"
+    case net.AddrInUse{}: "in use"
     }
 }

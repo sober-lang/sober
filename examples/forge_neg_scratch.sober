@@ -1,0 +1,11 @@
+package main
+
+// pool.Home は封の型: 外では欄つきのリテラルを書けない（書いた住所の Scratch の Renew は、格納場所の外へ世代を書く）。
+// Scratch は住所を `Home?` で持つので封の型でなく、`pool.Scratch{}` は今どおり書ける
+
+import "std/pool"
+
+func main() {
+    mut s := pool.Scratch{home: pool.Home{blk: []int{1}, off: 3}}
+    pool.Renew(mut s)
+}

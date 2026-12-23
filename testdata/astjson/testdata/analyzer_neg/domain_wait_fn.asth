@@ -1,0 +1,8 @@
+@@full	e835a6b61690a186	632	19790
+@head	b6212ab2caaedf6c	0	208
+func call	208a56d3a002fa1c	8	381
+func main	d5b22c9a7514fd21	58	2099
+func mk	3924768f68c6d016	14	544
+type Box	4271614bc11d3816	2	111
+type C	e6acc88f79fdd7f2	2	108
+type Step	aa0b73a5908c46fe	3	147

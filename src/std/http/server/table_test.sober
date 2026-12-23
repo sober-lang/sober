@@ -1,6 +1,6 @@
 package server
 
-// 経路の表の索引（NewTable・lookup）: 索引が当たった要求は、表を先頭から走査したときと同じ行を選ぶ。
+// 経路の表（NewTable・find — pathのセグメントの木）: 木が選ぶ行は、表を先頭から走査する参照の実装（refScan）と同じ。
 // 表の順を入れ替えた形（静的な行の前に :x や *rest・同じ静的な行が2行・methodだけ違う行・HEADの代替・:nameの字面の要求）で突き合わせる
 
 import "std/http"
@@ -33,10 +33,10 @@ func TestTableSameAsScan() {
         t := NewTable(rs)
         for q <- tableReqs() {
             r := rq(q + " HTTP/1.1\r\nHost: x\r\n\r\n")
-            k := lookup(t, r)
+            k := tfind(t, r.method, r.path)
             if k >= 0 {
                 hits += 1
-                assert(k == scan(rs, r))
+                assert(k == refScan(rs, r))
             }
         }
     }
@@ -47,17 +47,17 @@ func TestTableSameAsScan() {
 // 同じ鍵の行が2行あれば前の行
 func TestTableDuplicateFirst() {
     t := NewTable([]Route{row("GET", "/a", "a1"), row("GET", "/a", "a2")})
-    w := Dispatch(t, rq("GET /a HTTP/1.1\r\nHost: x\r\n\r\n"))
+    w := dispatch(t, rq("GET /a HTTP/1.1\r\nHost: x\r\n\r\n"))
     assert(string(w.body) catch "" == "a1")
 }
 
 // 索引に無い要求は走査へ（HEADからGETの代替・パラメータの行・405・404）
 func TestTableFallback() {
     t := NewTable([]Route{row("GET", "/h", "gh"), row("GET", "/u/:id", "u"), row("POST", "/p", "p")})
-    assert(string(Dispatch(t, rq("HEAD /h HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch "" == "gh")
-    assert(string(Dispatch(t, rq("GET /u/7 HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch "" == "u")
-    assert(Dispatch(t, rq("GET /p HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.MethodNotAllowed)
-    assert(Dispatch(t, rq("GET /z HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
+    assert(string(dispatch(t, rq("HEAD /h HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch "" == "gh")
+    assert(string(dispatch(t, rq("GET /u/7 HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch "" == "u")
+    assert(dispatch(t, rq("GET /p HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.MethodNotAllowed)
+    assert(dispatch(t, rq("GET /z HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
 }
 
 // 行の多い表: 散らしのぶつかりと索引の大きさの伸び（200行の全部が自分の行に当たる）
@@ -72,13 +72,13 @@ func TestTableMany() {
     mut j := 0
     while j < 200 {
         r := rq("GET /r${j} HTTP/1.1\r\nHost: x\r\n\r\n")
-        assert(lookup(t, r) == j)
+        assert(tfind(t, r.method, r.path) == j)
         j += 1
     }
     assert(lk(t, "GET", "/r200") < 0)
 }
 
-// 参照の実装: 索引を持たない線形の走査（索引を入れる前のDispatchの行の選び方の写し）
+// 参照の実装: 表を先頭から走査し、一致した行どうしを優先順の規則（moreSpecific）で比べる素朴な実装。木はこれと同じ行を選ぶ
 func refScan(routes []Route, r Request) int {
     pb := bytes(r.path)
     mut best := -1
@@ -91,8 +91,9 @@ func refScan(routes []Route, r Request) int {
         if !near {
             // 照合しない
         } else if routes[i].method == r.method {
-            // 字面どおり等しい path は静的な一致（:name の字面の path も同じ行が選ばれる — 値は字面のまま）
-            mk := if routes[i].path == r.path { 1 } else { matchKind(pp, pb) }
+            // 「/」で始まらないpath（"*"）の行は字面の等しい要求にだけ一致する。「/」で始まる行はパターンの規則だけで照合する（要求のセグメントが
+            // ":x" や "*r" の字面でも、:name・*name の行と同じ規則で具体さを比べる — 表の並びに依らない）
+            mk := if len(pp) > 0 && pp[0] != '/' { if routes[i].path == r.path { 1 } else { 0 } } else { matchKind(pp, pb) }
             if mk > 0 && (best < 0 || moreSpecific(pp, bytes(routes[best].path))) {
                 best = i
                 // 静的だけで一致した行は最も具体的（同じ具体さは表の先の行）— 残りを見ない
@@ -111,7 +112,7 @@ func refScan(routes []Route, r Request) int {
 }
 
 // 小さい語彙（セグメント a・b・:x・*r・空、method GET・HEAD・POST）から擬似乱数で作った表と、全部の要求の組で、
-// Dispatchの結果（選んだ行の番号・405・404）が参照の走査と一致する
+// dispatchの結果（選んだ行の番号・405・404）が参照の走査と一致する
 func TestTableMatchesReference() {
     pats := []string{"/", "/a", "/b", "/:x", "/*r", "/a/", "/a/b", "/a/:x", "/:x/b", "/a/*r", "/:x/*r", "/b/a"}
     ms := []string{"GET", "HEAD", "POST"}
@@ -136,11 +137,11 @@ func TestTableMatchesReference() {
         for m <- ms {
             for p <- paths {
                 r := rq("${m} ${p} HTTP/1.1\r\nHost: x\r\n\r\n")
-                if lookup(t, r) >= 0 {
+                if tfind(t, r.method, r.path) >= 0 {
                     hits += 1
                 }
                 k := refScan(frs, r)
-                w := Dispatch(t, r)
+                w := dispatch(t, r)
                 if k >= 0 {
                     assert(string(w.body) catch "" == "${k}")
                 } else if allowOf(frs, bytes(p)) == "" {
@@ -197,8 +198,8 @@ func TestTableSameHash() {
     mut j := 0
     while j < 50 {
         r := rq("M${j} /same HTTP/1.1\r\nHost: x\r\n\r\n")
-        assert(lookup(t, r) == j)
-        assert(scan(freeze(rs), r) == j)
+        assert(tfind(t, r.method, r.path) == j)
+        assert(refScan(freeze(rs), r) == j)
         j += 1
     }
     assert(lk(t, "GET", "/other") == 50)
@@ -207,5 +208,101 @@ func TestTableSameHash() {
 
 // method mとpath pの要求で索引を引く
 func lk(t Table, m string, p string) int {
-    return lookup(t, rq("${m} ${p} HTTP/1.1\r\nHost: x\r\n\r\n"))
+    return tfind(t, m, p)
+}
+
+// 木の形が分かれる語彙（3セグメント以上・途中の *name・末尾の「/」・空のセグメント・「/」で始まらないpath・:nameの字面の要求・
+// 名前だけ違う同じ形の行・HEADの行とGETの行・Mountで前置きを付けた行・戻りが要る形）で、擬似乱数の表と全部の要求の組の
+// dispatchの結果（選んだ行・405・404）が参照の走査と一致する
+func TestTableMatchesReferenceDeep() {
+    pats := []string{"/", "/a", "/a/", "/a/b", "/a/b/c", "/a/:x", "/a/:y", "/:x", "/:x/b", "/:x/b/:y", "/:x/b/d", "/a/b/:z", "/*r", "/a/*r", "/a/*r/b",
+        "/:x/*r", "/a//b", "//", "*", "/a/b/c/*r", "/:x/:y/:z", "/b"}
+    ms := []string{"GET", "HEAD", "POST"}
+    paths := []string{"/", "/a", "/a/", "/a/b", "/a/b/", "/a/b/c", "/a/b/d", "/a/c/d", "/x/b/d", "/x/b/e", "/a//b", "//", "/:x", "/a/:x", "/*r", "/a/*r/b",
+        "*", "/b", "/b/b/c", "/a/b/c/d/e", "/x", "/a/b/c/"}
+    mut seed := 777
+    mut hits := 0
+    mut n := 0
+    while n < 400 {
+        seed = (seed * 1103515245 + 12345) & 2147483647
+        size := seed % 9
+        mut rs := mut []Route{}
+        mut i := 0
+        while i < size {
+            seed = (seed * 1103515245 + 12345) & 2147483647
+            p := pats[(seed >> 4) % len(pats)]
+            m := ms[(seed >> 12) % len(ms)]
+            rs = append(rs, row(m, p, "${i}"))
+            i += 1
+        }
+        // 2つに1つの表は、後半の行をMountで前置き「/a」を付けた形にする（Mountは行のpathの前に足すだけ）
+        frs := if n % 2 == 0 { freeze(rs) } else { mounted(freeze(rs)) }
+        t := NewTable(frs)
+        for m <- ms {
+            for p <- paths {
+                r := rq("${m} ${p} HTTP/1.1\r\nHost: x\r\n\r\n")
+                k := refScan(frs, r)
+                w := dispatch(t, r)
+                if k >= 0 {
+                    hits += 1
+                    assert(string(w.body) catch "" == string(frs[k].handler(r).body) catch "", "table ${n} ${m} ${p}")
+                } else if allowOf(frs, bytes(p)) == "" {
+                    assert(w.status == (if p == "*" { if m == "OPTIONS" { http.NoContent } else { http.BadRequest } } else { http.NotFound }), "table ${n} ${m} ${p} 404")
+                } else {
+                    assert(w.status == http.MethodNotAllowed, "table ${n} ${m} ${p} 405")
+                }
+            }
+        }
+        n += 1
+    }
+    assert(hits >= 1000)
+}
+
+// 表の後半の行に、Mountで前置き「/a」を付けた表（前半はそのまま）
+func mounted(rs []Route) []Route {
+    h := len(rs) / 2
+    return Merge(rs[0:h], Mount("/a", rs[h:len(rs)], []Middleware{}))
+}
+
+// 要求のセグメントが「:」「*」で始まり、字面がある行のpathと等しくても、選ぶ行は規則（最初に種類が違うセグメントで 静的 > :name > *name）で決まり、
+// 表の並びに依らない（GET /a/*r/b には、2番目のセグメントが :name の /a/:x/*r が、*name の /a/*r/b より具体的）
+func TestTableLiteralSegment() {
+    a := NewTable([]Route{row("GET", "/a/*r/b", "wild"), row("GET", "/a/:x/*r", "param")})
+    b := NewTable([]Route{row("GET", "/a/:x/*r", "param"), row("GET", "/a/*r/b", "wild")})
+    r := rq("GET /a/*r/b HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert(string(dispatch(a, r).body) catch "" == "param", "table order wild, param")
+    assert(string(dispatch(b, r).body) catch "" == "param", "table order param, wild")
+}
+
+// method mとpath pの要求に木と索引が選ぶ行（dispatchと同じ順 — HEADのGETへの代替は含まない）
+func tfind(t Table, m string, p string) int {
+    return findIn(t, m, p, bytes(p), true)
+}
+
+// 表のhandler: 当たる行が無い要求（404・405・CONNECT・ターゲット "*"）を全部受ける。当たる行がある要求は行が受ける
+func TestTableHandler() {
+    t := NewTable([]Route{row("GET", "/a", "a"), row("GET", "/u/:id", "u")}, handler: (r) => Text("h ${r.method} ${r.path}"))
+    body := (q string) => string(dispatch(t, rq(q + " HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch ""
+    assert(body("GET /a") == "a")
+    assert(body("GET /u/7") == "u")
+    assert(body("HEAD /a") == "a")
+    assert(body("GET /z") == "h GET /z")
+    assert(body("POST /a") == "h POST /a")
+    assert(body("OPTIONS *") == "h OPTIONS *")
+    assert(body("CONNECT x:443") == "h CONNECT x:443")
+}
+
+// 行の無い表のhandlerは全部の要求を受ける。pattern は空
+func TestTableHandlerOnly() {
+    t := NewTable(handler: (r) => Text("${r.method} ${r.path} [${r.pattern}]"))
+    assert(string(dispatch(t, rq("GET / HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch "" == "GET / []")
+    assert(string(dispatch(t, rq("DELETE /x/y HTTP/1.1\r\nHost: x\r\n\r\n")).body) catch "" == "DELETE /x/y []")
+}
+
+// handlerを省いた表は、いまの決まった答えのまま。行の無い表は全部404
+func TestTableNoHandler() {
+    t := NewTable([]Route{row("GET", "/a", "a")})
+    assert(dispatch(t, rq("POST /a HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.MethodNotAllowed)
+    assert(dispatch(t, rq("GET /z HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
+    assert(dispatch(NewTable(), rq("GET / HTTP/1.1\r\nHost: x\r\n\r\n")).status == http.NotFound)
 }

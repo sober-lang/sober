@@ -1,0 +1,13 @@
+package main
+
+// 負例: nil判定のif式の分岐のラムダは、どちらも期待する関数型に合う必要がある（片方の結果がstring）
+
+type H func(x int) int
+
+func pick(p int?) H {
+    return if p != nil { (x int) => x + p } else { (x int) => "none" }
+}
+
+func main() {
+    println(pick(1)(1))
+}

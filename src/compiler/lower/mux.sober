@@ -1320,9 +1320,9 @@ func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
     if st.taskUse {
         // 直の受け（昇格前の子が持ち主の上で積む）は昇格しない — 今のtaskの番地を直に読む。待ちうるふつうの経路はwaitSelfで昇格してから
         // 参照の合図は直の列へ積まない
-        if st.dieOn && !ref {
+        if st.dieOn {
             mei0 := load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
-            muxPostDirect(mut st, mp, itop(mut st, mei0), kind, tag, useSlot, sp, n, n1, addr, addr2, n2, dsc)
+            muxPostDirect(mut st, mp, itop(mut st, mei0), kind, tag, useSlot, sp, n, n1, addr, addr2, n2, dsc, ref, gA, gE)
         }
         mei = waitSelf(mut st)
         me = itop(mut st, mei)
@@ -1383,13 +1383,7 @@ func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
     kc := mpCls(mut st, n)
     // 参照: 最小の組のチャンクに、長さの組との差の量（ex）を足して数える
     // MUX_MAXを越える参照は、写せば要る最大の組のチャンクの数（⌈n ÷ MUX_MAX⌉ × MUX_UNITS単位）
-    mut ex := 0
-    if ref {
-        big := cmp(mut st, CGt, n, iconst(mut st, MUX_MAX))
-        exB := urAdd(mut st, bin(mut st, BMul, bin(mut st, BDiv, urAdd(mut st, n, MUX_MAX - 1), iconst(mut st, MUX_MAX)), iconst(mut st, MUX_UNITS)), -1)
-        exS := urAdd(mut st, bin(mut st, BShl, iconst(mut st, 1), kc), -1)
-        ex = bin(mut st, BAdd, bin(mut st, BMul, big, exB), bin(mut st, BMul, bin(mut st, BXor, big, iconst(mut st, 1)), exS))
-    }
+    ex := if ref { muxRefEx(mut st, n, kc) } else { 0 }
     c := if ref { mpTakeRef(mut st, ex) } else { mpTake(mut st, kc) }
     bGot := newBlock(mut st)
     bNone := newBlock(mut st)
@@ -1486,26 +1480,37 @@ func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
 // ミュータント129（検査の自己検査 — std/internal/muxのTestDieAfterFin）: 消さない
 // 直の受け: 積み手が記録の持ち主の上で走る昇格前の子（今のtask = 持ち主・TC_LAZYC ≠ 0 — 持ち主はspawnの点で止まっている）で、種類が子の終わりを兼ねるなら、
 // 鍵と起こしを通らずに直の列へ積んで返る。枠の数え（Resp・RespEnd）が空いていない・溜めのチャンクが取れないときは、ふつうの経路へ落ちる（待つなら
-// そこで昇格する）。子の終わりを兼ねる合図に限るのは、この子がこの後に積まないため（昇格の後の合図は列へ積まれ、取り出しは列を先に見る —
-// 同じ枠の中の順が崩れない）。ミュータント165（検査の自己検査 — TestDirectPromote）: 終わりを兼ねない合図も直の列へ積む
-func muxPostDirect(st mut St, mp int, me int, kind int, tag int, useSlot int, sp int, n int, n1 int, addr int, addr2 int, n2 int, dsc int) {
+// そこで昇格する）。終わりを兼ねるメッセージは、枠の数えを見ずに積む: その後に同じスロットへのメッセージは来ないので、直接のキューの中の
+// スロットあたりのデータのメッセージは2つまでで有限（待たずに終わる子が、2つ目の応答で切り替わらない）。積んだメッセージはスロットの数えに1ずつ足す（消費は1ずつ引く）。
+// 数えは鍵を取らずに書く: ここで数えを書くのは持ち主の止まっている間に持ち主の上で走る子だけで、数えを引く消費（muxFreeNow）は持ち主だけが行うので、両者は重ならない。
+// 終わりを兼ねないメッセージ（ヘッダ・データ）と参照のメッセージも積む: この子が後で独立したtaskへ切り替わる（promote）と、
+// 切り替えの入口（muxSpliceDirect）が直接のキューを通常のキューの末尾へ繋ぐので、切り替えの後に積むメッセージより前に取り出される（同じスロットの中の順を保つ）。
+// ミュータント direct-noslot（検査の自己検査 — std/internal/mux TestDirectSlot）: 終わりを兼ねないメッセージもスロットの数えを見ずに積む
+// ミュータント direct-slotset（検査の自己検査 — TestDirectSlot・std/http/server TestH2StaticHandOffCut）: 数えを足さずに1にする
+func muxPostDirect(st mut St, mp int, me int, kind int, tag int, useSlot int, sp int, n int, n1 int, addr int, addr2 int, n2 int, dsc int, ref bool, gA int, gE int) {
     zero := iconst(mut st, 0)
-    fin := if mutIs(st.rtMut, "165") { iconst(mut st, 1) } else { muxIsFin(mut st, kind) }
     own := load(mut st, mp, MX_OWN)
     lazyOf := bin(mut st, BAnd, cmp(mut st, CEq, ptoi(mut st, me), own), cmp(mut st, CNe, load(mut st, me, TC_LAZYC), zero))
-    free := bin(mut st, BOr, cmp(mut st, CEq, useSlot, zero), cmp(mut st, CEq, load(mut st, sp, 0), zero))
-    bNo := branchIf(mut st, bin(mut st, BAnd, bin(mut st, BAnd, fin, lazyOf), free))
-    c := mpTake(mut st, mpCls(mut st, n))
+    free := if mutIs(st.rtMut, "direct-noslot") { iconst(mut st, 1) } else { bin(mut st, BOr, bin(mut st, BOr, cmp(mut st, CEq, useSlot, zero), cmp(mut st, CEq, load(mut st, sp, 0), zero)), muxIsFin(mut st, kind)) }
+    bNo := branchIf(mut st, bin(mut st, BAnd, lazyOf, free))
+    kc := mpCls(mut st, n)
+    ex := if ref { muxRefEx(mut st, n, kc) } else { 0 }
+    c := if ref { mpTakeRef(mut st, ex) } else { mpTake(mut st, kc) }
     bNo2 := branchIf(mut st, cmp(mut st, CNe, c, zero))
     bSl := branchIf(mut st, useSlot)
-    store(mut st, sp, 0, iconst(mut st, 1))
+    store(mut st, sp, 0, if mutIs(st.rtMut, "direct-slotset") { iconst(mut st, 1) } else { urAdd(mut st, load(mut st, sp, 0), 1) })
     br(mut st, bSl, -1)
     setCur(mut st, bSl)
     cp := itop(mut st, c)
     store(mut st, cp, MXC_NEXT, zero)
     store(mut st, cp, MXC_TAG, tag)
     store(mut st, cp, MXC_LEN, n)
-    if dsc < 0 {
+    if ref {
+        store(mut st, cp, MXR_ADDR, addr)
+        store(mut st, cp, MXR_GEN, gA)
+        store(mut st, cp, MXR_GVAL, gE)
+        store(mut st, cp, MXR_EX, ex)
+    } else if dsc < 0 {
         call(mut st, st.rtCopy8, list3(mut st, itop(mut st, urAdd(mut st, c, MXC_DATA * 8)), itop(mut st, addr), n))
     } else {
         call(mut st, st.rtCopy8, list3(mut st, itop(mut st, urAdd(mut st, c, MXC_DATA * 8)), itop(mut st, addr), n1))
@@ -1526,6 +1531,62 @@ func muxPostDirect(st mut St, mp int, me int, kind int, tag int, useSlot int, sp
     store(mut st, mp, MX_DTAIL, c)
     muxDieClear(mut st, mp, me, kind, bin(mut st, BAnd, bin(mut st, BSar, tag, iconst(mut st, 40)), iconst(mut st, 255)))
     ret(mut st, zero)
+    setCur(mut st, bNo2)
+    br(mut st, bNo, -1)
+    setCur(mut st, bNo)
+}
+
+// 参照のメッセージがバッファの予算に数える量: 最小の組のチャンクに足す、長さの組との差（MUX_MAXを越える参照は、写せば要る最大の組のチャンクの数）
+func muxRefEx(st mut St, n int, kc int) int {
+    big := cmp(mut st, CGt, n, iconst(mut st, MUX_MAX))
+    exB := urAdd(mut st, bin(mut st, BMul, bin(mut st, BDiv, urAdd(mut st, n, MUX_MAX - 1), iconst(mut st, MUX_MAX)), iconst(mut st, MUX_UNITS)), -1)
+    exS := urAdd(mut st, bin(mut st, BShl, iconst(mut st, 1), kc), -1)
+    return bin(mut st, BAdd, bin(mut st, BMul, big, exB), bin(mut st, BMul, bin(mut st, BXor, big, iconst(mut st, 1)), exS))
+}
+
+// 独立したtaskへの切り替え（promote）の入口: 切り替わる子（死のマーカー dv = muxのレコード | スロット << 48）が直接のキューへ積んだメッセージを、
+// 通常のキューの末尾へ繋ぐ（ロックの下）。持ち主はまだspawnの点で止まっているので、直接のキューの取り出しと重ならない。切り替えの後のメッセージは
+// 通常のキューへ積まれるので、同じ子のメッセージの順が保たれる。ミュータント direct-nosplice（検査の自己検査 — TestDirectPromote）: 繋がない
+func muxSpliceDirect(st mut St, dv int) {
+    if mutIs(st.rtMut, "direct-nosplice") {
+        return
+    }
+    zero := iconst(mut st, 0)
+    bNo := branchIf(mut st, cmp(mut st, CNe, dv, zero))
+    mp := itop(mut st, bin(mut st, BAnd, dv, iconst(mut st, 281474976710655)))
+    dh := load(mut st, mp, MX_DHEAD)
+    bNo2 := branchIf(mut st, cmp(mut st, CNe, dh, zero))
+    // 本数を数える
+    loop := newBlock(mut st)
+    q := param(mut st, loop, TyI64)
+    k := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, loop, list2(mut st, dh, zero))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CNe, q, zero), body, -1, done, -1)
+    setCur(mut st, body)
+    br(mut st, loop, list2(mut st, load(mut st, itop(mut st, q), MXC_NEXT), urAdd(mut st, k, 1)))
+    setCur(mut st, done)
+    cellLock(mut st, mp)
+    tl := load(mut st, mp, MX_TAIL)
+    bT := newBlock(mut st)
+    bH := newBlock(mut st)
+    bE := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, tl, zero), bT, -1, bH, -1)
+    setCur(mut st, bT)
+    store(mut st, itop(mut st, tl), MXC_NEXT, dh)
+    br(mut st, bE, -1)
+    setCur(mut st, bH)
+    store(mut st, mp, MX_HEAD, dh)
+    br(mut st, bE, -1)
+    setCur(mut st, bE)
+    store(mut st, mp, MX_TAIL, load(mut st, mp, MX_DTAIL))
+    store(mut st, mp, MX_N, bin(mut st, BAdd, load(mut st, mp, MX_N), k))
+    store(mut st, mp, MX_DHEAD, zero)
+    store(mut st, mp, MX_DTAIL, zero)
+    cellUnlock(mut st, mp)
+    br(mut st, bNo2, -1)
     setCur(mut st, bNo2)
     br(mut st, bNo, -1)
     setCur(mut st, bNo)
@@ -1565,7 +1626,7 @@ func muxDieClear(st mut St, mp int, me int, kind int, s1 int) {
     if mutIs(st.rtMut, "129") {
         return
     }
-    fin := bin(mut st, BOr, bin(mut st, BOr, cmp(mut st, CEq, kind, iconst(mut st, 2)), cmp(mut st, CEq, kind, iconst(mut st, 5))), bin(mut st, BOr, cmp(mut st, CEq, kind, iconst(mut st, 6)), cmp(mut st, CEq, kind, iconst(mut st, 8))))
+    fin := muxIsFin(mut st, kind)
     mk := bin(mut st, BOr, ptoi(mut st, mp), bin(mut st, BShl, urAdd(mut st, s1, -1), iconst(mut st, 48)))
     hit := bin(mut st, BAnd, fin, cmp(mut st, CEq, load(mut st, me, TC_DIE), mk))
     bH := branchIf(mut st, hit)
@@ -1804,6 +1865,11 @@ func muxWait(st mut St, mp int) {
     muxOut(mut st, mei, res)
 }
 
+// 停止の知らせ（STOP_CODE — stopsig.sober）は、合図が来たのと同じ2で返す（接続のtaskはループの本体で停止を見る）
+func muxStop(st mut St, r int) int {
+    return bin(mut st, BAdd, r, bin(mut st, BMul, cmp(mut st, CEq, r, iconst(mut st, STOP_CODE)), iconst(mut st, 2 - STOP_CODE)))
+}
+
 // 溜めが空の・接続の記録の無いringのワーカーでfdの受けを待つ間の、合図だけの待ちの上限（ns）。fdのreadinessをこの経路では待たないので、
 // 切れたら呼び手が読み直す
 const MUX_POLL_NS = 1000000
@@ -1824,7 +1890,7 @@ func muxFdWait(st mut St, mp int, fd int, eag int) {
     if st.orphOn {
         ov := orphEnter(mut st, mei, OK_MUX)
         bOv := branchIf(mut st, cmp(mut st, CNe, ov, zero))
-        muxOut(mut st, mei, ov)
+        muxOut(mut st, mei, if st.stopOn { muxStop(mut st, ov) } else { ov })
         setCur(mut st, bOv)
     }
     l := newBlock(mut st)
@@ -1882,7 +1948,7 @@ func muxFdWait(st mut St, mp int, fd int, eag int) {
     setCur(mut st, bAgain)
     br(mut st, l, -1)
     setCur(mut st, bEnd)
-    muxOut(mut st, mei, r1)
+    muxOut(mut st, mei, if st.stopOn { muxStop(mut st, r1) } else { r1 })
     // 接続の記録が無い: netのringのワーカーなら上限つきの待ち・でなければepoll
     setCur(mut st, bNoRec)
     bNetRing := newBlock(mut st)
@@ -1914,7 +1980,8 @@ func muxFdWait(st mut St, mp int, fd int, eag int) {
     br(mut st, l, -1)
     setCur(mut st, bNx2)
     // readiness（0）なら読ませる・他は期限か孤児か登録の失敗
-    muxOut(mut st, mei, bin(mut st, BAdd, r2, bin(mut st, BMul, cmp(mut st, CEq, r2, zero), one)))
+    rx := bin(mut st, BAdd, r2, bin(mut st, BMul, cmp(mut st, CEq, r2, zero), one))
+    muxOut(mut st, mei, if st.stopOn { muxStop(mut st, rx) } else { rx })
     // 上限つきの合図だけの待ち（鍵を持って来る）: 期限をmin(期限, 今 + MUX_POLL_NS)に一時に下げて待ち、上限で切れたら読ませる
     setCur(mut st, bPoll)
     old := load(mut st, me, TC_DL)
@@ -2016,7 +2083,9 @@ func muxRoomReg(st mut St, mp int, add bool) {
         bNew := branchIf(mut st, cmp(mut st, CEq, reg, zero))
         store(mut st, mp, MX_RNEXT, load(mut st, mn, MN_MROOM))
         store(mut st, mn, MN_MROOM, ptoi(mut st, mp))
-        store(mut st, mn, MN_MRN, urAdd(mut st, load(mut st, mn, MN_MRN), 1))
+        mr0 := load(mut st, mn, MN_MRN)
+        store(mut st, mn, MN_MRN, urAdd(mut st, mr0, 1))
+        rdlKickIf(mut st, mr0)
         store(mut st, mp, MX_REG, iconst(mut st, 1))
         br(mut st, bNew, -1)
         setCur(mut st, bNew)

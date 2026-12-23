@@ -1010,12 +1010,15 @@ func bxSelfAll(st mut St, t CkTab, ix XSkIdx, so []int, n int, fr []int, wf []bo
             for k <- iter.Range(s0, len(sec)) {
                 out = append(out, sec[k])
             }
-            // 置き場（package のパスの鍵 — 次のビルドが、下ろす前に置き場の全部が当たりの候補かを決める）
+            // 置き場（package のパスの鍵 — 次のビルドが、下ろす前に置き場の全部が当たりの候補かを決める）。並びは鍵の順:
+            // package の番号は入口のプログラムで変わるので、番号の順に書くと、同じ中身の束が違うバイトになる
             out = append(out, len(hs[i]))
+            h0 := len(out)
             for p <- hs[i] {
                 mut pn := mut []byte{}
                 roStr(mut st, mut pn, pkgPath(mut st, p))
                 ckBytesTo(mut out, freeze(pn))
+                bxPairDown(mut out, h0)
             }
             // IR の署名 [戻りの型, mut 仮引数のマーク, 参照の仮引数のマーク, 引数の型…]（模擬が作る記録 — 実体・ラムダ・子 — に置く）
             pt := irFnPtys(mut st, FnRef(f))
@@ -1038,6 +1041,20 @@ func bxSelfAll(st mut St, t CkTab, ix XSkIdx, so []int, n int, fr []int, wf []bo
         offs = append(offs, len(out))
     }
     return freeze(offs), freeze(out)
+}
+
+// out[lo:] は2語ずつの組の列で、最後の組のほかは昇順。最後の組を昇順の位置へ移す
+func bxPairDown(out mut []int, lo int) {
+    mut k := len(out) - 2
+    while k > lo && (out[k] < out[k - 2] || out[k] == out[k - 2] && out[k + 1] < out[k - 1]) {
+        a := out[k]
+        b := out[k + 1]
+        out[k] = out[k - 2]
+        out[k + 1] = out[k - 1]
+        out[k - 2] = a
+        out[k - 1] = b
+        k -= 2
+    }
 }
 
 // rs の中の r の添字（無ければ len(rs)）
@@ -1479,15 +1496,20 @@ func bxHashB(b []byte) []int {
     return []int{h1, h2}
 }
 
-// ③'（プログラム全体の旗。K0 が読む — 下ろす前に決まるものだけ）[h1, h2]: 種類の旗・罠 / task / ワーカー / pstat の大域と rt.meta の有無・lock_wait・
-// SOBER_XDBG・errorのラベルの表（タグ = 表の添字 — packageのパスとラベルの綴り）・熱さのプロファイルの中身と旗。spawnの点があるか（下ろして決まる）は束の仮定（bxTopPrep）
+// ③'（プログラム全体の旗。K0 が読む — 下ろす前に決まるものだけ）[h1, h2]: 種類の旗・罠 / task / ワーカー / pstat の大域と rt.meta の有無・lock_wait・domainの本体の待ちがあるか（domWait — spawnの点を縮退させるか・Awaitの下ろし方）・
+// SOBER_XDBG・errorのラベルの表（タグ = 表の添字 — packageのパスとラベルの綴り）・値の位置のクロージャのenvの形の表・熱さのプロファイルの中身と旗。spawnの点があるか（下ろして決まる）は束の仮定（bxTopPrep）
+// K0 か ra から成分を外す・絞るときは、束の仮定の ic と rfFreshOf の輪の扱いだけが違う組ができうる: それらを落とす変異を incrmut に戻す（F-incrmut35b）
 func bxFlags(st mut St) []int {
     fl := (if st.noVec { 1 } else { 0 }) | (if st.taskUse { 2 } else { 0 }) | (if st.winOn { 4 } else { 0 }) | (if st.areaOn { 8 } else { 0 }) |
         (if st.trapUse { 16 } else { 0 }) | (if st.lazyOn { 32 } else { 0 })
     gl := (if st.trapG >= 0 { 1 } else { 0 }) | (if st.taskG >= 0 { 2 } else { 0 }) | (if st.wkG >= 0 { 4 } else { 0 }) | (if st.pstatG >= 0 { 8 } else { 0 }) |
-        (if st.meta >= 0 { 16 } else { 0 }) | (if int(st.rtLockWait) >= 0 { 32 } else { 0 })
+        (if st.meta >= 0 { 16 } else { 0 }) | (if int(st.rtLockWait) >= 0 { 32 } else { 0 }) | (if st.domWait { 64 } else { 0 })
     mut h1 := ckM1(ckM1(ckM1(CK_S1, fl), gl), len(st.xdbgPat))
     mut h2 := ckM2(ckM2(ckM2(CK_S2, fl), gl), len(st.xdbgPat))
+    // 値の位置のクロージャのenvの形の表（closEnvKey — Fの値を作る・呼ぶ・運ぶpackageの機械語が依る・packageの外のラムダで変わる）
+    ek := closEnvKey(mut st)
+    h1 = ckM1(ckM1(h1, ek[0]), ek[1])
+    h2 = ckM2(ckM2(h2, ek[0]), ek[1])
     for w <- st.xdbgPat {
         h1 = ckM1(h1, w)
         h2 = ckM2(h2, w)
@@ -1847,6 +1869,7 @@ const BX_TOPTAG = 5004 // 束の仮定の版
 // 格納場所の鍵 = [K0の1語目 ⊕ 枠, K0の2語目 ⊕ 照合の値]（照合の値 = 束の仮定 pk[4b+1..2]。上からの事実は K0 に無いので、仮定が合う枠だけを当てる）。
 // 合う枠が無ければ空いた最初の枠に書き、全部埋まっていれば書かない（pk[4b+1..2] = 0）。検証モードは合う枠を作り直した束と比べる。
 // 要約の鍵 = 束の格納場所の鍵（仮定を含む）。束が当たり要約の鍵も当たれば格納場所から読み、ほかは作る（SOBER_SUM_CHECK=1・検証モードは全部作る）
+// K0 か ra から成分を外す・絞るときは、束の仮定の ic と rfFreshOf の輪の扱いだけが違う組ができうる: それらを落とす変異を incrmut に戻す（F-incrmut35b）
 func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []int, fco []int, fcw []int, names [][]byte, rk []int, ear bool) ([][]byte, []int) {
     chk := lsEnvInt("SOBER_SUM_CHECK") == 1 && !ear
     klv := if ear { 0 } else { lsEnvInt("SOBER_K0_LOG") }
@@ -1879,8 +1902,10 @@ func bxKeyPlan(st mut St, t CkTab, fr []int, bmem [][]int, sh []int, pk mut []in
     for q <- iter.Range(0, np) {
         ky := desugar.TyPkgKeys(mut st.d, q)
         if len(ky) == 6 {
-            kd = append(kd, ky[4])
-            kd = append(kd, ky[5])
+            // packageの domOn（desugar.PkgDomOn — importの閉包の木で決まり、宣言の要約の外で変わりうる）も成分へ
+            dm := if desugar.PkgDomOn(mut st.d, q) { 1 } else { 0 }
+            kd = append(kd, ckM1(ky[4], dm))
+            kd = append(kd, ckM2(ky[5], dm))
         } else {
             kok = false
             kd = append(kd, 0)

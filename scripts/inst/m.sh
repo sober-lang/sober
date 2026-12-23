@@ -6,6 +6,8 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 D=${INST_WORK:-$R/out/inst}
 PERF=${PERF:-$(command -v perf || ls -d /nix/store/*perf-linux*/bin/perf 2> /dev/null | head -n 1)}
 mkdir -p "$D/o"
+# キャッシュを切って測る（置き場の当たりで命令が減ると、測る順で数字が変わる — 2026-12-18 に4本の比が崩れた）
+export SOBER_BUILD_CACHE=0 SOBER_CHECK_CACHE=0 SOBER_CACHE=
 cd "$D/t/$2" || exit 1
 if [ "${3:-}" = loader ]; then
     SOBER_HASH_SEED=0 SOBER_WORKERS=1 "$PERF" stat -x, -e instructions:u -o "$D/o/i-$1-$2" "$D/s2/$1" parse --loader-json app > /dev/null 2>&1 || { echo "$1 $2 FAIL"; exit 1; }

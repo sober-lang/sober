@@ -1,0 +1,2193 @@
+package lower
+
+// 接続の受けに混ぜる子の合図（language.md 11節「std専用の例外 = 外部のioの境界の多重化」・std/internal/mux）: rt.mux(op, m, a, b)。
+// muxの記録（MX_*）は接続のtaskのscopeのregionにある []int（std/internal/muxが作る）。合図は溜めのチャンク1つ（頭 + バイト列）で、
+// 記録の列（鍵の下・到着の順）に積む。接続のtaskは列の頭から取り、空なら待つ。
+// - 待ちはdomainのAwaitと同じ規約（TC_IORES = PEND_DOM・起こす側と期限の走査がCASで競う・勝った側だけがウェイクアップする — domain.soberのdomExpire）。
+//   期限（TC_DL）があれば自分のワーカーのpollerの期限のチェーンに積む。待っている間はTC_DQDL = 1（ringの期限の走査がdomainの待ち手として扱う印）
+// - 溜め（mux.pool）: 全体で1つ。2の冪の大きさのMUX_NCLS組（MUX_SMALL << k — 512 B〜16 KiB）のチャンクを、最初の取りのときにまとめて
+//   MAP_NORESERVEで写像する（組ごとにバイトの予算ずつ）。合図は中身が収まる最小の組から取る。
+//   上限は全部の組で分け合うバイトの予算（MP_USE — 小さいチャンクの単位。組kのチャンクは2^k単位）。空きは組ごとのCASのスタック（頭のワード =
+//   番号 + 1 | 世代 << 32 — 世代でABAを避ける）。使っていない番号は数え上げで取る。上限を越えたら積めない（-12）
+//   どの組にも、ワーカーごとの空きのキャッシュ（rt.wkのWK_MXC + k・本数は組ごとの上限まで）を前に置く。キャッシュのチャンクは使っている量に数えたまま
+// 操作: 50 = 積む（m, a = 種類 | 長さ << 8 | ストリームID << 24, b = バイト列の番地 | (枠 + 1) << 48 → 0 / -12 = 溜めが尽きた / -22 = 長すぎる）・
+// 51 = 列の頭を取る（m → チャンクの番地 / 0 = 空）・52 = チャンクの欄（m = チャンク, a = 0: 種類・1: ストリームID・2: 長さ・3: バイト列の番地・4: 枠〔-1 = なし〕・5: 前半の長さ〔op 74〕）・
+// 53 = バイト列を写す（m = チャンク, a = 写し先の番地, b = 0: 全体・off | 長さ << 32: 範囲 → 長さ）・54 = チャンクを溜めへ返す（m = muxの記録, a = チャンク → 0）・
+// 55 = 待つ（m → 0 = 列が空でない / -110 = 期限）・56 = 溜めの数え（a = 0: 使っているチャンク・1: その最大・2: 上限）・
+// 57 = 溜めの上限をaチャンクにする（写像の前だけ効く → 0）・58 = 合図かfdの受けを待つ（muxFdWait）・
+// 59 = 要求の塊を作る（m = バイト列の番地, a = 長さ → 取っ手〔最初のチャンクの番地〕/ 0 = 溜めが尽きた — 待たない: 接続のtaskが呼ぶ）・
+// 60 = 塊の長さ（m = 取っ手）・61 = 塊を写し出す（m = 取っ手, a = 写し先の番地 → 長さ）・62 = 塊を溜めへ返す（m = 取っ手 → 0）・
+// 63 = 入場の見込み（a = 足すバイト → 1 / 0）・64 = 入場の空きの知らせを読んで0に戻す・65 / 66 = 入場の空きの登録簿に積む / 外す・
+// 67 = 今のtaskの宣言の上界・68 = shedを数える・69 = 次のspawn 1回の子に死の印を付ける（m = muxの記録, a = 枠, b = 子に持たせる塊〔0 = 無し〕 → 0）・
+// 70 = 死んだ枠のビットのワードaを読んで0にする（a = 0〜1 → ビット）・71 = 今のワーカーの空きのキャッシュを溜めへ返す（→ 0）・
+// 75 = 塊mが今のtaskの持つ塊か（→ 1 / 0 — 1なら子は組み込みblob_viewで参照してよい。op 69の4つ目の引数bが持ち主を渡す〔小さいチャンク1つの塊だけ〕）・
+// 74 = 2つのバイト列を1つのチャンクへ積む（m, a = 種類 | 前半の長さ << 8 | ストリームID << 24, b = [前半の番地, 後半の番地, 後半の長さ, 枠 + 1] の番地 → op 50と同じ。
+//      前半の長さはMXC_TAGの48ビット目から — op 52のa = 5）・
+// 76 = 参照の合図を積む（m, a = 種類 | 長さ << 8 | ストリームID << 24, b = 範囲の番地 | (枠 + 1) << 48 → op 50と同じ。枠は要る — 世代はop 78で枠に置いたもの）。
+//      バイト列を写さず、範囲だけを最小の組のチャンクに持つ（MXC_TAGのMXC_REF・中身の語 = MXR_*）。長さはMUX_REFMAXまで。溜めの予算には長さ分の組の量を数える（写す合図と同じ点で止まる。
+//      MUX_MAXを越える長さは、写せば要る最大の組のチャンクの数ぶん）。
+//      op 53は範囲を読む（op 52のa = 3はチャンクの中の番地のまま — 参照の合図を直に送らない）・77 = 合図mについて、a = 0: 世代の語の下位16ビットが世代の値と違えば1（範囲の持ち主が死んで、範囲が使い回されうる）・
+//      a = 1: 参照の合図なら1（参照でない合図はどちらも0）・78 = 枠aの参照の世代を置く（m, b = 世代の語の番地 | 世代の値 << 48 → 0 — 次のop 76が合図へ写す）。
+//      世代を合図ごとの記述で渡さないのは、子が積むたびに記述を確保すると、待って眠る子が深度を1つ余分に持つため（スロットとそのページテーブルが倍になった）。
+//      種類はRespかRespEnd（RespEndはstd/http/serverが、範囲の席を接続へ渡した後の最後の参照に使う）。直の列へは積まない。
+// 子の終わりを兼ねる種類（2・5・6・8）を積めたら、今のtaskの死の印がこの記録のこの枠を指していれば消す（枠はこの合図の消費で空き、別のストリームに使い回される —
+// その後に罠から戻っても、使い回した枠のビットを立てない）
+
+import "desugar"
+import "diag"
+
+// muxの記録のワード
+const MX_LOCK = 0    // 鍵（cellLock — 本体は待たない）
+const MX_HEAD = 1    // 列の頭と尾（チャンクの番地 — 0 = 空）
+const MX_TAIL = 2
+const MX_WAIT = 3    // 待っているtask（0 = 無し）
+const MX_N = 4       // 列の本数
+const MX_ROOM = 5    // 1 = 入場の空きの知らせが届いた（接続のtaskがop 64で読んで0に戻す）
+const MX_REG = 6     // 1 = 入場の空きの登録簿（rt.mnのMN_MROOM）に居る
+const MX_RNEXT = 7   // 登録簿の次の記録（0 = 末尾）
+// ストリームの枠（MX_SLOT0から2ワードずつ: 消費されていない応答のチャンクの数・待っている子）。応答はストリームごとにチャンク1つまで積める
+const MX_SLOT0 = 8
+const MX_NSLOT = 128
+// 死んだ枠のビット（枠128本 → 2ワード）: 印の付いた子が罠から戻ると、taskの終わりがその枠のビットを立てて待ち手を起こす（muxDieMark）。
+// 接続のtaskがop 70で読んで0にするまで、その枠は空かない（ビットの立っている枠が別のストリームに使い回されることは無い）
+const MX_DEAD = MX_SLOT0 + 2 * MX_NSLOT
+// 直の列（昇格前の子の終わりの合図 — muxPostDirect）: 頭と尾・記録の持ち主（死の印を付けたtask = 接続のtask。op 69が書く）。
+// 書き手は持ち主が止まっている間の、持ち主の昇格前の子だけ（同じワーカーで、持ち主と交互に走る）なので鍵を取らない
+const MX_DHEAD = MX_DEAD + 2
+const MX_DTAIL = MX_DEAD + 3
+const MX_OWN = MX_DEAD + 4
+// 枠ごとの参照の世代（MX_NSLOTワード — op 78が置き、op 76が合図へ写す）: 世代の語の番地 | 世代の値 << 48
+const MX_RGEN = MX_DEAD + 5
+const MX_WORDS = MX_RGEN + MX_NSLOT
+
+// チャンクの頭のワード（バイト列はMXC_DATAワード目から）
+const MXC_NEXT = 0   // 列の次（番地）・空きのスタックでは次の番号 + 1
+const MXC_TAG = 1    // 種類 | ストリームID << 8 | (枠 + 1) << 40（0 = 枠なし）| 前半の長さ << 48（op 74）
+const MXC_LEN = 2
+const MXC_IDX = 3    // 組の中の番号 | 組 << MXC_KSHIFT
+const MXC_DATA = 4
+const MUX_CHUNK = 16384
+const MUX_MAX = MUX_CHUNK - MXC_DATA * 8
+// 参照の合図（op 76）の長さの上限（タグの長さの欄は16ビット — 範囲を写さないのでMUX_MAXに縛られない）
+const MUX_REFMAX = 65535
+// 組: k = 0〜MUX_NCLS - 1、チャンクの大きさ MUX_SMALL << k（最小の組 = 合図の頭・終わり・小さい応答・小さい要求の塊。最大の組 = MUX_CHUNK）。
+// 溜めの上限はバイトの予算で、全部の組で分け合う（数えの単位 = 最小のチャンク1つ。組kのチャンクは2^k単位・最大の組はMUX_UNITS単位）
+const MUX_SMALL = 512
+const MUX_SMAX = MUX_SMALL - MXC_DATA * 8
+const MUX_UNITS = MUX_CHUNK / MUX_SMALL
+const MUX_NCLS = 6
+const MXC_KSHIFT = 40
+// 送りの完了まで留める印（MXC_IDXの61ビット目 — op 80が立て、op 81が外す）と、留めている間に返された印（60ビット目 — 返すのはop 81）。
+// 返すとき（mpFree）と取るとき（MXC_IDXを書き直す）には、どちらも立っていない
+const MXC_PIN = 2305843009213693952
+const MXC_PFREE = 1152921504606846976
+// 参照の合図の印（MXC_TAGの62ビット目 — op 76）と、その中身の語（MXC_DATAから）: 範囲の番地・世代の語の番地・世代の値・数えに足した量（最小のチャンクの単位）
+const MXC_REF = 4611686018427387904
+const MXR_ADDR = MXC_DATA
+const MXR_GEN = MXC_DATA + 1
+const MXR_GVAL = MXC_DATA + 2
+const MXR_EX = MXC_DATA + 3
+
+// 溜めの大域: 組ごとにMP_WORDSワードの行（組kの行 = mux.poolのk * MP_WORDSワード目から）。MP_BASE・MP_FREE・MP_NEXTは組ごと、
+// MP_CAP・MP_USE・MP_PEAK・MP_INITは組0の行だけが持つ
+const MP_BASE = 0    // 組の写像の番地（0 = まだ）
+const MP_FREE = 1    // 空きのスタックの頭（番号 + 1 | 世代 << 32）
+const MP_NEXT = 2    // まだ使っていない番号
+const MP_CAP = 3     // 上限（16 KiBのチャンクの数 — 0 = 既定）
+const MP_USE = 4     // 使っている量（単位 = 最小のチャンク1つ — 全部の組の和）
+const MP_PEAK = 5    // その最大
+const MP_INIT = 6    // 写像の鍵
+const MP_WORDS = 8
+// 溜めの待ちの大域（鍵・待っている子のチェーンの頭〔TC_DQNEXTで繋ぐ〕・ワーカーごとの空きのキャッシュの本数の上限）
+const MPW_HEAD = 1
+const MPW_KC = 2
+const MPW_WORDS = 3
+// ワーカーごとの空きのキャッシュ（組ごと — rt.wkのWK_MXC + k）の量の上限（組ごと・最小のチャンクの単位。組kの本数の上限はこれ >> k）。
+// キャッシュのチャンクは使っている量（MP_USE）に数えたままにする（上限の判定は緩まない）。全ワーカー・全組のキャッシュの和が溜めの上限の1/4を
+// 越えないように、写像のときに縮める（MPW_KC）。
+// 待ち手が居る間は返しをキャッシュに置かず、返した側のキャッシュも溜めへ返す（キャッシュに残ったチャンクで待ち手が起きないことを避ける）。
+// 上限は、HTTP/2の接続のtaskが1周で同時に持つ本数（-m 100で100本前後 — 子の応答のチャンクはループの後でまとめて返す）より大きく取る。
+// 小さいと、毎周キャッシュがあふれて溜めとの一括の取り・返し（op 72・73のCASとxadd）を往復する
+const MUX_KCACHE = 256
+// 上限の既定（箱の無いプログラム — 64 MiBの予約〔触った分だけ常駐〕）と、箱から導くときの割合（箱 >> 17 = 箱の1/8 ÷ 16 KiB）・下限・上限
+const MUX_CAP_DEF = 4096
+const MUX_CAP_SHIFT = 17
+const MUX_CAP_MIN = 256
+const MUX_CAP_MAX = 1048576
+
+// rt.muxと溜めの大域を（初出なら）宣言してrt.muxを返す（cont.soberのnet_op 50〜68から）
+// 子の死の印を使う（rt.mux op 69 を下ろした — rt.task_new・taskの終わりが印を写す・読む）。事象に積む: 分割のパスの子が下ろした関数と、
+// 本体を下ろさない関数（束の模擬）でも、親が立て直す
+func needMuxDie(st mut St) {
+    lsNeed(mut st, NEED_MUXDIE, 0)
+    st.dieOn = true
+}
+
+func needMux(st mut St) FnRef {
+    needMuxBase(mut st)
+    lsNeed(mut st, NEED_MUXOP, 0)
+    if st.rtMux == -1 {
+        st.rtMux = addFunc(mut st, int(strLit(mut st, "rt.mux")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), TyI64)
+    }
+    return st.rtMux
+}
+
+// opが定数kの呼び所の関数rt.mux_<k>（初出なら宣言。仮引数はrt.muxと同じ4つで、opの値は読まない）
+func muxOpFn(st mut St, k int) FnRef {
+    needMuxBase(mut st)
+    lsNeed(mut st, NEED_MUXOP, k)
+    mut i := 0
+    while i + 1 < len(st.muxOps) {
+        if st.muxOps[i] == k {
+            return FnRef(st.muxOps[i + 1])
+        }
+        i += 2
+    }
+    f := addFunc(mut st, int(strLit(mut st, "rt.mux_${k}")), desugar.ListRef(list4(mut st, TyI64, TyI64, TyI64, TyI64)), TyI64)
+    st.muxOps = append(st.muxOps, k)
+    st.muxOps = append(st.muxOps, int(f))
+    return f
+}
+
+// 溜めの大域・rt.mux_roomを（初出なら）宣言する
+func needMuxBase(st mut St) {
+    lsNeed(mut st, NEED_MUX, 0)
+    st.muxUse = true
+    if st.muxG == -1 {
+        st.muxG = addGlobalInit(mut st, int(strLit(mut st, "mux.pool")), MP_WORDS * MUX_NCLS, -1)
+        st.muxWG = addGlobalInit(mut st, int(strLit(mut st, "mux.poolw")), MPW_WORDS, -1)
+        st.rtMuxRoom = addFunc(mut st, int(strLit(mut st, "rt.mux_room")), desugar.ListRef(list0(mut st)), -1)
+        if st.taskUse {
+            needAdmitWake(mut st)
+        }
+        if st.taskUse {
+            _ = needNet(mut st)
+        }
+    }
+}
+
+// rt.muxの本体（使うプログラムだけ）。opが定数の呼び所はopごとの関数rt.mux_<op>（muxOpFn）を直に呼ぶ。rt.muxはopの比較の連なりで
+// 同じ本体へ分ける形で、opが定数でない呼び所があるときだけ組む
+func buildMuxRt(st mut St) {
+    if !st.muxUse {
+        return
+    }
+    if st.rtMux != -1 {
+        buildMuxDyn(mut st)
+    }
+    // 溜めのキャッシュの返し・取り（op 71〜73）はrtの他の関数（後で組むものを含む）からも呼ぶので、先に宣言する
+    if st.muxUse && st.taskUse {
+        _ = muxOpFn(mut st, 71)
+        _ = muxOpFn(mut st, 72)
+        _ = muxOpFn(mut st, 73)
+    }
+    mut i := 0
+    while i + 1 < len(st.muxOps) {
+        begin(mut st, FnRef(st.muxOps[i + 1]))
+        muxOpBody(mut st, st.muxOps[i])
+        i += 2
+    }
+}
+
+func buildMuxDyn(st mut St) {
+    begin(mut st, st.rtMux)
+    op := 0
+    bN50 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 50)))
+    muxOpBody(mut st, 50)
+    setCur(mut st, bN50)
+    bN74 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 74)))
+    muxOpBody(mut st, 74)
+    setCur(mut st, bN74)
+    bN76 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 76)))
+    muxOpBody(mut st, 76)
+    setCur(mut st, bN76)
+    bN77 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 77)))
+    muxOpBody(mut st, 77)
+    setCur(mut st, bN77)
+    bN78 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 78)))
+    muxOpBody(mut st, 78)
+    setCur(mut st, bN78)
+    bN51 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 51)))
+    muxOpBody(mut st, 51)
+    setCur(mut st, bN51)
+    bN52 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 52)))
+    muxOpBody(mut st, 52)
+    setCur(mut st, bN52)
+    bN53 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 53)))
+    muxOpBody(mut st, 53)
+    setCur(mut st, bN53)
+    bN54 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 54)))
+    muxOpBody(mut st, 54)
+    setCur(mut st, bN54)
+    bN55 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 55)))
+    muxOpBody(mut st, 55)
+    setCur(mut st, bN55)
+    bN58 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 58)))
+    muxOpBody(mut st, 58)
+    setCur(mut st, bN58)
+    bN59 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 59)))
+    muxOpBody(mut st, 59)
+    setCur(mut st, bN59)
+    bN60 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 60)))
+    muxOpBody(mut st, 60)
+    setCur(mut st, bN60)
+    bN61 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 61)))
+    muxOpBody(mut st, 61)
+    setCur(mut st, bN61)
+    bN62 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 62)))
+    muxOpBody(mut st, 62)
+    setCur(mut st, bN62)
+    bN63 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 63)))
+    muxOpBody(mut st, 63)
+    setCur(mut st, bN63)
+    bN64 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 64)))
+    muxOpBody(mut st, 64)
+    setCur(mut st, bN64)
+    bN65 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 65)))
+    muxOpBody(mut st, 65)
+    setCur(mut st, bN65)
+    bN66 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 66)))
+    muxOpBody(mut st, 66)
+    setCur(mut st, bN66)
+    bN67 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 67)))
+    muxOpBody(mut st, 67)
+    setCur(mut st, bN67)
+    bN68 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 68)))
+    muxOpBody(mut st, 68)
+    setCur(mut st, bN68)
+    bN69 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 69)))
+    muxOpBody(mut st, 69)
+    setCur(mut st, bN69)
+    bN75 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 75)))
+    muxOpBody(mut st, 75)
+    setCur(mut st, bN75)
+    bN70 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 70)))
+    muxOpBody(mut st, 70)
+    setCur(mut st, bN70)
+    bN71 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 71)))
+    muxOpBody(mut st, 71)
+    setCur(mut st, bN71)
+    bN72 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 72)))
+    muxOpBody(mut st, 72)
+    setCur(mut st, bN72)
+    bN73 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 73)))
+    muxOpBody(mut st, 73)
+    setCur(mut st, bN73)
+    bN56 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 56)))
+    muxOpBody(mut st, 56)
+    setCur(mut st, bN56)
+    muxOpBody(mut st, 57)
+}
+
+// opの本体（仮引数 = rt.muxと同じ並び: 0 = op・1 = m・2 = a・3 = b）。rt.muxの各枝とrt.mux_<op>の本体は同じ命令の列
+func muxOpBody(st mut St, k int) {
+    m := 1
+    a := 2
+    b := 3
+    zero := iconst(mut st, 0)
+    mp := itop(mut st, m)
+    pl := globaladdr(mut st, st.muxG)
+    // 50: 積む
+    if k == 50 {
+        muxPost(mut st, mp, a, b, -1, false)
+        return
+    }
+    // 74: 2つのバイト列を1つのチャンクへ積む
+    if k == 74 {
+        muxPost(mut st, mp, a, zero, b, false)
+        return
+    }
+    // 76: 参照の合図を積む
+    if k == 76 {
+        muxPost(mut st, mp, a, b, -1, true)
+        return
+    }
+    // 78: 枠aの参照の世代を置く
+    if k == 78 {
+        store(mut st, gepWord(mut st, mp, a), MX_RGEN, b)
+        ret(mut st, zero)
+        return
+    }
+    // 51: 列の頭を取る
+    if k == 51 {
+        if st.dieOn {
+            muxTakeDirect(mut st, mp)
+        }
+        cellLock(mut st, mp)
+        h := load(mut st, mp, MX_HEAD)
+        bHv := branchIf(mut st, cmp(mut st, CNe, h, zero))
+        nx := load(mut st, itop(mut st, h), MXC_NEXT)
+        store(mut st, mp, MX_HEAD, nx)
+        bTl := branchIf(mut st, cmp(mut st, CEq, nx, zero))
+        store(mut st, mp, MX_TAIL, zero)
+        br(mut st, bTl, -1)
+        setCur(mut st, bTl)
+        store(mut st, mp, MX_N, urAdd(mut st, load(mut st, mp, MX_N), -1))
+        frRec(mut st, FK_SIG, load(mut st, itop(mut st, h), MXC_TAG), load(mut st, itop(mut st, h), MXC_LEN))
+        br(mut st, bHv, -1)
+        setCur(mut st, bHv)
+        cellUnlock(mut st, mp)
+        ret(mut st, h)
+        return
+    }
+    // 52: チャンクの欄
+    if k == 52 {
+        tg := load(mut st, mp, MXC_TAG)
+        v0 := bin(mut st, BAnd, tg, iconst(mut st, 255))
+        v1 := bin(mut st, BAnd, bin(mut st, BSar, tg, iconst(mut st, 8)), iconst(mut st, 2147483647))
+        v2 := load(mut st, mp, MXC_LEN)
+        // a = 3 はチャンクの中のバイト列の番地（参照の合図には使わない — stdは参照の合図を写してから送り、直に送らない）
+        v3 := urAdd(mut st, m, MXC_DATA * 8)
+        r01 := bin(mut st, BAdd, v0, bin(mut st, BMul, cmp(mut st, CEq, a, iconst(mut st, 1)), bin(mut st, BSub, v1, v0)))
+        r012 := bin(mut st, BAdd, r01, bin(mut st, BMul, cmp(mut st, CEq, a, iconst(mut st, 2)), bin(mut st, BSub, v2, r01)))
+        r0123 := bin(mut st, BAdd, r012, bin(mut st, BMul, cmp(mut st, CEq, a, iconst(mut st, 3)), bin(mut st, BSub, v3, r012)))
+        v4 := urAdd(mut st, bin(mut st, BAnd, bin(mut st, BSar, tg, iconst(mut st, 40)), iconst(mut st, 255)), -1)
+        r01234 := bin(mut st, BAdd, r0123, bin(mut st, BMul, cmp(mut st, CEq, a, iconst(mut st, 4)), bin(mut st, BSub, v4, r0123)))
+        v5 := bin(mut st, BAnd, bin(mut st, BSar, tg, iconst(mut st, 48)), iconst(mut st, 65535))
+        ret(mut st, bin(mut st, BAdd, r01234, bin(mut st, BMul, cmp(mut st, CEq, a, iconst(mut st, 5)), bin(mut st, BSub, v5, r01234))))
+        return
+    }
+    // 77: a = 0: 参照の合図の世代が変わったか・a = 1: 参照の合図か（参照でない合図はどちらも0 — 世代の語の代わりにチャンクの頭を読む）
+    if k == 77 {
+        isRef77 := cmp(mut st, CNe, bin(mut st, BAnd, load(mut st, mp, MXC_TAG), iconst(mut st, MXC_REF)), zero)
+        gp := bin(mut st, BAdd, m, bin(mut st, BMul, isRef77, bin(mut st, BSub, load(mut st, mp, MXR_GEN), m)))
+        gv := bin(mut st, BAnd, load(mut st, itop(mut st, gp), 0), iconst(mut st, 65535))
+        // ミュータント236（検査の自己検査 — TestH2StaticStale）: 世代を見ない（参照の範囲が使い回されても写した中身を送る）
+        stale := if mutIs(st.rtMut, "236") { zero } else { cmp(mut st, CNe, gv, load(mut st, mp, MXR_GVAL)) }
+        q := bin(mut st, BOr, cmp(mut st, CNe, a, zero), stale)
+        ret(mut st, bin(mut st, BAnd, isRef77, q))
+        return
+    }
+    // 53: バイト列を写す
+    if k == 53 {
+        // b = 0: 全体・b ≠ 0: 範囲（off = 下位32ビット・長さ = 上位）
+        nAll := load(mut st, mp, MXC_LEN)
+        rg := cmp(mut st, CNe, b, iconst(mut st, 0))
+        n34 := bin(mut st, BAdd, nAll, bin(mut st, BMul, rg, bin(mut st, BSub, bin(mut st, BSar, b, iconst(mut st, 32)), nAll)))
+        tg53 := load(mut st, mp, MXC_TAG)
+        base53c := urAdd(mut st, m, MXC_DATA * 8)
+        isRef53 := cmp(mut st, CNe, bin(mut st, BAnd, tg53, iconst(mut st, MXC_REF)), zero)
+        base53 := bin(mut st, BAdd, base53c, bin(mut st, BMul, isRef53, bin(mut st, BSub, load(mut st, mp, MXR_ADDR), base53c)))
+        src53 := bin(mut st, BAdd, base53, bin(mut st, BAnd, b, iconst(mut st, 4294967295)))
+        call(mut st, st.rtCopy8, list3(mut st, itop(mut st, a), itop(mut st, src53), n34))
+        ret(mut st, n34)
+        return
+    }
+    // 54: チャンクを返す
+    if k == 54 {
+        muxFree(mut st, mp, itop(mut st, a))
+        ret(mut st, zero)
+        return
+    }
+    // 80: 送りの完了まで留める印を立てる（1 = 立てた・0 = 立っていた）
+    if k == 80 {
+        cp80 := itop(mut st, a)
+        ix80 := load(mut st, cp80, MXC_IDX)
+        bP80 := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, ix80, iconst(mut st, MXC_PIN)), zero))
+        ret(mut st, zero)
+        setCur(mut st, bP80)
+        store(mut st, cp80, MXC_IDX, bin(mut st, BOr, ix80, iconst(mut st, MXC_PIN)))
+        ret(mut st, iconst(mut st, 1))
+        return
+    }
+    // 81: 留める印を外す。留めている間に返されていたら、ここで返す
+    if k == 81 {
+        cp81 := itop(mut st, a)
+        ix81 := load(mut st, cp81, MXC_IDX)
+        store(mut st, cp81, MXC_IDX, bin(mut st, BAnd, ix81, iconst(mut st, 0 - MXC_PIN - MXC_PFREE - 1)))
+        bF81 := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, ix81, iconst(mut st, MXC_PFREE)), zero))
+        muxFreeNow(mut st, mp, cp81)
+        br(mut st, bF81, -1)
+        setCur(mut st, bF81)
+        ret(mut st, zero)
+        return
+    }
+    // 55: 待つ
+    if k == 55 {
+        muxWait(mut st, mp)
+        return
+    }
+    // 58: 合図かfdの受けを待つ
+    if k == 58 {
+        muxFdWait(mut st, mp, a, b)
+        return
+    }
+    // 59〜62: 要求の塊（チャンクの連なり）
+    if k == 59 {
+        blobPut(mut st, m, a)
+        return
+    }
+    if k == 60 {
+        ret(mut st, load(mut st, mp, MXC_TAG))
+        return
+    }
+    if k == 61 {
+        blobCopy(mut st, m, a)
+        return
+    }
+    if k == 62 {
+        blobFree(mut st, m)
+        ret(mut st, zero)
+        return
+    }
+    // 63〜66: 入場の見込み・入場の空きの知らせを読んで0に戻す・登録簿に積む・外す
+    if k == 63 {
+        muxAdmitPeek(mut st, a)
+        return
+    }
+    if k == 64 {
+        ret(mut st, atomicXchg(mut st, mp, MX_ROOM, zero))
+        return
+    }
+    if k == 65 {
+        muxRoomReg(mut st, mp, true)
+        return
+    }
+    if k == 66 {
+        muxRoomReg(mut st, mp, false)
+        return
+    }
+    // 67: 今のtaskの宣言の上界（TC_DECL — Serveの接続の予約。0 = 宣言なし）・68: 今のtaskの入場した節（名前つきプールの節ならそこ）と根のshedに1を足す
+    if k == 67 {
+        if st.taskUse {
+            ret(mut st, load(mut st, itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR)), TC_DECL))
+        } else {
+            ret(mut st, zero)
+        }
+        return
+    }
+    if k == 68 {
+        if st.taskUse {
+            atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LSHED, iconst(mut st, 1))
+            if st.poolOn {
+                n0 := load(mut st, itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR)), TC_NODE)
+                lo := bin(mut st, BSub, bin(mut st, BAdd, ptoi(mut st, globaladdr(mut st, st.poolG)), iconst(mut st, 8)), iconst(mut st, SR_LED * 8))
+                off := bin(mut st, BSub, n0, lo)
+                bIn := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CGe, off, zero), cmp(mut st, CLt, off, iconst(mut st, POOL_MAX * POOL_W * 8))))
+                atomicXadd(mut st, itop(mut st, n0), PL_SHED, iconst(mut st, 1))
+                br(mut st, bIn, -1)
+                setCur(mut st, bIn)
+            }
+        }
+        ret(mut st, zero)
+        return
+    }
+    // 69: 次のspawn 1回の子に死の印（今のtaskのTC_DNEXT — rt.task_newが子のTC_DIEへ写す）・70: 死んだ枠のビットを読んで0にする
+    if k == 69 {
+        if st.dieOn {
+            cur69 := itop(mut st, waitSelf(mut st))
+            store(mut st, cur69, TC_DNEXT, bin(mut st, BOr, m, bin(mut st, BShl, a, iconst(mut st, 48))))
+            store(mut st, mp, MX_OWN, ptoi(mut st, cur69))
+            blobHand(mut st, cur69, b)
+        }
+        ret(mut st, zero)
+        return
+    }
+    // 79: 次のspawn 1回はその場で先に走る子で、その子に死の印と塊を持たせる（印と塊は69と同じ）。印は配置のフラグ（持ち主 = 今のtask・行き先は
+    // 既定は-3 = 逐次task〔seq.sober〕・SOBER_SEQ=0なら-2 = 遅延の子〔lazy.sober〕）に置く。
+    // ワーカーが1本なら逐次の印は置かない（印と塊だけ）
+    if k == 79 {
+        if st.dieOn {
+            cur79 := itop(mut st, waitSelf(mut st))
+            if st.taskUse {
+                pw := globaladdr(mut st, st.wkG)
+                seqChkPlaced(mut st, cur79, "seqcheck: a sequential spawn was placed again before a spawn took the mark\n")
+                bPw := branchIf(mut st, cmp(mut st, CGt, load(mut st, globaladdr(mut st, st.mnG), MN_N), iconst(mut st, 1)))
+                store(mut st, pw, WK_PLOWN, ptoi(mut st, cur79))
+                // 行き先: 既定は-3（逐次task）・SOBER_SEQ=0なら-2（遅延の子）
+                store(mut st, pw, WK_PLTO, bin(mut st, BSub, iconst(mut st, -2), load(mut st, globaladdr(mut st, st.mnG), MN_SEQ)))
+                br(mut st, bPw, -1)
+                setCur(mut st, bPw)
+            }
+            store(mut st, cur79, TC_DNEXT, bin(mut st, BOr, m, bin(mut st, BShl, a, iconst(mut st, 48))))
+            store(mut st, mp, MX_OWN, ptoi(mut st, cur79))
+            blobHand(mut st, cur79, b)
+        }
+        ret(mut st, zero)
+        return
+    }
+    // 75: 塊bが今のtaskの持つ塊か（1 = 子は参照してよい — blob_view）
+    if k == 75 {
+        if st.dieOn {
+            own := cmp(mut st, CEq, load(mut st, itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR)), TC_BLOB), m)
+            if mutIs(st.rtMut, "162") {
+                // ミュータント162（照合の自己検査）: 参照を渡した直後に塊を溜めへ返す（照合1が止める）
+                bO := branchIf(mut st, own)
+                blobFree(mut st, m)
+                br(mut st, bO, -1)
+                setCur(mut st, bO)
+            }
+            ret(mut st, own)
+        } else {
+            ret(mut st, zero)
+        }
+        return
+    }
+    if k == 70 {
+        ret(mut st, atomicXchg(mut st, itop(mut st, bin(mut st, BAdd, m, bin(mut st, BShl, a, iconst(mut st, 3)))), MX_DEAD, zero))
+        return
+    }
+    // 71: 今のワーカーの空きのキャッシュを全部溜めへ返す
+    if k == 71 {
+        if st.taskUse {
+            mpDrain(mut st)
+        }
+        ret(mut st, zero)
+        return
+    }
+    // 72: 今のワーカーの組aのキャッシュの頭から半分を、1回のCASで溜めへ返す・73: 溜めの組aから半分を1回のCASで取ってキャッシュへ
+    if k == 72 {
+        if st.taskUse {
+            mpSpill(mut st, a)
+        }
+        ret(mut st, zero)
+        return
+    }
+    if k == 73 {
+        if st.taskUse {
+            mpRefill(mut st, a)
+        }
+        ret(mut st, zero)
+        return
+    }
+    // 56: 溜めの数え
+    if k == 56 {
+        c0 := mpChunks(mut st, mpUseLive(mut st))
+        c1 := mpChunks(mut st, load(mut st, pl, MP_PEAK))
+        c2 := mpCap(mut st, pl)
+        s01 := bin(mut st, BAdd, c0, bin(mut st, BMul, cmp(mut st, CEq, a, iconst(mut st, 1)), bin(mut st, BSub, c1, c0)))
+        ret(mut st, bin(mut st, BAdd, s01, bin(mut st, BMul, cmp(mut st, CEq, a, iconst(mut st, 2)), bin(mut st, BSub, c2, s01))))
+        return
+    }
+    // 57: 溜めの上限
+    lockTake(mut st, pl, MP_INIT)
+    bNoMap := branchIf(mut st, cmp(mut st, CEq, load(mut st, pl, MP_BASE), zero))
+    store(mut st, pl, MP_CAP, a)
+    br(mut st, bNoMap, -1)
+    setCur(mut st, bNoMap)
+    lockGiveFence(mut st, pl, MP_INIT)
+    ret(mut st, zero)
+}
+
+// 溜めの上限（チャンクの数）: op 57で置いた値・無ければ箱（根の天井MN_CAP — cgroupのmemory.max・MemTotal・SOBER_BUDGET_MB）の1/8を
+// チャンクの大きさで割った数（MUX_CAP_MIN〜MUX_CAP_MAXに収める）・箱が無ければ（taskの無いプログラム）既定。箱は入口で1度だけ決まるので、
+// 写像の大きさと取りの上限は同じ値になる
+func mpCap(st mut St, pl int) int {
+    zero := iconst(mut st, 0)
+    c := load(mut st, pl, MP_CAP)
+    bx := if st.taskUse { load(mut st, globaladdr(mut st, st.mnG), MN_CAP) } else { zero }
+    d := imin(mut st, imax(mut st, bin(mut st, BSar, bx, iconst(mut st, MUX_CAP_SHIFT)), iconst(mut st, MUX_CAP_MIN)), iconst(mut st, MUX_CAP_MAX))
+    dd := bin(mut st, BAdd, d, bin(mut st, BMul, cmp(mut st, CEq, bx, zero), bin(mut st, BSub, iconst(mut st, MUX_CAP_DEF), d)))
+    return bin(mut st, BAdd, c, bin(mut st, BMul, cmp(mut st, CEq, c, zero), dd))
+}
+
+// 数えの報告の使っている量（小さいチャンクの単位）: MP_USEから全ワーカーの空きのキャッシュの量（組kの本数 << k の和）を引く（キャッシュの分は
+// 上限の判定では使っている量に数えるが、報告では空きとして扱う）。他のワーカーのWK_MXNは鍵なしで読む（報告の値は読んだ時点の目安）。
+// ワーカーが立つ前の番地0は飛ばす
+func mpUseLive(st mut St) int {
+    zero := iconst(mut st, 0)
+    u := load(mut st, globaladdr(mut st, st.muxG), MP_USE)
+    if !st.taskUse {
+        return u
+    }
+    mn := globaladdr(mut st, st.mnG)
+    n := load(mut st, mn, MN_N)
+    lp := newBlock(mut st)
+    i := param(mut st, lp, TyI64)
+    acc := param(mut st, lp, TyI64)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, lp, list2(mut st, zero, zero))
+    setCur(mut st, lp)
+    condbr(mut st, cmp(mut st, CLt, i, n), body, -1, done, -1)
+    setCur(mut st, body)
+    wa := load(mut st, gepWord(mut st, mn, i), MN_WK)
+    bW := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, wa, zero), lp, list2(mut st, bin(mut st, BAdd, i, iconst(mut st, 1)), acc), bW, -1)
+    setCur(mut st, bW)
+    wp := itop(mut st, wa)
+    mut s := zero
+    mut j := 0
+    while j < MUX_NCLS {
+        s = bin(mut st, BAdd, s, bin(mut st, BShl, load(mut st, wp, WK_MXN + j), iconst(mut st, j)))
+        j += 1
+    }
+    br(mut st, lp, list2(mut st, bin(mut st, BAdd, i, iconst(mut st, 1)), bin(mut st, BAdd, acc, s)))
+    setCur(mut st, done)
+    return bin(mut st, BSub, u, acc)
+}
+
+// 量の数え（小さいチャンクの単位）を大きいチャンクの数へ（切り上げ — 数えの報告とTask.Ledgerの欄は16 KiBのチャンクの数のまま）
+func mpChunks(st mut St, u int) int {
+    return bin(mut st, BSar, urAdd(mut st, u, MUX_UNITS - 1), iconst(mut st, 5))
+}
+
+// 中身nバイトが収まる最小の組（0〜MUX_NCLS - 1。n ≤ MUX_MAX）: 組jの中身の上限（(MUX_SMALL << j) − 頭）を越える比較の数
+func mpCls(st mut St, n int) int {
+    mut k := cmp(mut st, CGt, n, iconst(mut st, MUX_SMAX))
+    mut j := 1
+    while j < MUX_NCLS - 1 {
+        k = bin(mut st, BAdd, k, cmp(mut st, CGt, n, iconst(mut st, (MUX_SMALL << j) - MXC_DATA * 8)))
+        j += 1
+    }
+    return k
+}
+
+// 組k（実行時の値）の大域の行
+func mpPl(st mut St, k int) int {
+    return gepWord(mut st, globaladdr(mut st, st.muxG), bin(mut st, BMul, k, iconst(mut st, MP_WORDS)))
+}
+
+// 今のワーカーの空きのキャッシュのどれかが空でないか
+func mpAnyCache(st mut St, wk int) int {
+    mut s := load(mut st, wk, WK_MXN)
+    mut j := 1
+    while j < MUX_NCLS {
+        s = bin(mut st, BOr, s, load(mut st, wk, WK_MXN + j))
+        j += 1
+    }
+    return cmp(mut st, CNe, s, iconst(mut st, 0))
+}
+
+// 組の行plの写像の番地（初回は組0の行の鍵の下で、全部の組をまとめて写像する — 組ごとにバイトの予算〔上限 × MUX_CHUNK〕ずつ。
+// 組の行のMP_BASEはその組の先頭）
+func mpBase(st mut St, pl int) int {
+    zero := iconst(mut st, 0)
+    pb := globaladdr(mut st, st.muxG)
+    b0 := load(mut st, pl, MP_BASE)
+    bD := newBlock(mut st)
+    r := param(mut st, bD, TyI64)
+    bMk := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, b0, zero), bD, list1(mut st, b0), bMk, -1)
+    setCur(mut st, bMk)
+    lockTake(mut st, pb, MP_INIT)
+    b1 := load(mut st, pl, MP_BASE)
+    bNew := newBlock(mut st)
+    bOld := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, b1, zero), bNew, -1, bOld, -1)
+    setCur(mut st, bNew)
+    bud := bin(mut st, BMul, mpCap(mut st, pb), iconst(mut st, MUX_CHUNK))
+    nb := sysMmap(mut st, bin(mut st, BMul, bud, iconst(mut st, MUX_NCLS)))
+    mut j := 0
+    while j < MUX_NCLS {
+        store(mut st, pb, j * MP_WORDS + MP_BASE, bin(mut st, BAdd, nb, bin(mut st, BMul, bud, iconst(mut st, j))))
+        j += 1
+    }
+    if st.taskUse {
+        // キャッシュの上限（組ごとの量・小さいチャンクの単位。組kの本数の上限はこれ >> k）: 全ワーカー・全組の和が溜めの上限の1/4まで
+        nw := imax(mut st, load(mut st, globaladdr(mut st, st.mnG), MN_N), iconst(mut st, 1))
+        capU := bin(mut st, BMul, mpCap(mut st, pb), iconst(mut st, MUX_UNITS))
+        store(mut st, globaladdr(mut st, st.muxWG), MPW_KC, imin(mut st, iconst(mut st, MUX_KCACHE), bin(mut st, BDiv, capU, bin(mut st, BMul, nw, iconst(mut st, 4 * MUX_NCLS)))))
+    }
+    r1 := load(mut st, pl, MP_BASE)
+    lockGiveFence(mut st, pb, MP_INIT)
+    br(mut st, bD, list1(mut st, r1))
+    setCur(mut st, bOld)
+    lockGiveFence(mut st, pb, MP_INIT)
+    br(mut st, bD, list1(mut st, b1))
+    setCur(mut st, bD)
+    return r
+}
+
+// 溜めから組k（実行時の値）のチャンクを1つ取る → 番地 / 0（尽きた）。
+// 先に今のワーカーのその組のキャッシュから（量はキャッシュに置いたときから数えたまま。空で待ち手が居なければ、先に溜めから一括で取る — op 73）。
+// 無ければバイトの予算から量を取り（越えたら戻して0）、それから組の空きのスタックか、まだ使っていない番号から取る
+func mpTake(st mut St, k int) int {
+    zero := iconst(mut st, 0)
+    pb := globaladdr(mut st, st.muxG)
+    bD := newBlock(mut st)
+    r := param(mut st, bD, TyI64)
+    if st.taskUse {
+        wc := gepWord(mut st, globaladdr(mut st, st.wkG), k)
+        pw := globaladdr(mut st, st.muxWG)
+        bSkip := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, wc, WK_MXC), zero), cmp(mut st, CEq, load(mut st, pw, MPW_HEAD), zero)))
+        _ = call(mut st, muxOpFn(mut st, 73), list4(mut st, iconst(mut st, 73), zero, k, zero))
+        br(mut st, bSkip, -1)
+        setCur(mut st, bSkip)
+        c0 := load(mut st, wc, WK_MXC)
+        bMiss := branchIf(mut st, cmp(mut st, CNe, c0, zero))
+        store(mut st, wc, WK_MXC, load(mut st, itop(mut st, c0), MXC_NEXT))
+        store(mut st, wc, WK_MXN, urAdd(mut st, load(mut st, wc, WK_MXN), -1))
+        br(mut st, bD, list1(mut st, c0))
+        setCur(mut st, bMiss)
+    }
+    pl := mpPl(mut st, k)
+    sz := bin(mut st, BShl, iconst(mut st, MUX_SMALL), k)
+    un := bin(mut st, BShl, iconst(mut st, 1), k)
+    capU := bin(mut st, BMul, mpCap(mut st, pb), iconst(mut st, MUX_UNITS))
+    u := bin(mut st, BAdd, atomicXadd(mut st, pb, MP_USE, un), un)
+    bOver := newBlock(mut st)
+    bIn0 := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGt, u, capU), bOver, -1, bIn0, -1)
+    setCur(mut st, bOver)
+    atomicXadd(mut st, pb, MP_USE, bin(mut st, BSub, zero, un))
+    br(mut st, bD, list1(mut st, zero))
+    setCur(mut st, bIn0)
+    mpPeak(mut st, pb, u)
+    base := mpBase(mut st, pl)
+    lo := iconst(mut st, 4294967295)
+    l := newBlock(mut st)
+    br(mut st, l, -1)
+    setCur(mut st, l)
+    h := load(mut st, pl, MP_FREE)
+    ix1 := bin(mut st, BAnd, h, lo)
+    bPop := newBlock(mut st)
+    bBump := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, ix1, zero), bPop, -1, bBump, -1)
+    setCur(mut st, bPop)
+    ca := mpAddr(mut st, base, ix1, sz)
+    nx := load(mut st, itop(mut st, ca), MXC_NEXT)
+    nh := bin(mut st, BOr, nx, bin(mut st, BShl, urAdd(mut st, bin(mut st, BSar, h, iconst(mut st, 32)), 1), iconst(mut st, 32)))
+    o := atomicCas(mut st, pl, MP_FREE, h, nh)
+    bWon := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, o, h), bWon, -1, l, -1)
+    setCur(mut st, bWon)
+    br(mut st, bD, list1(mut st, ca))
+    setCur(mut st, bBump)
+    // まだ使っていない番号（予算の内なら、組の番号は写像の内に収まる — 念のため照合し、外なら量を戻して0）
+    n := atomicXadd(mut st, pl, MP_NEXT, iconst(mut st, 1))
+    bIn := newBlock(mut st)
+    bOut := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CLt, bin(mut st, BMul, n, sz), bin(mut st, BMul, mpCap(mut st, pb), iconst(mut st, MUX_CHUNK))), bIn, -1, bOut, -1)
+    setCur(mut st, bOut)
+    atomicXadd(mut st, pb, MP_USE, bin(mut st, BSub, zero, un))
+    br(mut st, bD, list1(mut st, zero))
+    setCur(mut st, bIn)
+    cb := bin(mut st, BAdd, base, bin(mut st, BMul, n, sz))
+    // 番号と組（上位のビット — 返しが組を見分ける）
+    store(mut st, itop(mut st, cb), MXC_IDX, bin(mut st, BOr, n, bin(mut st, BShl, k, iconst(mut st, MXC_KSHIFT))))
+    br(mut st, bD, list1(mut st, cb))
+    setCur(mut st, bD)
+    return r
+}
+
+// 最大をuまで上げる（CASのループ）
+func mpPeak(st mut St, pl int, u int) {
+    l := newBlock(mut st)
+    bD := newBlock(mut st)
+    br(mut st, l, -1)
+    setCur(mut st, l)
+    p := load(mut st, pl, MP_PEAK)
+    bUp := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGt, u, p), bUp, -1, bD, -1)
+    setCur(mut st, bUp)
+    o := atomicCas(mut st, pl, MP_PEAK, p, u)
+    condbr(mut st, cmp(mut st, CEq, o, p), bD, -1, l, -1)
+    setCur(mut st, bD)
+}
+
+// 参照の合図のチャンク（最小の組）を取り、予算にex単位を足す → 番地 / 0（尽きた・足すと上限を越える — 取ったチャンクは返す）
+func mpTakeRef(st mut St, ex int) int {
+    zero := iconst(mut st, 0)
+    pb := globaladdr(mut st, st.muxG)
+    bD := newBlock(mut st)
+    r := param(mut st, bD, TyI64)
+    c0 := mpTake(mut st, zero)
+    bGot := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, c0, zero), bD, list1(mut st, zero), bGot, -1)
+    setCur(mut st, bGot)
+    u := bin(mut st, BAdd, atomicXadd(mut st, pb, MP_USE, ex), ex)
+    bOver := newBlock(mut st)
+    bIn := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CGt, u, bin(mut st, BMul, mpCap(mut st, pb), iconst(mut st, MUX_UNITS))), bOver, -1, bIn, -1)
+    setCur(mut st, bOver)
+    atomicXadd(mut st, pb, MP_USE, bin(mut st, BSub, zero, ex))
+    mpFree(mut st, itop(mut st, c0))
+    br(mut st, bD, list1(mut st, zero))
+    setCur(mut st, bIn)
+    mpPeak(mut st, pb, u)
+    br(mut st, bD, list1(mut st, c0))
+    setCur(mut st, bD)
+    return r
+}
+
+// チャンクcp（ptr）を返す: 待ち手が居なければ今のワーカーのその組のキャッシュへ（量は戻さない。本数の上限を越えたら頭から半分を一括で溜めへ）・
+// 居れば溜めへ。溜めへ返したときに待ち手が居れば、今のワーカーのキャッシュも全部溜めへ返す
+func mpFree(st mut St, cp int) {
+    if !st.taskUse {
+        mpFreeG(mut st, cp)
+        return
+    }
+    zero := iconst(mut st, 0)
+    wk := globaladdr(mut st, st.wkG)
+    pw := globaladdr(mut st, st.muxWG)
+    k := bin(mut st, BSar, load(mut st, cp, MXC_IDX), iconst(mut st, MXC_KSHIFT))
+    wc := gepWord(mut st, wk, k)
+    n := load(mut st, wc, WK_MXN)
+    kc := bin(mut st, BSar, load(mut st, pw, MPW_KC), k)
+    ok := bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, pw, MPW_HEAD), zero), cmp(mut st, CGt, kc, zero))
+    bG := branchIf(mut st, ok)
+    store(mut st, cp, MXC_NEXT, load(mut st, wc, WK_MXC))
+    store(mut st, wc, WK_MXC, ptoi(mut st, cp))
+    n1 := urAdd(mut st, n, 1)
+    store(mut st, wc, WK_MXN, n1)
+    bNf := branchIf(mut st, cmp(mut st, CGt, n1, kc))
+    _ = call(mut st, muxOpFn(mut st, 72), list4(mut st, iconst(mut st, 72), zero, k, zero))
+    br(mut st, bNf, -1)
+    setCur(mut st, bNf)
+    bD := newBlock(mut st)
+    br(mut st, bD, -1)
+    setCur(mut st, bG)
+    mpFreeG(mut st, cp)
+    bNo := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CNe, load(mut st, pw, MPW_HEAD), zero), mpAnyCache(mut st, wk)))
+    _ = call(mut st, muxOpFn(mut st, 71), list4(mut st, iconst(mut st, 71), zero, zero, zero))
+    br(mut st, bNo, -1)
+    setCur(mut st, bNo)
+    br(mut st, bD, -1)
+    setCur(mut st, bD)
+}
+
+// 今のワーカーの空きのキャッシュを全部の組について溜めへ返す（rt.mux op 71）
+func mpDrain(st mut St) {
+    zero := iconst(mut st, 0)
+    wk := globaladdr(mut st, st.wkG)
+    ol := newBlock(mut st)
+    k := param(mut st, ol, TyI64)
+    oB := newBlock(mut st)
+    oD := newBlock(mut st)
+    br(mut st, ol, list1(mut st, zero))
+    setCur(mut st, ol)
+    condbr(mut st, cmp(mut st, CLt, k, iconst(mut st, MUX_NCLS)), oB, -1, oD, -1)
+    setCur(mut st, oB)
+    wc := gepWord(mut st, wk, k)
+    l := newBlock(mut st)
+    bB := newBlock(mut st)
+    bDn := newBlock(mut st)
+    br(mut st, l, -1)
+    setCur(mut st, l)
+    c := load(mut st, wc, WK_MXC)
+    condbr(mut st, cmp(mut st, CNe, c, zero), bB, -1, bDn, -1)
+    setCur(mut st, bB)
+    store(mut st, wc, WK_MXC, load(mut st, itop(mut st, c), MXC_NEXT))
+    store(mut st, wc, WK_MXN, urAdd(mut st, load(mut st, wc, WK_MXN), -1))
+    mpFreeG(mut st, itop(mut st, c))
+    br(mut st, l, -1)
+    setCur(mut st, bDn)
+    br(mut st, ol, list1(mut st, urAdd(mut st, k, 1)))
+    setCur(mut st, oD)
+}
+
+// チャンクcp（ptr）を溜めへ返す
+func mpFreeG(st mut St, cp int) {
+    pb := globaladdr(mut st, st.muxG)
+    idx := load(mut st, cp, MXC_IDX)
+    k := bin(mut st, BSar, idx, iconst(mut st, MXC_KSHIFT))
+    pl := mpPl(mut st, k)
+    un := bin(mut st, BShl, iconst(mut st, 1), k)
+    ix1 := urAdd(mut st, bin(mut st, BAnd, idx, iconst(mut st, 4294967295)), 1)
+    l := newBlock(mut st)
+    bD := newBlock(mut st)
+    br(mut st, l, -1)
+    setCur(mut st, l)
+    h := load(mut st, pl, MP_FREE)
+    store(mut st, cp, MXC_NEXT, bin(mut st, BAnd, h, iconst(mut st, 4294967295)))
+    nh := bin(mut st, BOr, ix1, bin(mut st, BShl, urAdd(mut st, bin(mut st, BSar, h, iconst(mut st, 32)), 1), iconst(mut st, 32)))
+    o := atomicCas(mut st, pl, MP_FREE, h, nh)
+    condbr(mut st, cmp(mut st, CEq, o, h), bD, -1, l, -1)
+    setCur(mut st, bD)
+    atomicXadd(mut st, pb, MP_USE, bin(mut st, BSub, iconst(mut st, 0), un))
+    if st.taskUse {
+        mpWakeOne(mut st)
+    }
+}
+
+// 組の写像の番地baseの中の、番号 + 1がx1のチャンクの番地（szは組のチャンクの大きさ）
+func mpAddr(st mut St, base int, x1 int, sz int) int {
+    return bin(mut st, BAdd, base, bin(mut st, BMul, urAdd(mut st, x1, -1), sz))
+}
+
+// 組kの一括の本数（その組のキャッシュの本数の上限の半分・1以上）
+func mpBatch(st mut St, k int) int {
+    return imax(mut st, bin(mut st, BSar, load(mut st, globaladdr(mut st, st.muxWG), MPW_KC), urAdd(mut st, k, 1)), iconst(mut st, 1))
+}
+
+// op 72（a = 組k）: その組のキャッシュの頭からmpBatch本を、溜めの空きのスタックの番号のチェーンに繋ぎ直して、1回のCASで積む
+// （キャッシュはmpBatch本より多い時だけ呼ぶ）
+func mpSpill(st mut St, k int) {
+    zero := iconst(mut st, 0)
+    lo := iconst(mut st, 4294967295)
+    wc := gepWord(mut st, globaladdr(mut st, st.wkG), k)
+    ps := mpPl(mut st, k)
+    cnt := mpBatch(mut st, k)
+    first := load(mut st, wc, WK_MXC)
+    l := newBlock(mut st)
+    i := param(mut st, l, TyI64)
+    c := param(mut st, l, TyI64)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, l, list2(mut st, iconst(mut st, 1), first))
+    setCur(mut st, l)
+    condbr(mut st, cmp(mut st, CLt, i, cnt), body, -1, done, -1)
+    setCur(mut st, body)
+    nx := load(mut st, itop(mut st, c), MXC_NEXT)
+    store(mut st, itop(mut st, c), MXC_NEXT, urAdd(mut st, bin(mut st, BAnd, load(mut st, itop(mut st, nx), MXC_IDX), lo), 1))
+    br(mut st, l, list2(mut st, urAdd(mut st, i, 1), nx))
+    setCur(mut st, done)
+    last := itop(mut st, c)
+    store(mut st, wc, WK_MXC, load(mut st, last, MXC_NEXT))
+    store(mut st, wc, WK_MXN, bin(mut st, BSub, load(mut st, wc, WK_MXN), cnt))
+    f1 := urAdd(mut st, bin(mut st, BAnd, load(mut st, itop(mut st, first), MXC_IDX), lo), 1)
+    cl := newBlock(mut st)
+    cd := newBlock(mut st)
+    br(mut st, cl, -1)
+    setCur(mut st, cl)
+    h := load(mut st, ps, MP_FREE)
+    store(mut st, last, MXC_NEXT, bin(mut st, BAnd, h, lo))
+    nh := bin(mut st, BOr, f1, bin(mut st, BShl, urAdd(mut st, bin(mut st, BSar, h, iconst(mut st, 32)), 1), iconst(mut st, 32)))
+    o := atomicCas(mut st, ps, MP_FREE, h, nh)
+    condbr(mut st, cmp(mut st, CEq, o, h), cd, -1, cl, -1)
+    setCur(mut st, cd)
+    atomicXadd(mut st, globaladdr(mut st, st.muxG), MP_USE, bin(mut st, BSub, zero, bin(mut st, BShl, cnt, k)))
+    mpWakeOne(mut st)
+}
+
+// op 73（a = 組k）: 溜めのその組の空きのスタックの頭からmpBatch本までを、1回のCASで取ってキャッシュへ積む。先にその本数の量を取り
+// （上限を越えるなら取らずに戻る）、取れた本数との差を返す。スタックが空なら何もしない（呼び手が1本ずつの取りに戻る）。
+// 頭を読んでからのチェーンの読みは、他の取り・返しと競いうる: スタックが変わればCASの世代で失敗するので、読んだ番号は
+// 写像の内（使った番号の数MP_NEXT以下）かだけを確かめ、外ならCASをせずに読み直す
+func mpRefill(st mut St, k int) {
+    zero := iconst(mut st, 0)
+    lo := iconst(mut st, 4294967295)
+    wc := gepWord(mut st, globaladdr(mut st, st.wkG), k)
+    pb := globaladdr(mut st, st.muxG)
+    ps := mpPl(mut st, k)
+    sz := bin(mut st, BShl, iconst(mut st, MUX_SMALL), k)
+    cnt := mpBatch(mut st, k)
+    cu := bin(mut st, BShl, cnt, k)
+    u := bin(mut st, BAdd, atomicXadd(mut st, pb, MP_USE, cu), cu)
+    bOk := branchIf(mut st, cmp(mut st, CGt, u, bin(mut st, BMul, mpCap(mut st, pb), iconst(mut st, MUX_UNITS))))
+    atomicXadd(mut st, pb, MP_USE, bin(mut st, BSub, zero, cu))
+    ret(mut st, zero)
+    setCur(mut st, bOk)
+    mpPeak(mut st, pb, u)
+    base := mpBase(mut st, ps)
+    rl := newBlock(mut st)
+    br(mut st, rl, -1)
+    setCur(mut st, rl)
+    h := load(mut st, ps, MP_FREE)
+    ix := bin(mut st, BAnd, h, lo)
+    bNe := branchIf(mut st, cmp(mut st, CEq, ix, zero))
+    atomicXadd(mut st, pb, MP_USE, bin(mut st, BSub, zero, cu))
+    ret(mut st, zero)
+    setCur(mut st, bNe)
+    lim := load(mut st, ps, MP_NEXT)
+    // チェーンを数える: (j, x) = 数えた本数・その最後の番号 + 1
+    wl := newBlock(mut st)
+    j := param(mut st, wl, TyI64)
+    x := param(mut st, wl, TyI64)
+    wb := newBlock(mut st)
+    wEnd := newBlock(mut st)
+    br(mut st, wl, list2(mut st, iconst(mut st, 1), ix))
+    setCur(mut st, wl)
+    condbr(mut st, cmp(mut st, CLt, j, cnt), wb, -1, wEnd, -1)
+    setCur(mut st, wb)
+    nx := bin(mut st, BAnd, load(mut st, itop(mut st, mpAddr(mut st, base, x, sz)), MXC_NEXT), lo)
+    bNz := branchIf(mut st, cmp(mut st, CEq, nx, zero))
+    br(mut st, wEnd, -1)
+    setCur(mut st, bNz)
+    bIn := branchIf(mut st, cmp(mut st, CGt, nx, lim))
+    br(mut st, rl, -1)
+    setCur(mut st, bIn)
+    br(mut st, wl, list2(mut st, urAdd(mut st, j, 1), nx))
+    setCur(mut st, wEnd)
+    rest := bin(mut st, BAnd, load(mut st, itop(mut st, mpAddr(mut st, base, x, sz)), MXC_NEXT), lo)
+    bRi := branchIf(mut st, cmp(mut st, CGt, rest, lim))
+    br(mut st, rl, -1)
+    setCur(mut st, bRi)
+    nh := bin(mut st, BOr, rest, bin(mut st, BShl, urAdd(mut st, bin(mut st, BSar, h, iconst(mut st, 32)), 1), iconst(mut st, 32)))
+    o := atomicCas(mut st, ps, MP_FREE, h, nh)
+    bWon := branchIf(mut st, cmp(mut st, CNe, o, h))
+    br(mut st, rl, -1)
+    setCur(mut st, bWon)
+    // 取れたj本の番号のチェーンを番地のチェーンに繋ぎ直し、キャッシュの頭へ
+    got := j
+    kl := newBlock(mut st)
+    kk := param(mut st, kl, TyI64)
+    y := param(mut st, kl, TyI64)
+    kb := newBlock(mut st)
+    kEnd := newBlock(mut st)
+    br(mut st, kl, list2(mut st, iconst(mut st, 1), ix))
+    setCur(mut st, kl)
+    cy := itop(mut st, mpAddr(mut st, base, y, sz))
+    condbr(mut st, cmp(mut st, CLt, kk, got), kb, -1, kEnd, -1)
+    setCur(mut st, kb)
+    ny := bin(mut st, BAnd, load(mut st, cy, MXC_NEXT), lo)
+    store(mut st, cy, MXC_NEXT, mpAddr(mut st, base, ny, sz))
+    br(mut st, kl, list2(mut st, urAdd(mut st, kk, 1), ny))
+    setCur(mut st, kEnd)
+    store(mut st, cy, MXC_NEXT, load(mut st, wc, WK_MXC))
+    store(mut st, wc, WK_MXC, mpAddr(mut st, base, ix, sz))
+    store(mut st, wc, WK_MXN, bin(mut st, BAdd, load(mut st, wc, WK_MXN), got))
+    bAll := branchIf(mut st, cmp(mut st, CLt, got, cnt))
+    atomicXadd(mut st, pb, MP_USE, bin(mut st, BShl, bin(mut st, BSub, got, cnt), k))
+    br(mut st, bAll, -1)
+    setCur(mut st, bAll)
+}
+
+// 溜めを待つ子を1人起こす
+func mpWakeOne(st mut St) {
+    // 溜めを待つ子を1人起こす（鍵の下で — チェーンに居る待ち手はまだ鍵を取り直していないので、別の待ちに移っていない）。
+    // 待ち手が居なければ鍵を取らない: 量のxadd（順序の柵）の後に頭を鍵なしで読む。待つ側は頭に積んでから（xchg — 柵）予算を見直すので、
+    // 解放と待ちのどちらかが必ず相手を見る（取りこぼさない）
+    pw := globaladdr(mut st, st.muxWG)
+    bAny := branchIf(mut st, cmp(mut st, CNe, load(mut st, pw, MPW_HEAD), iconst(mut st, 0)))
+    cellLock(mut st, pw)
+    wl := newBlock(mut st)
+    wd := newBlock(mut st)
+    br(mut st, wl, -1)
+    setCur(mut st, wl)
+    t := load(mut st, pw, MPW_HEAD)
+    bT := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, t, iconst(mut st, 0)), bT, -1, wd, -1)
+    setCur(mut st, bT)
+    tp := itop(mut st, t)
+    store(mut st, pw, MPW_HEAD, load(mut st, tp, TC_DQNEXT))
+    store(mut st, tp, TC_DQNEXT, iconst(mut st, 0))
+    ow := atomicCas(mut st, tp, TC_IORES, iconst(mut st, PEND_DOM), iconst(mut st, 1))
+    bWon := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, ow, iconst(mut st, PEND_DOM)), bWon, -1, wl, -1)
+    setCur(mut st, bWon)
+    taskWakeAny(mut st, tp)
+    br(mut st, wd, -1)
+    setCur(mut st, wd)
+    cellUnlock(mut st, pw)
+    br(mut st, bAny, -1)
+    setCur(mut st, bAny)
+}
+
+// op 54: チャンクcp（ptr）を返す。送りの完了まで留める印（op 80）が立っていれば、返さずに返された印を立てる（返すのは印を外すop 81）。
+// ミュータントgather-pin-ignore（テスト群）: 印を見ずに返す
+func muxFree(st mut St, mp int, cp int) {
+    if mutIs(st.rtMut, "gather-pin-ignore") {
+        muxFreeNow(mut st, mp, cp)
+        return
+    }
+    ix := load(mut st, cp, MXC_IDX)
+    bNow := newBlock(mut st)
+    bPin := newBlock(mut st)
+    bJ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, bin(mut st, BAnd, ix, iconst(mut st, MXC_PIN)), iconst(mut st, 0)), bNow, -1, bPin, -1)
+    setCur(mut st, bPin)
+    store(mut st, cp, MXC_IDX, bin(mut st, BOr, ix, iconst(mut st, MXC_PFREE)))
+    br(mut st, bJ, -1)
+    setCur(mut st, bNow)
+    muxFreeNow(mut st, mp, cp)
+    br(mut st, bJ, -1)
+    setCur(mut st, bJ)
+}
+
+// チャンクcpを今返す。応答で枠があれば、枠の数えを戻して待っている子を起こす（muxの記録mpの鍵の下で）
+func muxFreeNow(st mut St, mp int, cp int) {
+    tg := load(mut st, cp, MXC_TAG)
+    s1 := bin(mut st, BAnd, bin(mut st, BSar, tg, iconst(mut st, 40)), iconst(mut st, 255))
+    isR := muxIsData(mut st, bin(mut st, BAnd, tg, iconst(mut st, 255)))
+    bS := branchIf(mut st, bin(mut st, BAnd, isR, cmp(mut st, CNe, s1, iconst(mut st, 0))))
+    sp := gepWord(mut st, mp, urAdd(mut st, bin(mut st, BMul, urAdd(mut st, s1, -1), iconst(mut st, 2)), MX_SLOT0))
+    cellLock(mut st, mp)
+    store(mut st, sp, 0, urAdd(mut st, load(mut st, sp, 0), -1))
+    muxWakeAt(mut st, sp, 1)
+    cellUnlock(mut st, mp)
+    br(mut st, bS, -1)
+    setCur(mut st, bS)
+    // 参照の合図: 数えに足した量を戻す（溜めを待つ子が居れば起こす）
+    bNr := branchIf(mut st, cmp(mut st, CNe, bin(mut st, BAnd, tg, iconst(mut st, MXC_REF)), iconst(mut st, 0)))
+    atomicXadd(mut st, globaladdr(mut st, st.muxG), MP_USE, bin(mut st, BSub, iconst(mut st, 0), load(mut st, cp, MXR_EX)))
+    if st.taskUse {
+        mpWakeOne(mut st)
+    }
+    br(mut st, bNr, -1)
+    setCur(mut st, bNr)
+    muxPoison(mut st, cp)
+    mpFree(mut st, cp)
+}
+
+// SOBER_MUX_POISON=1（開発用）: 返すチャンクのバイト列を0xA5で塗る（返した後に読む・送る道を、壊れたバイトとして見えるようにする）
+func muxPoison(st mut St, cp int) {
+    if !st.taskUse {
+        return
+    }
+    bOff := branchIf(mut st, cmp(mut st, CNe, load(mut st, globaladdr(mut st, st.mnG), MN_POISON), iconst(mut st, 0)))
+    end := bin(mut st, BAdd, ptoi(mut st, cp), bin(mut st, BShl, iconst(mut st, MUX_SMALL), bin(mut st, BSar, load(mut st, cp, MXC_IDX), iconst(mut st, MXC_KSHIFT))))
+    l := newBlock(mut st)
+    p := param(mut st, l, TyI64)
+    body := newBlock(mut st)
+    br(mut st, l, list1(mut st, bin(mut st, BAdd, ptoi(mut st, cp), iconst(mut st, MXC_DATA * 8))))
+    setCur(mut st, l)
+    condbr(mut st, cmp(mut st, CLt, p, end), body, -1, bOff, -1)
+    setCur(mut st, body)
+    store(mut st, itop(mut st, p), 0, iconst(mut st, -6510615555426900571))
+    br(mut st, l, list1(mut st, urAdd(mut st, p, 8)))
+    setCur(mut st, bOff)
+}
+
+// op 59: 長さnのバイト列（番地addr）をチャンクの連なりへ写す。最初のチャンクのMXC_TAGに全体の長さ、各チャンクのMXC_LENにその分の長さ、
+// MXC_NEXTに次のチャンクの番地。途中で溜めが尽きたら取った分を返して0（待たない）
+func blobPut(st mut St, addr int, n int) {
+    zero := iconst(mut st, 0)
+    l := newBlock(mut st)
+    off := param(mut st, l, TyI64)
+    prev := param(mut st, l, TyI64)
+    head := param(mut st, l, TyI64)
+    br(mut st, l, list3(mut st, zero, zero, zero))
+    setCur(mut st, l)
+    // 長さ0でもチャンクを1つ持つ（取っ手が0にならない）
+    bMore := newBlock(mut st)
+    bDone := newBlock(mut st)
+    condbr(mut st, bin(mut st, BOr, cmp(mut st, CLt, off, n), cmp(mut st, CEq, head, zero)), bMore, -1, bDone, -1)
+    setCur(mut st, bMore)
+    // 最小の組（残りがMUX_SMAX以下）か最大の組
+    c := mpTake(mut st, bin(mut st, BMul, cmp(mut st, CGt, bin(mut st, BSub, n, off), iconst(mut st, MUX_SMAX)), iconst(mut st, MUX_NCLS - 1)))
+    bGot := newBlock(mut st)
+    bNone := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, c, zero), bGot, -1, bNone, -1)
+    setCur(mut st, bNone)
+    bHv := branchIf(mut st, cmp(mut st, CNe, head, zero))
+    blobFree(mut st, head)
+    br(mut st, bHv, -1)
+    setCur(mut st, bHv)
+    ret(mut st, zero)
+    setCur(mut st, bGot)
+    cp := itop(mut st, c)
+    rem := bin(mut st, BSub, n, off)
+    k := imin(mut st, rem, iconst(mut st, MUX_MAX))
+    store(mut st, cp, MXC_NEXT, zero)
+    store(mut st, cp, MXC_LEN, k)
+    store(mut st, cp, MXC_TAG, n)
+    call(mut st, st.rtCopy8, list3(mut st, itop(mut st, urAdd(mut st, c, MXC_DATA * 8)), itop(mut st, bin(mut st, BAdd, addr, off)), k))
+    bLink := newBlock(mut st)
+    bFirst := newBlock(mut st)
+    bNx := newBlock(mut st)
+    nh := param(mut st, bNx, TyI64)
+    condbr(mut st, cmp(mut st, CNe, prev, zero), bLink, -1, bFirst, -1)
+    setCur(mut st, bLink)
+    store(mut st, itop(mut st, prev), MXC_NEXT, c)
+    br(mut st, bNx, list1(mut st, head))
+    setCur(mut st, bFirst)
+    br(mut st, bNx, list1(mut st, c))
+    setCur(mut st, bNx)
+    br(mut st, l, list3(mut st, bin(mut st, BAdd, off, k), c, nh))
+    setCur(mut st, bDone)
+    ret(mut st, head)
+}
+
+// op 61: 塊hを番地dstへ写して長さを返す
+func blobCopy(st mut St, h int, dst int) {
+    zero := iconst(mut st, 0)
+    l := newBlock(mut st)
+    c := param(mut st, l, TyI64)
+    off := param(mut st, l, TyI64)
+    br(mut st, l, list2(mut st, h, zero))
+    setCur(mut st, l)
+    bB := newBlock(mut st)
+    bD := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, c, zero), bB, -1, bD, -1)
+    setCur(mut st, bB)
+    cp := itop(mut st, c)
+    k := load(mut st, cp, MXC_LEN)
+    call(mut st, st.rtCopy8, list3(mut st, itop(mut st, bin(mut st, BAdd, dst, off)), itop(mut st, urAdd(mut st, c, MXC_DATA * 8)), k))
+    br(mut st, l, list2(mut st, load(mut st, cp, MXC_NEXT), bin(mut st, BAdd, off, k)))
+    setCur(mut st, bD)
+    ret(mut st, off)
+}
+
+// 塊hのチャンクを全部溜めへ返す（チャンクの頭は返す前に次を読む）
+func blobFree(st mut St, h int) {
+    zero := iconst(mut st, 0)
+    if blobChk(mut st) {
+        // 照合1: 持ち主へ渡した塊を、持ち主の終わり以外が返した（印は持ち主の終わりが消してから返す）
+        bH0 := branchIf(mut st, cmp(mut st, CNe, h, zero))
+        blobChkFail(mut st, bin(mut st, BAnd, load(mut st, itop(mut st, h), MXC_TAG), iconst(mut st, BLOB_MARK)), "blobcheck: an owned blob was returned by someone other than its owner\n")
+        br(mut st, bH0, -1)
+        setCur(mut st, bH0)
+    }
+    l := newBlock(mut st)
+    c := param(mut st, l, TyI64)
+    bB := newBlock(mut st)
+    bD := newBlock(mut st)
+    br(mut st, l, list1(mut st, h))
+    setCur(mut st, l)
+    condbr(mut st, cmp(mut st, CNe, c, zero), bB, -1, bD, -1)
+    setCur(mut st, bB)
+    cp := itop(mut st, c)
+    nx := load(mut st, cp, MXC_NEXT)
+    mpFree(mut st, cp)
+    br(mut st, l, list1(mut st, nx))
+    setCur(mut st, bD)
+}
+
+// 枠に数える種類か（1 = 応答のバイト列・6 = 最後の応答のバイト列 — std/internal/muxのRespとRespEnd）
+func muxIsData(st mut St, kind int) int {
+    return bin(mut st, BOr, cmp(mut st, CEq, kind, iconst(mut st, 1)), cmp(mut st, CEq, kind, iconst(mut st, 6)))
+}
+
+// 溜めの予算にun単位の空きができるまで待つ（取れそうなら待たずに0）。結果はmuxSleepと同じ（1 = 起こされた）
+func mpWait(st mut St, mei int, me int, un int) int {
+    zero := iconst(mut st, 0)
+    pl := globaladdr(mut st, st.muxG)
+    pw := globaladdr(mut st, st.muxWG)
+    // 先に今のワーカーのキャッシュを溜めへ返す（キャッシュの分は使っている量に数えている）
+    bKc := branchIf(mut st, mpAnyCache(mut st, globaladdr(mut st, st.wkG)))
+    _ = call(mut st, muxOpFn(mut st, 71), list4(mut st, iconst(mut st, 71), zero, zero, zero))
+    br(mut st, bKc, -1)
+    setCur(mut st, bKc)
+    cellLock(mut st, pw)
+    // 先にチェーンの頭へ積み（xchg — 順序の柵）、それから予算を見直す（mpFreeは量を返してから頭を鍵なしで読むので、ここで空きを見落としても
+    // 返した側が積んだ自分を見る）。空きがあれば外して待たない（鍵の下なので頭は自分のまま）
+    store(mut st, me, TC_DQNEXT, load(mut st, pw, MPW_HEAD))
+    _ = atomicXchg(mut st, pw, MPW_HEAD, mei)
+    room := cmp(mut st, CLe, bin(mut st, BAdd, load(mut st, pl, MP_USE), un), bin(mut st, BMul, mpCap(mut st, pl), iconst(mut st, MUX_UNITS)))
+    bD := newBlock(mut st)
+    r := param(mut st, bD, TyI64)
+    bW := newBlock(mut st)
+    bNo := newBlock(mut st)
+    condbr(mut st, room, bNo, -1, bW, -1)
+    setCur(mut st, bNo)
+    store(mut st, pw, MPW_HEAD, load(mut st, me, TC_DQNEXT))
+    store(mut st, me, TC_DQNEXT, zero)
+    cellUnlock(mut st, pw)
+    br(mut st, bD, list1(mut st, zero))
+    setCur(mut st, bW)
+    // 待ち手の語はチェーンの外の仮の語に置く — 起こすのはチェーンを歩くmpFree
+    rs := muxSleep(mut st, pw, me, TC_DQPREV, mei, me, -1, -1, 0)
+    // 起こされずに戻った（期限・孤児）ならチェーンから外す
+    cellLock(mut st, pw)
+    ul := newBlock(mut st)
+    ud := newBlock(mut st)
+    ua := param(mut st, ul, TyI64)
+    br(mut st, ul, list1(mut st, urAdd(mut st, ptoi(mut st, pw), MPW_HEAD * 8)))
+    setCur(mut st, ul)
+    wcur := load(mut st, itop(mut st, ua), 0)
+    bC := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, wcur, zero), bC, -1, ud, -1)
+    setCur(mut st, bC)
+    bHit := newBlock(mut st)
+    bNx := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, wcur, mei), bHit, -1, bNx, -1)
+    setCur(mut st, bHit)
+    store(mut st, itop(mut st, ua), 0, load(mut st, me, TC_DQNEXT))
+    br(mut st, ud, -1)
+    setCur(mut st, bNx)
+    br(mut st, ul, list1(mut st, urAdd(mut st, wcur, TC_DQNEXT * 8)))
+    setCur(mut st, ud)
+    store(mut st, me, TC_DQNEXT, zero)
+    cellUnlock(mut st, pw)
+    br(mut st, bD, list1(mut st, rs))
+    setCur(mut st, bD)
+    return r
+}
+
+// op 50: チャンクを取ってバイト列を写し、列の尾に積み、接続のtaskが待っていればCASで起こす。応答で枠があれば、枠の前の応答が消費されるまで待つ。
+// 溜めが尽きていれば空くまで待つ（taskの無いプログラムは -12）。待ちの結果が期限・孤児なら積まずにそれを返す
+// dsc ≥ 0（op 74）: 記述 [前半の番地, 後半の番地, 後半の長さ, 枠 + 1] の番地（このときpkは使わない）。tag0の長さは前半の長さ。
+// ref（op 76）: pkはop 50と同じ（範囲の番地 | (枠 + 1) << 48）・世代は記録の枠の語（op 78）。写さずに範囲を最小の組のチャンクに持ち、溜めの予算には長さの組の量を数える
+func muxPost(st mut St, mp int, tag0 int, pk int, dsc int, ref bool) {
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    n1 := bin(mut st, BAnd, bin(mut st, BSar, tag0, iconst(mut st, 8)), iconst(mut st, 65535))
+    mut addr := 0
+    mut s1 := 0
+    mut n := n1
+    mut addr2 := 0
+    mut n2 := 0
+    mut gA := 0
+    mut gE := 0
+    if dsc < 0 {
+        addr = bin(mut st, BAnd, pk, iconst(mut st, 281474976710655))
+        s1 = bin(mut st, BAnd, bin(mut st, BSar, pk, iconst(mut st, 48)), iconst(mut st, 255))
+        if ref {
+            // 枠の世代（枠なし〔s1 = 0〕は std が積まない — 読むのは枠0の語で、害は無い）
+            gw := load(mut st, gepWord(mut st, mp, imax(mut st, urAdd(mut st, s1, -1), iconst(mut st, 0))), MX_RGEN)
+            gA = bin(mut st, BAnd, gw, iconst(mut st, 281474976710655))
+            gE = bin(mut st, BAnd, bin(mut st, BSar, gw, iconst(mut st, 48)), iconst(mut st, 65535))
+        }
+    } else {
+        dp := itop(mut st, dsc)
+        addr = load(mut st, dp, 0)
+        addr2 = load(mut st, dp, 1)
+        n2 = load(mut st, dp, 2)
+        s1 = bin(mut st, BAnd, load(mut st, dp, 3), iconst(mut st, 255))
+        n = bin(mut st, BAdd, n1, n2)
+    }
+    kind := bin(mut st, BAnd, tag0, iconst(mut st, 255))
+    tag1 := bin(mut st, BOr, kind, bin(mut st, BShl, bin(mut st, BSar, tag0, iconst(mut st, 24)), iconst(mut st, 8)))
+    tag2 := bin(mut st, BOr, tag1, bin(mut st, BShl, s1, iconst(mut st, 40)))
+    tag := if ref { bin(mut st, BOr, tag2, iconst(mut st, MXC_REF)) } else if dsc < 0 { tag2 } else { bin(mut st, BOr, tag2, bin(mut st, BShl, n1, iconst(mut st, 48))) }
+    bOkLen := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CLe, n, iconst(mut st, if ref { MUX_REFMAX } else { MUX_MAX })), cmp(mut st, CLe, s1, iconst(mut st, MX_NSLOT))))
+    useSlot := bin(mut st, BAnd, muxIsData(mut st, kind), cmp(mut st, CNe, s1, zero))
+    sp := gepWord(mut st, mp, urAdd(mut st, bin(mut st, BMul, urAdd(mut st, s1, -1), iconst(mut st, 2)), MX_SLOT0))
+    mut mei := 0
+    mut me := 0
+    if st.taskUse {
+        // 直の受け（昇格前の子が持ち主の上で積む）は昇格しない — 今のtaskの番地を直に読む。待ちうるふつうの経路はwaitSelfで昇格してから
+        // 参照の合図は直の列へ積まない
+        if st.dieOn {
+            mei0 := load(mut st, globaladdr(mut st, st.taskG), TK_CUR)
+            muxPostDirect(mut st, mp, itop(mut st, mei0), kind, tag, useSlot, sp, n, n1, addr, addr2, n2, dsc, ref, gA, gE)
+        }
+        mei = waitSelf(mut st)
+        me = itop(mut st, mei)
+        if st.orphOn {
+            ov := orphEnter(mut st, mei, OK_MUX)
+            bOv := branchIf(mut st, cmp(mut st, CNe, ov, zero))
+            muxOut(mut st, mei, ov)
+            setCur(mut st, bOv)
+        }
+    }
+    // 枠: 前の応答が消費されるまで待ち、数えを1にする
+    bTake := newBlock(mut st)
+    bSl := newBlock(mut st)
+    condbr(mut st, useSlot, bSl, -1, bTake, -1)
+    setCur(mut st, bSl)
+    sl := newBlock(mut st)
+    br(mut st, sl, -1)
+    setCur(mut st, sl)
+    cellLock(mut st, mp)
+    bFree := newBlock(mut st)
+    bBusy := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, sp, 0), zero), bFree, -1, bBusy, -1)
+    setCur(mut st, bFree)
+    store(mut st, sp, 0, one)
+    cellUnlock(mut st, mp)
+    br(mut st, bTake, -1)
+    setCur(mut st, bBusy)
+    if st.taskUse {
+        // 積み手が記録の持ち主（接続のtask — 入場できずに縮退した子が接続のtaskの上で走っている）なら、待たずに数えを足す。
+        // 前の応答を消費するのは持ち主だけなので、ここで待つと自分を待って止まる。muxFreeは1ずつ引くので数えが2以上でも崩れない。
+        // ミュータント200: 持ち主でも待つ
+        bOwn := newBlock(mut st)
+        bOth := newBlock(mut st)
+        own := if mutIs(st.rtMut, "200") { iconst(mut st, 0) } else { cmp(mut st, CEq, mei, load(mut st, mp, MX_OWN)) }
+        condbr(mut st, own, bOwn, -1, bOth, -1)
+        setCur(mut st, bOwn)
+        store(mut st, sp, 0, urAdd(mut st, load(mut st, sp, 0), 1))
+        cellUnlock(mut st, mp)
+        br(mut st, bTake, -1)
+        setCur(mut st, bOth)
+        rs := muxSleep(mut st, mp, sp, 1, mei, me, -1, -1, 0)
+        bAg := newBlock(mut st)
+        bEx := newBlock(mut st)
+        condbr(mut st, bin(mut st, BOr, cmp(mut st, CEq, rs, one), cmp(mut st, CEq, rs, zero)), bAg, -1, bEx, -1)
+        setCur(mut st, bAg)
+        br(mut st, sl, -1)
+        setCur(mut st, bEx)
+        muxOut(mut st, mei, rs)
+    } else {
+        cellUnlock(mut st, mp)
+        ret(mut st, iconst(mut st, -11))
+    }
+    // チャンクを取る（尽きていれば空くまで待つ）
+    setCur(mut st, bTake)
+    tl0 := newBlock(mut st)
+    br(mut st, tl0, -1)
+    setCur(mut st, tl0)
+    kc := mpCls(mut st, n)
+    // 参照: 最小の組のチャンクに、長さの組との差の量（ex）を足して数える
+    // MUX_MAXを越える参照は、写せば要る最大の組のチャンクの数（⌈n ÷ MUX_MAX⌉ × MUX_UNITS単位）
+    ex := if ref { muxRefEx(mut st, n, kc) } else { 0 }
+    c := if ref { mpTakeRef(mut st, ex) } else { mpTake(mut st, kc) }
+    bGot := newBlock(mut st)
+    bNone := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, c, zero), bGot, -1, bNone, -1)
+    setCur(mut st, bNone)
+    mut bGiveUp := BlkRef(-1)
+    mut gv := 0
+    if st.taskUse {
+        bGiveUp = newBlock(mut st)
+        gv = param(mut st, bGiveUp, TyI64)
+        // 持ち主は溜めの空きを待たない（溜めを埋めているのが自分の積んだ合図なら、自分を待って止まる）: 枠の死んだビットを立てて -12。
+        // 接続のtaskは子が返った後のh2Deadでストリームを閉じる。shedに数える。ミュータント201: 持ち主でも待つ
+        bOwn2 := newBlock(mut st)
+        bOth2 := newBlock(mut st)
+        own2 := if mutIs(st.rtMut, "201") { iconst(mut st, 0) } else { cmp(mut st, CEq, mei, load(mut st, mp, MX_OWN)) }
+        condbr(mut st, own2, bOwn2, -1, bOth2, -1)
+        setCur(mut st, bOwn2)
+        atomicXadd(mut st, globaladdr(mut st, st.mnG), MN_LSHED, one)
+        if st.dieOn {
+            muxOwnDead(mut st, mp, s1)
+        }
+        br(mut st, bGiveUp, list1(mut st, iconst(mut st, -12)))
+        setCur(mut st, bOth2)
+        rw := mpWait(mut st, mei, me, bin(mut st, BShl, iconst(mut st, 1), kc))
+        bAg2 := newBlock(mut st)
+        condbr(mut st, bin(mut st, BOr, cmp(mut st, CEq, rw, one), cmp(mut st, CEq, rw, zero)), bAg2, -1, bGiveUp, list1(mut st, rw))
+        setCur(mut st, bAg2)
+        br(mut st, tl0, -1)
+    } else {
+        bGiveUp = newBlock(mut st)
+        gv = param(mut st, bGiveUp, TyI64)
+        br(mut st, bGiveUp, list1(mut st, iconst(mut st, -12)))
+    }
+    // 積まずに抜ける: 足した枠の数えを戻す（同じストリームの子は自分だけなので、起こす相手は居ない。持ち主の数えは2以上でありうる）
+    setCur(mut st, bGiveUp)
+    bRel := branchIf(mut st, useSlot)
+    cellLock(mut st, mp)
+    store(mut st, sp, 0, urAdd(mut st, load(mut st, sp, 0), -1))
+    cellUnlock(mut st, mp)
+    br(mut st, bRel, -1)
+    setCur(mut st, bRel)
+    if st.taskUse {
+        muxOut(mut st, mei, gv)
+    } else {
+        ret(mut st, gv)
+    }
+    setCur(mut st, bGot)
+    cp := itop(mut st, c)
+    store(mut st, cp, MXC_NEXT, zero)
+    store(mut st, cp, MXC_TAG, tag)
+    store(mut st, cp, MXC_LEN, n)
+    if ref {
+        store(mut st, cp, MXR_ADDR, addr)
+        store(mut st, cp, MXR_GEN, gA)
+        store(mut st, cp, MXR_GVAL, gE)
+        store(mut st, cp, MXR_EX, ex)
+    } else if dsc < 0 {
+        call(mut st, st.rtCopy8, list3(mut st, itop(mut st, urAdd(mut st, c, MXC_DATA * 8)), itop(mut st, addr), n))
+    } else {
+        call(mut st, st.rtCopy8, list3(mut st, itop(mut st, urAdd(mut st, c, MXC_DATA * 8)), itop(mut st, addr), n1))
+        call(mut st, st.rtCopy8, list3(mut st, itop(mut st, bin(mut st, BAdd, urAdd(mut st, c, MXC_DATA * 8), n1)), itop(mut st, addr2), n2))
+    }
+    cellLock(mut st, mp)
+    tl := load(mut st, mp, MX_TAIL)
+    bT := newBlock(mut st)
+    bH := newBlock(mut st)
+    bE := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, tl, zero), bT, -1, bH, -1)
+    setCur(mut st, bT)
+    store(mut st, itop(mut st, tl), MXC_NEXT, c)
+    br(mut st, bE, -1)
+    setCur(mut st, bH)
+    store(mut st, mp, MX_HEAD, c)
+    br(mut st, bE, -1)
+    setCur(mut st, bE)
+    store(mut st, mp, MX_TAIL, c)
+    store(mut st, mp, MX_N, urAdd(mut st, load(mut st, mp, MX_N), 1))
+    muxWakeAt(mut st, mp, MX_WAIT)
+    cellUnlock(mut st, mp)
+    if st.taskUse && st.dieOn {
+        muxDieClear(mut st, mp, me, kind, s1)
+    }
+    if st.taskUse {
+        muxOut(mut st, mei, zero)
+    } else {
+        ret(mut st, zero)
+    }
+    setCur(mut st, bOkLen)
+    ret(mut st, iconst(mut st, -22))
+}
+
+// 子の終わりを兼ねる種類（End・HeadEnd・RespEnd・Whole = 2・5・6・8）を積めた: 今のtaskの死の印がこの記録のこの枠（mp | (s1 − 1) << 48）なら消す。
+// 印は持ち主のtaskだけが読み書きする（taskの終わりのmuxDiedIn）ので鍵は要らない。
+// ミュータント129（検査の自己検査 — std/internal/muxのTestDieAfterFin）: 消さない
+// 直の受け: 積み手が記録の持ち主の上で走る昇格前の子（今のtask = 持ち主・TC_LAZYC ≠ 0 — 持ち主はspawnの点で止まっている）で、種類が子の終わりを兼ねるなら、
+// 鍵と起こしを通らずに直の列へ積んで返る。枠の数え（Resp・RespEnd）が空いていない・溜めのチャンクが取れないときは、ふつうの経路へ落ちる（待つなら
+// そこで昇格する）。終わりを兼ねるメッセージは、枠の数えを見ずに積む: その後に同じスロットへのメッセージは来ないので、直接のキューの中の
+// スロットあたりのデータのメッセージは2つまでで有限（待たずに終わる子が、2つ目の応答で切り替わらない）。積んだメッセージはスロットの数えに1ずつ足す（消費は1ずつ引く）。
+// 数えは鍵を取らずに書く: ここで数えを書くのは持ち主の止まっている間に持ち主の上で走る子だけで、数えを引く消費（muxFreeNow）は持ち主だけが行うので、両者は重ならない。
+// 終わりを兼ねないメッセージ（ヘッダ・データ）と参照のメッセージも積む: この子が後で独立したtaskへ切り替わる（promote）と、
+// 切り替えの入口（muxSpliceDirect）が直接のキューを通常のキューの末尾へ繋ぐので、切り替えの後に積むメッセージより前に取り出される（同じスロットの中の順を保つ）。
+// ミュータント direct-noslot（検査の自己検査 — std/internal/mux TestDirectSlot）: 終わりを兼ねないメッセージもスロットの数えを見ずに積む
+// ミュータント direct-slotset（検査の自己検査 — TestDirectSlot・std/http/server TestH2StaticHandOffCut）: 数えを足さずに1にする
+func muxPostDirect(st mut St, mp int, me int, kind int, tag int, useSlot int, sp int, n int, n1 int, addr int, addr2 int, n2 int, dsc int, ref bool, gA int, gE int) {
+    zero := iconst(mut st, 0)
+    own := load(mut st, mp, MX_OWN)
+    lazyOf := bin(mut st, BAnd, cmp(mut st, CEq, ptoi(mut st, me), own), cmp(mut st, CNe, load(mut st, me, TC_LAZYC), zero))
+    free := if mutIs(st.rtMut, "direct-noslot") { iconst(mut st, 1) } else { bin(mut st, BOr, bin(mut st, BOr, cmp(mut st, CEq, useSlot, zero), cmp(mut st, CEq, load(mut st, sp, 0), zero)), muxIsFin(mut st, kind)) }
+    bNo := branchIf(mut st, bin(mut st, BAnd, lazyOf, free))
+    kc := mpCls(mut st, n)
+    ex := if ref { muxRefEx(mut st, n, kc) } else { 0 }
+    c := if ref { mpTakeRef(mut st, ex) } else { mpTake(mut st, kc) }
+    bNo2 := branchIf(mut st, cmp(mut st, CNe, c, zero))
+    bSl := branchIf(mut st, useSlot)
+    store(mut st, sp, 0, if mutIs(st.rtMut, "direct-slotset") { iconst(mut st, 1) } else { urAdd(mut st, load(mut st, sp, 0), 1) })
+    br(mut st, bSl, -1)
+    setCur(mut st, bSl)
+    cp := itop(mut st, c)
+    store(mut st, cp, MXC_NEXT, zero)
+    store(mut st, cp, MXC_TAG, tag)
+    store(mut st, cp, MXC_LEN, n)
+    if ref {
+        store(mut st, cp, MXR_ADDR, addr)
+        store(mut st, cp, MXR_GEN, gA)
+        store(mut st, cp, MXR_GVAL, gE)
+        store(mut st, cp, MXR_EX, ex)
+    } else if dsc < 0 {
+        call(mut st, st.rtCopy8, list3(mut st, itop(mut st, urAdd(mut st, c, MXC_DATA * 8)), itop(mut st, addr), n))
+    } else {
+        call(mut st, st.rtCopy8, list3(mut st, itop(mut st, urAdd(mut st, c, MXC_DATA * 8)), itop(mut st, addr), n1))
+        call(mut st, st.rtCopy8, list3(mut st, itop(mut st, bin(mut st, BAdd, urAdd(mut st, c, MXC_DATA * 8), n1)), itop(mut st, addr2), n2))
+    }
+    tl := load(mut st, mp, MX_DTAIL)
+    bT := newBlock(mut st)
+    bH := newBlock(mut st)
+    bE := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, tl, zero), bT, -1, bH, -1)
+    setCur(mut st, bT)
+    store(mut st, itop(mut st, tl), MXC_NEXT, c)
+    br(mut st, bE, -1)
+    setCur(mut st, bH)
+    store(mut st, mp, MX_DHEAD, c)
+    br(mut st, bE, -1)
+    setCur(mut st, bE)
+    store(mut st, mp, MX_DTAIL, c)
+    muxDieClear(mut st, mp, me, kind, bin(mut st, BAnd, bin(mut st, BSar, tag, iconst(mut st, 40)), iconst(mut st, 255)))
+    ret(mut st, zero)
+    setCur(mut st, bNo2)
+    br(mut st, bNo, -1)
+    setCur(mut st, bNo)
+}
+
+// 参照のメッセージがバッファの予算に数える量: 最小の組のチャンクに足す、長さの組との差（MUX_MAXを越える参照は、写せば要る最大の組のチャンクの数）
+func muxRefEx(st mut St, n int, kc int) int {
+    big := cmp(mut st, CGt, n, iconst(mut st, MUX_MAX))
+    exB := urAdd(mut st, bin(mut st, BMul, bin(mut st, BDiv, urAdd(mut st, n, MUX_MAX - 1), iconst(mut st, MUX_MAX)), iconst(mut st, MUX_UNITS)), -1)
+    exS := urAdd(mut st, bin(mut st, BShl, iconst(mut st, 1), kc), -1)
+    return bin(mut st, BAdd, bin(mut st, BMul, big, exB), bin(mut st, BMul, bin(mut st, BXor, big, iconst(mut st, 1)), exS))
+}
+
+// 独立したtaskへの切り替え（promote）の入口: 切り替わる子（死のマーカー dv = muxのレコード | スロット << 48）が直接のキューへ積んだメッセージを、
+// 通常のキューの末尾へ繋ぐ（ロックの下）。持ち主はまだspawnの点で止まっているので、直接のキューの取り出しと重ならない。切り替えの後のメッセージは
+// 通常のキューへ積まれるので、同じ子のメッセージの順が保たれる。ミュータント direct-nosplice（検査の自己検査 — TestDirectPromote）: 繋がない
+func muxSpliceDirect(st mut St, dv int) {
+    if mutIs(st.rtMut, "direct-nosplice") {
+        return
+    }
+    zero := iconst(mut st, 0)
+    bNo := branchIf(mut st, cmp(mut st, CNe, dv, zero))
+    mp := itop(mut st, bin(mut st, BAnd, dv, iconst(mut st, 281474976710655)))
+    dh := load(mut st, mp, MX_DHEAD)
+    bNo2 := branchIf(mut st, cmp(mut st, CNe, dh, zero))
+    // 本数を数える
+    loop := newBlock(mut st)
+    q := param(mut st, loop, TyI64)
+    k := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, loop, list2(mut st, dh, zero))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CNe, q, zero), body, -1, done, -1)
+    setCur(mut st, body)
+    br(mut st, loop, list2(mut st, load(mut st, itop(mut st, q), MXC_NEXT), urAdd(mut st, k, 1)))
+    setCur(mut st, done)
+    cellLock(mut st, mp)
+    tl := load(mut st, mp, MX_TAIL)
+    bT := newBlock(mut st)
+    bH := newBlock(mut st)
+    bE := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, tl, zero), bT, -1, bH, -1)
+    setCur(mut st, bT)
+    store(mut st, itop(mut st, tl), MXC_NEXT, dh)
+    br(mut st, bE, -1)
+    setCur(mut st, bH)
+    store(mut st, mp, MX_HEAD, dh)
+    br(mut st, bE, -1)
+    setCur(mut st, bE)
+    store(mut st, mp, MX_TAIL, load(mut st, mp, MX_DTAIL))
+    store(mut st, mp, MX_N, bin(mut st, BAdd, load(mut st, mp, MX_N), k))
+    store(mut st, mp, MX_DHEAD, zero)
+    store(mut st, mp, MX_DTAIL, zero)
+    cellUnlock(mut st, mp)
+    br(mut st, bNo2, -1)
+    setCur(mut st, bNo2)
+    br(mut st, bNo, -1)
+    setCur(mut st, bNo)
+}
+
+// op 51の頭: 列（鍵の下）が空なら直の列の頭を取る。列の頭は鍵なしで読む（空と読めた後に積まれた合図は、次の取り出しが拾う）。
+// 直の列の書き手は持ち主の止まっている間だけ走るので、持ち主の取り出しと重ならない。
+// ミュータント166（検査の自己検査 — TestDirectOrder）: 列より先に直の列を取る
+func muxTakeDirect(st mut St, mp int) {
+    zero := iconst(mut st, 0)
+    bNo := branchIf(mut st, if mutIs(st.rtMut, "166") { iconst(mut st, 1) } else { cmp(mut st, CEq, load(mut st, mp, MX_HEAD), zero) })
+    h := load(mut st, mp, MX_DHEAD)
+    bNo2 := branchIf(mut st, cmp(mut st, CNe, h, zero))
+    nx := load(mut st, itop(mut st, h), MXC_NEXT)
+    store(mut st, mp, MX_DHEAD, nx)
+    bTl := branchIf(mut st, cmp(mut st, CEq, nx, zero))
+    store(mut st, mp, MX_DTAIL, zero)
+    br(mut st, bTl, -1)
+    setCur(mut st, bTl)
+    frRec(mut st, FK_SIG, load(mut st, itop(mut st, h), MXC_TAG), load(mut st, itop(mut st, h), MXC_LEN))
+    ret(mut st, h)
+    setCur(mut st, bNo2)
+    if mutIs(st.rtMut, "166") {
+        br(mut st, bNo, -1)
+    } else {
+        ret(mut st, zero)
+    }
+    setCur(mut st, bNo)
+}
+
+// 子の終わりを兼ねる種類（End・HeadEnd・RespEnd・Whole = 2・5・6・8）
+func muxIsFin(st mut St, kind int) int {
+    return bin(mut st, BOr, bin(mut st, BOr, cmp(mut st, CEq, kind, iconst(mut st, 2)), cmp(mut st, CEq, kind, iconst(mut st, 5))), bin(mut st, BOr, cmp(mut st, CEq, kind, iconst(mut st, 6)), cmp(mut st, CEq, kind, iconst(mut st, 8))))
+}
+
+func muxDieClear(st mut St, mp int, me int, kind int, s1 int) {
+    if mutIs(st.rtMut, "129") {
+        return
+    }
+    fin := muxIsFin(mut st, kind)
+    mk := bin(mut st, BOr, ptoi(mut st, mp), bin(mut st, BShl, urAdd(mut st, s1, -1), iconst(mut st, 48)))
+    hit := bin(mut st, BAnd, fin, cmp(mut st, CEq, load(mut st, me, TC_DIE), mk))
+    bH := branchIf(mut st, hit)
+    store(mut st, me, TC_DIE, iconst(mut st, 0))
+    br(mut st, bH, -1)
+    setCur(mut st, bH)
+}
+
+// 待ち手（wpのwoffワード目）がいれば外し、CASで勝ったときだけウェイクアップする（鍵の下で）
+func muxWakeAt(st mut St, wp0 int, woff int) {
+    // taskの無いプログラム（stdのHTTP/2の送りの関数が、サーバーを立てないプログラムに入るだけ）には待ち手が居ない
+    if !st.taskUse {
+        return
+    }
+    zero := iconst(mut st, 0)
+    w := load(mut st, wp0, woff)
+    bW := branchIf(mut st, cmp(mut st, CNe, w, zero))
+    store(mut st, wp0, woff, zero)
+    wp := itop(mut st, w)
+    o := atomicCas(mut st, wp, TC_IORES, iconst(mut st, PEND_DOM), iconst(mut st, 1))
+    bWin := branchIf(mut st, cmp(mut st, CEq, o, iconst(mut st, PEND_DOM)))
+    taskWakeAny(mut st, wp)
+    br(mut st, bWin, -1)
+    setCur(mut st, bWin)
+    br(mut st, bW, -1)
+    setCur(mut st, bW)
+}
+
+// 期限の走査・fdのreadiness・孤児の走査（どれも待ち手のワーカーのpoller）が待ち手tをresで起こす: 積む側とCASで競い、勝てばウェイクアップして待ち手の数を1減らす
+func muxCasWake(st mut St, t int, res int) {
+    tp := itop(mut st, t)
+    o := atomicCas(mut st, tp, TC_IORES, iconst(mut st, PEND_DOM), res)
+    bW := branchIf(mut st, cmp(mut st, CEq, o, iconst(mut st, PEND_DOM)))
+    tk := globaladdr(mut st, st.taskG)
+    wk := globaladdr(mut st, st.wkG)
+    frRec(mut st, FK_WAKE, t, res)
+    readyPush(mut st, tk, t)
+    store(mut st, wk, WK_NETW, urAdd(mut st, load(mut st, wk, WK_NETW), -1))
+    br(mut st, bW, -1)
+    setCur(mut st, bW)
+}
+
+// 待ちを終える知らせ（鍵の下で読む）: 入場の空き・死んだ枠のビット・直の列
+func muxRoomDead(st mut St, mp int) int {
+    dd := bin(mut st, BOr, load(mut st, mp, MX_DEAD), load(mut st, mp, MX_DEAD + 1))
+    return cmp(mut st, CNe, bin(mut st, BOr, bin(mut st, BOr, load(mut st, mp, MX_ROOM), dd), load(mut st, mp, MX_DHEAD)), iconst(mut st, 0))
+}
+
+// taskの終わり（罠から戻った後 — r = 1なら死んだか切られた）: 子の死の印v（muxの記録の番地 | 枠 << 48・0 = 無し）があって罠から戻ったなら、記録の死んだ枠のビットを
+// 立てて待ち手を起こす（積む合図と同じ鍵の下 — 待ち手は鍵の下で知らせを見てから眠る）。合図のチャンクを取らないので、溜めが尽きていても届く。
+// 印の付いた子の枠は接続のtaskがビットを見るまで空かないので、ビットは立っていない — 足し算がORになる
+func muxDieMark(st mut St, v int, r int) {
+    // ミュータント113（検査の自己検査 — std/http/serverのTestH2ChildDeath）: ビットを立てない（死んだストリームが閉じず、接続の終わりが子を待ち続ける）
+    if mutIs(st.rtMut, "113") {
+        return
+    }
+    zero := iconst(mut st, 0)
+    bNo := branchIf(mut st, bin(mut st, BAnd, cmp(mut st, CNe, v, zero), cmp(mut st, CNe, r, zero)))
+    mp := itop(mut st, bin(mut st, BAnd, v, iconst(mut st, 281474976710655)))
+    sl := bin(mut st, BAnd, bin(mut st, BSar, v, iconst(mut st, 48)), iconst(mut st, 255))
+    wp := itop(mut st, bin(mut st, BAdd, ptoi(mut st, mp), bin(mut st, BShl, bin(mut st, BSar, sl, iconst(mut st, 6)), iconst(mut st, 3))))
+    cellLock(mut st, mp)
+    atomicXadd(mut st, wp, MX_DEAD, bin(mut st, BShl, iconst(mut st, 1), bin(mut st, BAnd, sl, iconst(mut st, 63))))
+    muxWakeAt(mut st, mp, MX_WAIT)
+    cellUnlock(mut st, mp)
+    br(mut st, bNo, -1)
+    setCur(mut st, bNo)
+}
+
+// 持ち主が溜めを取れずに積めなかった: 枠s1（1始まり・0 = 枠なし）の死んだビットを立てる（鍵の下）。同じストリームで何度来ても1度だけ立てる。
+// ビットを読んで0にするのは持ち主（op 70）だけで、持ち主はいまここを走っているので、読んでから足すまでの間に消されない
+func muxOwnDead(st mut St, mp int, s1 int) {
+    zero := iconst(mut st, 0)
+    bNo := branchIf(mut st, cmp(mut st, CNe, s1, zero))
+    sl := urAdd(mut st, s1, -1)
+    wp := itop(mut st, bin(mut st, BAdd, ptoi(mut st, mp), bin(mut st, BShl, bin(mut st, BSar, sl, iconst(mut st, 6)), iconst(mut st, 3))))
+    bit := bin(mut st, BShl, iconst(mut st, 1), bin(mut st, BAnd, sl, iconst(mut st, 63)))
+    cellLock(mut st, mp)
+    bSet := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, load(mut st, wp, MX_DEAD), bit), zero))
+    atomicXadd(mut st, wp, MX_DEAD, bit)
+    br(mut st, bSet, -1)
+    setCur(mut st, bSet)
+    cellUnlock(mut st, mp)
+    br(mut st, bNo, -1)
+    setCur(mut st, bNo)
+}
+
+// taskの終わり: 自分の死の印（TC_DIE）を読んで消し、罠から戻ったなら知らせる
+func muxDiedIn(st mut St, tcb int, r int) {
+    if !st.dieOn {
+        return
+    }
+    v := load(mut st, tcb, TC_DIE)
+    bV := branchIf(mut st, cmp(mut st, CNe, v, iconst(mut st, 0)))
+    store(mut st, tcb, TC_DIE, iconst(mut st, 0))
+    muxDieMark(mut st, v, r)
+    br(mut st, bV, -1)
+    setCur(mut st, bV)
+    blobOwnEnd(mut st, tcb)
+}
+
+// 待ちの出口（孤児の登録の種類を消して r を返す）
+func muxOut(st mut St, mei int, r int) {
+    if st.orphOn {
+        orphLeave(mut st, mei)
+    }
+    ret(mut st, r)
+}
+
+// 鍵lkを持って呼ぶ: 待ち手としてwpのwoffワード目に置き（np ≠ -1 なら接続の記録のNR_WAITにも）、鍵を返して起こされるまで待つ。ep ≠ -1 なら fd（ep の epoll）の
+// readinessもONESHOTで待ち、起きた後で外す。結果（1 = 積まれた・0 = fdのreadiness・-110 = 期限・-125 = 孤児・負のerrno = 登録の失敗）を返す
+func muxSleep(st mut St, lk int, wp int, woff int, mei int, me int, np int, ep int, fd int) int {
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    wk := globaladdr(mut st, st.wkG)
+    store(mut st, wp, woff, mei)
+    store(mut st, me, TC_IORES, iconst(mut st, PEND_DOM))
+    store(mut st, me, TC_DQDL, one)
+    if np != -1 {
+        store(mut st, np, NR_WAIT, mei)
+    }
+    cellUnlock(mut st, lk)
+    bReg := newBlock(mut st)
+    if ep != -1 {
+        // fdのreadiness（EPOLLIN | ONESHOT・data = TCB）。登録に失敗したら自分のCASで待ちを取り消す（負けたら積む側が起こした — その起こしを吸う）
+        ev := iconst(mut st, 1 + EV_ONESHOT)
+        e1 := epCtl(mut st, ep, 3, fd, ev, mei)
+        bAdd := newBlock(mut st)
+        bE := newBlock(mut st)
+        e := param(mut st, bE, TyI64)
+        condbr(mut st, cmp(mut st, CEq, e1, iconst(mut st, -2)), bAdd, -1, bE, list1(mut st, e1))
+        setCur(mut st, bAdd)
+        br(mut st, bE, list1(mut st, epCtl(mut st, ep, 1, fd, ev, mei)))
+        setCur(mut st, bE)
+        bBad := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CLt, e, zero), bBad, -1, bReg, -1)
+        setCur(mut st, bBad)
+        o := atomicCas(mut st, me, TC_IORES, iconst(mut st, PEND_DOM), e)
+        bMine := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, o, iconst(mut st, PEND_DOM)), bMine, -1, bReg, -1)
+        setCur(mut st, bMine)
+        // 待たずに片付ける（積む側の起こしは来ない — CASに勝った）
+        store(mut st, me, TC_DQDL, zero)
+        cellLock(mut st, lk)
+        bMw := branchIf(mut st, cmp(mut st, CEq, load(mut st, wp, woff), mei))
+        store(mut st, wp, woff, zero)
+        br(mut st, bMw, -1)
+        setCur(mut st, bMw)
+        cellUnlock(mut st, lk)
+        muxOut(mut st, mei, e)
+    } else {
+        br(mut st, bReg, -1)
+    }
+    setCur(mut st, bReg)
+    // 期限があれば自分のワーカーのpollerの期限のチェーンへ（netのringかepoll — 無ければ作る）
+    dlv := load(mut st, me, TC_DL)
+    rg := load(mut st, wk, WK_RING)
+    bR0 := newBlock(mut st)
+    bR := newBlock(mut st)
+    bEp := newBlock(mut st)
+    bW := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, rg, zero), bR0, -1, bEp, -1)
+    setCur(mut st, bR0)
+    condbr(mut st, cmp(mut st, CNe, load(mut st, itop(mut st, rg), UR_NET), zero), bR, -1, bEp, -1)
+    setCur(mut st, bR)
+    bRd := branchIf(mut st, cmp(mut st, CNe, dlv, zero))
+    dlqPush(mut st, rg, mei, dlv)
+    br(mut st, bRd, -1)
+    setCur(mut st, bRd)
+    br(mut st, bW, -1)
+    setCur(mut st, bEp)
+    ep2 := epRec(mut st, wk)
+    bEd := branchIf(mut st, cmp(mut st, CNe, dlv, zero))
+    awPush(mut st, urAdd(mut st, ep2, EP_DLQ * 8), mei)
+    br(mut st, bEd, -1)
+    setCur(mut st, bEd)
+    br(mut st, bW, -1)
+    setCur(mut st, bW)
+    store(mut st, wk, WK_NETW, urAdd(mut st, load(mut st, wk, WK_NETW), 1))
+    call(mut st, st.rtTaskWait, list0(mut st))
+    awUnlink(mut st, mei)
+    store(mut st, me, TC_DQDL, zero)
+    if ep != -1 {
+        // 起きた理由によらずONESHOTを外す（残すと、後のreadinessが別の待ちのこのtaskを起こす）
+        epCtl(mut st, ep, 2, fd, zero, zero)
+    }
+    if np != -1 {
+        bNw := branchIf(mut st, cmp(mut st, CEq, load(mut st, np, NR_WAIT), mei))
+        store(mut st, np, NR_WAIT, zero)
+        br(mut st, bNw, -1)
+        setCur(mut st, bNw)
+    }
+    res := load(mut st, me, TC_IORES)
+    // 積む側の起こしは待ち手の数を減らさない（pollerの起こしは減らす — domainと同じ）
+    store(mut st, wk, WK_NETW, bin(mut st, BSub, load(mut st, wk, WK_NETW), cmp(mut st, CEq, res, one)))
+    cellLock(mut st, lk)
+    bMine2 := branchIf(mut st, cmp(mut st, CEq, load(mut st, wp, woff), mei))
+    store(mut st, wp, woff, zero)
+    br(mut st, bMine2, -1)
+    setCur(mut st, bMine2)
+    cellUnlock(mut st, lk)
+    return res
+}
+
+// op 55: 列が空でなくなるまで待つ（0）。期限で切れたら -110・孤児なら -125
+func muxWait(st mut St, mp int) {
+    zero := iconst(mut st, 0)
+    if !st.taskUse {
+        // taskの無いプログラム: 積む者がいない
+        ret(mut st, bin(mut st, BSub, iconst(mut st, -11), bin(mut st, BMul, cmp(mut st, CNe, load(mut st, mp, MX_HEAD), zero), iconst(mut st, -11))))
+        return
+    }
+    mei := waitSelf(mut st)
+    me := itop(mut st, mei)
+    if st.orphOn {
+        ov := orphEnter(mut st, mei, OK_MUX)
+        bOv := branchIf(mut st, cmp(mut st, CNe, ov, zero))
+        muxOut(mut st, mei, ov)
+        setCur(mut st, bOv)
+    }
+    l := newBlock(mut st)
+    br(mut st, l, -1)
+    setCur(mut st, l)
+    cellLock(mut st, mp)
+    bEmpty := newBlock(mut st)
+    bHave := newBlock(mut st)
+    condbr(mut st, bin(mut st, BOr, cmp(mut st, CNe, load(mut st, mp, MX_HEAD), zero), muxRoomDead(mut st, mp)), bHave, -1, bEmpty, -1)
+    setCur(mut st, bHave)
+    cellUnlock(mut st, mp)
+    muxOut(mut st, mei, zero)
+    setCur(mut st, bEmpty)
+    res := muxSleep(mut st, mp, mp, MX_WAIT, mei, me, -1, -1, 0)
+    bTo := branchIf(mut st, cmp(mut st, CEq, res, iconst(mut st, 1)))
+    br(mut st, l, -1)
+    setCur(mut st, bTo)
+    muxOut(mut st, mei, res)
+}
+
+// 溜めが空の・接続の記録の無いringのワーカーでfdの受けを待つ間の、合図だけの待ちの上限（ns）。fdのreadinessをこの経路では待たないので、
+// 切れたら呼び手が読み直す
+const MUX_POLL_NS = 1000000
+
+// op 58（m = muxの記録・a = fd・b = 1なら直前の読みがEAGAINだった）: 合図かfdの受けのどちらかが来るまで待つ。
+// 2 = 列が空でない・1 = fdを読んでよい（ringのパスなら受けの列にデータ・FIN・誤りがある。epollのパスなら readiness が来たか、b = 0 で読む前）・
+// -110 = 期限・-125 = 孤児
+func muxFdWait(st mut St, mp int, fd int, eag int) {
+    zero := iconst(mut st, 0)
+    one := iconst(mut st, 1)
+    k2 := iconst(mut st, 2)
+    if !st.taskUse {
+        ret(mut st, bin(mut st, BAdd, one, cmp(mut st, CNe, load(mut st, mp, MX_HEAD), zero)))
+        return
+    }
+    mei := waitSelf(mut st)
+    me := itop(mut st, mei)
+    if st.orphOn {
+        ov := orphEnter(mut st, mei, OK_MUX)
+        bOv := branchIf(mut st, cmp(mut st, CNe, ov, zero))
+        muxOut(mut st, mei, ov)
+        setCur(mut st, bOv)
+    }
+    l := newBlock(mut st)
+    br(mut st, l, -1)
+    setCur(mut st, l)
+    cellLock(mut st, mp)
+    bHave := newBlock(mut st)
+    bEmpty := newBlock(mut st)
+    condbr(mut st, bin(mut st, BOr, cmp(mut st, CNe, load(mut st, mp, MX_HEAD), zero), muxRoomDead(mut st, mp)), bHave, -1, bEmpty, -1)
+    setCur(mut st, bHave)
+    cellUnlock(mut st, mp)
+    muxOut(mut st, mei, k2)
+    setCur(mut st, bEmpty)
+    rg, nr := nrRing(mut st, fd)
+    bRing := newBlock(mut st)
+    bNoRec := newBlock(mut st)
+    bPoll := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, nr, zero), bRing, -1, bNoRec, -1)
+    // ringのパス: 受けの列の状態を見て、返せなければ RECV を張って両方で待つ
+    setCur(mut st, bRing)
+    np := itop(mut st, nr)
+    rp := itop(mut st, rg)
+    ready := bin(mut st, BOr, cmp(mut st, CEq, bin(mut st, BAnd, sstGet(mut st, np), iconst(mut st, 3)), iconst(mut st, SS_ERR)), cmp(mut st, CNe, load(mut st, np, NR_QH), zero))
+    ready2 := bin(mut st, BOr, ready, bin(mut st, BOr, cmp(mut st, CNe, load(mut st, np, NR_ERR), zero), nrFin(mut st, np)))
+    bNotReady := newBlock(mut st)
+    bReady := newBlock(mut st)
+    condbr(mut st, ready2, bReady, -1, bNotReady, -1)
+    setCur(mut st, bReady)
+    cellUnlock(mut st, mp)
+    muxOut(mut st, mei, one)
+    setCur(mut st, bNotReady)
+    bArm := newBlock(mut st)
+    bW := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, load(mut st, np, NR_ARMED), zero), bArm, -1, bW, -1)
+    setCur(mut st, bArm)
+    // 環が空ならRECVを張れない: 上限つきの合図だけの待ち（下のbPoll）
+    bArmOk := newBlock(mut st)
+    // 張れない間は読みを張っていない状態（受信の上界で数える — netring.sober rcvUnarm）
+    bDryM := newBlock(mut st)
+    condbr(mut st, bin(mut st, BOr, cmp(mut st, CEq, load(mut st, rp, UR_PB), zero), cmp(mut st, CEq, load(mut st, rp, UR_PBF), zero)), bDryM, -1, bArmOk, -1)
+    setCur(mut st, bDryM)
+    if st.poolOn && !mutIs(st.rtMut, "222") {
+        rcvUnarm(mut st, np, fd)
+    }
+    br(mut st, bPoll, -1)
+    setCur(mut st, bArmOk)
+    sndCheck(mut st, np, fd, 0)
+    nrArmRecv(mut st, rg, np, fd, zero)
+    br(mut st, bW, -1)
+    setCur(mut st, bW)
+    r1 := muxSleep(mut st, mp, mp, MX_WAIT, mei, me, np, -1, 0)
+    bAgain := newBlock(mut st)
+    bEnd := newBlock(mut st)
+    condbr(mut st, bin(mut st, BOr, cmp(mut st, CEq, r1, one), cmp(mut st, CEq, r1, zero)), bAgain, -1, bEnd, -1)
+    setCur(mut st, bAgain)
+    br(mut st, l, -1)
+    setCur(mut st, bEnd)
+    muxOut(mut st, mei, r1)
+    // 接続の記録が無い: netのringのワーカーなら上限つきの待ち・でなければepoll
+    setCur(mut st, bNoRec)
+    bNetRing := newBlock(mut st)
+    bEpoll := newBlock(mut st)
+    bRg := newBlock(mut st)
+    // nrRingは記録が無ければringも0で返すので、ワーカーのringを読み直す
+    rgw := load(mut st, globaladdr(mut st, st.wkG), WK_RING)
+    condbr(mut st, cmp(mut st, CNe, rgw, zero), bRg, -1, bEpoll, -1)
+    setCur(mut st, bRg)
+    condbr(mut st, cmp(mut st, CNe, load(mut st, itop(mut st, rgw), UR_NET), zero), bNetRing, -1, bEpoll, -1)
+    setCur(mut st, bNetRing)
+    br(mut st, bPoll, -1)
+    setCur(mut st, bEpoll)
+    // まだ読んでいなければ先に読ませる
+    bTry := newBlock(mut st)
+    bEw := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, eag, zero), bTry, -1, bEw, -1)
+    setCur(mut st, bTry)
+    cellUnlock(mut st, mp)
+    muxOut(mut st, mei, one)
+    setCur(mut st, bEw)
+    wk := globaladdr(mut st, st.wkG)
+    ep := epRec(mut st, wk)
+    r2 := muxSleep(mut st, mp, mp, MX_WAIT, mei, me, -1, ep, fd)
+    bAg2 := newBlock(mut st)
+    bNx2 := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, r2, one), bAg2, -1, bNx2, -1)
+    setCur(mut st, bAg2)
+    br(mut st, l, -1)
+    setCur(mut st, bNx2)
+    // readiness（0）なら読ませる・他は期限か孤児か登録の失敗
+    muxOut(mut st, mei, bin(mut st, BAdd, r2, bin(mut st, BMul, cmp(mut st, CEq, r2, zero), one)))
+    // 上限つきの合図だけの待ち（鍵を持って来る）: 期限をmin(期限, 今 + MUX_POLL_NS)に一時に下げて待ち、上限で切れたら読ませる
+    setCur(mut st, bPoll)
+    old := load(mut st, me, TC_DL)
+    tgt := bin(mut st, BAdd, clockNs(mut st), iconst(mut st, MUX_POLL_NS))
+    useOld := bin(mut st, BAnd, cmp(mut st, CNe, old, zero), cmp(mut st, CLt, old, tgt))
+    tmp := bin(mut st, BAdd, tgt, bin(mut st, BMul, useOld, bin(mut st, BSub, old, tgt)))
+    store(mut st, me, TC_DL, tmp)
+    r3 := muxSleep(mut st, mp, mp, MX_WAIT, mei, me, -1, -1, 0)
+    // 戻す（孤児の走査が期限のワードに印〔1〕を書いていれば残す）
+    dlNow := load(mut st, me, TC_DL)
+    store(mut st, me, TC_DL, bin(mut st, BAdd, dlNow, bin(mut st, BMul, cmp(mut st, CEq, dlNow, tmp), bin(mut st, BSub, old, dlNow))))
+    bAg3 := newBlock(mut st)
+    bNx3 := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CEq, r3, one), bAg3, -1, bNx3, -1)
+    setCur(mut st, bAg3)
+    br(mut st, l, -1)
+    setCur(mut st, bNx3)
+    // 期限で切れた: 本物の期限なら -110・上限なら読ませる
+    bTmo := newBlock(mut st)
+    bOth := newBlock(mut st)
+    condbr(mut st, bin(mut st, BAnd, cmp(mut st, CEq, r3, iconst(mut st, -110)), cmp(mut st, CEq, useOld, zero)), bTmo, -1, bOth, -1)
+    setCur(mut st, bTmo)
+    muxOut(mut st, mei, one)
+    setCur(mut st, bOth)
+    muxOut(mut st, mei, r3)
+}
+
+// rt.mux_room(): 入場の空きを待つ接続の記録（登録簿）の全部に知らせの印を立て、待っている接続のtaskをCASで起こす（入場の返しの点から — 登録簿の鍵の下。
+// 記録の鍵は登録簿の鍵の後で取る — 登録と外しは登録簿の鍵だけを取る）
+func buildMuxRoom(st mut St) {
+    if st.rtMuxRoom == -1 {
+        return
+    }
+    begin(mut st, st.rtMuxRoom)
+    if !st.taskUse {
+        // taskの無いプログラム（入場の台帳・待ち手が無い — 呼ばれない）
+        ret(mut st, -1)
+        return
+    }
+    zero := iconst(mut st, 0)
+    mn := globaladdr(mut st, st.mnG)
+    lockTake(mut st, mn, MN_MRLK)
+    l := newBlock(mut st)
+    r := param(mut st, l, TyI64)
+    bB := newBlock(mut st)
+    bD := newBlock(mut st)
+    br(mut st, l, list1(mut st, load(mut st, mn, MN_MROOM)))
+    setCur(mut st, l)
+    condbr(mut st, cmp(mut st, CNe, r, zero), bB, -1, bD, -1)
+    setCur(mut st, bB)
+    rp := itop(mut st, r)
+    store(mut st, rp, MX_ROOM, iconst(mut st, 1))
+    cellLock(mut st, rp)
+    muxWakeAt(mut st, rp, MX_WAIT)
+    cellUnlock(mut st, rp)
+    br(mut st, l, list1(mut st, load(mut st, rp, MX_RNEXT)))
+    setCur(mut st, bD)
+    lockGiveFence(mut st, mn, MN_MRLK)
+    ret(mut st, -1)
+}
+
+// op 63（a = 子の見積もりに足すバイト）: 今のtaskの天井の節（TC_CNODE）から根まで、次のspawn 1回の子が入る空きがあるか（1 / 0 — 足さずに読むだけ。
+// 読んだ後に他のtaskが入れば、spawnは今どおり縮退する — 競合の窓は既存の縮退に落ちる）
+func muxAdmitPeek(st mut St, extra int) {
+    zero := iconst(mut st, 0)
+    if !st.taskUse {
+        ret(mut st, iconst(mut st, 1))
+        return
+    }
+    mn := globaladdr(mut st, st.mnG)
+    me := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
+    // 子のspawnが宣言する上界（budget:）と同じ数え方（admitInの宣言の枝 — 宣言 + 宣言の下位1ビット + 固定費 + task 1つ）
+    e := bin(mut st, BAdd, bin(mut st, BAdd, extra, bin(mut st, BAnd, extra, iconst(mut st, 1))), iconst(mut st, EST_FLOOR + LED_ONE))
+    l := newBlock(mut st)
+    n := param(mut st, l, TyI64)
+    bN := newBlock(mut st)
+    bRoot := newBlock(mut st)
+    br(mut st, l, list1(mut st, load(mut st, me, TC_CNODE)))
+    setCur(mut st, l)
+    condbr(mut st, cmp(mut st, CEq, n, zero), bRoot, -1, bN, -1)
+    setCur(mut st, bN)
+    np := itop(mut st, n)
+    // 子は普通のspawn: プールの節にはtaskの数を足さない（admitInと同じ数え方 — ledNodeE）
+    bOv := branchIf(mut st, cmp(mut st, CEq, bin(mut st, BAnd, bin(mut st, BAdd, load(mut st, np, SR_LED), ledNodeE(mut st, n, e, iconst(mut st, 1))), iconst(mut st, LED_OVF)), zero))
+    br(mut st, l, list1(mut st, load(mut st, np, SR_PNODE)))
+    setCur(mut st, bOv)
+    ret(mut st, zero)
+    setCur(mut st, bRoot)
+    ret(mut st, cmp(mut st, CEq, bin(mut st, BAnd, bin(mut st, BAdd, load(mut st, mn, MN_LED), e), iconst(mut st, LED_OVF)), zero))
+}
+
+// op 65 / 66: 記録mpを入場の空きの登録簿に積む（居れば何もしない）/ 外す（居なければ何もしない）
+func muxRoomReg(st mut St, mp int, add bool) {
+    zero := iconst(mut st, 0)
+    mn := globaladdr(mut st, st.mnG)
+    lockTake(mut st, mn, MN_MRLK)
+    reg := load(mut st, mp, MX_REG)
+    if add {
+        bNew := branchIf(mut st, cmp(mut st, CEq, reg, zero))
+        store(mut st, mp, MX_RNEXT, load(mut st, mn, MN_MROOM))
+        store(mut st, mn, MN_MROOM, ptoi(mut st, mp))
+        store(mut st, mn, MN_MRN, urAdd(mut st, load(mut st, mn, MN_MRN), 1))
+        store(mut st, mp, MX_REG, iconst(mut st, 1))
+        br(mut st, bNew, -1)
+        setCur(mut st, bNew)
+    } else {
+        bIn := branchIf(mut st, cmp(mut st, CNe, reg, zero))
+        // 前の語の番地（頭のワードか前の記録のMX_RNEXT）を歩いて外す
+        l := newBlock(mut st)
+        pa := param(mut st, l, TyI64)
+        bC := newBlock(mut st)
+        bD := newBlock(mut st)
+        br(mut st, l, list1(mut st, ptoi(mut st, gepWord(mut st, mn, iconst(mut st, MN_MROOM)))))
+        setCur(mut st, l)
+        cur0 := load(mut st, itop(mut st, pa), 0)
+        condbr(mut st, cmp(mut st, CNe, cur0, zero), bC, -1, bD, -1)
+        setCur(mut st, bC)
+        bHit := newBlock(mut st)
+        bNx := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, cur0, ptoi(mut st, mp)), bHit, -1, bNx, -1)
+        setCur(mut st, bHit)
+        store(mut st, itop(mut st, pa), 0, load(mut st, mp, MX_RNEXT))
+        store(mut st, mn, MN_MRN, urAdd(mut st, load(mut st, mn, MN_MRN), -1))
+        br(mut st, bD, -1)
+        setCur(mut st, bNx)
+        br(mut st, l, list1(mut st, urAdd(mut st, cur0, MX_RNEXT * 8)))
+        setCur(mut st, bD)
+        store(mut st, mp, MX_REG, zero)
+        store(mut st, mp, MX_ROOM, zero)
+        br(mut st, bIn, -1)
+        setCur(mut st, bIn)
+    }
+    lockGiveFence(mut st, mn, MN_MRLK)
+    ret(mut st, zero)
+}
+
+// 照合のbuild（ミュータント161〜163 — 要求の塊の持ち主の不変条件を照合し、破れたらexit 103）: 161 = 照合だけ・162 / 163 = 壊す版 + 照合。
+// 通常のbuildは照合を組まない（IRは不変）。印 = 持ち主へ渡した塊の最初のチャンクのMXC_TAGの62ビット目
+func blobChk(st mut St) bool {
+    return mutIs(st.rtMut, "161") || mutIs(st.rtMut, "162") || mutIs(st.rtMut, "163")
+}
+
+const BLOB_MARK = 4611686018427387904
+
+// 照合のbuildの破れ: c ≠ 0なら印字して終了コード103
+func blobChkFail(st mut St, c int, msg string) {
+    bF := newBlock(mut st)
+    bJ := newBlock(mut st)
+    condbr(mut st, cmp(mut st, CNe, c, iconst(mut st, 0)), bF, -1, bJ, -1)
+    setCur(mut st, bF)
+    toStderr(mut st, globaladdr(mut st, st.meta))
+    printLit(mut st, msg)
+    call(mut st, st.rtFlush, list0(mut st))
+    exit(mut st, 103)
+    setCur(mut st, bJ)
+}
+
+// op 69の塊b（0 = 無し）: 小さいチャンク1つの塊なら、次のspawn 1回の子に持たせる（cur = 今のtaskのTCB → TC_BNEXT。rt.task_newが子のTC_BLOBへ写す）。
+// それ以外は持たせない（子はTakeBlobで写し、その中で返す）
+func blobHand(st mut St, me int, b int) {
+    zero := iconst(mut st, 0)
+    if blobChk(mut st) {
+        // 照合3: 前のspawnへ渡した塊が子へ移っていない
+        blobChkFail(mut st, load(mut st, me, TC_BNEXT), "blobcheck: a blob handed for a spawn was not taken by the child\n")
+    }
+    store(mut st, me, TC_BNEXT, zero)
+    bNz := branchIf(mut st, cmp(mut st, CNe, b, zero))
+    cp := itop(mut st, b)
+    el := bin(mut st, BAnd, cmp(mut st, CEq, load(mut st, cp, MXC_NEXT), zero), cmp(mut st, CLe, load(mut st, cp, MXC_LEN), iconst(mut st, MUX_SMAX)))
+    bEl := branchIf(mut st, el)
+    store(mut st, me, TC_BNEXT, b)
+    if blobChk(mut st) {
+        store(mut st, cp, MXC_TAG, bin(mut st, BOr, load(mut st, cp, MXC_TAG), iconst(mut st, BLOB_MARK)))
+    }
+    br(mut st, bEl, -1)
+    setCur(mut st, bEl)
+    br(mut st, bNz, -1)
+    setCur(mut st, bNz)
+}
+
+// 持ち主の終わり（taskの終わり・縮退した子の終わり — 罠から戻った後も同じ）: tcbのTC_BLOBの塊を溜めへ返す
+func blobOwnEnd(st mut St, tcb int) {
+    zero := iconst(mut st, 0)
+    v := load(mut st, tcb, TC_BLOB)
+    bV := branchIf(mut st, cmp(mut st, CNe, v, zero))
+    store(mut st, tcb, TC_BLOB, zero)
+    cp := itop(mut st, v)
+    if blobChk(mut st) {
+        // 照合2: 持ち主の終わりより前に返っていた（印が消えている）
+        tg := load(mut st, cp, MXC_TAG)
+        blobChkFail(mut st, cmp(mut st, CEq, bin(mut st, BAnd, tg, iconst(mut st, BLOB_MARK)), zero), "blobcheck: an owned blob was returned before its task ended\n")
+        store(mut st, cp, MXC_TAG, bin(mut st, BAnd, tg, iconst(mut st, BLOB_MARK - 1)))
+    }
+    // ミュータント164（検査の自己検査 — std/http/serverのTestH2BlobOwn）: 返さない（溜めの使っている数が戻らない）
+    if !mutIs(st.rtMut, "164") {
+        blobFree(mut st, v)
+    }
+    br(mut st, bV, -1)
+    setCur(mut st, bV)
+}
+
+// 組み込み blob_view(h)（std/internal/muxだけ）: 塊hの最初のチャンクの中身を指すimmの []byte。深度は呼んだ点の今のregion
+// （チャンクは持ち主のtaskの終わりに返るので、そのregionより先に返らない）
+func blobViewBuiltin(st mut St, args desugar.ListRef, at desugar.NodeRef) (int, error?) {
+    v := expr(mut st, latN(mut st, args, 0))?
+    if isTag(mut st, v.t, TNever) {
+        return -1, nil
+    }
+    if !isTag(mut st, v.t, TInt) {
+        return 0, diag.Mismatch{at: posOf(mut st, at)}
+    }
+    cp := itop(mut st, v.v)
+    ts := mkSlice(mut st, tByte(mut st), false)
+    return one1(mut st, ts, newHeader(mut st, ts, itop(mut st, urAdd(mut st, v.v, MXC_DATA * 8)), load(mut st, cp, MXC_LEN), regionDepth(mut st))), nil
+}

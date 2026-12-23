@@ -348,16 +348,31 @@ func call(st mut S, callee0 NodeRef, args ListRef, at NodeRef, eb int, ef int, d
     }
     // mut の部分を持つ値を外の region から普通の関数（mut 引数なし）へ渡す呼び出し（反復の region・式ブロックの中）は展開する:
     // callの規則は仮引数のregionを呼び手の最内へコピーするので、外のregionのmutの部分（コピーできない）と一致しない
-    if !fnMutDef(mut st, fi) && mutValInline(mut st, fi, args, eb, ef) {
+    mv := if fnMutDef(mut st, fi) { domMutInline(mut st, fi, args, eb, ef) } else { mutValInline(mut st, fi, args, eb, ef) }
+    dv := !mv && domValInline(mut st, fi, args, eb, ef)
+    if mv || dv {
         if st.mvInlN < table.Len(mut st.mvInl) {
             table.Set(mut st.mvInl, st.mvInlN, fi)
         } else {
             table.Push(mut st.mvInl, fi)
         }
         st.mvInlN = st.mvInlN + 1
+        // domValInlineの展開の本体は、実引数の家を上界にして型を書く（Defの呼び出しの仮引数の空間と同じ）
+        saved_idf := st.inlDomFloor
+        saved_idt := st.inlDomTf
+        saved_idp := st.inlDomPs
+        h := if dv { listHome(mut st, args, eb, ef) } else { -1 }
+        if h >= 0 {
+            st.inlDomFloor = h + 1
+            st.inlDomTf = st.taskFloor
+            st.inlDomPs = st.parScope1
+        }
         expBegin(mut st)
         r, ierr := inlineCall(mut st, fi, callee0, explicit, args, at, eb, ef, depth)
         expEnd(mut st, fi, 0)
+        st.inlDomFloor = saved_idf
+        st.inlDomTf = saved_idt
+        st.inlDomPs = saved_idp
         st.mvInlN = st.mvInlN - 1
         return r, ierr
     }
@@ -417,6 +432,30 @@ func call(st mut S, callee0 NodeRef, args ListRef, at NodeRef, eb int, ef int, d
             }
         }
     }
+    // 結果がdomainを持つ関数は、domainの家の上界で呼ぶ: 結果の型のregionは全部anchorになり、domainは写せないので、最内で呼ぶと外へ渡せない
+    if st.domOn {
+        dh := maxI(domAnnR(mut st, st.rdepth - 1), st.taskFloor)
+        if (anchor < 0 || dh < anchor) && dh < st.rdepth - 1 && resHasDom(mut st, fi, penv, at) {
+            anchor = dh
+        }
+    }
+    // 状態がdomainを運ぶdomainの実引数は、その家で呼ぶ（家は部分型で動かない）
+    if st.domOn {
+        for q <- iter.Range(0, na) {
+            ma := latN(mut st, args, q)
+            if !ast.ParamIsMut(nodeOf(mut st, latN(mut st, ps, q))) && kindN(mut st, ma) != ast.ELambda {
+                mt := computeTy(mut st, ma, eb, ef)
+                fr := if mt != -1 { tyFixDomR(mut st, mt) } else { -1 }
+                if fr >= 0 && fr < st.rdepth - 1 && (anchor < 0 || fr < anchor) {
+                    anchor = fr
+                }
+            }
+        }
+    }
+    // 結果が型変数を含むなら、型変数の値のregionで呼ぶ（domainと同じ理由）
+    if anchor < 0 && st.tvOn && tvR(mut st, st.rdepth - 1) < st.rdepth - 1 && resHasVar(mut st, fi, penv, at) {
+        anchor = tvR(mut st, st.rdepth - 1)
+    }
     mut i := 0
     while i < na {
         prm := latN(mut st, ps, i)
@@ -443,21 +482,14 @@ func call(st mut S, callee0 NodeRef, args ListRef, at NodeRef, eb int, ef int, d
             fdr := if err == nil { fieldFnValDecl(mut st, fnPkg(mut st, fi), penv, nB(nodeOf(mut st, prm)))? } else { -1 }
             if fdr >= 0 {
                 // 値化可能な named fn type の仮引数は値の位置（クロージャの組を渡す）
-                hsetCore(mut st, int(vs) + 1 + i, closureValue(mut st, arg, w, fdr, eb, ef, depth, at)?)
+                cval := closureValue(mut st, arg, w, fdr, eb, ef, depth, at)?
+                hsetCore(mut st, int(vs) + 1 + i, argCopy(mut st, cval, w, arg, eb, ef, anchor))
             } else if err == nil && kindN(mut st, arg) == ast.EStrlit && isStringTy(mut st, w) {
                 // string リテラルの実引数は region 0（呼び手空間の上界 — 再帰する mut Def の imm 引数の条件に掛けない）。spawn の子の中は子の床（taskFloor）
                 hsetCore(mut st, int(vs) + 1 + i, cStrlit(mut st, nodeOf(mut st, arg).a, st.taskFloor))
             } else if err == nil {
                 av := coerceExpr(mut st, arg, w, eb, ef, depth, at)?
-                mut ac := CoreRef(-1)
-                if anchor >= 0 {
-                    asaved := st.rdepth
-                    st.rdepth = anchor + 1
-                    pw := pointTy(mut st, w)
-                    st.rdepth = asaved
-                    ac = storeCopy(mut st, av, computeTy(mut st, arg, eb, ef), pw, anchor)
-                }
-                hsetCore(mut st, int(vs) + 1 + i, if ac != -1 { ac } else { av })
+                hsetCore(mut st, int(vs) + 1 + i, argCopy(mut st, av, w, arg, eb, ef, anchor))
             } else {
                 hsetCore(mut st, int(vs) + 1 + i, expr(mut st, arg, eb, ef, depth)?)
             }
@@ -471,6 +503,71 @@ func call(st mut S, callee0 NodeRef, args ListRef, at NodeRef, eb int, ef int, d
         return cCall(mut st, d, treePair(mut st, vs), -1, ca), nil
     }
     return cCall(mut st, d, treePair(mut st, vs), int(ts), ca), nil
+}
+
+// immの実引数argの値core（仮引数の型w）を、呼び出しのanchorのregionへコピーする式。関数値の捕捉したデータも、呼び出しの仮引数の空間（anchor）に
+// 揃わないと型が付かない。anchorが無いか、コピーが要らない値はそのまま
+func argCopy(st mut S, core CoreRef, w TyRef, arg NodeRef, eb int, ef int, anchor int) CoreRef {
+    if anchor < 0 {
+        return core
+    }
+    saved := st.rdepth
+    st.rdepth = anchor + 1
+    pw := pointTy(mut st, w)
+    st.rdepth = saved
+    c := storeCopy(mut st, core, computeTy(mut st, arg, eb, ef), pw, anchor)
+    return if c != -1 { c } else { core }
+}
+
+// 型tが型変数を値で持つか
+func tyHasVar(st mut S, t TyRef) bool {
+    x := tg(mut st, t)
+    return switch x {
+    case TOpt: tyHasVar(mut st, tInner(mut st, t))
+    case TUn | TPr: tyHasVar(mut st, tLeft(mut st, t)) || tyHasVar(mut st, tRight(mut st, t))
+    case TSl | TRef: tyHasVar(mut st, tElem(mut st, t))
+    case TMp: tyHasVar(mut st, tKey(mut st, t)) || tyHasVar(mut st, tVal(mut st, t))
+    case TVar: true
+    case TMuRs: tyHasVar(mut st, muRsBody(mut st, t))
+    default: false
+    }
+}
+
+// 関数fiの結果の型（型パラメータの環境penv）が型変数を値で持つか
+func resHasVar(st mut S, fi int, penv int, at NodeRef) bool {
+    rl := fnResults(mut st, fi)
+    for i <- iter.Range(0, lenL(mut st, rl)) {
+        t := tyIn(mut st, fnPkg(mut st, fi), penv, latN(mut st, rl, i), at) catch return false
+        if tyHasVar(mut st, t) {
+            return true
+        }
+    }
+    return false
+}
+
+// 関数fiの結果の型（型パラメータの環境penv）がdomainを値で持つか
+func resHasDom(st mut S, fi int, penv int, at NodeRef) bool {
+    rl := fnResults(mut st, fi)
+    for i <- iter.Range(0, lenL(mut st, rl)) {
+        t := tyIn(mut st, fnPkg(mut st, fi), penv, latN(mut st, rl, i), at) catch return false
+        if tyHasDom(mut st, t) {
+            return true
+        }
+    }
+    return false
+}
+
+func tyHasDom(st mut S, t TyRef) bool {
+    x := tg(mut st, t)
+    return switch x {
+    case TOpt: tyHasDom(mut st, tInner(mut st, t))
+    case TUn | TPr: tyHasDom(mut st, tLeft(mut st, t)) || tyHasDom(mut st, tRight(mut st, t))
+    case TSl | TRef: tyHasDom(mut st, tElem(mut st, t))
+    case TMp: tyHasDom(mut st, tKey(mut st, t)) || tyHasDom(mut st, tVal(mut st, t))
+    case TOwn: tyAt(mut st, t).a == OWN_DOM
+    case TMuRs: tyHasDom(mut st, muRsBody(mut st, t))
+    default: false
+    }
 }
 
 // 関数 fi の呼び出し（実引数 args）を mut の部分を持つ値のために展開するか: 関数のラベルより深い region にいて、
@@ -503,7 +600,7 @@ type Callee struct {
 }
 
 func explicitCallee(st mut S, callee0 NodeRef, eb int) Callee {
-    if kindN(mut st, callee0) == ast.EIndex && kindN(mut st, nB(nodeOf(mut st, callee0))) == ast.EIdent {
+    if kindN(mut st, callee0) == ast.EIndex && kindN(mut st, nB(nodeOf(mut st, callee0))) == ast.ETypeList {
         if findFn(mut st, nA(nodeOf(mut st, callee0)), eb) >= 0 {
             return Callee{callee: nA(nodeOf(mut st, callee0)), explicit: nB(nodeOf(mut st, callee0))}
         }
@@ -512,15 +609,19 @@ func explicitCallee(st mut S, callee0 NodeRef, eb int) Callee {
 }
 
 // 型パラメータtps（nt個）を型引数tsにまとめた型環境（[n, (名前, 型, -1) × n]）
-// 明示の型引数が値化可能なnamed fn type 1つ（`id[H](…)`）なら、型パラメータの束縛にその型宣言を置く。型パラメータの型の仮引数が
+// 明示の型引数が値化可能なnamed fn type（`id[H](…)`）なら、型パラメータの束縛にその型宣言を置く。型パラメータの型の仮引数が
 // 値の位置になる。loaderは同じ位置の実引数を、ηと値の位置のラムダとして数える（fvTArgTy）
 func fnValTArg(st mut S, penv int, explicit NodeRef, nt int) {
-    if explicit == -1 || nt != 1 || kindN(mut st, explicit) != ast.EIdent {
+    if explicit == -1 {
         return
     }
-    dr := lookupType(mut st, st.curPkg, sA(nodeOf(mut st, explicit)))
-    if dr >= 0 && fnValDr(mut st, dr) {
-        hset(mut st, penv + 3, dr)
+    tes := lA(nodeOf(mut st, explicit))
+    for i <- iter.Range(0, nt) {
+        te := latN(mut st, tes, i)
+        dr := if kindN(mut st, te) == ast.TName { lookupType(mut st, st.curPkg, sA(nodeOf(mut st, te))) } else { -1 }
+        if dr >= 0 && fnValDr(mut st, dr) {
+            hset(mut st, penv + 3 + i * 3, dr)
+        }
     }
 }
 
@@ -771,12 +872,12 @@ func inlineCall(st mut S, fi int, cn NodeRef, explicit NodeRef, args ListRef, at
                     // 値化可能な named fn type の仮引数は値の位置
                     hsetCore(mut st, int(vals) + 1 + nv, closureValue(mut st, arg, want, fdr, eb, ef, level, at)?)
                     nv += 1
-                    benv = bind(mut st, benv, sA(nodeOf(mut st, p)), level, false, pd, want, pe, 0, -1, false, psty)
+                    benv = bind(mut st, benv, sA(nodeOf(mut st, p)), level, false, pd, domWant(mut st, want, arg, eb, ef), pe, 0, -1, false, psty)
                     level += 1
                     continue
                 }
                 // mut の部分を持つ値は ann しない（展開点の最内の座標へ合わせると、外の region の mut の部分〔不変〕と食い違う）
-                aty := if want != -1 && tyMutFreeD(mut st, want) { inlineArgTy(mut st, arg, want, eb) } else { TyRef(-1) }
+                aty := if want != -1 && tyMutFreeD(mut st, want) { domWant(mut st, inlineArgTy(mut st, arg, want, eb), arg, eb, ef) } else { TyRef(-1) }
                 v := if aty != -1 {
                     cv := coerceExpr(mut st, arg, want, eb, ef, level, at)?
                     cAnn(mut st, cv, aty)
@@ -785,7 +886,7 @@ func inlineCall(st mut S, fi int, cn NodeRef, explicit NodeRef, args ListRef, at
                 }
                 hsetCore(mut st, int(vals) + 1 + nv, v)
                 nv += 1
-                benv = bind(mut st, benv, sA(nodeOf(mut st, p)), level, false, pd, want, pe, 0, aty, false, psty)
+                benv = bind(mut st, benv, sA(nodeOf(mut st, p)), level, false, pd, domWant(mut st, want, arg, eb, ef), pe, 0, aty, false, psty)
                 level += 1
             }
         }
@@ -808,6 +909,10 @@ func inlineCall(st mut S, fi int, cn NodeRef, explicit NodeRef, args ListRef, at
         t := tyOf(mut st, pk, latN(mut st, rs, j), at, TYFUEL)?
         hsetTy(mut st, int(rtys) + 1 + j, pointTy(mut st, t))
     }
+    if DomKey(mut st, fi) == 3 {
+        // task.Awaitの期限切れの値: コアでは到達しない分岐なので式は作らないが、ゼロ値の無い型の結果はtask.Runと同じに断る
+        deadFillOk(mut st, latTy(mut st, rtys, 0), at, 13)?
+    }
     // 結果の型式は戻りのラベルを作る間だけ（本体の return は展開点のラベルが受ける）
     st.curRes = rs
     st.curResPkg = pk
@@ -819,7 +924,13 @@ func inlineCall(st mut S, fi int, cn NodeRef, explicit NodeRef, args ListRef, at
     st.retTarget = pushLabel(mut st, rl)
     st.loopFloor = st.nlab
     st.curRtys = rtys
+    inl_res := st.inlRes
+    inl_pk := st.inlResPkg
+    st.inlRes = rs
+    st.inlResPkg = pk
     inner := scoped(mut st, lA(nodeOf(mut st, fnBody(mut st, fi))), benv, fenv, level, true, nr == 0, lab(mut st, rl).t)?
+    st.inlRes = inl_res
+    st.inlResPkg = inl_pk
     st.nlab = st.nlab - 1
     mut body := labelNode(mut st, rl, inner, if nr > 0 { WAnn } else { WDiscard })
     setFnCtx(mut st, saved)
@@ -1177,7 +1288,7 @@ func lambdaCall(st mut S, cl int, fb int, args ListRef, at NodeRef, eb int, ef i
         want := latTy(mut st, wants, i)
         // mut仮引数（関数型の `func(a mut T, …)` — 期待型はrefかフィールドごとのセルの木）: 呼び手の場所のref（の木）をまとめる（func宣言のmut仮引数の展開と同じ）
         // 局所の束縛のラムダ（型なしのクロージャ）は仮引数のmutのマークが席
-        seat := if ft == -1 { nodeOf(mut st, lp).c != 0 } else { want != -1 && mutSeatTy(mut st, want) }
+        seat := if ft == -1 { nodeOf(mut st, lp).c != 0 } else { want != -1 && mutSeatOf(mut st, want, arg) }
         if ft != -1 && (nodeOf(mut st, lp).c != 0 && !seat || nodeOf(mut st, lp).c == 0 && nB(nodeOf(mut st, lp)) != -1 && seat) {
             return 0, diag.FnArg{at: posOf(mut st, lam), kind: 4}
         }
@@ -1206,7 +1317,7 @@ func lambdaCall(st mut S, cl int, fb int, args ListRef, at NodeRef, eb int, ef i
         if vfdr >= 0 {
             hsetCore(mut st, int(vals) + 1 + nv, closureValue(mut st, arg, want, vfdr, eb, ef, level, at)?)
             nv += 1
-            benv = bind(mut st, benv, sA(nodeOf(mut st, lp)), level, false, declOfTypeExpr(mut st, cpk, pt0), want, elemDeclOfTypeExpr(mut st, cpk, pt0), 0, -1, false, SurfaceOf(mut st, cpk, pt0))
+            benv = bind(mut st, benv, sA(nodeOf(mut st, lp)), level, false, declOfTypeExpr(mut st, cpk, pt0), domWant(mut st, want, arg, eb, ef), elemDeclOfTypeExpr(mut st, cpk, pt0), 0, -1, false, SurfaceOf(mut st, cpk, pt0))
             level += 1
         } else if isClosureArg(mut st, arg, eb, ef) {
             c := closureArg(mut st, arg, want, eb, ef, at)?
@@ -1215,7 +1326,7 @@ func lambdaCall(st mut S, cl int, fb int, args ListRef, at NodeRef, eb int, ef i
         } else {
             aty := computeTy(mut st, arg, eb, ef)
             // mut の部分を持つ値は ann しない（宣言した関数の展開の仮引数と同じ。展開点の最内の座標へ合わせると、外の region の mut の部分〔不変〕と食い違う）
-            ann_t := if want != -1 && tyMutFreeD(mut st, want) { inlineArgTy(mut st, arg, want, eb) } else { TyRef(-1) }
+            ann_t := if want != -1 && tyMutFreeD(mut st, want) { domWant(mut st, inlineArgTy(mut st, arg, want, eb), arg, eb, ef) } else { TyRef(-1) }
             v := if ann_t != -1 {
                 cv := coerceExpr(mut st, arg, want, eb, ef, level, at)?
                 cAnn(mut st, cv, ann_t)
@@ -1227,7 +1338,7 @@ func lambdaCall(st mut S, cl int, fb int, args ListRef, at NodeRef, eb int, ef i
             pt := nB(nodeOf(mut st, lp))
             d := if pt != -1 { declOfTypeExpr(mut st, cpk, pt) } else { declOfExpr(mut st, arg, eb, ef) }
             el := if pt != -1 { elemDeclOfTypeExpr(mut st, cpk, pt) } else { elemDeclOfExpr(mut st, arg, eb, ef) }
-            benv = bind(mut st, benv, sA(nodeOf(mut st, lp)), level, false, d, if want != -1 { want } else { aty }, el, 0, ann_t, false, if pt != -1 { SurfaceOf(mut st, cpk, pt) } else { bindSty(mut st, arg, eb, ef) })
+            benv = bind(mut st, benv, sA(nodeOf(mut st, lp)), level, false, d, if want != -1 { domWant(mut st, want, arg, eb, ef) } else { aty }, el, 0, ann_t, false, if pt != -1 { SurfaceOf(mut st, cpk, pt) } else { bindSty(mut st, arg, eb, ef) })
             level += 1
         }
         i += 1
@@ -1333,9 +1444,15 @@ func liftLambda(st mut S, lam NodeRef, ft TyRef, outer_b int, outer_f int, at No
     st.taskFloor = 0
     saved_ps := st.parScope1
     st.parScope1 = 0
+    saved_dh := st.domHome
+    st.domHome = 0
+    saved_idf := st.inlDomFloor
+    st.inlDomFloor = 0
     defer {
         st.taskFloor = saved_tf
         st.parScope1 = saved_ps
+        st.domHome = saved_dh
+        st.inlDomFloor = saved_idf
     }
     if (st.inDict != 0) {
         idx := dictLiftOf(mut st, int(lam))
@@ -1532,7 +1649,7 @@ func tryExpr(st mut S, e NodeRef, eb int, ef int, depth int) (CoreRef, error?) {
     // ゼロ値はその場で組む（深い位置の imm コンテナは jump の clampR — R4b — がラベルの region へ締める）
     i = 0
     while i < n - 1 {
-        hsetCore(mut st, int(vs) + 1 + i, zeroOf(mut st, latTy(mut st, rtys, i), at)?)
+        hsetCore(mut st, int(vs) + 1 + i, deadFill(mut st, latTy(mut st, rtys, i), at)?)
         i += 1
     }
     wrap := nB(nodeOf(mut st, e))

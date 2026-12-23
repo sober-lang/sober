@@ -1,0 +1,91 @@
+package main
+
+// 子のtaskの中で、@scopedの関数型の欄（ここではnilのまま）を持つstructを関数で組み、親のチャネルへ送る形。関数の結果の
+// domainの家を、taskの床で切らず材料の家のまま書く（展開する呼び出しの結果を、外のチャネルへ送れる）
+
+import "std/task"
+
+func word(i int) string {
+    mut s := ""
+    mut k := 0
+    while k <= i {
+        s = s + "ab"
+        k += 1
+    }
+    return s + "${i}"
+}
+
+type Row struct {
+    h Hzq?
+    xs []int
+    tag string
+}
+
+func row(i int) Row {
+    mut xs := mut []int{}
+    mut k := 0
+    while k < i + 2 {
+        xs = append(xs, k * i)
+        k += 1
+    }
+    return Row{xs: xs, tag: "r${i}"}
+}
+
+func total(r Row) int {
+    mut t := 0
+    for x <- r.xs {
+        t += x
+    }
+    return t + len(bytes(r.tag))
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        tx, rx := task.NewChannel[string](cap: 1)
+        ty, ry := task.NewChannel[Row](cap: 1)
+        h := task.Spawn(s, (out) => {
+            mut i := 0
+            while i < 4 {
+                w := { word(i) }
+                task.Send(out, w)
+                i += 1
+            }
+            i
+        }, give: tx)
+        g := task.Spawn(s, (o2) => {
+            mut i := 0
+            while i < 3 {
+                task.Send(o2, row(i))
+                i += 1
+            }
+            i
+        }, give: ty)
+        mut acc := ""
+        mut k := 0
+        while k < 4 {
+            v := task.Recv(rx)
+            junk := "pad" + acc
+            if v != nil && len(bytes(junk)) > 0 {
+                acc = acc + v + ";"
+            }
+            k += 1
+        }
+        mut sum := 0
+        k = 0
+        while k < 3 {
+            rw := task.Recv(ry)
+            if rw != nil {
+                sum += total(rw)
+            }
+            k += 1
+        }
+        acc + "${task.Join(h) + task.Join(g) + sum}"
+    })
+    if e != nil {
+        println("err")
+    }
+    println(r)
+}
+
+@scoped
+type Hzq func(k int) int

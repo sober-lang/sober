@@ -1,0 +1,117 @@
+package server
+
+// 経路の一致（matchKind）を、1バイトずつ歩く形（matchKindByte）と突き合わせる: 乱数で組んだパターンとパスの組で、結果の種類が同じこと。
+// パターンとパスは、静的な字面の長い共有（8バイトの読みの道）・パラメータ・ワイルドカード・末尾の "/"・大文字小文字・パーセント符号・":" と "*" の字面を混ぜる
+
+// 1バイトずつ歩く形（8バイトの比べを入れる前の形）
+func matchKindByte(p []byte, s []byte) int {
+    np := len(p)
+    ns := len(s)
+    if np == 0 || ns == 0 || p[0] != '/' || s[0] != '/' {
+        return 0
+    }
+    mut i := 1
+    mut j := 1
+    mut kind := 1
+    while i < np {
+        c := p[i]
+        if p[i - 1] == '/' && c == '*' {
+            return 2
+        }
+        if p[i - 1] == '/' && c == ':' {
+            if j >= ns || s[j] == '/' {
+                return 0
+            }
+            while i < np && p[i] != '/' {
+                i += 1
+            }
+            while j < ns && s[j] != '/' {
+                j += 1
+            }
+            kind = 2
+        } else if j >= ns {
+            return if c == '/' && i + 1 < np && p[i + 1] == '*' && segEnd(p, i + 1) == np { 2 } else { 0 }
+        } else if s[j] != c {
+            return 0
+        } else {
+            i += 1
+            j += 1
+        }
+    }
+    return if j == ns { kind } else { 0 }
+}
+
+// 乱数（xorshift）
+func rtNext(x int) int {
+    mut y := x ^ (x << 13)
+    y = y ^ (y >> 7)
+    return y ^ (y << 17)
+}
+
+// セグメントの字の候補（静的な字面・大文字小文字・パーセント符号・":" と "*" の字面）
+const rtSegs = []string{"baseline", "baseline2", "baseline11", "json", "JSON", "a", "ab", "abcdefghij", "%2F", "x:y", "x*y", ":", "*", "long-static-segment-0123456789", ""}
+
+// 乱数xからパターン（パラメータ・ワイルドカードを含みうる）とパスを組む
+func rtPair(x int) (string, string, int) {
+    mut r := rtNext(x)
+    mut p := ""
+    mut s := ""
+    n := (r & 3) + 1
+    mut k := 0
+    while k < n {
+        r = rtNext(r)
+        seg := rtSegs[(r >> 3) & 0x7fffffff % len(rtSegs)]
+        r = rtNext(r)
+        form := (r >> 5) & 7
+        // パターンのセグメント: 0〜4 = 字面・5 = :name・6 = *rest・7 = 字面（パスは1字違う）
+        if form == 5 {
+            p = p + "/:id"
+            s = s + "/" + seg
+        } else if form == 6 && k == n - 1 {
+            p = p + "/*rest"
+            s = s + "/" + seg
+        } else if form == 7 {
+            p = p + "/" + seg + "q"
+            s = s + "/" + seg + "Q"
+        } else {
+            p = p + "/" + seg
+            s = s + "/" + seg
+        }
+        k += 1
+    }
+    r = rtNext(r)
+    // 末尾の "/" を片方だけに付ける・パスを短く切る
+    if (r & 7) == 0 {
+        s = s + "/"
+    } else if (r & 7) == 1 {
+        p = p + "/"
+    } else if (r & 7) == 2 && len(bytes(s)) > 2 {
+        b := bytes(s)
+        s = string(b[0:len(b) - 1]) catch s
+    }
+    return p, s, r
+}
+
+func TestMatchKindWord() {
+    mut x := 88172645463325252
+    mut i := 0
+    while i < 20000 {
+        p, s, r := rtPair(x)
+        x = r
+        a := matchKind(bytes(p), bytes(s))
+        b := matchKindByte(bytes(p), bytes(s))
+        assert(a == b, "matchKind ${p} ${s}: ${a} want ${b}")
+        // パスをパターンとして比べる組（":" と "*" の字面が8バイトの語に入る）
+        c := matchKind(bytes(s), bytes(p))
+        d := matchKindByte(bytes(s), bytes(p))
+        assert(c == d, "matchKind ${s} ${p}: ${c} want ${d}")
+        i += 1
+    }
+    // 長い字面の共有と、8バイトの境目にパラメータの頭があるもの
+    assert(matchKind(bytes("/abcdefg/:id"), bytes("/abcdefg/42")) == 2)
+    assert(matchKind(bytes("/abcdefgh:id"), bytes("/abcdefgh:id")) == 1)
+    assert(matchKind(bytes("/baseline11"), bytes("/baseline2")) == 0)
+    assert(matchKind(bytes("/baseline2"), bytes("/baseline2")) == 1)
+    assert(matchKind(bytes("/static/*rest"), bytes("/static/a/b")) == 2)
+    assert(matchKind(bytes("/Static/x"), bytes("/static/x")) == 0)
+}

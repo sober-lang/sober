@@ -61,27 +61,16 @@ An HTTP server takes only the standard library (TLS 1.3 is in std as well):
 package main
 
 import "std/http/server"
-import "std/net"
 
 func hello(r http.server.Request) http.server.Response {
     n := http.server.Param(r, "name")
     return http.server.Text("hello, ${if n != nil { n } else { "world" }}\n")
 }
 
-func serve() error? {
-    rs := []http.server.Route{http.server.Route{method: "GET", path: "/hello/:name", handler: hello}}
-    t := http.server.NewTable(rs)
-    for l <- net.Listen("127.0.0.1:8080")? {
-        net.Serve(l, (c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)))?
-    }
-    return nil
-}
-
 func main() int {
-    if serve() != nil {
-        return 1
-    }
-    return 0
+    t := http.server.NewTable([]http.server.Route{{method: "GET", path: "/hello/:name", handler: hello}})
+    e := http.server.Serve([]http.server.Listen{{addr: "127.0.0.1:8080"}}, t)
+    return if e != nil { 1 } else { 0 }
 }
 ```
 
@@ -132,7 +121,7 @@ The following five properties are derived from these two.
 ### Minimal
 
 - A single binary with zero dependencies. The compiler is one static ELF that depends on neither libc nor LLVM, and the executables it produces are static ELFs as well.
-- The compiler is about 160,000 lines (excluding the development tools in `src/compiler/tools/`), plus about 36,000 for the standard library (non-test source, comments and blank lines included).
+- The compiler is about 200,000 lines (excluding the development tools in `src/compiler/tools/`), plus about 50,000 for the standard library (non-test source, comments and blank lines included).
 - Fully bootstrapped from Zig and source alone. Starting from stage1, a frozen compiler written in Zig, the source snapshots in `bootstrap/` are built in order until they produce the current compiler ([the full chain](bootstrap/chain.txt)). There is no seed binary.
 
 → [Why minimal](docs/design-notes/minimal.md) (in Japanese)
@@ -189,7 +178,7 @@ For more: [Install](docs/guide/install.md) → [Your first program](docs/guide/f
 
 ## The verification net
 
-A change to the compiler goes in only after passing every check of `scripts/gates.sh --full`: the self-compilation fixed point (stage3 ≡ stage4), golden tests, agreement of observations with and without optimization, comparison against the frozen Zig version, independent oracles (Go's UTF-8, GNU as), and comparison against a formal model in Lean (`lean/` — [details](docs/formal.md), in Japanese) with proofs of type safety and confluence of parallelism.
+A change to the compiler goes in only after passing every check of `scripts/gates.sh --level 1`, and of `--level 2` when it is merged: the self-compilation fixed point (stage3 ≡ stage4), golden tests, agreement of observations with and without optimization, comparison against the frozen Zig version, independent oracles (Go's UTF-8, GNU as), and comparison against a formal model in Lean (`lean/` — [details](docs/formal.md), in Japanese) with proofs of type safety and confluence of parallelism.
 
 ## As a research subject
 
@@ -228,11 +217,11 @@ How it goes about solving these (the design moves):
 Everything below is a real artifact in this tree:
 
 - An HTTP server: HTTP/1.1 and HTTP/2 (h2c, and over TLS by ALPN), TLS 1.3 (and TLS 1.2 when enabled explicitly). The `std/http/server` entry sits alongside C / Rust / V implementations on the public [HttpArena](https://github.com/MDA2AV/HttpArena) leaderboard (`bench/httparena/`). The gates check HTTP/2 with h2spec
-- This compiler itself — ~160K lines of self-hosted Sober, from lexing to x86-64 machine code and ELF emission, with no libc (`src/compiler/`)
+- This compiler itself — ~200K lines of self-hosted Sober, from lexing to x86-64 machine code and ELF emission, with no libc (`src/compiler/`)
 - The standard library — JSON, gzip/deflate, TLS 1.3, an HTTP client (with certificate-chain verification), crypto (AES-GCM / SHA-256 / RSA / x25519 / password hashing), session tokens, a PostgreSQL client and the io_uring M:N runtime (`src/std/`)
 - Developer tooling — the test runner, property-based testing, fuzzing, coverage, mutation testing and watch (the whole `sober test` stack is itself written in Sober as part of the compiler)
 - Data-processing subjects — 1BRC and benchmarks-game problems, output-identical to their Go / Rust twins (`bench/`)
-- ~1,040 small examples (including negative examples that the checker rejects) — the guide's kvstore and more (`examples/` — all output-checked by gates)
+- ~1,200 small examples (including negative examples that the checker rejects) — the guide's kvstore and more (`examples/` — all output-checked by gates)
 
 ## What is already there
 
@@ -255,7 +244,7 @@ Standard library (35 packages. Signatures and descriptions are in the [std refer
 
 - I/O and networking: io, os, print (structured logs: print.Log writes a record as one JSON Lines line and never waits; a record it cannot write is thrown away, and the number thrown away appears in a `$dropped` line and in `task.Ledger().logs`), net (TCP over IPv4 and IPv6 with dual-stack listeners, a stub DNS resolver that asks for A and AAAA), http/server (an HTTP/1.1 and HTTP/2 server, SSE, multipart, cookies, deadlines for receiving and sending, an admission queue), http/client (an HTTP/1.1 and HTTP/2 client; TLS 1.3 by default, the certificate chain always verified), tls (a TLS 1.3 server; TLS 1.2 when enabled explicitly), url, session (signed session tokens), time (wall clock and monotonic clock, RFC 3339 / HTTP-date, time zones), cli (a CLI declared as a table), env (a table of declared environment variables), pg (a PostgreSQL client: wire protocol 3.0, TLS / SCRAM, transactions, a connection pool)
 - Cryptography and hashing: crypto (AES-GCM, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, X25519, RSA, PEM, password hashing — Argon2id, bcrypt, PBKDF2 — cryptographic randomness, constant-time operations), hash (crc32, sha256), uuid (v4 / v7)
-- Encoding and conversion: json, base64, hex, binary, convert, strings, utf8, compress (flate / gzip encoding and decoding)
+- Encoding and conversion: json, base64, hex, binary, convert, strings, utf8, compress (flate / gzip / zlib encoding and decoding)
 - Data and computation: iter, sort, math, rand, table, builder, pool, layout, arg (the panic label std shares for argument range violations)
 - Parallelism and testing: task (a deterministic parallel Map, domains, among others), testing (cell — state that test doubles keep), quick (property-based testing)
 

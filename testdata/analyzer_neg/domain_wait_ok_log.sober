@@ -1,0 +1,28 @@
+package main
+
+// domainの本体でprint.Logを使う（受理 — 待たない）
+
+import "std/print"
+import "std/task"
+
+type C struct {
+    n int
+}
+
+type Tick struct {
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            print.Log(Tick{n: st.n})
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

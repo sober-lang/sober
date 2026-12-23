@@ -59,8 +59,16 @@ func loadView(entry string, target string, paths []string, dir string, sobis []S
     return p, err
 }
 
+// 戻りの Program は、読んだ利用者のファイル（.sobi を含む）の中身を持つ（拒否の Program も — 診断の位置を数える）
 @errors(diag.ReadFail, diag.GrammarMismatch, diag.NoPkgDir, diag.Mod, diag.Logs, diag.EmbedReceiver, diag.EmbedPattern, diag.EmbedNoMatch, diag.EmbedRead, diag.EmbedFileUtf8, diag.EmbedTooLarge, diag.PkgName, diag.RefCollide, diag.NotImported, diag.ImportCycle, diag.Noinline, diag.ErrorHoldsError, diag.RecursiveType, diag.ConstExpr, diag.LocalBuiltin, diag.LocalImport, diag.InternalImport, diag.LocalTop, diag.TParamBuiltin, diag.TParamTop, diag.DeclBuiltin, diag.VariantDup, diag.TopDup, diag.Shadow, diag.PureExprStmt, diag.NilCase, diag.LeadingZero, diag.LitRange, diag.Escape, diag.NamedArg, diag.CatchLhs, diag.MultiBind, diag.MutAlias, diag.ForFallible, diag.FnArg, diag.FnOpt, diag.FnCap, diag.Sealed, diag.Identity, diag.PanicLabel, diag.AssertOutsideTest, diag.Layout, diag.TypeDecl, diag.JsonShape, diag.Intrinsic, diag.Par, diag.Cell)
 func loadViewRaw(entry string, target string, paths []string, dir string, sobis []Sobi, sm map[string]string, inf []string) (Program, []ast.Tree, error?) {
+    mut ss := SrcSink{}
+    p, raw, err := loadViewIn(entry, target, paths, dir, sobis, sm, inf, mut ss)
+    return withSrc(p, mut ss), raw, err
+}
+
+@errors(diag.ReadFail, diag.GrammarMismatch, diag.NoPkgDir, diag.Mod, diag.Logs, diag.EmbedReceiver, diag.EmbedPattern, diag.EmbedNoMatch, diag.EmbedRead, diag.EmbedFileUtf8, diag.EmbedTooLarge, diag.PkgName, diag.RefCollide, diag.NotImported, diag.ImportCycle, diag.Noinline, diag.ErrorHoldsError, diag.RecursiveType, diag.ConstExpr, diag.LocalBuiltin, diag.LocalImport, diag.InternalImport, diag.LocalTop, diag.TParamBuiltin, diag.TParamTop, diag.DeclBuiltin, diag.VariantDup, diag.TopDup, diag.Shadow, diag.PureExprStmt, diag.NilCase, diag.LeadingZero, diag.LitRange, diag.Escape, diag.NamedArg, diag.CatchLhs, diag.MultiBind, diag.MutAlias, diag.ForFallible, diag.FnArg, diag.FnOpt, diag.FnCap, diag.Sealed, diag.Identity, diag.PanicLabel, diag.AssertOutsideTest, diag.Layout, diag.TypeDecl, diag.JsonShape, diag.Intrinsic, diag.Par, diag.Cell)
+func loadViewIn(entry string, target string, paths []string, dir string, sobis []Sobi, sm map[string]string, inf []string, ss mut SrcSink) (Program, []ast.Tree, error?) {
     m := Manifest{entry, "", []string{}, "", "", false, []string{}, 0, []string{}, []string{}, NoMod(), []string{}}
     mut trees := mut []ast.Tree{}
     // 生の木（loaderの変換の前 — iface.Emitが原文の形で書く）。treesは変換した木（catchの束縛 — 以降のステージが読む）
@@ -78,7 +86,8 @@ func loadViewRaw(entry string, target string, paths []string, dir string, sobis 
             for q <- iter.Range(0, len(fs)) {
                 fpath = append(fpath, fs[q])
                 fstd = append(fstd, isStd(l))
-                t, perr := parseFileRaw(m, true, sm, fs[q], isStd(l), len(trees))
+                t, src, perr := parseFileRaw(m, true, sm, fs[q], isStd(l), len(trees))
+                srcPut(mut ss, fs[q], isStd(l), src)
                 if perr != nil {
                     return located(freeze(fpath), freeze(fstd)), []ast.Tree{}, perr
                 }
@@ -100,6 +109,7 @@ func loadViewRaw(entry string, target string, paths []string, dir string, sobis 
                 if !sok {
                     return located(freeze(fpath), freeze(fstd)), []ast.Tree{}, diag.ReadFail{at: diag.None()}
                 }
+                srcPut(mut ss, sp, false, SrcKey(src))
                 t, perr := parseSobi(src, len(trees))
                 if perr != nil {
                     return located(freeze(fpath), freeze(fstd)), []ast.Tree{}, perr

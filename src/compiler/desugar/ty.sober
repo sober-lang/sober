@@ -502,16 +502,55 @@ func pointTy(st mut S, t TyRef) TyRef {
     case TRef:
         return tRefOf(mut st, tMutBit(mut st, t), r, pointTy(mut st, tElem(mut st, t)))
     case TMuRs:
-        return tMuRsAt(mut st, t, r)
+        return tMuRsAt(mut st, t, recR(mut st, t, r))
     case TVar:
-        return tVarAt(mut st, t, r)
+        return tVarAt(mut st, t, tvR(mut st, r))
     case TOwn:
         // domain（関数の仮引数・フィールドの型 — 家のregion 0は呼び手空間の上界）: 点の最内へ
         if tyAt(mut st, t).a == OWN_DOM {
-            return mkTy(mut st, TOwn, OWN_DOM, r, tyAt(mut st, t).c, tyAt(mut st, t).d)
+            return domAt(mut st, t, domAnnR(mut st, r))
         }
     }
     return t
+}
+
+// 点の最内 r で書く domain の家の上界: domain を作れるのは囲んでいる task.Run の本体だけなので、いちばん内の task.Run の region（外なら仮引数の 0）で足りる。
+// 点の最内まで下げると、ブロックや関数の外へ渡せる値まで渡せなくなる（domain は写せない）
+func domAnnR(st mut S, r int) int {
+    if st.domHome > 0 {
+        return if st.domHome - 1 < r { st.domHome - 1 } else { r }
+    }
+    return domBound(mut st, r)
+}
+
+// 点の最内rに書く型変数のregion。型変数の値は本体の中で作れないので、いつも呼び手の空間（taskの中ではtaskの床）にある
+func tvR(st mut S, r int) int {
+    return if st.tvOn { minI(st.taskFloor, r) } else { r }
+}
+
+// 再帰型tの値の置き場所を、中のdomainか型変数の値のregionが決めるか（再帰型のregionは1つで、写せない中身に合わせる）
+func recHomed(st mut S, t TyRef) bool {
+    return st.domOn && tyHasDom(mut st, t) || st.tvOn && tyHasVar(mut st, t)
+}
+
+// 点の最内rに書く再帰型tのregion
+func recR(st mut S, t TyRef, r int) int {
+    if !recHomed(mut st, t) {
+        return r
+    }
+    d := if tyHasDom(mut st, t) { domAnnR(mut st, r) } else { 0 }
+    v := if tyHasVar(mut st, t) { tvR(mut st, r) } else { 0 }
+    return maxI(d, v)
+}
+
+// domainの家の上界（点の最内r）
+func domBound(st mut S, r int) int {
+    if st.inlDomFloor > 0 && st.inlDomTf == st.taskFloor && st.inlDomPs == st.parScope1 {
+        return if st.inlDomFloor - 1 < r { st.inlDomFloor - 1 } else { r }
+    }
+    h0 := if st.parScope1 > 0 { st.parScope1 - 1 } else { 0 }
+    h := if h0 < st.taskFloor { st.taskFloor } else { h0 }
+    return if h < r { h } else { r }
 }
 
 // tyClamp は imm の region を k へ締める（Lean の Ty.clampR）
@@ -542,11 +581,66 @@ func tyRelocAll(st mut S, t TyRef, k int) TyRef {
         }
         return tRefOf(mut st, 0, k, tyRelocAll(mut st, tElem(mut st, t), k))
     case TMuRs:
-        return if tyMutFreeD(mut st, muRsBody(mut st, t)) { tMuRsAt(mut st, t, k) } else { t }
+        return if tyMutFreeD(mut st, muRsBody(mut st, t)) { tMuRsAt(mut st, t, recR(mut st, t, k)) } else { t }
     case TVar:
-        return tVarAt(mut st, t, k)
+        return tVarAt(mut st, t, tvR(mut st, k))
     }
     return t
+}
+
+// 型tの中のdomainの家を全部rにする（チャネルのペイロード・domainの状態は、置く先の家を上界に持つ。データのregionは触らない）
+func tyDomAt(st mut S, t TyRef, r int) TyRef {
+    x := tg(mut st, t)
+    switch x {
+    case TOpt:
+        return tOpt(mut st, tyDomAt(mut st, tInner(mut st, t), r))
+    case TUn | TPr:
+        l := tyDomAt(mut st, tLeft(mut st, t), r)
+        return tPair(mut st, x, l, tyDomAt(mut st, tRight(mut st, t), r))
+    case TSl:
+        return tSliceOf(mut st, tMutBit(mut st, t), tRegion(mut st, t), tyDomAt(mut st, tElem(mut st, t), r), tStrBit(mut st, t))
+    case TMp:
+        return tMapOf(mut st, tMutBit(mut st, t), tRegion(mut st, t), tKey(mut st, t), tyDomAt(mut st, tVal(mut st, t), r))
+    case TRef:
+        return tRefOf(mut st, tMutBit(mut st, t), tRegion(mut st, t), tyDomAt(mut st, tElem(mut st, t), r))
+    case TOwn:
+        if tyAt(mut st, t).a == OWN_DOM {
+            return domAt(mut st, t, r)
+        }
+    }
+    return t
+}
+
+// domainの型tの家をrにする。状態の中のdomainの家は、いつもそのdomain自身の家と同じにする（コアの部分型は、状態の中の家を広げない）
+func domAt(st mut S, t TyRef, r int) TyRef {
+    x := tyAt(mut st, t)
+    return mkTy(mut st, TOwn, OWN_DOM, r, int(tyDomAt(mut st, TyRef(x.c), r)), if x.d > 0 { int(tyDomAt(mut st, TyRef(x.d - 1), r)) + 1 } else { x.d })
+}
+
+// 型tの中の、状態がdomainを運ぶdomainの家（無ければ -1）。この家は部分型で動かないので、呼び出しの家（anchor）を合わせる
+func tyFixDomR(st mut S, t TyRef) int {
+    x := tg(mut st, t)
+    return switch x {
+    case TOpt: tyFixDomR(mut st, tInner(mut st, t))
+    case TUn | TPr: maxI(tyFixDomR(mut st, tLeft(mut st, t)), tyFixDomR(mut st, tRight(mut st, t)))
+    case TSl | TRef: tyFixDomR(mut st, tElem(mut st, t))
+    case TMp: tyFixDomR(mut st, tVal(mut st, t))
+    case TOwn: if tyAt(mut st, t).a == OWN_DOM && tyDomR(mut st, TyRef(tyAt(mut st, t).c)) >= 0 { tRegion(mut st, t) } else { -1 }
+    default: -1
+    }
+}
+
+// 型tの中のdomainの家の最も深いもの（無ければ -1）
+func tyDomR(st mut S, t TyRef) int {
+    x := tg(mut st, t)
+    return switch x {
+    case TOpt: tyDomR(mut st, tInner(mut st, t))
+    case TUn | TPr: maxI(tyDomR(mut st, tLeft(mut st, t)), tyDomR(mut st, tRight(mut st, t)))
+    case TSl | TRef: tyDomR(mut st, tElem(mut st, t))
+    case TMp: tyDomR(mut st, tVal(mut st, t))
+    case TOwn: if tyAt(mut st, t).a == OWN_DOM { tRegion(mut st, t) } else { -1 }
+    default: -1
+    }
 }
 
 // domain の型（家の region r）: c = コアの状態の型（mut の器を imm に倒して region を全部 0 へ締めた像 — Lean の dom が梱包して持つ形）・
@@ -652,10 +746,10 @@ func retTy(st mut S, t TyRef) TyRef {
         return tMapOf(mut st, tMutBit(mut st, t), 1, if m { tKey(mut st, t) } else { retTy(mut st, tKey(mut st, t)) }, if m { tVal(mut st, t) } else { retTy(mut st, tVal(mut st, t)) })
     }
     if k == TMuRs {
-        return tMuRsAt(mut st, t, 1)
+        return tMuRsAt(mut st, t, if recHomed(mut st, t) { 0 } else { 1 })
     }
     if k == TVar {
-        return tVarAt(mut st, t, 1)
+        return tVarAt(mut st, t, if st.tvOn { 0 } else { 1 })
     }
     if !wrapsContainer(mut st, t) && !wrapsVar(mut st, t) {
         return t
@@ -780,11 +874,15 @@ func upRegion(st mut S, t TyRef, r int) TyRef {
         i := upRegion(mut st, tInner(mut st, t), r)
         return if i == tInner(mut st, t) { t } else { tOpt(mut st, i) }
     }
-    if k == TMuRs && tyMutFreeD(mut st, muRsBody(mut st, t)) && tyAt(mut st, t).a < r {
-        return tMuRsAt(mut st, t, r)
+    if k == TMuRs && tyMutFreeD(mut st, muRsBody(mut st, t)) && tyAt(mut st, t).a < recR(mut st, t, r) {
+        return tMuRsAt(mut st, t, recR(mut st, t, r))
     }
-    if k == TVar && tRegion(mut st, t) < r {
-        return tVarAt(mut st, t, r)
+    if k == TVar && tRegion(mut st, t) < tvR(mut st, r) {
+        return tVarAt(mut st, t, tvR(mut st, r))
+    }
+    // domainの家は、合流する値の家（分からなければ囲むtask.Runのregion）まで上げる
+    if k == TOwn && tyAt(mut st, t).a == OWN_DOM && tyAt(mut st, t).b < domAnnR(mut st, r) && tyFixDomR(mut st, t) < 0 {
+        return domAt(mut st, t, domAnnR(mut st, r))
     }
     return t
 }
@@ -897,6 +995,7 @@ func regionFree(st mut S, t TyRef) bool {
     k := tg(mut st, t)
     return switch k {
     case TSl | TMp | TRef | TChan | TMuRs: false
+    case TOwn: tyAt(mut st, t).a != OWN_DOM
     case TOpt: regionFree(mut st, tInner(mut st, t))
     case TUn | TPr: regionFree(mut st, tLeft(mut st, t)) && regionFree(mut st, tRight(mut st, t))
     default: true

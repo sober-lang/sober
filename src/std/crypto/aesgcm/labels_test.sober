@@ -1,0 +1,45 @@
+package aesgcm
+
+// 引数の誤りのラベル（鍵の長さ・nonce の長さ・tag より短い暗号文・切片の外）を、返す箇所ごとに1つずつ通す
+
+import "std/iter"
+
+func seq(n int) []byte {
+    mut b := mut []byte{}
+    for i <- iter.Range(0, n) {
+        b = append(b, byte(i))
+    }
+    return freeze(b)
+}
+
+func lab(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case WrongKeyLength{}: "WrongKeyLength"
+    case WrongNonceLength{}: "WrongNonceLength"
+    case Truncated{}: "Truncated"
+    case SliceOutOfRange{}: "SliceOutOfRange"
+    case NoHardware{}: "NoHardware"
+    case TagMismatch{}: "TagMismatch"
+    }
+}
+
+func TestArgLabels() {
+    if !Available() {
+        return
+    }
+    // AES-256 の鍵（32 バイト）は受けない
+    _, e1 := Prepare(seq(32))
+    assert(lab(e1) == "WrongKeyLength")
+    k, e0 := Prepare(seq(16))
+    assert(e0 == nil)
+    _, e2 := SealTo(k, seq(8), []byte{}, seq(4), []byte{}, []byte{})
+    assert(lab(e2) == "WrongNonceLength")
+    _, e3 := OpenAt(k, seq(12), []byte{}, seq(10), 0, 10)
+    assert(lab(e3) == "Truncated")
+    _, e4 := OpenAt(k, seq(12), []byte{}, seq(20), 8, 20)
+    assert(lab(e4) == "SliceOutOfRange")
+    mut d := mut []byte{byte(0), byte(0)}
+    _, e5 := OpenAtInto(k, seq(12), []byte{}, seq(20), 0, 20, mut d, 0)
+    assert(lab(e5) == "SliceOutOfRange")
+}

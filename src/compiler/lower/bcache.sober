@@ -1143,18 +1143,6 @@ func bcCat(f table.Frozen[byte]) []byte {
     return freeze(out)
 }
 
-// 読み込みの時点で世代のディレクトリにファイルのパックがあったか（無ければ、焼き込みからの当たりがあっても、この世代の最初の満杯のビルド —
-// 世代の大きさの上限〔満杯の4倍〕の基準を書く。当たりの有無だけで判定すると、焼き込みから当たるビルドが満杯と数えられず、上限が床のままで
-// 書いた世代を消す）
-func bcHadFile(v BcView) bool {
-    for p <- v.fp {
-        if p != "" {
-            return true
-        }
-    }
-    return false
-}
-
 // 焼き込みのパックを作るビルド（stage2.sh の焼き込みの段が SOBER_BAKE_STD=1 を立てる）は、std と rt の関数・std のファイル・std の package の値だけを
 // 書く（例題自身の値は、配布物を受け取った利用者のプログラムにはほとんど当たらない — report-cold-10）。立っていなければ全部を書く
 func bcBakeStd() bool {
@@ -1233,9 +1221,8 @@ func bcFlush(st mut St) {
             _ = io.WriteStderr(bytes("cache: pkg ${table.Get(mut st.bcCnt, 13)}/${table.Get(mut st.bcCnt, 13) + table.Get(mut st.bcCnt, 14)} read=${st.bx.rb} write=${z[BC_PKG]} drop=${st.bx.drop} leak=${table.Get(mut st.bcCnt, 15)} topmiss=${table.Get(mut st.bcCnt, 16)} tdedge=${table.Get(mut st.bcCnt, 17)} tdfact=${table.Get(mut st.bcCnt, 18)}\n"))
         }
     }
-    hits := table.Get(mut st.bcCnt, 0) + table.Get(mut st.bcCnt, 2) + table.Get(mut st.bcCnt, 4) + table.Get(mut st.bcCnt, 9)
     if ni == 0 {
-        bcAfter(st.bcDir, 0, hits == 0 || !bcHadFile(st.bcv))
+        bcAfter(st.bcDir, 0, false)
         return
     }
     // 値の並び → 索引 → 尾（マーク・索引の長さ・索引の検査和 — 24 B）の順に一時ファイルへ。値のバッチはコピーせずchunkごとに書き足す
@@ -1280,7 +1267,7 @@ func bcFlush(st mut St) {
         return
     }
     _ = os.Rename(tmp, p)
-    bcAfter(st.bcDir, tot, hits == 0 || !bcHadFile(st.bcv))
+    bcAfter(st.bcDir, tot, false)
 }
 
 // ワードwを8 B（LE）でoutへ
@@ -1487,13 +1474,13 @@ func BcParseCheck(v BcView, ps []loader.PcPut) []loader.PcPut {
 }
 
 // check の書く値（ps — 外れの値・pps — parse の外れの木〔BcParseCheck〕）を 1 つのパックにして世代のディレクトリ dir へ（tmp + rename）・
-// 併合と掃除（bcAfter — cold = 当たりが 0）
-func BcWriteD(dir string, ps []loader.PcPut, pps []loader.PcPut, cold bool) {
+// 併合と掃除（bcAfter）
+func BcWriteD(dir string, ps []loader.PcPut, pps []loader.PcPut) {
     if dir == "" {
         return
     }
     if len(ps) == 0 && len(pps) == 0 {
-        bcAfter(dir, 0, cold)
+        bcAfter(dir, 0, true)
         return
     }
     mut out := mut []byte{}
@@ -1525,7 +1512,7 @@ func BcWriteD(dir string, ps []loader.PcPut, pps []loader.PcPut, cold bool) {
         return
     }
     _ = os.Rename(tmp, p)
-    bcAfter(dir, len(out), cold)
+    bcAfter(dir, len(out), true)
 }
 
 // ── α（B1）──
@@ -2593,7 +2580,9 @@ type BcGen struct {
     packs int
     tmp int
     bytes int   // パックの大きさの和（下位のディレクトリを歩いたときは、その中のファイルの大きさも足す）
-    full int
+    full int    // buildの満杯（`.full`）と checkの満杯（`.fullc`）の和（どちらも無ければ -1）
+    fullb int
+    fullc int
 }
 
 // 名前 nb が s で終わるか
@@ -2663,7 +2652,8 @@ func bcGenOf(root string, name string, walk bool) BcGen {
     mut np := 0
     mut nt := 0
     mut nb := 0
-    mut full := -1
+    mut fb := -1
+    mut fc := -1
     es := io.ReadDir(dir) catch []io.DirEntry{}
     for e <- es {
         b := bytes(e.Name)
@@ -2672,9 +2662,14 @@ func bcGenOf(root string, name string, walk bool) BcGen {
         } else if bcEnds(b, ".pack") {
             np += 1
             nb += bcPackSize(dir, b)
-        } else if e.Name == ".full" {
-            fb := io.ReadFile("${dir}/.full") catch []byte{}
-            full = if len(fb) == 8 { binary.Load64(fb, 0) } else { -1 }
+        } else if e.Name == ".full" || e.Name == ".fullc" {
+            x := io.ReadFile("${dir}/${e.Name}") catch []byte{}
+            v := if len(x) == 8 { binary.Load64(x, 0) } else { -1 }
+            if e.Name == ".full" {
+                fb = v
+            } else {
+                fc = v
+            }
         } else if walk {
             switch e.Kind {
             case io.Dir{}:
@@ -2683,7 +2678,8 @@ func bcGenOf(root string, name string, walk bool) BcGen {
             }
         }
     }
-    return BcGen{name: name, mt: mt, packs: np, tmp: nt, bytes: nb, full: full}
+    full := if fb < 0 && fc < 0 { -1 } else { bcPos(fb) + bcPos(fc) }
+    return BcGen{name: name, mt: mt, packs: np, tmp: nt, bytes: nb, full: full, fullb: fb, fullc: fc}
 }
 
 // 根 root の世代の全部（新しい順 — mtime の降順・同じ mtime は名前の順）
@@ -2768,8 +2764,10 @@ func BcInfo(root string, now string) {
 
 // ── 格納場所の併合と掃除 ──
 //
-// buildの終わり（bcFlush）にbcAfterが1回走る: ① 世代のLRUのマーク ② 満杯の記録（`.full` — 当たりが0のbuild〔冷〕が書いた大きさの最大）
-// ③ 世代の中のゴミのしきい値（世代の大きさ > max(満杯 × 4, 床 — SOBER_CACHE_FLOOR MiB・既定64) なら世代ごと捨てる — 次は冷）④ 世代のパックがBC_MERGE個を超えたら1つに
+// buildとcheckの終わり（bcFlush・BcWriteD）にbcAfterが1回走る: ① 世代のLRUのマーク ② 満杯の記録（書き手ごと — buildは`.full`・checkは`.fullc`。
+// 1回の書きの大きさの最大。同じ世代を両方が使うので、片方の満杯だけを基準にすると、もう片方の書きで越えて世代ごと捨てる。当たりの有無は見ない — 焼き込みの
+// 値がある配布のコンパイラでは、最初のbuildにも当たりがあり、当たりの無い書きだけを数えると満杯が記録されない）
+// ③ 世代の中のゴミのしきい値（世代の大きさ > max(両方の満杯の和 × 4, 床 — SOBER_CACHE_FLOOR MiB・既定64) なら世代ごと捨てる — 次は冷）④ 世代のパックがBC_MERGE個を超えたら1つに
 // 併合 ⑤ 根の掃除（世代の数・格納場所の大きさのしきい値・古い一時ファイル・隠した世代の残り）。錠は使わない: 消すのはrenameで隠してから（世代）か、
 // 一覧の後に消えても読み手が外れとして扱うもの（パック — bcLoadは読めないパックを飛ばす）だけ。時刻はファイルシステムの時計（今置いたマークのmtime）
 // と比べる。③ の満杯を「最初の build の大きさ」にしない: 1 つの世代を小さいプログラムが多数共有すると（例題・std の作業）最初の 1 本の 4 倍を
@@ -2779,18 +2777,22 @@ const BC_MERGE = 32
 const BC_TMP_AGE = 600000000000 // 一時ファイルを書きかけの残りとみなす年齢（ns — 10 分。書きは build の終わりの一瞬）
 
 // buildの終わりのマーク・満杯の記録・ゴミのしきい値・併合・掃除（dir = 今の世代のディレクトリ・wrote = このbuildが書いたパックの大きさ・
-// cold = 当たりが 0 だったか）
-func bcAfter(dir string, wrote int, cold bool) {
+// check = 書き手がcheckか）
+func bcAfter(dir string, wrote int, check bool) {
     bcTouch(dir)
     root, gen := bcSplit(dir)
     if root == "" {
         return
     }
     g := bcGenOf(root, gen, false)
-    if cold && wrote > g.full {
-        bcSetFull(dir, wrote)
+    own := if check { g.fullc } else { g.fullb }
+    up := wrote > own
+    if up {
+        bcSetFull(dir, wrote, check)
     }
-    full := if cold && wrote > g.full { wrote } else { g.full }
+    fb := if up && !check { wrote } else { g.fullb }
+    fc := if up && check { wrote } else { g.fullc }
+    full := bcPos(fb) + bcPos(fc)
     fl := bcGenFloor()
     lim := if 4 * full > fl { 4 * full } else { fl }
     if g.bytes > lim {
@@ -2818,15 +2820,15 @@ func bcSplit(dir string) (string, string) {
     return r, n
 }
 
-// 最初の満杯の大きさ n を世代の `.full` に書く（8 B・tmp + rename）
-func bcSetFull(dir string, n int) {
+// 満杯の大きさ n を世代の `.full`（build）か `.fullc`（check）に書く（8 B・tmp + rename）
+func bcSetFull(dir string, n int, check bool) {
     mut b := mut []byte{}
     bcLe(mut b, n)
     tmp := "${dir}/${TmpTag()}.full.tmp"
     if io.WriteFile(tmp, freeze(b)) != nil {
         return
     }
-    _ = os.Rename(tmp, "${dir}/.full")
+    _ = os.Rename(tmp, if check { "${dir}/.fullc" } else { "${dir}/.full" })
 }
 
 // ファイルシステムの時計の今（世代のディレクトリのマーク `.used` のmtime — bcTouchの直後に読む。読めなければ0 = 年齢で消さない）
@@ -3062,4 +3064,9 @@ func BcGc(root string, now string) {
     d := bcGc(root, now, true)
     println("cache: gc dropped ${d} generation(s)")
     BcInfo(root, now)
+}
+
+// 負なら0（満杯の記録が無い書き手を和に入れない）
+func bcPos(x int) int {
+    return if x < 0 { 0 } else { x }
 }

@@ -18,7 +18,7 @@ func main() int {
     })
     e := net.Listen("127.0.0.1:0", (l) => {
         _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
-        _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), proto: http.server.H2))
+        _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, rs, proto: http.server.H2))
     })
     return if e != nil { 1 } else { 0 }
 }

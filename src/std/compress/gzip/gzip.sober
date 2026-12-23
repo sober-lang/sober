@@ -70,16 +70,22 @@ func member(z []byte, data []byte, level int) []byte {
     return freeze(out)
 }
 
-// Decodeの入力のgzipの包みが違う（IDが1f 8bでない・CMが8でない・FLGの予約ビット・頭のフィールドの途中で尽きた・FHCRCの不一致・
-// 末尾の CRC-32 / 長さ〔ISIZE〕が中身と合わない・メンバの後に余りのバイト）。中身の DEFLATE の誤りは compress.flate.Bad
-type Bad error
+// Decodeの入力のgzipヘッダの形が違う（IDが1f 8bでない・CMが8でない・FLGの予約ビット・ヘッダのフィールドの途中で尽きた・FHCRCの不一致・メンバの後に余りのバイト）。
+// 中身の DEFLATE の誤りは compress.flate のラベル
+type MalformedHeader error
+
+// メンバの末尾の 8 バイト（CRC-32 と ISIZE）が足りない（切り詰め）
+type Truncated error
+
+// 末尾の CRC-32 か長さ（ISIZE）が、復号した中身と合わない（転送や保存の途中で壊れた）
+type ChecksumMismatch error
 
 // gzip（RFC 1952）の data を復号したバイト列（Encode の対）。メンバが続いていれば全部を繋ぐ（RFC 1952 2.2 — gzip(1)・Go と同じ）。
 // 頭の FNAME・FCOMMENT・FEXTRA は読み飛ばし、FHCRC は照合する。各メンバの CRC-32 と長さ（mod 2^32）を照合する。maxSize は全メンバの出力の合計の上限
 // （compress.flate.Decode と同じ — 越えたら compress.flate.TooLarge・省略 = 上限なし。信頼できない入力には必ず渡す）:
 //
 //     body := compress.gzip.Decode(r.body, maxSize: 1 << 20)?   // Content-Encoding: gzipのリクエストの本文
-@errors(Bad, compress.flate.Bad, compress.flate.TooLarge)
+@errors(MalformedHeader, Truncated, ChecksumMismatch, compress.flate.Malformed, compress.flate.Truncated, compress.flate.TooLarge)
 @effects(!io, !block, !nondet)
 func Decode(data []byte, maxSize int?) ([]byte, error?) {
     lim := if maxSize != nil { maxSize } else { -1 }
@@ -89,21 +95,24 @@ func Decode(data []byte, maxSize int?) ([]byte, error?) {
     while p < len(data) || p == 0 {
         h := header(data, p)
         if h < 0 {
-            return []byte{}, Bad{}
+            return []byte{}, MalformedHeader{}
         }
         rest := if lim < 0 { 0 - 1 } else { lim - len(out) }
         body, q, st := internal.inflate.At(data, h, rest)
         if st == internal.inflate.Large {
             return []byte{}, compress.flate.TooLarge{}
         }
+        if st == internal.inflate.Short {
+            return []byte{}, compress.flate.Truncated{}
+        }
         if st != internal.inflate.Ok {
-            return []byte{}, compress.flate.Bad{}
+            return []byte{}, compress.flate.Malformed{}
         }
         if q + 8 > len(data) {
-            return []byte{}, Bad{}
+            return []byte{}, Truncated{}
         }
         if le32(data, q) != hash.crc32.Sum(body) || le32(data, q + 4) != (len(body) & 0xffffffff) {
-            return []byte{}, Bad{}
+            return []byte{}, ChecksumMismatch{}
         }
         for i <- iter.Range(0, len(body)) {
             out = append(out, body[i])

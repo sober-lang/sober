@@ -103,7 +103,8 @@ func route(r http.server.Request) http.server.Response {
 func main() {
     e := net.Listen("127.0.0.1:0", (l) => {
         _ = io.WriteStdout(bytes("ready ${net.Port(l)}\n"))
-        _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route))
+        table := http.server.NewTable(handler: route)
+        _ = net.Serve(l, (c net.Conn) => http.server.ServeConn(c, table))
     })
     if e != nil {
         println("listen failed")

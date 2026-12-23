@@ -1,0 +1,18 @@
+package pem
+
+func pmLab(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case MissingEnd{label}: "MissingEnd ${label}"
+    case MalformedBase64{}: "MalformedBase64"
+    }
+}
+
+func TestLabels() {
+    _, e1 := Parse("-----BEGIN THING-----\nAAAA\n")
+    assert(pmLab(e1) == "MissingEnd THING")
+    _, e2 := Parse("-----BEGIN THING-----\n!!!!\n-----END THING-----\n")
+    assert(pmLab(e2) == "MalformedBase64")
+    bs, e3 := Parse("-----BEGIN THING-----\nAAAA\n-----END THING-----\n")
+    assert(e3 == nil && len(bs) == 1)
+}

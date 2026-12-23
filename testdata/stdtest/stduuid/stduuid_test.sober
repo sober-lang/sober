@@ -27,13 +27,15 @@ func TestParseRejects() {
     bad := []string{"", "919108f7-52d1-4320-9bac-f847db4148a", "919108f7-52d1-4320-9bac-f847db4148a80", "919108f7052d1-4320-9bac-f847db4148a8",
         "919108f7-52d1-4320-9bac+f847db4148a8", "919108g7-52d1-4320-9bac-f847db4148a8", "{919108f7-52d1-4320-9bac-f847db4148a}",
         "919108f752d143209bacf847db4148a8"}
+    // Malformed の pos = 合わない最初の文字（長さが違えば入力の長さ）
+    want := []int{0, 35, 37, 8, 23, 6, 37, 32}
     for i <- iter.Range(0, len(bad)) {
         _, e := uuid.Parse(bad[i])
-        bad1 := switch e {
-        case nil: false
-        case uuid.Bad{}: true
+        at := switch e {
+        case nil: 0 - 1
+        case uuid.Malformed{pos}: pos
         }
-        assert(bad1)
+        assert(at == want[i])
     }
 }
 

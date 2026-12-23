@@ -1,5 +1,5 @@
-@@full	da3c8457bef8915e	4311	143625
-@head	3f274ed25d285f1e	17	1164
+@@full	e74dd2cc8ba242fc	5618	176889
+@head	8f51d42990608b61	20	1328
 const pairs	7fe9d8a862abe5f9	1	251
 func Byte	495d547d5e406f19	14	594
 func Finish	1d49ca24e5a2ef20	11	478
@@ -7,11 +7,16 @@ func Float	7319b33ca893c8aa	31	1122
 func Grow	3463874aeaa48ebe	9	441
 func Int	a8201f6e952dcf6f	272	8613
 func IntSize	4fc22ea8eadfb712	16	570
+func Pair	b836a9e32b272740	13	500
 func Put	526ff8df18d65525	37	1302
 func Put2	51b22d1a2be1fd86	47	1640
+func Put2U	b63836d6ac2220a9	27	1058
 func Put3	6e8f430f7d029b52	57	1975
-func Str	3e2b2c425c2cb9b7	86	2826
-func intSlow	2e0e162de43e40cd	16	665
+func Put3U	28d286c1ae5d35c6	37	1393
+func PutU	bccb55d2316ed942	17	721
+func Room	559255a99a83210b	26	956
+func Str	a4b51554c4c224fc	70	2316
+func intSlow	cf0ae4c1924ede20	121	3948
 func overflow	a0ef73e13aed3e1c	8	457
 func raw	533fc82ee34ad57e	52	1766
 func word	b665a305f50790ea	31	1107

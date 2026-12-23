@@ -20,23 +20,25 @@ func Format(b []byte) string {
     return bytesToString(freeze(out))
 }
 
-// Parse の入力が 16 進の綴りでない（奇数の長さ・0-9 a-f A-F 以外の文字）
-type Bad error
+// Parse の入力が 16 進の綴りでない（奇数の長さ・0-9 a-f A-F 以外の文字）。pos = 16 進でない最初の文字の位置（奇数の長さは入力の長さ）
+type Malformed error {
+    pos int
+}
 
 // 16 進の綴り s のバイト列（大文字・小文字とも受ける — 暗号のテストベクタの読み）
-@errors(Bad)
+@errors(Malformed)
 @effects()
 func Parse(s string) ([]byte, error?) {
     b := bytes(s)
     if len(b) % 2 != 0 {
-        return []byte{}, Bad{}
+        return []byte{}, Malformed{pos: len(b)}
     }
     mut out := mut []byte{}
     for i <- iter.Range(0, len(b) / 2) {
         hi := nib(int(b[2 * i]))
         lo := nib(int(b[2 * i + 1]))
         if hi < 0 || lo < 0 {
-            return []byte{}, Bad{}
+            return []byte{}, Malformed{pos: if hi < 0 { 2 * i } else { 2 * i + 1 }}
         }
         out = append(out, byte(hi * 16 + lo))
     }

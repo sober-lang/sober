@@ -1,0 +1,11 @@
+@@full	81b4bcd0ee36a77f	1671	59053
+@head	eb7f0e7549a0a385	0	63
+func add	c722a917a858f8bf	18	762
+func main	f3e034d1a54955cb	197	6274
+func open	12d03b7f1bb21c7d	14	715
+func pick	e927dce4459628f4	17	736
+type Count	aab917c0b09d49df	2	112
+type Handler	e7fe719dde7828d3	3	164
+type Make	4d902564a6df69f7	3	165
+type Pick	456973a6716af62a	3	214
+type Route	08074654e68eaeef	2	116

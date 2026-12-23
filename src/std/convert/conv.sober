@@ -23,8 +23,10 @@ func FormatFixed(f float, prec int) string {
     return internal.floatfmt.FormatFixed(math.Bits(f), prec)
 }
 
-// ParseFloat の構文の違い（10 進の数字・小数点・指数、または inf / infinity / nan でない）
-type BadFloat error {
+// ParseFloat の綴りが受ける形でない（10 進の数字・小数点・指数、または inf / infinity / nan でない）。pos = 合わない最初の位置
+// （数字が 1 つも無い・指数の数字が無いときはその位置・inf / nan の綴りの誤りは単語の先頭）
+type MalformedFloat error {
+    pos int
 }
 
 // ParseFloat の溢れ（値は ±Inf — Go の ErrRange と同じ）
@@ -33,7 +35,7 @@ type FloatOutOfRange error {
 
 // s の値（10 進の正確な値を 1 回だけ最近接・偶数へ丸める — 浮動小数のリテラルと同じ算法。0 に丸まる小さい値は誤りでない）。
 // 受ける形は [+-]? 数字の列（小数点 1 つ・指数 e / E [+-] 数字）か inf / infinity（符号可）/ nan（大文字小文字を問わない）。16 進・_ は受けない
-@errors(BadFloat, FloatOutOfRange)
+@errors(MalformedFloat, FloatOutOfRange)
 @effects()
 func ParseFloat(s string) (float, error?) {
     // Clingerの高速パス: 仮数 ≤ 2^53・|10の指数| ≤ 22なら仮数も10の累乗もbinary64で正確 → 乗除1回の丸め1回で正しく丸まる（外れは多倍長へ）
@@ -49,7 +51,7 @@ func ParseFloat(s string) (float, error?) {
         case internal.floatfmt.OutOfRange{}: false
         }
         if syntax {
-            return 0.0, BadFloat{}
+            return 0.0, MalformedFloat{pos: floatMalformedAt(bytes(s))}
         }
         return sysFFromBits(bits), FloatOutOfRange{}
     }
@@ -128,8 +130,9 @@ func fastFloat(b []byte) (bool, float) {
     return true, if neg { -f } else { f }
 }
 
-// ParseInt の構文の違い（[+-]? と 10 進の数字の列でない — 空・空白・_・16 進は受けない）
-type BadInt error {
+// ParseInt の綴りが受ける形でない（[+-]? と 10 進の数字の列でない — 空・空白・_・16 進は受けない）。pos = 数字でない最初の文字（空か符号だけなら入力の長さ）
+type MalformedInt error {
+    pos int
 }
 
 // ParseInt の溢れ（int〔64 ビット〕の範囲の外 — Go の ErrRange と同じ。値は 0）
@@ -137,14 +140,14 @@ type IntOutOfRange error {
 }
 
 // s の 10 進の値（Go の strconv.Atoi と同じ受け方 — `[+-]? 数字+`）
-@errors(BadInt, IntOutOfRange)
+@errors(MalformedInt, IntOutOfRange)
 @effects()
 func ParseInt(s string) (int, error?) {
     b := bytes(s)
     neg := len(b) > 0 && b[0] == '-'
     mut i := if len(b) > 0 && (b[0] == '-' || b[0] == '+') { 1 } else { 0 }
     if i == len(b) {
-        return 0, BadInt{}
+        return 0, MalformedInt{pos: len(b)}
     }
     // 負の側で積む（最小値 -2^63 が表せる）。/ は 0 へ切り捨て = 負の数の切り上げなので、v < (最小 + d) / 10 なら v * 10 - d が溢れる
     mut v := 0
@@ -153,7 +156,7 @@ func ParseInt(s string) (int, error?) {
         while i < len(b) {
             c := b[i]
             if c < '0' || c > '9' {
-                return 0, BadInt{}
+                return 0, MalformedInt{pos: i}
             }
             v = v * 10 - (int(c) - 48)
             i += 1
@@ -162,7 +165,7 @@ func ParseInt(s string) (int, error?) {
         while i < len(b) {
             c := b[i]
             if c < '0' || c > '9' {
-                return 0, BadInt{}
+                return 0, MalformedInt{pos: i}
             }
             d := int(c) - 48
             if v < (-9223372036854775807 - 1 + d) / 10 {
@@ -251,13 +254,13 @@ func decWord(n int) (int, int) {
 @intrinsic("bstore64")
 func sysStore64(b []byte, i int, v int) int
 
-// ParseBool の構文の違い（受ける綴りの外 — Go の strconv.ErrSyntax と同じ）
-type BadBool error {
+// ParseBool の綴りが受ける綴りの外（Go の strconv.ErrSyntax と同じ）
+type MalformedBool error {
 }
 
 // s の真偽（Go の strconv.ParseBool と同じ受け方 — 真 = "1" "t" "T" "TRUE" "true" "True"・偽 = "0" "f" "F" "FALSE" "false" "False"。
-// 他の綴り〔"yes"・"on"・"tRUE"・前後の空白〕は BadBool。値は false）
-@errors(BadBool)
+// 他の綴り〔"yes"・"on"・"tRUE"・前後の空白〕は MalformedBool。値は false）
+@errors(MalformedBool)
 @effects()
 func ParseBool(s string) (bool, error?) {
     if s == "1" || s == "t" || s == "T" || s == "TRUE" || s == "true" || s == "True" {
@@ -266,11 +269,52 @@ func ParseBool(s string) (bool, error?) {
     if s == "0" || s == "f" || s == "F" || s == "FALSE" || s == "false" || s == "False" {
         return false, nil
     }
-    return false, BadBool{}
+    return false, MalformedBool{}
 }
 
 // b の綴り "true" / "false"（Go の strconv.FormatBool と同じ — ParseBool の対・補間 `${b}` と同じ綴り）
 @effects()
 func FormatBool(b bool) string {
     return if b { "true" } else { "false" }
+}
+
+// ParseFloat が構文の誤りを返した b の、受ける形に合わない最初の位置（MalformedFloat の pos）
+func floatMalformedAt(b []byte) int {
+    mut i := 0
+    if i < len(b) && (b[i] == '+' || b[i] == '-') {
+        i += 1
+    }
+    if i < len(b) && (b[i] == 'i' || b[i] == 'I' || b[i] == 'n' || b[i] == 'N') {
+        return i
+    }
+    mut nd := 0
+    while i < len(b) && b[i] >= '0' && b[i] <= '9' {
+        i += 1
+        nd += 1
+    }
+    if i < len(b) && b[i] == '.' {
+        i += 1
+        while i < len(b) && b[i] >= '0' && b[i] <= '9' {
+            i += 1
+            nd += 1
+        }
+    }
+    if nd == 0 {
+        return i
+    }
+    if i < len(b) && (b[i] == 'e' || b[i] == 'E') {
+        i += 1
+        if i < len(b) && (b[i] == '+' || b[i] == '-') {
+            i += 1
+        }
+        mut ne := 0
+        while i < len(b) && b[i] >= '0' && b[i] <= '9' {
+            i += 1
+            ne += 1
+        }
+        if ne == 0 {
+            return i
+        }
+    }
+    return i
 }

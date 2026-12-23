@@ -50,12 +50,12 @@ func list(c pg.Conn, limit int) error? {
     return nil
 }
 
-// サーバの誤りは Server（code = SQLSTATE）— 接続はそのまま使える
+// サーバの誤りは ErrorResponse（code = SQLSTATE）— 接続はそのまま使える
 func duplicate(c pg.Conn) {
     _, e := pg.Exec(c, "insert into item (id, name, price) values (3, 'dup', 1)")
     switch e {
     case nil: println("inserted?")
-    case pg.Server{code, message, detail, constraint, hint}: println("server error ${code} on ${constraint}")
+    case pg.ErrorResponse{code, message, detail, constraint, hint}: println("server error ${code} on ${constraint}")
     default: println("other error")
     }
     n := pg.Exec(c, "select 1") catch -1
@@ -76,10 +76,12 @@ func shop(c pg.Conn) {
 }
 
 func main() int {
-    e, err := env.Load(Vars)
-    if err != nil {
+    e := switch env.Load(Vars) {
+    case v, nil: v
+    case _, err: {
         _ = io.WriteStdout(bytes(env.Format(err)))
         return 1
+    }
     }
     oe := pg.Open(env.Str(e, Url), shop, policy: policyOf(e))
     if oe != nil {

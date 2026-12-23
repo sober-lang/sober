@@ -1,8 +1,11 @@
-@@full	ef92919092b8c3c5	12126	378394
+@@full	31ac0a036dba1530	11162	335343
 @head	e4f59f3dad8aa813	0	638
+func baseline	11c68fb77631ad93	48	1676
 func chunked	f3e4b83ae137ce2b	134	4713
+func delay	7e6e066899d47c44	25	956
 func dpath	f73e2675fd904859	16	590
 func dup	8abc889e98cd157d	27	1428
+func echo	7a774bd52a990f0d	8	529
 func gateWait	4706514eb7fe0a4a	55	1868
 func genBytes	529f84a170f26b1c	69	2328
 func genChunks	8088b91e43bf1b13	94	3237
@@ -14,12 +17,11 @@ func login	31709984a07b59ef	14	839
 func main	feeadad1a2ad1ff5	33	1038
 func me	ca5af851bf54f50c	24	908
 func num	ee114ef3835d5aff	25	828
-func plain	62ae43915582156c	102	3751
-func route	c24cd177ffe2efcd	333	11523
-func run	f7f9dbdabdaea1f7	168	5609
+func plain	f5a4bfca341639db	86	3052
+func routes	699adb7540c88d0e	155	7808
+func run	0c91521ae3eefec8	127	4264
 func sendFile	37b571074ad560c5	41	1456
-func serveTls	a18eec03c03f3c7a	27	1180
-func serveTlsConn	e08fbc5ca92a0ccd	58	2351
+func serveTls	f44b136e04ca4faa	25	1120
 func sharedRoutes	79c71e5bcde73826	57	2621
 func slow	c8ba218832b8f7f0	21	990
 func slowBody	bf2d18bb7d5cd996	33	1151

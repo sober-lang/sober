@@ -365,13 +365,13 @@ func kpush(xs mut []int, sp int, v int) int {
 // （関数表の添字で [関数, n, k…] の並び — desugar.DefRng.kinds の形）
 @errors(diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.TypeMismatch, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.NonExhaustive, diag.ImmWrite, diag.FieldType, diag.FnArg, diag.FnCap, diag.Cell, diag.Par)
 func KindsGen(p loader.Program, excl []int, only int, trust bool) ([]int, error?) {
-    return KindsGenP(p, excl, only, trust, desugar.EmptyPlan())
+    return kindsGenR(p, excl, only, trust, desugar.GenRng(desugar.EmptyPlan()), KG_FN)
 }
 
-// KindsGen の、親の計画 plan の参照の辺で表層型検査を総称関数から届く関数に絞る版（区間の並列の check の親）
+// KindsGen の、親の計画 plan の参照の辺で表層型検査を総称関数から届く関数に絞り、親が求めた env の形 sh を読む版（区間の並列の check の親）
 @errors(diag.CoreFragment, diag.UnknownName, diag.Malformed, diag.TypeMismatch, diag.PrintArg, diag.LenString, diag.UntypedNil, diag.NonExhaustive, diag.ImmWrite, diag.FieldType, diag.FnArg, diag.FnCap, diag.Cell, diag.Par)
-func KindsGenP(p loader.Program, excl []int, only int, trust bool, plan desugar.DefPlan) ([]int, error?) {
-    return kindsGenR(p, excl, only, trust, desugar.GenRng(plan), KG_FN)
+func KindsGenP(p loader.Program, excl []int, only int, trust bool, plan desugar.DefPlan, sh []int) ([]int, error?) {
+    return kindsGenR(p, excl, only, trust, desugar.WithShapes(desugar.GenRng(plan), sh), KG_FN)
 }
 
 // KindsGen の、呼び手（build の lower）が同じ Program で型付けた店 fz を受け取る版（表層型検査器を走らせない）

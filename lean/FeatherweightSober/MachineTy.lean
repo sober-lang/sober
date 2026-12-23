@@ -119,7 +119,7 @@ inductive StackTy (Δ : Defs) (Ξ : ChanTy) (Ψ : StoreTy) (b : Nat) : Stack →
       StackTy Δ Ξ Ψ b (.regionKR t :: S) Λ (d + 1) tB tf
   /-- 境界コピー式（M3）: 穴は値の型 tE、下の S は写した型 t（region k 以下）を受ける -/
   | copyK {S d k tE t tf} :
-      k < d → Ty.jumpRel b k tE t = true → t.regionsBelow (k + 1) = true → t.chanFree = true → StackTy Δ Ξ Ψ b S Λ d t tf →
+      k < d → Ty.jumpRel b k tE t = true → t.regionsBelow (k + 1) = true → t.argFree = true → StackTy Δ Ξ Ψ b S Λ d t tf →
       StackTy Δ Ξ Ψ b (.copyK k t :: S) Λ d tE tf
   | sendL {S d e rc t tf} :
       HasType Δ Ξ (Ψ.take d) b b d [] Λ e t → StackTy Δ Ξ Ψ b S Λ d .unit tf →
@@ -353,18 +353,18 @@ inductive StackTy (Δ : Defs) (Ξ : ChanTy) (Ψ : StoreTy) (b : Nat) : Stack →
       StackTy Δ Ξ Ψ b (.sendR c :: S) Λ d te tf
   /-- 受信: 受けた値は今の最内の region（d - 1）へ写る（P3b-4b） -/
   | recvKE {S d r t tf} :
-      t.mutFree = true → t.chanFree = true → StackTy Δ Ξ Ψ b S Λ d (.opt (t.relocR (d - 1))) tf →
+      t.mutFree = true → t.payFree = true → StackTy Δ Ξ Ψ b S Λ d (.opt (t.relocD (d - 1))) tf →
       StackTy Δ Ξ Ψ b (.recvK :: S) Λ d (.own .rx r t) tf
   /-- close（P3b-4 ③） -/
   | closeKE {S d r t tf} :
       StackTy Δ Ξ Ψ b S Λ d .unit tf → StackTy Δ Ξ Ψ b (.closeK :: S) Λ d (.own .tx r t) tf
   /-- domain の作成の初期値の評価中 -/
   | dnewKE {S d r t te tf} :
-      b ≤ r → r < d → Ty.payOk te t = true →
+      b ≤ r → r < d → Ty.payOk te t = true → t.homesBelow (r + 1) = true →
       StackTy Δ Ξ Ψ b S Λ d (.dom r t) tf → StackTy Δ Ξ Ψ b (.dnewK r t :: S) Λ d te tf
   /-- domain に入る: 状態は今の最内の region（d - 1）へ写る -/
   | denterKE {S d rc t tf} :
-      b < d → t.mutFree = true → t.chanFree = true → StackTy Δ Ξ Ψ b S Λ d (t.relocR (d - 1)) tf →
+      b < d → t.mutFree = true → t.payFree = true → StackTy Δ Ξ Ψ b S Λ d (t.relocD (d - 1)) tf →
       StackTy Δ Ξ Ψ b (.denterK t :: S) Λ d (.dom rc t) tf
   /-- domain から出る: 出口の 2 フレーム（送信と同じ形） -/
   | dexitLE {S d v rc t te tf} :
@@ -570,8 +570,9 @@ structure HeapOk (Δ : Defs) (Ξ : ChanTy) (b : Nat) (Ψ : StoreTy) (H : Heap) :
 
 /-- 梱包したペイロードの型付け（P3b-4b）: 歩いた型は t で、セル列は 1 region の小さなヒープ（共有境界 0・型環境は空）として型付き、
 値はその世界（深さ 1）で t に型付く — どの task の世界へも xfer で写せる -/
-def PktOk (Δ : Defs) (t : Ty) (w : Pkt) : Prop :=
-  w.ty = t ∧ ∃ σ, HeapOk Δ ∅ 0 [σ] [w.cs] ∧ Value w.v ∧ HasType Δ ∅ [σ] 0 0 1 [] [] w.v t
+def PktOk (Δ : Defs) (D : List (EpKey × Ty)) (t : Ty) (w : Pkt) : Prop :=
+  w.ty = t ∧ ∃ σ, HeapOk Δ { dom := D } 0 (List.replicate w.lv [] ++ [σ]) w.hs ∧ Value w.v ∧
+    HasType Δ { dom := D } (List.replicate w.lv [] ++ [σ]) 0 0 (w.lv + 1) [] [] w.v (t.relocD w.lv)
 
 /-- チャネルストアの型付け: 長さが Ξ と一致し、エントリ (Ψc, t) のペイロード型は
 regionsBelow rc（rc = Ψc.length）かつ mutFree、待機中の値はすべて
@@ -591,12 +592,12 @@ structure ChanOk (Δ : Defs) (Ξ : ChanTy) (K : ChanSt) : Prop where
   /-- ペイロード型は region を全部 0 へ締めた形（relocR 0 で不動）で imm・chan なし・項目の型と一致し、待機中の梱包は型付く
   （P3b-4b — 旧 P1 は loc-free の値を空の世界で） -/
   eptyped : ∀ (k : EpKey) (t : Ty) (ent : EpEnt), Ξ.ep.lookup k = some t → K.ep k = some ent →
-    t.relocR 0 = t ∧ t.mutFree = true ∧ t.chanFree = true ∧ ent.ty = t ∧ ∀ w ∈ ent.q, PktOk Δ (.opt t) w
+    t.relocR 0 = t ∧ t.mutFree = true ∧ t.payFree = true ∧ ent.ty = t ∧ ∀ w ∈ ent.q, PktOk Δ Ξ.dom (.opt t) w
   /-- domain: 型の表 Ξ.dom の鍵は機械の表 K.dom にある -/
   domdom : ∀ (k : EpKey) (t : Ty), Ξ.dom.lookup k = some t → ∃ de, K.dom k = some de
   /-- 状態の型は region を全部 0 へ締めた形で imm・chan なし・項目の型と一致し、状態の梱包は型付く -/
   domtyped : ∀ (k : EpKey) (t : Ty) (de : DomEnt), Ξ.dom.lookup k = some t → K.dom k = some de →
-    t.relocR 0 = t ∧ t.mutFree = true ∧ t.chanFree = true ∧ de.ty = t ∧ PktOk Δ t de.st
+    t.relocR 0 = t ∧ t.mutFree = true ∧ t.payFree = true ∧ de.ty = t ∧ PktOk Δ Ξ.dom t de.st
 
 /-- 機械状態の型付け。b は世界の共有境界（メインは 0、タスクは spawn 時の親の深さ）。
 焦点は深さ Ψ.length（= 生きている region 数）で全 Ψ を見る。
@@ -837,7 +838,7 @@ theorem StackTy.mono {Δ : Defs} {Ξ : ChanTy} {Ψ Ψ' : StoreTy} {b : Nat} {S d
     exact .sendRE hv (h1.store_mono (hle _ (Nat.le_refl _)) (storePre_of_take_eq (take_pre_take hpre hS.le_depth))) hp (ih hle)
   | recvKE hm hc _ ih => exact .recvKE hm hc (ih hle)
   | closeKE _ ih => exact .closeKE (ih hle)
-  | dnewKE h1 h2 hp _ ih => exact .dnewKE h1 h2 hp (ih hle)
+  | dnewKE h1 h2 hp hh _ ih => exact .dnewKE h1 h2 hp hh (ih hle)
   | denterKE hbd hm hc _ ih => exact .denterKE hbd hm hc (ih hle)
   | dexitLE h1 hp hS ih =>
     exact .dexitLE (h1.store_mono (hle _ (Nat.le_refl _)) (storePre_of_take_eq (take_pre_take hpre hS.le_depth))) hp (ih hle)
@@ -939,7 +940,7 @@ theorem StackTy.chan_mono {Δ : Defs} {Ξ Ξ' : ChanTy} {Ψ : StoreTy} {b : Nat}
   | sendRE hv h1 hp _ ih => exact .sendRE hv (h1.chan_mono hle) hp ih
   | recvKE hm hc _ ih => exact .recvKE hm hc ih
   | closeKE _ ih => exact .closeKE ih
-  | dnewKE h1 h2 hp _ ih => exact .dnewKE h1 h2 hp ih
+  | dnewKE h1 h2 hp hh _ ih => exact .dnewKE h1 h2 hp hh ih
   | denterKE hbd hm hc _ ih => exact .denterKE hbd hm hc ih
   | dexitLE h1 hp _ ih => exact .dexitLE (h1.chan_mono hle) hp ih
   | dexitRE hv h1 hp _ ih => exact .dexitRE hv (h1.chan_mono hle) hp ih
@@ -2241,13 +2242,20 @@ theorem lookup_cons_ne {k k' : EpKey} {t : Ty} {l : List (EpKey × Ty)} (h : k' 
   · rename_i heq; exact absurd (beq_iff_eq.mp heq) h
   · rfl
 
+/-- 梱包の型付けは domain の表が伸びても保たれる -/
+theorem PktOk.mono {Δ : Defs} {D D' : List (EpKey × Ty)} {t : Ty} {w : Pkt}
+    (hle : ∀ (k : EpKey) (t : Ty), D.lookup k = some t → D'.lookup k = some t) (h : PktOk Δ D t w) : PktOk Δ D' t w := by
+  have hl : ChanLE { dom := D } { dom := D' } := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, hle⟩
+  obtain ⟨h1, σ, h2, h3, h4⟩ := h
+  exact ⟨h1, σ, heapOk_chan_mono hl h2, h3, h4.chan_mono hl⟩
+
 theorem lookup_cons_self {k : EpKey} {t : Ty} {l : List (EpKey × Ty)} : ((k, t) :: l).lookup k = some t := by
   have h : (k == k) = true := beq_iff_eq.mpr rfl
   simp only [List.lookup, h]
 
 /-- 端点のチャネルの生成（段 6 P1）: 新しい鍵（機械の表に無い — 型の表にも無い）にペイロード型 t の空の項目を足す -/
 theorem chanOk_epNew {Δ : Defs} {Ξ : ChanTy} {K : ChanSt} {k : EpKey} {t : Ty} (ent : EpEnt)
-    (hC : ChanOk Δ Ξ K) (hk : K.ep k = none) (hcan : t.relocR 0 = t) (hmf : t.mutFree = true) (hcf : t.chanFree = true)
+    (hC : ChanOk Δ Ξ K) (hk : K.ep k = none) (hcan : t.relocR 0 = t) (hmf : t.mutFree = true) (hcf : t.payFree = true)
     (hty : ent.ty = t) (hq : ent.q = []) :
     ChanOk Δ { Ξ with ep := (k, t) :: Ξ.ep } (K.setEp k ent) := by
   have hfresh : Ξ.ep.lookup k = none := by
@@ -2293,7 +2301,7 @@ theorem chanOk_epNew {Δ : Defs} {Ξ : ChanTy} {K : ChanSt} {k : EpKey} {t : Ty}
 /-- 端点のチャネルの項目の書き換え（送信・受信・持ち主の書き換え）: 待機中の値が型付いたままなら保たれる -/
 theorem chanOk_epSet {Δ : Defs} {Ξ : ChanTy} {K : ChanSt} {k : EpKey} {ent ent' : EpEnt}
     (hC : ChanOk Δ Ξ K) (hk : K.ep k = some ent) (hty : ent'.ty = ent.ty)
-    (hq : ∀ t, Ξ.ep.lookup k = some t → ∀ w ∈ ent'.q, PktOk Δ (.opt t) w) :
+    (hq : ∀ t, Ξ.ep.lookup k = some t → ∀ w ∈ ent'.q, PktOk Δ Ξ.dom (.opt t) w) :
     ChanOk Δ Ξ (K.setEp k ent') := by
   refine ⟨hC.len, hC.wf, hC.typed, ?_, ?_, ?_, hC.domdom, hC.domtyped⟩
   · intro k' t' h
@@ -2319,8 +2327,8 @@ theorem chanOk_epSet {Δ : Defs} {Ξ : ChanTy} {K : ChanSt} {k : EpKey} {ent ent
 
 /-- domain の生成: 新しい鍵（機械の表に無い — 型の表にも無い）に状態の型 t の項目を足す（状態の梱包は型付く） -/
 theorem chanOk_domNew {Δ : Defs} {Ξ : ChanTy} {K : ChanSt} {k : EpKey} {t : Ty} (de : DomEnt)
-    (hC : ChanOk Δ Ξ K) (hk : K.dom k = none) (hcan : t.relocR 0 = t) (hmf : t.mutFree = true) (hcf : t.chanFree = true)
-    (hty : de.ty = t) (hst : PktOk Δ t de.st) :
+    (hC : ChanOk Δ Ξ K) (hk : K.dom k = none) (hcan : t.relocR 0 = t) (hmf : t.mutFree = true) (hcf : t.payFree = true)
+    (hty : de.ty = t) (hst : PktOk Δ Ξ.dom t de.st) :
     ChanOk Δ { Ξ with dom := (k, t) :: Ξ.dom } (K.setDom k de) := by
   have hfresh : Ξ.dom.lookup k = none := by
     cases h : Ξ.dom.lookup k with
@@ -2333,7 +2341,10 @@ theorem chanOk_domNew {Δ : Defs} {Ξ : ChanTy} {K : ChanSt} {k : EpKey} {t : Ty
     · subst hkk; rw [hfresh] at h; cases h
     · show ((k, t) :: Ξ.dom).lookup k' = some t'
       rw [lookup_cons_ne hkk]; exact h
-  refine ⟨hC.len, hC.wf, fun c q Ψc t' h1 h2 v hv => ?_, hC.epdom, hC.eprev, hC.eptyped, ?_, ?_⟩
+  refine ⟨hC.len, hC.wf, fun c q Ψc t' h1 h2 v hv => ?_, hC.epdom, hC.eprev,
+    fun k t e h1 h2 => by
+      obtain ⟨a, b, c, e1, hq⟩ := hC.eptyped k t e h1 h2
+      exact ⟨a, b, c, e1, fun w hw => (hq w hw).mono hle.dom⟩, ?_, ?_⟩
   · obtain ⟨hvv, ht⟩ := hC.typed c q Ψc t' h1 h2 v hv
     exact ⟨hvv, ht.chan_mono hle⟩
   · intro k' t' h
@@ -2349,16 +2360,17 @@ theorem chanOk_domNew {Δ : Defs} {Ξ : ChanTy} {K : ChanSt} {k : EpKey} {t : Ty
       rw [lookup_cons_self] at h1'; cases h1'
       simp [ChanSt.setDom] at h2
       subst h2
-      exact ⟨hcan, hmf, hcf, hty, hst⟩
+      exact ⟨hcan, hmf, hcf, hty, hst.mono hle.dom⟩
     · have h1' : ((k, t) :: Ξ.dom).lookup k' = some t' := h1
       rw [lookup_cons_ne hkk] at h1'
       simp [ChanSt.setDom, hkk] at h2
-      exact hC.domtyped k' t' e' h1' h2
+      obtain ⟨a, b, c, e1, hq⟩ := hC.domtyped k' t' e' h1' h2
+      exact ⟨a, b, c, e1, hq.mono hle.dom⟩
 
 /-- domain の項目の書き換え（入る・出る）: 型が同じで状態の梱包が型付いたままなら保たれる -/
 theorem chanOk_domSet {Δ : Defs} {Ξ : ChanTy} {K : ChanSt} {k : EpKey} {de de' : DomEnt}
     (hC : ChanOk Δ Ξ K) (hk : K.dom k = some de) (hty : de'.ty = de.ty)
-    (hst : ∀ t, Ξ.dom.lookup k = some t → PktOk Δ t de'.st) :
+    (hst : ∀ t, Ξ.dom.lookup k = some t → PktOk Δ Ξ.dom t de'.st) :
     ChanOk Δ Ξ (K.setDom k de') := by
   refine ⟨hC.len, hC.wf, hC.typed, hC.epdom, hC.eprev, hC.eptyped, ?_, ?_⟩
   · intro k' t' h

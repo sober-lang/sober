@@ -1,0 +1,49 @@
+package main
+
+// A named function type marked @scoped may capture a domain. Its values follow the rules of a value that holds a domain:
+// they stay inside the scope that made it. A value that captures no domain is free to leave the scope
+
+import "std/task"
+
+type Count struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Route struct {
+    path string
+    h Handler
+}
+
+const plain = []Route{Route{path: "/id", h: (k) => k}}
+
+func find(rs []Route, path string, k int) int {
+    for r <- rs {
+        if r.path == path {
+            return r.h(k)
+        }
+    }
+    return -1
+}
+
+func add(d task.Domain[Count], k int) int {
+    return task.Update(d, (st mut Count) => {
+        st.n += k
+        st.n
+    })
+}
+
+func main() {
+    free, e := task.Run((s) => {
+        d := task.NewDomain(s, Count{n: 10})
+        rs := []Route{Route{path: "/add", h: (k) => add(d, k)}, Route{path: "/twice", h: (k) => k * 2}}
+        println(find(rs, "/add", 5), find(rs, "/twice", 5), find(plain, "/id", 5))
+        t := task.Spawn(s, () => find(rs, "/add", 100))
+        println(task.Join(t))
+        n := task.Read(d, (st Count) => st.n)
+        []Route{Route{path: "/n", h: (k) => n + k}}
+    })
+    println(find(free, "/n", 1), e == nil)
+}

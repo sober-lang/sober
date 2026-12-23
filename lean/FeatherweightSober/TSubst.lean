@@ -181,6 +181,15 @@ theorem Ty.tvWf_relocR {ks : List Kind} (ρ : Nat) : ∀ t : Ty, (t.relocR ρ).t
   | muRs r n i b _ => simp only [Ty.relocR]; split <;> simp [Ty.tvWf]
   | _ => simp_all [Ty.tvWf, Ty.relocR, Ty.tvWf_shiftR]
 
+theorem Ty.tvWf_relocD {ks : List Kind} (ρ : Nat) : ∀ t : Ty, (t.relocD ρ).tvWf ks = t.tvWf ks := by
+  intro t; induction t with
+  | tvar i r kd => exact Ty.tvWf_relocR ρ _
+  | ref m r t ih => cases m <;> simp_all [Ty.tvWf, Ty.relocD, Ty.relocR, Ty.tvWf_shiftR]
+  | slice m r t ih => cases m <;> simp_all [Ty.tvWf, Ty.relocD, Ty.relocR, Ty.tvWf_shiftR]
+  | map m r t ih => cases m <;> simp_all [Ty.tvWf, Ty.relocD, Ty.relocR, Ty.tvWf_shiftR]
+  | muRs r n i b _ => exact Ty.tvWf_relocR ρ _
+  | _ => simp_all [Ty.tvWf, Ty.relocD, Ty.relocR, Ty.tvWf_shiftR]
+
 theorem Ty.tvWf_relocA {ks : List Kind} (a d : Nat) : ∀ t : Ty, (t.relocA a d).tvWf ks = t.tvWf ks := by
   intro t; induction t with
   | tvar i r kd => simp only [Ty.relocA]; split <;> (try split) <;> simp [Ty.tvWf]
@@ -282,13 +291,13 @@ theorem Ty.paramOk_tsubst {ts : List Ty} {t : Ty} (h : t.paramOk = true) (hk : t
   exact ⟨Ty.tsubst_regionsBelow t h.1 hk, Ty.tsubst_argFree t h.2 hk⟩
 
 /-- imm で端点の無い型の戻りの写しは代入と可換（チャネル・domain・scope の結果の写し） -/
-theorem Ty.tsubst_relocR_mc {ts : List Ty} {ρ : Nat} : ∀ t : Ty, t.mutFree = true → t.chanFree = true → t.kindsOk ts = true →
+theorem Ty.tsubst_relocR_mc {ts : List Ty} {ρ : Nat} : ∀ t : Ty, t.mutFree = true → t.payFree = true → t.kindsOk ts = true →
     (t.tsubst ts).relocR ρ = (t.relocR ρ).tsubst ts := by
   intro t; induction t with
   | tvar i r kd =>
     intro hm hc hk
     have hi' : kd.imm = true := by
-      simp [Ty.mutFree, Ty.chanFree] at hm hc; simp only [Kind.imm]
+      simp [Ty.mutFree, Ty.payFree] at hm hc; simp only [Kind.imm]
       rcases kd with ⟨rf, mf, cf, cov⟩; cases rf <;> simp_all
     cases hi : ts[i]? with
     | none => simp only [Ty.tsubst, hi, Ty.relocR]; split <;> (try split) <;> simp [Ty.tsubst, hi]
@@ -300,23 +309,53 @@ theorem Ty.tsubst_relocR_mc {ts : List Ty} {ρ : Nat} : ∀ t : Ty, t.mutFree = 
         rw [Ty.relocR_atR _ _ _ hm' hc']
       · simp only [Ty.tsubst, Ty.relocR, hi, hrf, if_true]
         rw [Ty.relocR_atR _ _ _ hm' hc']; exact kindOk_rf_atR hk hrf _ _
-  | ref m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.mutFree, Ty.chanFree, Ty.kindsOk]
-  | slice m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.mutFree, Ty.chanFree, Ty.kindsOk]
-  | map m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.mutFree, Ty.chanFree, Ty.kindsOk]
+  | ref m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.mutFree, Ty.payFree, Ty.kindsOk]
+  | slice m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.mutFree, Ty.payFree, Ty.kindsOk]
+  | map m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocR, Ty.mutFree, Ty.payFree, Ty.kindsOk]
   | muRs r n i b _ =>
     intro hm _ hk; simp only [Ty.mutFree] at hm; simp only [Ty.kindsOk] at hk
     simp [Ty.tsubst, Ty.relocR, hm, Ty.tsubst_mutFree b hm hk]
-  | chan rc t _ => intro _ hc; simp [Ty.chanFree] at hc
-  | dom rc t _ => intro _ hc; simp [Ty.chanFree] at hc
+  | chan rc t _ => intro _ hc; simp [Ty.payFree] at hc
+  | dom rc t _ => intro _ _ hk; simp only [Ty.kindsOk] at hk; simp only [Ty.tsubst, Ty.relocR]; rw [Ty.tsubst_shiftR t hk]
   | own o r t _ => intro hm; simp [Ty.mutFree] at hm
-  | _ => simp_all [Ty.tsubst, Ty.relocR, Ty.mutFree, Ty.chanFree, Ty.kindsOk]
+  | _ => simp_all [Ty.tsubst, Ty.relocR, Ty.mutFree, Ty.payFree, Ty.kindsOk]
+
+theorem Ty.tsubst_payFree {ts : List Ty} : ∀ t : Ty, t.payFree = true → t.kindsOk ts = true → (t.tsubst ts).payFree = true := by
+  intro t; induction t with
+  | tvar i r kd => intro h hk; exact Ty.payFree_of_chanFree (Ty.tsubst_chanFree _ (by simpa [Ty.payFree, Ty.chanFree] using h) hk)
+  | muRs r n i b _ => intro h hk; simp only [Ty.payFree, Ty.kindsOk] at h hk; simp [Ty.tsubst, Ty.payFree, Ty.tsubst_chanFree b h hk]
+  | _ => simp_all [Ty.tsubst, Ty.payFree, Ty.kindsOk]
+
+theorem Ty.tsubst_homesBelow {ts : List Ty} {d : Nat} : ∀ t : Ty, t.payFree = true → t.homesBelow d = true → t.kindsOk ts = true →
+    (t.tsubst ts).homesBelow d = true := by
+  intro t; induction t with
+  | tvar i r kd => intro h _ hk; exact Ty.homesBelow_of_chanFree (Ty.tsubst_chanFree _ (by simpa [Ty.payFree, Ty.chanFree] using h) hk)
+  | dom r t _ =>
+    intro _ h hk; simp only [Ty.homesBelow, Ty.kindsOk, Bool.and_eq_true] at h hk
+    simp only [Ty.tsubst, Ty.homesBelow, Bool.and_eq_true]; exact ⟨h.1, Ty.tsubst_regionsBelow t h.2 hk⟩
+  | _ => simp_all [Ty.tsubst, Ty.payFree, Ty.homesBelow, Ty.kindsOk]
+
+theorem Ty.tsubst_relocD {ts : List Ty} {ρ : Nat} : ∀ t : Ty, t.mutFree = true → t.payFree = true → t.kindsOk ts = true →
+    (t.tsubst ts).relocD ρ = (t.relocD ρ).tsubst ts := by
+  intro t; induction t with
+  | tvar i r kd =>
+    intro hm h hk
+    have hc : (Ty.tvar i r kd).chanFree = true := by simpa [Ty.payFree, Ty.chanFree] using h
+    rw [Ty.relocD_chanFree (Ty.tsubst_chanFree _ hc hk), Ty.relocD_chanFree hc, Ty.tsubst_relocR_mc _ hm h hk]
+  | ref m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocD, Ty.mutFree, Ty.payFree, Ty.kindsOk]
+  | slice m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocD, Ty.mutFree, Ty.payFree, Ty.kindsOk]
+  | map m r t ih => cases m <;> simp_all [Ty.tsubst, Ty.relocD, Ty.mutFree, Ty.payFree, Ty.kindsOk]
+  | muRs r n i b _ =>
+    intro hm _ hk; simp only [Ty.mutFree] at hm; simp only [Ty.kindsOk] at hk
+    simp [Ty.tsubst, Ty.relocD, Ty.relocR, hm, Ty.tsubst_mutFree b hm hk]
+  | _ => simp_all [Ty.tsubst, Ty.relocD, Ty.relocR, Ty.mutFree, Ty.payFree, Ty.kindsOk]
 
 theorem Ty.payOk_tsubst {ts : List Ty} {te t : Ty} (hke : te.kindsOk ts = true) (hk : t.kindsOk ts = true)
     (hp : Ty.payOk te t = true) : Ty.payOk (te.tsubst ts) (t.tsubst ts) = true := by
   simp only [Ty.payOk, Bool.and_eq_true, decide_eq_true_eq] at hp ⊢
   obtain ⟨⟨⟨⟨p1, p2⟩, p3⟩, p4⟩, p5⟩ := hp
-  refine ⟨⟨⟨⟨Ty.tsubst_mutFree te p1 hke, Ty.tsubst_chanFree te p2 hke⟩, Ty.tsubst_mutFree t p3 hk⟩,
-    Ty.tsubst_chanFree t p4 hk⟩, ?_⟩
+  refine ⟨⟨⟨⟨Ty.tsubst_mutFree te p1 hke, Ty.tsubst_payFree te p2 hke⟩, Ty.tsubst_mutFree t p3 hk⟩,
+    Ty.tsubst_payFree t p4 hk⟩, ?_⟩
   rw [Ty.tsubst_relocR_mc te p1 p2 hke, Ty.tsubst_relocR_mc t p3 p4 hk, p5]
 
 /-! ### 脱出の締め: 締めの安全性は、ラベルの型の region の上界と部分型から出る -/
@@ -425,17 +464,17 @@ theorem Ty.clampOk_tsubst {ts : List Ty} {b k : Nat} : ∀ t : Ty, t.clampOk b k
   | ref m r t ih =>
     cases m
     · simp only [Ty.tsubst, Ty.clampOk, Ty.kindsOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
-      intro hn _ hk; exact hn.imp_right (fun h => ⟨h.1, Ty.tsubst_chanFree t h.2 hk⟩)
+      intro hn hs hk; exact hn.imp_right (fun h => ⟨h.1, ih h.2 (by simpa [Ty.clampSafe] using hs) hk⟩)
     · simp [Ty.tsubst, Ty.clampOk]
   | slice m r t ih =>
     cases m
     · simp only [Ty.tsubst, Ty.clampOk, Ty.kindsOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
-      intro hn _ hk; exact hn.imp_right (fun h => ⟨h.1, Ty.tsubst_chanFree t h.2 hk⟩)
+      intro hn hs hk; exact hn.imp_right (fun h => ⟨h.1, ih h.2 (by simpa [Ty.clampSafe] using hs) hk⟩)
     · simp [Ty.tsubst, Ty.clampOk]
   | map m r t ih =>
     cases m
     · simp only [Ty.tsubst, Ty.clampOk, Ty.kindsOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
-      intro hn _ hk; exact hn.imp_right (fun h => ⟨h.1, Ty.tsubst_chanFree t h.2 hk⟩)
+      intro hn hs hk; exact hn.imp_right (fun h => ⟨h.1, ih h.2 (by simpa [Ty.clampSafe] using hs) hk⟩)
     · simp [Ty.tsubst, Ty.clampOk]
   | muRs r n i bd _ =>
     simp only [Ty.tsubst, Ty.clampOk, Ty.kindsOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
@@ -462,12 +501,13 @@ theorem Ty.givable_of_data {rs : Nat} : ∀ t : Ty, t.mutFree = true → t.chanF
     simp [Ty.givable, ihl hm.1 hc.1 hr.1, ihr hm.2 hc.2 hr.2]
   | own o r t _ => intro hm; simp [Ty.mutFree] at hm
   | dom r t _ => intro _ hc; simp [Ty.chanFree] at hc
-  | _ => intro hm hc hr; simp_all [Ty.givable]
+  | tvar i r k => intro hm hc hr; simp_all [Ty.givable]
+  | _ => intro hm hc hr; have ha := Ty.argFree_of_chanFree hc; simp_all [Ty.givable]
 
 theorem Ty.givable_data {rs : Nat} {t : Ty} (h : t.givable rs = true) (hp : ∀ l r, t ≠ .prod l r)
-    (ho : ∀ k r u, t ≠ .own k r u) (hd : ∀ rc u, t ≠ .dom rc u) :
-    t.mutFree = true ∧ t.chanFree = true ∧ t.regionsBelow (rs + 1) = true := by
-  rw [Ty.givable_eq_data hp ho hd] at h; simpa [Bool.and_eq_true, and_assoc] using h
+    (ho : ∀ k r u, t ≠ .own k r u) (hd : ∀ rc u, t ≠ .dom rc u) (hv : ∀ i r k, t ≠ .tvar i r k) :
+    t.mutFree = true ∧ t.argFree = true ∧ t.regionsBelow (rs + 1) = true := by
+  rw [Ty.givable_eq_data hp ho hd hv] at h; simpa [Bool.and_eq_true, and_assoc] using h
 
 theorem Ty.givable_tsubst {ts : List Ty} {rs : Nat} : ∀ t : Ty, t.givable rs = true → t.kindsOk ts = true →
     (t.tsubst ts).givable rs = true := by
@@ -496,15 +536,19 @@ theorem Ty.givable_tsubst {ts : List Ty} {rs : Nat} : ∀ t : Ty, t.givable rs =
     simp [Ty.tsubst, Ty.givable, ihl hg.1 hk.1, ihr hg.2 hk.2]
   | own o r t _ =>
     intro hg hk; simp only [Ty.kindsOk] at hk
-    cases o <;> simp_all [Ty.givable, Ty.tsubst, Ty.tsubst_mutFree, Ty.tsubst_chanFree, Ty.mutFree]
+    cases o <;> simp_all [Ty.givable, Ty.tsubst, Ty.tsubst_mutFree, Ty.tsubst_payFree, Ty.tsubst_homesBelow, Ty.mutFree]
   | dom rc t _ =>
     intro hg hk; simp only [Ty.kindsOk] at hk
     simp only [Ty.givable, Bool.and_eq_true] at hg
-    simp [Ty.tsubst, Ty.givable, hg.1.1, Ty.tsubst_mutFree t hg.1.2 hk, Ty.tsubst_chanFree t hg.2 hk]
+    simp [Ty.tsubst, Ty.givable, hg.1.1.1, Ty.tsubst_mutFree t hg.1.1.2 hk, Ty.tsubst_payFree t hg.1.2 hk, Ty.tsubst_homesBelow t hg.1.2 hg.2 hk]
   | _ =>
     intro hg hk
-    obtain ⟨hm, hc, hr⟩ := Ty.givable_data hg (by intros; simp) (by intros; simp) (by intros; simp)
-    exact Ty.givable_of_data _ (Ty.tsubst_mutFree _ hm hk) (Ty.tsubst_chanFree _ hc hk) (Ty.tsubst_regionsBelow _ hr hk)
+    obtain ⟨hm, hc, hr⟩ := Ty.givable_data hg (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)
+    have h1 := Ty.tsubst_mutFree _ hm hk
+    have h2 := Ty.tsubst_argFree _ hc hk
+    have h3 := Ty.tsubst_regionsBelow _ hr hk
+    rw [Ty.givable_eq_data (by intros; simp [Ty.tsubst]) (by intros; simp [Ty.tsubst]) (by intros; simp [Ty.tsubst]) (by intros; simp [Ty.tsubst])]
+    simp [h1, h2, h3]
 
 theorem Ty.rehome_of_argFree {d : Nat} : ∀ {t : Ty}, t.argFree = true → t.rehome d = t := by
   intro t; induction t with
@@ -789,7 +833,7 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
     | copyTo h hk hr hrb hcf =>
       obtain ⟨r, w⟩ := ihe h hs hE.2 hΓ hΛ
       exact ⟨.copyTo r hk (Ty.jumpRel_tsubst (K w) (K hE.1) hrb hr) (Ty.tsubst_regionsBelow _ hrb (K hE.1))
-        (Ty.tsubst_chanFree _ hcf (K hE.1)), hE.1⟩
+        (Ty.tsubst_argFree _ hcf (K hE.1)), hE.1⟩
   | label t₀ e ihe =>
     intro f b d Γ Λ t he hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf, Bool.and_eq_true] at hs hE
@@ -825,7 +869,7 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
     | allocAt h hrb hbr hrd hmf hcf =>
       obtain ⟨r, w⟩ := ihe h hs hE hΓ hΛ
       exact ⟨.allocAt r (Ty.tsubst_regionsBelow _ hrb (K w)) hbr hrd (fun hm => Ty.tsubst_mutFree _ (hmf hm) (K w))
-        (Ty.tsubst_chanFree _ hcf (K w)), by simp [Ty.tvWf, w]⟩
+        (Ty.tsubst_argFree _ hcf (K w)), by simp [Ty.tvWf, w]⟩
   | deref e ihe =>
     intro f b d Γ Λ t he hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf] at hs hE
@@ -868,7 +912,7 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
     cases he with
     | mksliceAt hrb hbr hrd hmf hcf =>
       exact ⟨.mksliceAt (Ty.tsubst_regionsBelow _ hrb (K hE)) hbr hrd (fun hm => Ty.tsubst_mutFree _ (hmf hm) (K hE))
-        (Ty.tsubst_chanFree _ hcf (K hE)), by simpa [Ty.tvWf] using hE⟩
+        (Ty.tsubst_argFree _ hcf (K hE)), by simpa [Ty.tvWf] using hE⟩
   | mkmapAt m t₀ r =>
     intro f b d Γ Λ t he _ hE _ _
     simp only [Expr.tvWf] at hE
@@ -880,8 +924,8 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
       · intro hm
         show (Ty.tsubst ts (.prod _ (.opt _))).mutFree = true
         exact Ty.tsubst_mutFree _ (hmf hm) (K hE)
-      · show (Ty.tsubst ts (.prod _ (.opt _))).chanFree = true
-        exact Ty.tsubst_chanFree _ hcf (K hE)
+      · show (Ty.tsubst ts (.prod _ (.opt _))).argFree = true
+        exact Ty.tsubst_argFree _ hcf (K hE)
   | index e i ot ihe ihi =>
     intro f b d Γ Λ t he hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf, Bool.and_eq_true] at hs hE
@@ -1055,10 +1099,10 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
     | recvE h hm hc =>
       obtain ⟨r, w⟩ := ihc h hs hE hΓ hΛ
       simp only [Ty.tvWf] at w
-      refine ⟨?_, by simp [Ty.tvWf, Ty.tvWf_relocR, w]⟩
+      refine ⟨?_, by simp [Ty.tvWf, Ty.tvWf_relocD, w]⟩
       simp only [Ty.tsubst]
-      rw [← Ty.tsubst_relocR_mc _ hm hc (K w)]
-      exact .recvE r (Ty.tsubst_mutFree _ hm (K w)) (Ty.tsubst_chanFree _ hc (K w))
+      rw [← Ty.tsubst_relocD _ hm hc (K w)]
+      exact .recvE r (Ty.tsubst_mutFree _ hm (K w)) (Ty.tsubst_payFree _ hc (K w))
   | close c ihc =>
     intro f b d Γ Λ t he hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf] at hs hE
@@ -1067,9 +1111,10 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
     intro f b d Γ Λ t he hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf, Bool.and_eq_true] at hs hE
     cases he with
-    | dnewE h1 h2 h3 hp =>
+    | dnewE h1 h2 h3 hp hh =>
       obtain ⟨r3, w3⟩ := ihi h3 hs hE.2 hΓ hΛ
-      exact ⟨.dnewE h1 h2 r3 (Ty.payOk_tsubst (K w3) (K hE.1) hp), by simpa [Ty.tvWf] using hE.1⟩
+      exact ⟨.dnewE h1 h2 r3 (Ty.payOk_tsubst (K w3) (K hE.1) hp)
+        (Ty.tsubst_homesBelow _ (by simp only [Ty.payOk, Bool.and_eq_true] at hp; exact hp.1.2) hh (K hE.1)), by simpa [Ty.tvWf] using hE.1⟩
   | domV p k r => intro f b d Γ Λ t he hs _ _ _; simp [Expr.src] at hs
   | denter t₀ dd ihd =>
     intro f b d Γ Λ t he hs hE hΓ hΛ
@@ -1077,10 +1122,10 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
     cases he with
     | denterE h hbd hm hc =>
       obtain ⟨r, -⟩ := ihd h hs hE.2 hΓ hΛ
-      refine ⟨?_, by rw [Ty.tvWf_relocR]; exact hE.1⟩
+      refine ⟨?_, by rw [Ty.tvWf_relocD]; exact hE.1⟩
       simp only [Expr.tsubstTy]
-      rw [← Ty.tsubst_relocR_mc _ hm hc (K hE.1)]
-      exact .denterE r hbd (Ty.tsubst_mutFree _ hm (K hE.1)) (Ty.tsubst_chanFree _ hc (K hE.1))
+      rw [← Ty.tsubst_relocD _ hm hc (K hE.1)]
+      exact .denterE r hbd (Ty.tsubst_mutFree _ hm (K hE.1)) (Ty.tsubst_payFree _ hc (K hE.1))
   | dexit dd v ihd ihv =>
     intro f b d Γ Λ t he hs hE hΓ hΛ
     simp only [Expr.src, Expr.tvWf, Bool.and_eq_true] at hs hE
@@ -1104,7 +1149,7 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
       obtain ⟨r, w⟩ := ihe h hs hE.2 hΓ' hnil
       refine ⟨?_, by simp [Ty.tvWf, Ty.tvWf_relocR, hE.1.1, hE.1.2]⟩
       simp only [Ty.tsubst, Expr.tsubstTy]
-      rw [← Ty.tsubst_relocR_mc _ hem hec (K hE.1.2)]
+      rw [← Ty.tsubst_relocR_mc _ hem (Ty.payFree_of_chanFree hec) (K hE.1.2)]
       exact .scope r (Ty.jumpRel_tsubst (K w) (K hE.1.1) (Ty.regionsBelow_mono (by omega) hrb) hr)
         (Ty.tsubst_regionsBelow _ hrb (K hE.1.1)) (Ty.tsubst_mutFree _ hem (K hE.1.2)) (Ty.tsubst_chanFree _ hec (K hE.1.2)) hbd
   | spawn sc a e ihsc iha ihe =>
@@ -1123,7 +1168,7 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
       simp only [List.map_cons, List.map_nil, Ty.rehome_tsubst ta (K wa)] at r2
       refine ⟨?_, by simp [Ty.tvWf, Ty.tvWf_relocR, w2'.1, w2'.2]⟩
       simp only [Ty.tsubst]
-      rw [← Ty.tsubst_relocR_mc (Ty.prod t₁ (.opt ε0)) hrb hcf (K w2)]
+      rw [← Ty.tsubst_relocR_mc (Ty.prod t₁ (.opt ε0)) hrb (Ty.payFree_of_chanFree hcf) (K w2)]
       exact .spawn r1 ra (Ty.givable_tsubst ta hg (K wa)) r2 (Ty.tsubst_mutFree _ hrb (K w2))
         (Ty.tsubst_chanFree _ hcf (K w2)) (Ty.payOk_tsubst (K w2'.2) (K w1) hε)
   | join tj h ihh =>
@@ -1148,11 +1193,11 @@ theorem tsubst_typing {ks : List Kind} {ts : List Ty} {Δ : Defs} (hΔ : SigOk �
     intro f b d Γ Λ t he _ hE _ _
     simp only [Expr.tvWf] at hE
     cases he with
-    | newch h1 h2 h3 h4 h5 h6 =>
+    | newch h1 h2 h3 h4 h5 h6 h7 =>
       refine ⟨?_, by simp [Ty.tvWf, hE]⟩
       simp only [Expr.tsubstTy, Ty.tsubst]
-      exact .newch h1 h2 h3 (Ty.tsubst_mutFree _ h4 (K hE)) (Ty.tsubst_chanFree _ h5 (K hE))
-        (Ty.tsubst_regionsBelow _ h6 (K hE))
+      exact .newch h1 h2 h3 (Ty.tsubst_mutFree _ h4 (K hE)) (Ty.tsubst_payFree _ h5 (K hE))
+        (Ty.tsubst_regionsBelow _ h6 (K hE)) (Ty.tsubst_homesBelow _ h5 h7 (K hE))
   | epV p k b r => intro f b d Γ Λ t he hs _ _ _; simp [Expr.src] at hs
 
 end HasType

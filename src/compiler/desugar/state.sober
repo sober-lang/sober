@@ -109,7 +109,10 @@ type S struct {
     liftedHead int
     liftedTail int
     nlifted int
-    pcMemo table.Table[int]   // ParCheck の pcHasPar のメモ（parcheck.sober の pcMemoGet / pcMemoPut。空 = 使わない）
+    pcMemo table.Table[int]   // 型の中身の探索（tyfind.sober）のメモ（parcheck.sober の pcMemoGet / pcMemoPut。空 = 使わない）
+    tfMut int                 // 検査用のミュータント（tyfind.sober — 0 = なし・1〜9 = その番号の探索が「無い」と答える・-1 = 8レベルで打ち切る）
+    deArgOn table.Table[int]  // deArgWrites が歩いている途中の関数の列（再帰を書く側に倒す。使うのは先頭の deArgN 個）
+    deArgN int
     spBuf table.Table[int]    // 前ふるい（reach.soberのSpawnSkip）が集める名前の置き場（ヒープの末尾は、歩く途中の名前の解決が文字列を積むので使わない）
     pcRoots table.Table[int]  // domain の本体の検査の根の集合（名前の StrRef — parcheck.sober の pcDomBody。今の枠 = pcRB..pcRE）
     pcRB int
@@ -138,6 +141,23 @@ type S struct {
     taskFloor int
     // 囲むtask.Runのregion + 1（0 = 無し）: 型式 `task.Handle[T]`（handleのsliceの要素）をそのregionの own task へ変換する
     parScope1 int
+    // いま型を書く式が運ぶdomainの家のregion + 1（0 = 分からない — 囲むtask.Runのregionを上界に使う・DH_WIDE = mutの束縛の初期値: いつも上界）。domhome.sober
+    domHome int
+    // domValInlineで展開した本体の中のdomainの家の上界 + 1（0 = 無し）と、それを置いたときのtaskの床と囲むtask.Run。
+    // 本体が使えるdomainは実引数から来たものだけなので、domBoundは、taskの床と囲むtask.Runが同じ間だけ、これを上界に使う
+    inlDomFloor int
+    inlDomTf int
+    inlDomPs int
+    // 展開中の関数の結果の型式の列とpackage（retValueが、returnのラムダを値の位置と読むため）
+    inlRes ListRef
+    inlResPkg int
+    // domainを使いうるプログラムか（std/taskをimportする — しなければ家を求めない）
+    domOn bool
+    domPk []bool   // packageごとの domOn（domPkgs — defOf が関数の package で st.domOn を置く。Defの外は domOn のプログラム全体の値）
+    // いま脱糖しているDefの型変数の値が、いつも呼び手の空間にあるか（tvAtCaller — domhome.sober）
+    tvOn bool
+    // computeTy0 / exprIn が家を置いた直後の自分の再入か（再入の頭で落とす）
+    domIn bool
     // 外の mut 場所へ格納する値の行き先の region + 1（0 = 無し — 宛先構築レーン M4）。値の式の最上段の mut のリテラルだけが消費する
     // （mksliceAt / mkmapAtで行き先に作る — mutはcopyToでコピーできない）。exprの入口で必ず落とす（部分式へ漏らさない）
     mutDest int
@@ -166,6 +186,8 @@ type S struct {
     stmtIf int
     loopFloor int
     tailWant TyRef
+    // いま脱糖している代入の、代入先の束縛のregion + 1（0 = 代入でない）: domLoadが状態の型をこのregionに置く（mutの器のregionは代入先と一致が要る）
+    loadDest int
     // 末尾の式を値の位置のクロージャとして組む記録（fieldFnValDecl）+ 1。0 = 無し。次のstmtsInが入口で受け取り、入れ子のブロックへ漏らさない
     tailVal int
     // T? を期待する位置（coerceExpr）のnil判定のif式の節（-1 = 無し）: ifnilExprが分岐をcoerceArmで期待型へ寄せる（someに包む）
@@ -200,7 +222,7 @@ type S struct {
     yyield int                // 検査中の for の yield の型（-3 = まだ yield が無い・-1 = 揃わない）
     ydtsame int               // 型引数の突き合わせ（inferTs × YTArgsOf）: 一致・食い違い
     ydtdiff int
-    ydtunb int                // 型引数の突き合わせのうち、実引数の名前が環境に無い下見で決まらず比べなかった数（ydskip にも数える）
+    ydtunb int                // 型引数の突き合わせのうち、実引数の名前が環境に無い下見か、絞った名前を外の T? で読む下見で、比べなかった数（ydskip にも数える）
     ydiff int                 // 差分オラクル（check --typer-diff）: exprSty を表層型検査器の表と突き合わせる（0 / 1）
     ydsame int                // 突き合わせの数: 一致・表だけ分かる・exprSty だけ分かる・食い違い・比べない（型なしの定数・合成の節）
     ydgain int
@@ -250,6 +272,13 @@ type S struct {
     // kind の列の位置（-1 = 型変数の kind は記録のまま）
     jks []int
     jkAt int
+    // コアの JSON の型の表（json.sober の tyJson・JsonK）: jty = 0 表なし・1 数える周・2 表への参照で印字する周。
+    // jtyTab は4つで1行。型の添字（TyRef − TBASE）iの行 = 出現の回数・印字の大きさ（型変数を含む型は −1）・表の番号（−1 = まだ・−2 = 載せない）・
+    // i番目に初めて出た型の添字（jtyN個）。jtyTv = 印字した型変数の数（型変数を含むかの判定）。表を1つにまとめるのは、Sを値で持つ関数の枠を広げないため
+    jty int
+    jtyTab table.Table[int]
+    jtyN int
+    jtyTv int
     // 再帰展開の検査に使う展開中の関数のチェーン（inliningと同じ形）。ラムダの本体を展開する間は、クロージャが定義時に持ったチェーンへ差し替える
     // （本体は字句的に callee の外 — `iter.Slice` の中のラムダが `iter.Slice` を呼ぶのは再帰でない。lower の CL_INL と同じ方式）
     inlrec int

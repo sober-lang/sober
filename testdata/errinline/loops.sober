@@ -1,0 +1,192 @@
+package main
+
+// 失敗を catch する関数を、ループ・入れ子のループ・ループを持たない中継（1〜3レベル）・再帰・関数の値・経路の表のハンドラの各形で繰り返し呼ぶ。
+// scripts/iterregion.sh が、形ごとに失敗の回数を N と 10N で走らせ、最大RSSが回数に比例しないことを見る。
+// 葉（leafN）は convert.ParseInt の失敗（MalformedInt{pos} — 1ワードのスカラーのフィールドで、セルを確保しない）を catch する。
+// 葉のregionの省略の規則を将来変えるときの網（失敗のセルが呼び手のregionに載る形は、反復のregionの判定や軽いenterと組み合わさって
+// 回数に比例しうる）。形ごとに別の葉を使い、pad で展開の上限を越える大きさにして呼び出しを残す
+//   形 1 = ループの中で葉・2 = ループの中で json の誤りを catch・3 = 入れ子のループ・4 = ループ → twice → 葉（2回）・5 = 関数の値の葉・
+//   6 = ループ → a3 → b3 → 葉・7 = ループ → a4 → b4 → c4 → 葉・8 = ループ → 再帰（深さ10）→ 葉・9 = ループ → 経路の表のハンドラ（関数の値）→ 葉
+
+import "std/convert"
+import "std/iter"
+import "std/json"
+import "std/os"
+
+type Num func(string) int
+
+type Route struct {
+    h Num
+}
+
+func pad(v int, s string) int {
+    return switch len(bytes(s)) {
+        case 0: v + 0
+        case 1: v + 1
+        case 2: v + 2
+        case 3: v + 3
+        case 4: v + 4
+        case 5: v + 5
+        case 6: v + 6
+        case 7: v + 7
+        case 8: v + 8
+        case 9: v + 9
+        case 10: v + 10
+        case 11: v + 11
+        case 12: v + 12
+        case 13: v + 13
+        default: v
+    }
+}
+
+func leaf1(s string) int {
+    v := convert.ParseInt(s) catch 1
+    return pad(v, s)
+}
+
+func leaf3(s string) int {
+    v := convert.ParseInt(s) catch 1
+    return pad(v, s)
+}
+
+func leaf4(s string) int {
+    v := convert.ParseInt(s) catch 1
+    return pad(v, s)
+}
+
+func leaf5(s string) int {
+    v := convert.ParseInt(s) catch 1
+    return pad(v, s)
+}
+
+func leaf6(s string) int {
+    v := convert.ParseInt(s) catch 1
+    return pad(v, s)
+}
+
+func leaf7(s string) int {
+    v := convert.ParseInt(s) catch 1
+    return pad(v, s)
+}
+
+func leaf8(s string) int {
+    v := convert.ParseInt(s) catch 1
+    return pad(v, s)
+}
+
+func leaf9(s string) int {
+    v := convert.ParseInt(s) catch 1
+    return pad(v, s)
+}
+
+func twice(s string) int {
+    return leaf4(s) + leaf4(s)
+}
+
+func badJson(src string) int {
+    _ = json.Parse(bytes(src)) catch {
+        return 1
+    }
+    return 0
+}
+
+func b3(s string) int {
+    v := leaf6(s)
+    return pad(v, s)
+}
+
+func a3(s string) int {
+    v := b3(s)
+    return pad(v, s)
+}
+
+func c4(s string) int {
+    v := leaf7(s)
+    return pad(v, s)
+}
+
+func b4(s string) int {
+    v := c4(s)
+    return pad(v, s)
+}
+
+func a4(s string) int {
+    v := b4(s)
+    return pad(v, s)
+}
+
+func rec(s string, k int) int {
+    v := leaf8(s)
+    return if k > 0 { v + rec(s, k - 1) } else { v }
+}
+
+func handler(s string) int {
+    v := leaf9(s)
+    return pad(v, s)
+}
+
+func routes() []Route {
+    return []Route{Route{h: handler}}
+}
+
+func pickF() Num {
+    return leaf5
+}
+
+func run(form int, n int, bad string) int {
+    mut s := 0
+    if form == 1 {
+        for i <- iter.Range(0, n) {
+            s += leaf1(bad)
+        }
+    } else if form == 2 {
+        for i <- iter.Range(0, n) {
+            s += badJson(bad)
+        }
+    } else if form == 3 {
+        for i <- iter.Range(0, n / 100) {
+            for j <- iter.Range(0, 100) {
+                s += leaf3(bad)
+            }
+        }
+    } else if form == 4 {
+        for i <- iter.Range(0, n / 2) {
+            s += twice(bad)
+        }
+    } else if form == 5 {
+        f := pickF()
+        for i <- iter.Range(0, n) {
+            s += f(bad)
+        }
+    } else if form == 6 {
+        for i <- iter.Range(0, n) {
+            s += a3(bad)
+        }
+    } else if form == 7 {
+        for i <- iter.Range(0, n) {
+            s += a4(bad)
+        }
+    } else if form == 8 {
+        for i <- iter.Range(0, n / 10) {
+            s += rec(bad, 9)
+        }
+    } else {
+        rs := routes()
+        for i <- iter.Range(0, n) {
+            s += rs[0].h(bad)
+        }
+    }
+    return s
+}
+
+func main() int {
+    args := os.Args() catch return 2
+    mut n := 1000
+    mut form := 1
+    if len(args) == 3 {
+        form = convert.ParseInt(args[1]) catch 1
+        n = convert.ParseInt(args[2]) catch 1000
+    }
+    println(run(form, n, "12x"))
+    return 0
+}

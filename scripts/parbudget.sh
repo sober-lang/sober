@@ -170,7 +170,7 @@ done
 # 天井の約束（language.md 11 節「予算と admission」— 工程2の順序4）: testdata/parbudget/ceiling.sober をW 1 / 8。
 # ⑬ プールの天井を越えて伸びる子は死に、Ledgerのdied = cut = 1・借りて返す子は2回とも生きる ⑭ scopeのbudget:の節は記帳だけ（死なない・borrowOverScope = 1）
 # ⑮ 縮退した子の使用量は親の計上 — 天井1 MiBのプールでは親が死に、8 MiBでは生きる。⑮' 縮退の記帳は借りの判定に数えない — 天井の内の子は生き、
-# 天井を越える子は死んで親は生きる・子の死は親の節のcutとdiedに数える（fallback）。ミュータント109（借りた分を返さない — ⑬の2回目が死ぬ）・108（scopeの節でも死ぬ — ⑭）
+# 天井を越える子は死んで親は生きる・子の死は親の節のcutとdiedに数える（fallback）。⑮'' その後に親が予約の内で伸びても親は生きる — 死んだ子の分は、断られた量も使った量も親の計上に残らない（after。天井と伸ばす量の組ごとに1プロセス）。ミュータントdead-child-keep（使った分を返さない — afterの親が死ぬ）・109（借りた分を返さない — ⑬の2回目が死ぬ）・108（scopeの節でも死ぬ — ⑭）
 "$S2" build testdata/parbudget/ceiling.sober --emit=elf -o "$W/ceil" > /dev/null 2>&1 || { echo "FAIL: build testdata/parbudget/ceiling.sober"; fail=$((fail + 1)); }
 chmod +x "$W/ceil"
 ceilx() {   # ceilx <mode> → 期待する出力（1行に）
@@ -183,17 +183,31 @@ ceilx() {   # ceilx <mode> → 期待する出力（1行に）
 }
 for w in 1 8; do
     for m in pool scope inline fallback; do
-        got=$(SOBER_WORKERS=$w timeout 60 "$W/ceil" $m 2>&1 | tr "\n" " " | sed "s/ $//")
+        # 標準出力だけを期待と比べる。プールの節で切ったときは、標準エラーに原因とbudget: の目安の1行が出る（それ以外の行は無い）
+        got=$(SOBER_WORKERS=$w timeout 60 "$W/ceil" $m 2> "$W/ceil.err" | tr "\n" " " | sed "s/ $//")
         [ "$got" = "$(ceilx $m)" ] || { echo "FAIL: ceiling $m W$w — got [$got] want [$(ceilx $m)]"; fail=$((fail + 1)); }
+        grep -qv '^sober: a task died at the memory ceiling of pool [0-9]* (ceiling [0-9]* bytes, in use [0-9]* bytes, borrowed [0-9]* bytes)\. .* to at least [0-9]* KiB' "$W/ceil.err" && { echo "FAIL: ceiling $m W$w — stderr: $(head -c 200 "$W/ceil.err")"; fail=$((fail + 1)); }
+        [ "$m" != pool ] || grep -q '^sober: a task died at the memory ceiling' "$W/ceil.err" || { echo "FAIL: ceiling pool W$w — no memory-ceiling line on stderr"; fail=$((fail + 1)); }
+    done
+done
+for w in 1 8; do
+    for c in 80 96 160 192; do
+        for grow in 1000 2000 5000; do
+            got=$(SOBER_WORKERS=$w timeout 60 "$W/ceil" after $c $grow 2> /dev/null | tr "\n" " " | sed "s/ $//")
+            [ "$got" = "$grow 1 1" ] || { echo "FAIL: ceiling after $c KiB + $grow W$w — got [$got] want [$grow 1 1]"; fail=$((fail + 1)); }
+        done
     done
 done
 for m in "109 pool" "108 scope"; do
     set -- $m
     "$S2" build testdata/parbudget/ceiling.sober --emit=elf --rt-mutant=$1 -o "$W/ceil.m$1" > /dev/null 2>&1 || { echo "FAIL: build ceiling mutant $1"; fail=$((fail + 1)); continue; }
     chmod +x "$W/ceil.m$1"
-    got=$(SOBER_WORKERS=1 timeout 60 "$W/ceil.m$1" $2 2>&1 | tr "\n" " " | sed "s/ $//")
+    got=$(SOBER_WORKERS=1 timeout 60 "$W/ceil.m$1" $2 2> /dev/null | tr "\n" " " | sed "s/ $//")
     [ "$got" != "$(ceilx $2)" ] || { echo "FAIL: mutant $1 (ceiling $2) was not caught"; fail=$((fail + 1)); }
 done
+"$S2" build testdata/parbudget/ceiling.sober --emit=elf --rt-mutant=dead-child-keep -o "$W/ceil.mk" > /dev/null 2>&1 || { echo "FAIL: build ceiling mutant dead-child-keep"; fail=$((fail + 1)); }
+got=$(SOBER_WORKERS=1 timeout 60 "$W/ceil.mk" after 96 2000 2> /dev/null | tr "\n" " " | sed "s/ $//")
+[ "$got" = "0 2 2" ] || { echo "FAIL: mutant dead-child-keep (ceiling after) — got [$got] want the parent's death [0 2 2]"; fail=$((fail + 1)); }
 # ミューテーションの自己検査（1件で足りる — 最初の割れで打ち切り）
 for m in "7 examples/task_steal.sober" "8 examples/task_die.sober"; do
     set -- $m
@@ -270,6 +284,7 @@ else
         cg=$cgP/parbudget-lp-$$
         mkdir "$cg" && echo $(($2 * 1048576)) > "$cg/memory.max" || { echo "FAIL: cgroup $cg"; fail=$((fail + 1)); }
         { echo 0 > "$cg/memory.swap.max"; } 2> /dev/null
+        : > "$W/lp.out"
         sh -c "echo \$\$ > $cg/cgroup.procs; SOBER_WORKERS=32 exec $1 $3" > "$W/lp.out" 2> "$W/lp.err" &
         lpid=$!
         t=0
@@ -340,6 +355,7 @@ got=$(SOBER_WORKERS=8 SOBER_BUDGET_MB=64 timeout 60 "$W/rs.m220" | tr '\n' ' ')
 #   ssm-notrim（上限を越えても返さない）は ssm_res > ssm_cap・ssm-always（移す分を常に返す — 直す前の形）は ssm_res = 0
 ssmrun() {
     local bin=$1 port="" p
+    : > "$W/ssm.out"
     SOBER_PAR_STATS=1 SSMRES_MS=4000 SOBER_WORKERS=4 SOBER_SMALL_LOCAL=2 SOBER_BUDGET_MB=32 timeout 60 "$bin" > "$W/ssm.out" 2>&1 &
     p=$!
     for _ in $(seq 100); do port=$(sed -n 's/^ready //p' "$W/ssm.out"); [ -n "$port" ] && break; sleep 0.1; done
@@ -362,5 +378,5 @@ for m in ok ssm-nocount ssm-notrim ssm-always; do
         ssm-always) [ "$res" = 0 ] || { echo "FAIL: mutant ssm-always was not caught — residency $res B"; fail=$((fail + 1)); } ;;
     esac
 done
-echo "parbudget: $n programs × budget {0, 2 MiB, default} × workers {1, 2, 8} + 4 mutants + ceiling promise + small root (mutant 217) + listen loops [$lpr] + root shed (mutant 220) + shared small-slot residency [res/cnt/cap$ssmr] + inline promise (inlined $inlw) + wait promise (waits $waits) + wait × deadline (waits $dwaits), inlined under budget 0 = $inl0, runs cut at the ceiling = $cut, tcb_mmaps ${tm[0]:-?} → ${tm[1]:-?}, skynet W1 live_peak $lp (mutant 100: $lpm), fail=$fail"
+echo "parbudget: $n programs × budget {0, 2 MiB, default} × workers {1, 2, 8} + 5 mutants + ceiling promise + small root (mutant 217) + listen loops [$lpr] + root shed (mutant 220) + shared small-slot residency [res/cnt/cap$ssmr] + inline promise (inlined $inlw) + wait promise (waits $waits) + wait × deadline (waits $dwaits), inlined under budget 0 = $inl0, runs cut at the ceiling = $cut, tcb_mmaps ${tm[0]:-?} → ${tm[1]:-?}, skynet W1 live_peak $lp (mutant 100: $lpm), fail=$fail"
 [ $fail = 0 ]

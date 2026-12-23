@@ -1,0 +1,8 @@
+package main
+
+// 型を省いた `{…}` は、要素の型が struct でない基本型（int など）には書けない（`[]int{1}` と書く）
+
+func main() {
+    xs := []int{{1}}
+    println("${len(xs)}")
+}

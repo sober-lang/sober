@@ -1,0 +1,34 @@
+package main
+
+// An endpoint whose payload may hold a domain cannot move to a task spawned on an outer scope (diag.Par kind 45)
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        v, _ := task.Run((t) => {
+            d := task.NewDomain(t, C{n: 7})
+            tx, rx := task.NewChannel[Handler](1)
+            kid := task.Spawn(s, (q) => {
+                g := task.Recv(q)
+                if g == nil { -1 } else { g(3) }
+            }, give: rx)
+            task.Send(tx, Handler((k) => k + task.Read(d, (st C) => st.n)))
+            0
+        })
+        v
+    })
+    println("${r} ${e == nil}")
+}

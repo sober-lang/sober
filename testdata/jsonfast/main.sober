@@ -41,6 +41,31 @@ type Rec struct {
     sso []string?
 }
 
+// 名前の中のエスケープの要るバイト（'"'・'\\'・改行・0x01）: 高速パスは文字列を途中まで書いてから −1を返す。やり直しの出力が固定の綴りと一致すること
+type Named struct {
+    tag string
+    name string
+    id int
+}
+
+func named() int {
+    c1 := string([]byte{1}) catch ""
+    long := "abcdefghijklmnopqrstuvwxyz0123456789"
+    names := []string{"a\"b", "\"", "x\\y", "\\", "a\nb", "\n", "a" + c1 + "b", c1, long + "\"" + long, long + "\n", c1 + long, long + "\\"}
+    wants := []string{"a\\\"b", "\\\"", "x\\\\y", "\\\\", "a\\nb", "\\n", "a\\u0001b", "\\u0001", long + "\\\"" + long, long + "\\n", "\\u0001" + long, long + "\\\\"}
+    mut bad := 0
+    for i <- iter.Range(0, len(names)) {
+        got := json.Encode[Named](Named{tag: "t", name: names[i], id: i})
+        want := "{\"tag\":\"t\",\"name\":\"" + wants[i] + "\",\"id\":${i}}"
+        if got != want {
+            println("named ${i}: got  ${got}")
+            println("named ${i}: want ${want}")
+            bad = 1
+        }
+    }
+    return bad
+}
+
 
 // エスケープの要らない断片（高速パス）と要る断片（やり直しのパス）— 要る断片は1/300で混ぜる（1件の値の中の文字列が全部きれいな試行が多数派になるように）
 func clean() []string {
@@ -141,6 +166,9 @@ func hasEsc(s string) bool {
 }
 
 func main() int {
+    if named() != 0 {
+        return 1
+    }
     mut q := quick.Seed(20261109)
     mut bad := 0
     mut fast := 0

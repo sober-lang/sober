@@ -1,0 +1,2 @@
+testdata/analyzer_neg/errors_loop_chain.sober:147:14: error: switch does not cover B (error labels the subject may carry): add cases or a default (Analyzer)
+testdata/analyzer_neg/errors_loop_chain.sober:154:14: error: switch does not cover B (error labels the subject may carry): add cases or a default (Analyzer)

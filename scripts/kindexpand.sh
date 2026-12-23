@@ -9,16 +9,20 @@ cd "$(dirname "$0")/.."
 ROOT=$PWD
 STAGE2=${STAGE2:-$ROOT/out/stage2/sober2}
 CHECK=${SOBER_CHECK:-$ROOT/lean/.lake/build/bin/sober-check}
-[ -x "$CHECK" ] || { echo "error: $CHECK not found (cd lean && lake build sober-check)"; exit 1; }
+[ -x "$CHECK" ] || { echo "error: $CHECK not found (run scripts/leanbin.sh)"; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/j"
+# コンパイラが落ちた例（終了コードが0でも1〔拒否〕でもない）は、対象から黙って外さず FAIL
 ls examples/*.sober | xargs -P "${JOBS:-8}" -I{} sh -c '
     f={}; k=$(basename "$f" .sober)
-    "$1" check --core-json "$f" 2> /dev/null | tr -d "\n" > "$2/j/$k.json" || true
+    "$1" check --core-json "$f" > "$2/j/$k.raw" 2> "$2/j/$k.err"; ec=$?
+    [ $ec = 0 ] || [ $ec = 1 ] || echo "FAIL: $f: check --core-json did not finish (exit $ec): $(grep -m1 . "$2/j/$k.err" | cut -c1-200)" >> "$2/died.$$"
+    tr -d "\n" < "$2/j/$k.raw" > "$2/j/$k.json"; rm -f "$2/j/$k.raw"
     grep -q "\"ts\":\[{" "$2/j/$k.json" || rm -f "$2/j/$k.json"
 ' _ "$STAGE2" "$tmp"
+cat "$tmp"/died.* 2> /dev/null && exit 1
 : > "$tmp/keys"
 : > "$tmp/in"
 for f in "$tmp"/j/*.json; do

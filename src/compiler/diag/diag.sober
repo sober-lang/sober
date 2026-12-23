@@ -32,7 +32,7 @@ type UnknownName error {
     at Pos
 }
 
-// 形が不正（kind 0 = 名指しなし・1 = 呼び出しの実引数の数が仮引数の数と合わない）
+// 形が不正（kind 0 = 名指しなし・1 = 呼び出しの実引数の数が仮引数の数と合わない・4 = 型を省いたリテラルの要素の型が struct でない）
 type Malformed error {
     at Pos
     kind int
@@ -314,9 +314,11 @@ type CatchLhs error {
     at Pos
 }
 
-// 封の型（フィールドの型に宣言したpackageの非公開の型を持つstruct — utf8.View・json.Doc）の、外でのフィールドつきリテラル（loader/sealx.sober・language.md 15 節）
+// 封の型（フィールドの型に宣言したpackageの非公開の型を持つstruct。utf8.View・json.Doc）の値を、宣言したpackageの外で作る形（loader/sealx.sober・language.md 15 節）。
+// kind 0 = 封の型のリテラル（`T{}` も）・1 = 封の型を（推移的に）持つフィールドを省いたcomposite
 type Sealed error {
     at Pos
+    kind int
 }
 
 // 同一性を持つ型（std/task の札・handle・端点・Pool、std/io の File）のゼロ値を std の外で作る composite（loader/identityx.sober・language.md 28 節 /
@@ -377,7 +379,7 @@ type AssertOutsideTest error {
 
 // 型宣言の形の拒否（loader/alias.sober — language.md 32 節）。kind = 0 定義型の下地が int / bool でない・1 別名の右辺が型宣言の名前でない
 // （組み込みの型・合成の型・型引数つき・error / panic ラベル）・2 別名の循環・3 型パラメータつきの別名・4 別名の右辺が未定義か見えない・
-// 5書き換えの後に別名を指す名前が残った（fail-closed — loaderのフェーズの漏れ）
+// 5書き換えの後に別名を指す名前が残った（fail-closed — loaderのフェーズの漏れ）・7 `@scoped` が名前付き関数型でない型宣言に付いている
 type TypeDecl error {
     at Pos
     kind int
@@ -393,10 +395,11 @@ type Layout error {
 }
 
 // `json.Decode[T]`（shape[T] — loader/jsonshape.sober）の拒否（kind 1 = Tがstructでない・2 = 範囲外のフィールドの型・3 = 型引数つきで呼んでいない・
-// 4 = DecodeのTのフィールドに裸のjson.Value）
+// 4 = DecodeのTのフィールドに裸のjson.Value・12 = json.Mergedの2つのstructに同じ名前のフィールド〔key = その名前〕）
 type JsonShape error {
     at Pos
     kind int
+    key string
 }
 
 // `@intrinsic("鍵")` の宣言（std の本体なしの宣言 — loader/intrinsic.sober）の拒否（kind 1 = std の外・2 = 鍵が閉じた集合に無い・
@@ -595,7 +598,7 @@ func Format(err error?, where string) string {
     case nil: "error"
     case CoreFragment{at}: "desugar error at ${where} (CoreFragment)"
     case UnknownName{at}: "desugar error at ${where} (UnknownName)"
-    case Malformed{at, kind}: if kind == 1 { "desugar error at ${where} (Malformed): the number of arguments does not match the function's parameters" } else { "desugar error at ${where} (Malformed)" }
+    case Malformed{at, kind}: if kind == 4 { "desugar error at ${where} (Malformed): a literal without a type name `{…}` is read as a value of the element type, and that type is not a struct (a union, a type parameter or a basic type), so it does not say which value to build. Write the type name, for example `A{…}` for a union variant" } else if kind == 1 { "desugar error at ${where} (Malformed): the number of arguments does not match the function's parameters" } else if kind == 2 { "desugar error at ${where} (Malformed): the number of type arguments does not match the function's type parameters" } else if kind == 3 { "desugar error at ${where} (Malformed): in a (value, error?) switch, a case for a non-nil error takes _ as its value pattern (case _, e:)" } else { "desugar error at ${where} (Malformed)" }
     case KindArg{at}: "type error at ${where} (KindArg)"
     case TypeMismatch{at, kind}: switch kind {
         case 1: "desugar error at ${where} (TypeMismatch): switch on a string value is not in the language — the subject of a value switch is an int (with default), a union, an error or a T?; compare strings with if / else if"
@@ -608,6 +611,10 @@ func Format(err error?, where string) string {
         case 9: "desugar error at ${where} (TypeMismatch): a value of another named function type cannot be converted — named function types are distinct even with the same signature"
         case 10: "desugar error at ${where} (TypeMismatch): a mut slice / map that is not a local path cannot be stored in an imm field — only `x`, `x.f` or `x[i]` is frozen implicitly there: bind the value first (`v := …`) and store `v`, or build the field's value as imm"
         case 11: "desugar error at ${where} (TypeMismatch): a type argument cannot be an anonymous function type, because a value of anonymous function type is only a parameter, a struct or variant field or a local binding, never a result, a slice or map element or a type argument (spec F-20); pass a value of a named function type (`H(f)`) or write the type argument (`f[H](…)`)"
+        case 12: "desugar error at ${where} (TypeMismatch): this value is a `T?` here: it was received next to the error (`v, e := f()`), and when f fails it is nil — its type has no zero value outside its package (or is a type parameter). Narrow it first (`if v != nil { … }`), or receive it with `?`, catch, or `switch f() { case v, nil: … }`"
+        case 13: "desugar error at ${where} (TypeMismatch): task.Await returns the zero value of its result type when it fails, and this type has none (it contains a union or a function value) — return a T? from the body (nil when it fails) and check it after the error"
+        case 14: "desugar error at ${where} (TypeMismatch): task.Run returns the zero value of its result type when it fails, and this type has none (it contains a union or a function value) — return a T? from the body (nil when it fails) and check it after the error"
+        case 15: "desugar error at ${where} (TypeMismatch): the body of this function has no value (it ends with an assignment, a loop, println or a call that returns nothing), and the type parameter of the call is the type of that value. End the body with a value, such as the new state or `0`"
         default: "desugar error at ${where} (TypeMismatch)"
     }
     case PrintArg{at}: "desugar error at ${where} (PrintArg): println prints int, byte, bool and string values"
@@ -715,7 +722,10 @@ func Format(err error?, where string) string {
     case Frozen{n}: "error: ${n} soundness findings (Analyzer)"
     case AssertOutsideTest{at, kind}: loadLine(err, where, if kind == 1 { "assert inside a quick.Check property: end the property with the bool expression instead (a false property is shrunk and reported with its subexpressions; a failed assert is not shrunk)" } else { "assert is only available in _test.sober files" })
     case CatchLhs{at}: loadLine(err, where, "the left of catch must be a call that returns (T, error?)")
-    case Sealed{at}: loadLine(err, where, "this type is sealed (a field has a non-public type of its package): only its own package builds it with fields — write T{} for the zero value, or use the package's constructor")
+    case Sealed{at, kind}: loadLine(err, where, switch kind {
+        case 1: "this literal leaves a field at its zero value that holds a sealed type (a type with a field of a non-public type of its package): outside that package the type has no zero value, because its functions rely on values they made themselves — set the field with the package's constructor, or declare it `T?`"
+        default: "this type is sealed (a field has a non-public type of its package): only its own package writes a literal of it, and outside it has no zero value (`T{}`) — use the package's constructor, or `T?` with nil for no value"
+    })
     case Identity{at, kind}: loadLine(err, where, if kind < 100 {
         "`${identityName(kind)}` has identity: only ${identityMaker(kind)} makes one — a zero value would refer to nothing"
     } else {
@@ -777,11 +787,13 @@ func Format(err error?, where string) string {
         case 2: "an alias refers back to itself through other aliases"
         case 3: "an alias has no type parameters — write the type arguments where the alias is used (type B = lib.Box, then B[int])"
         case 4: "the type an alias names is not declared or not visible here (a type from another package must be exported)"
+        case 6: "a type is not an index: types in brackets are the type arguments of a generic function, f[T](…)"
+        case 7: "@scoped applies only to a named function type declaration (@scoped type F func(…) R) — its values may capture a task.Domain"
         default: "internal: a name still refers to an alias after the loader rewrote aliases to the types they name"
     })
-    case JsonShape{at, kind}: loadLine(err, where, switch kind {
-        case 1: "the type of json.Decode / Encode (the type argument, written or inferred from the value) must be a struct type without type parameters or json.Value"
-        case 2: "json.Decode / Encode support struct fields of int, float, bool, string, json.Value, nested structs, []T and T? (generic structs, unions, maps and named scalars come later)"
+    case JsonShape{at, kind, key}: loadLine(err, where, switch kind {
+        case 1: "the type of json.Decode / Encode (the type argument, written or inferred from the value) must be a struct type without type parameters, json.Merged[A, B] of two such structs, json.Value or a slice []T"
+        case 2: "json.Decode / Encode support struct fields of int, float, bool, string, json.Value, nested structs, json.Merged[A, B] of two structs, []T and T? (other generic structs, unions, maps and named scalars come later)"
         case 4: "json.Decode cannot read into a struct with a json.Value field (a union has no zero value, so the early return of `?` has no struct to return) — make the field json.Value? or read it with json.Tree"
         case 5: "print.Log writes a record of a struct type: the record's type (the type argument, written or inferred from the record) must be a struct type without type parameters (its name becomes the key of the record)"
         case 6: "print.Log writes struct fields of int, float, bool, string, nested structs, []T and T? (json.Value, generic structs, unions, maps and named scalars are not written)"
@@ -790,6 +802,7 @@ func Format(err error?, where string) string {
         case 9: "json.Encode needs a concrete type, but the value's type here contains a type parameter: the encoder is generated per type, so call json.Encode where the type is known"
         case 10: "the type argument of print.Log / json.Encode cannot be inferred because the argument's type is not known; fix the argument or write the type argument, print.Log[T](rec)"
         case 11: "this load path does not infer type arguments, so print.Log / json.Encode are called with the type argument here: print.Log[T](rec), json.Encode[T](v)"
+        case 12: "json.Merged[A, B] writes the fields of A and B into one JSON object, and both have a field named `${key}`: rename one of them"
         default: "json.Decode / DecodeWith need the type argument because the type appears only in the result, json.Decode[T](doc, node); json.Encode / EncodeWith are only called directly, json.Encode(value)"
     })
     case Intrinsic{at, kind, key, pkg, why}: loadLine(err, where, switch kind {
@@ -813,7 +826,8 @@ func Format(err error?, where string) string {
         case 17: "an error-returning task's handle goes in a slice of task.Handle[(T, error?)] (the element type says the task can fail — Join gives two values)"
         case 18: "a multi-value type (T, error?) is written only as the type argument of task.Handle — task.Handle[(T, error?)] (no anonymous tuple types)"
         case 20: "budget: is a size written without calls or division (a literal, a name, task.MB, + - *) — it is read for the admission only"
-        case 19: "a channel payload cannot hold task.Scope, task.Handle, a channel endpoint or a task.Domain (also inside struct fields or T?) — they stay with the task that owns them"
+        case 19: "a channel payload cannot hold task.Scope, task.Handle or a channel endpoint (also inside struct fields, union variants, T? or slices) — they stay with the task that owns them. Send the data they are built from"
+        case 47: "a channel payload cannot hold a mut slice or mut map (also inside struct fields, union variants, T? or slices) — sending does not copy it, so the sender and the receiver could write the same value at the same time. Freeze it before sending, and write the payload type without mut"
         case 16: "handles (task.Handle) and domains (task.Domain) go in a mut slice: mut hs := mut []task.Handle[T]{} (an imm slice copies its elements, and a handle or a domain is not copied)"
         case 22: "wait: is written as the literal true or false — the admission policy of a scope is fixed where it is written"
         case 23: "deadline: is a relative time written without calls or division (a literal, a name, task.MS, + - *)"
@@ -824,16 +838,24 @@ func Format(err error?, where string) string {
         case 26: "a worker-local place holds a struct with only scalar fields (int, byte, bool, float) and pool.Scratch fields, without type parameters"
         case 27: "the setup of task.NewLocal sizes each pool.Scratch field exactly once — pool.NewScratch(mut w.f, n) with n a constant (a literal, a const name, + - * <<) — and does nothing else"
         case 28: "LocalNew / LeaseTake / LeaseGive / LeaseBlock / LeaseAttach are what task.NewLocal / task.Lease are rewritten into — call task.NewLocal / task.Lease instead"
+        case 47: "net.ListenOn, net.PortOn and tls.ServeOn belong to http.server.Serve: only the standard library calls them. Use net.Listen, net.Port and tls.Serve"
         case 38: "task.ServePool and task.ServeAcceptRetry belong to net.Serve — only std/net calls them; use task.NewPool"
         case 11: "a spawned task cannot capture a function-typed parameter (it is a closure inlined at the call — call it in the scope body and spawn with the value)"
         case 31: "task.Update / task.Read / task.Await take lambda literals written at the call with one parameter — (st mut S) => … for the body, (st S) => … for task.Read and when:"
         case 32: "the body of a domain call (and when:) captures only imm data — not a mut binding or mut contents, task.Scope, task.Handle, a channel endpoint or a function-typed parameter (the body may run on another task)"
         case 33: "return and break / continue and ? cannot leave the body of a domain call or when: (the call ends where the body ends)"
         case 35: "wait: is a relative time written without calls or division (a literal, a name, task.MS, + - *)"
+        case 49: "append cannot grow a mut slice of the state in the body of a domain call or in when: — the slice belongs to the domain and has a fixed place there. Rewrite: copy it first and grow the copy (append(clone(st.items), v) — clone copies one level, so clone the slice you grow: append(clone(st.grid[0]), v))"
+        case 48: "the body of task.Read and the when: condition of task.Await only read the state — here the state (or a part of it) is written, or passed to a function that takes it with mut contents and could write it. A value written here is freed when the body ends while the state still points to it, and when: can run any number of times. Rewrite: (1) write the state in task.Update or in the body of task.Await, (2) copy the part first and change the copy (mut xs := clone(st.items) — clone copies one level, so for a slice inside another value clone that slice: clone(st.grid[0])), or (3) pass the function only the values it reads (rows(st.n))"
         case 36: "the body of a domain call writes only region-free values (int, bool, byte, float and structs of them) into the state, and not through a map index — the state lives as long as the domain and is written in place, so append, re-slicing, strings or map writes would grow it on every call. Rewrite: (1) preallocate a mut slice in init: and write its elements (st.items[i] = v), (2) keep a count or an index in the state and the growing data outside the domain, or (3) return the value from the body and store it outside"
         case 37: "the body of a domain call cannot pass the state (or a part of it) as a mut argument — the function could grow the state, which is written in place. Rewrite: (1) make the function take values and return the new ones, then assign them in the body (st.n = next(st.n)), (2) write the fields directly in the body, or (3) pass an imm copy and assign what the function returns"
         case 41: "the spawned task lives until the scope exits, but it captures a value made inside a loop iteration or a block of the scope body, which is freed when that ends — make the value in the scope body before the loop, or inside the task"
         case 40: "this handler runs on a task of its own (each connection of net.Serve, each HTTP/2 stream of http.server.ServeConn, the server of net.Pair), so it cannot capture a mut binding or mut contents. Rewrite: keep the shared state in a task.Domain made in the scope that calls Serve (task.NewDomain), capture the domain, and read or write it in the handler with task.Read / task.Update"
+        case 42: "this function type does not say that its values may hold a domain, so a lambda kept as its value cannot capture a task.Domain (or a value that holds one, such as pg.Pool) — add @scoped before the type declaration (@scoped type F func(…) R), or pass the domain as a parameter"
+        case 43: "the state of a task.Domain cannot hold a task.Scope, task.Handle or a channel endpoint (also inside struct fields, union variants, T? or slices) — the state can outlive the scope that made the value. Keep it in its own binding"
+        case 44: "this value holds a domain that does not live as long as the channel: the domain belongs to a scope inside the one where the channel was made, so the receiver could use it after it is gone. Rewrite: make the channel inside the scope that made the domain, or make the domain on the outer scope"
+        case 45: "the payload of this channel may hold a domain, and the channel was made inside the scope of an inner task.Run, so the endpoint cannot move to a task spawned on an outer scope — the task could receive a domain that is already gone. Rewrite: spawn the task on the inner scope, or make the channel in the outer scope"
+        case 46: "this state holds a domain that does not live as long as the new domain: it belongs to an inner scope, and the state would keep it after that scope exits. Rewrite: make both domains on the same scope, or make the inner one first on the outer scope"
         case 39: "a domain cannot be put where it outlives the scope that made it — here it is stored in a place made outside that scope (or in a mut parameter, whose place the function does not know), or captured by a task spawned on an outer scope. Rewrite: (1) keep it in a binding made inside the scope that made the domain (a struct made there can hold it), or (2) spawn the task on the scope that made the domain"
         default: "task.Scope, task.Handle and channel endpoints do not cross a function boundary, and a task.Domain is not returned from a function (pass values to the function and spawn in the scope body)"
     }) }
@@ -1031,6 +1053,14 @@ func Spell(src []byte, tok int) string {
 func Where(path string, src []byte, tok int) string {
     return WhereOff(path, src, tok, 0)
 }
+
+// 読み込みの後にファイル path が書き換えられ、検査した中身で行と列を数えられないときの位置の語（違う中身の行と列は出さない）
+func WhereChanged(path string) string {
+    return "${path}${ChangedMark}"
+}
+
+// WhereChanged の印（この印を含む答えは覚えない — 同じ中身に戻したときに、替わったという文を再生しない）
+const ChangedMark = " (changed during the check, so the line and column are not known)"
 
 // Where の、字句の先頭から off バイト先の位置
 func WhereOff(path string, src []byte, tok int, off int) string {

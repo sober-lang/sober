@@ -38,16 +38,22 @@ func fmFrames(name string) [][]byte {
 }
 
 // hに枠rを1つFeedしたコピーと結果（mutなしの入口 — internal.hs.Feed〔mutの仮引数の関数は呼び出し点ごとに展開される〕の展開をこの1か所に）
-func fmFed(h internal.hs.Hs, p internal.hs.Params, r []byte) (internal.hs.Hs, internal.hs.Out, error?) {
+func fmFed(h internal.hs.Hs, p internal.hs.Params, r []byte) fmStep {
     mut x := h
     o, e := internal.hs.Feed(mut x, p, internal.record.At(r, 0, len(r)))
-    return x, o, e
+    return fmStep{h: x, o: o, e: e}
+}
+
+// Feedの結果と、失敗した後も見る状態（error? と並べて返すと、失敗の側の状態を読めない）
+type fmStep struct {
+    h internal.hs.Hs
+    o internal.hs.Out
+    e error?
 }
 
 // 状態を作る途中の Feed（結果は捨てる）
 func fmFeed(h internal.hs.Hs, p internal.hs.Params, r []byte) internal.hs.Hs {
-    x, _, _ := fmFed(h, p, r)
-    return x
+    return fmFed(h, p, r).h
 }
 
 // 暗号化しない record
@@ -200,6 +206,7 @@ func fmErrOf(e error?) string {
     return switch e {
         case nil: "-"
         case internal.record.Alert{desc}: "${desc}"
+        default: "other"
     }
 }
 
@@ -207,12 +214,13 @@ func fmErrOf(e error?) string {
 // internal.hs.Step（mutなし — 表はFeedと共有）にも同じ枠を通し、Feedと食い違えば行を足す（ゴールデンに無い行 = gateの赤）
 func fmRow(b fmBase, ev string) string {
     r := fmRecOf(b, ev)
-    h, o, e := fmFed(b.h, b.p, r)
-    line := fmShow(b.h, ev, h, o, e)
+    fs := fmFed(b.h, b.p, r)
+    line := fmShow(b.h, ev, fs.h, fs.o, fs.e)
     st := internal.hs.Probe(b.h)
     if st == "connected/c0/h0" || st == "connected/c1/h0" || st == "closed" {
         h2, o2, e2 := internal.hs.Step(b.h, internal.record.At(r, 0, len(r)))
-        l2 := fmShow(b.h, ev, h2, o2, e2)
+        // 失敗したStepの状態は呼び手が読めないので、Feedの状態で埋めて結果と誤りだけを比べる
+        l2 := fmShow(b.h, ev, if h2 != nil { h2 } else { fs.h }, o2, e2)
         if l2 != line {
             return "${line}\nstep differs: ${l2}"
         }

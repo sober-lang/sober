@@ -1,0 +1,4 @@
+HTTP/1.1 200 OK | photo (5 bytes)
+HTTP/1.1 415 Unsupported Media Type | 
+HTTP/1.1 400 Bad Request | 
+HTTP/1.1 413 Content Too Large | more than 1000 parts

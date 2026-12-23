@@ -28,7 +28,11 @@ export C W ROOT
 one() {
     local e=$1 n
     n=$(basename "$e" .sober)
-    ( cd "$ROOT" && SOBER_BUILD_CACHE=0 timeout 120 "$C" build "$e" -o "$W/o/$n.off" > /dev/null 2>&1 ) || { echo skip > "$W/r/$n"; return 0; }
+    local e0=0
+    ( cd "$ROOT" && SOBER_BUILD_CACHE=0 timeout 120 "$C" build "$e" -o "$W/o/$n.off" > /dev/null 2> "$W/o/$n.err" ) || e0=$?
+    # 飛ばすのは拒否（終了コード1）だけ。落ちた（panic・シグナル・時間切れ）なら fail
+    [ $e0 = 1 ] && { echo skip > "$W/r/$n"; return 0; }
+    [ $e0 = 0 ] || { echo "fail the build without the cache did not finish (exit $e0): $(grep -m1 . "$W/o/$n.err")" > "$W/r/$n"; return 0; }
     ( cd "$ROOT" && SOBER_CACHE=$W/c SOBER_BUILD_CACHE=1 SOBER_CACHE_VERIFY=1 SOBER_CACHE_STAT=1 timeout 300 "$C" build "$e" -o "$W/o/$n.on" > /dev/null 2> "$W/o/$n.err" )
     local ec=$?
     if grep -q 'cache: stale entry' "$W/o/$n.err"; then echo "stale $(grep -m1 'cache: stale entry' "$W/o/$n.err")" > "$W/r/$n"; return 0; fi

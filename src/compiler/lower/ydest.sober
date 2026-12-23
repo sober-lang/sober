@@ -861,6 +861,8 @@ func ydIntrRow(code int) int {
     case loader.IWriteFile | loader.IWriteFd | loader.IWriteMode | loader.IRun | loader.IRunFd | loader.IRunFdEnv | loader.IMkdir | loader.IStat | loader.IRename | loader.IOpen: YI_COPY
     // 整数を書くだけ（列の中へ整数を置く）
     case loader.IStore16 | loader.IStore32 | loader.IBStore64: YI_COPY
+    // 列から列へバイトを写す（写すのはバイトで番地を運ばない）
+    case loader.IJCopy: YI_COPY
     // 新しい列を返す（実引数はパスか整数だけ）
     case loader.IArgs | loader.IEnviron | loader.IReadFile | loader.IReadDir | loader.IReadFd | loader.IChunkNext | loader.IBlobView: YI_COPY
     // 実引数の列を伸ばして返す

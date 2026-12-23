@@ -33,7 +33,7 @@ func route(r http.server.Request) http.server.Response {
 }
 
 func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route)
+    return http.server.ServeConn(c, http.server.NewTable(handler: route))
 }
 
 // 格納場所を使うプログラムの接続のtask（Serveの期限の配列に入る — TC_RIDX）が、Updateの後に終わる。鍵の記録TC_CELLと期限の添字TC_RIDXが

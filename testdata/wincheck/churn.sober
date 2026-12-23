@@ -40,7 +40,8 @@ func run() (string, error?) {
         port := net.Port(l)
         r, _ := task.Run((s task.Scope) => {
             h := task.Spawn(s, () => client(port, 300))
-            _, _ = task.Run((s2 task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (q http.server.Request) => page(q)), region: 1 * task.MB), deadline: 3000 * task.MS)
+            t := http.server.NewTable(handler: (q http.server.Request) => page(q))
+            _, _ = task.Run((s2 task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, t), region: 1 * task.MB), deadline: 3000 * task.MS)
             task.Join(h)
         }, deadline: 20000 * task.MS)
         out = "responses ${r}"

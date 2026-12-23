@@ -1,0 +1,248 @@
+package main
+
+// 止め方の検査（scripts/stopcheck.ts）のサーバー: `<形> <drainのms。-1 = 省く> [cert key]`。使うportを1行ずつ標準エラーに書いてから待ち受け、Serveが返ったら `returned <結果>` を標準エラーに書く。
+// 形 = plain（stop: なし）・term（stop: os.Terminated）・cond（stop: がdomainを待つ。/stop で止まる）・other（stop: なしで、別のtaskがos.Terminatedを待つ）・
+// die（stop: の関数がpanicする）・raw（生のTCPのハンドラ）・two（Serveが2つ。2つ目の待つ上限は10秒）・sleep（Serveなし・待つ者なし）・wait（Serveなしでos.Terminatedを2つのtaskが待つ）・
+// tls（tls.Serve）・tlsterm（tls.Serveで stop: os.Terminated）・gone（stop: の関数がos.Terminatedを待つ間に、包むscopeの期限が来る）
+// 環境変数 STOPCHECK_SERVE があれば、raw のほかは http.server.Serve で走らせる（待ち受けは2つ。使うのは1つ目で、2つ目は止め始めの知らせが全部に届くことを見る）
+
+import "std/convert"
+import "std/http/server"
+import "std/io"
+import "std/iter"
+import "std/net"
+import "std/os"
+import "std/strings"
+import "std/task"
+import "std/tls"
+
+type Flag struct {
+    set bool
+}
+
+func route(r http.server.Request, d task.Domain[Flag]) http.server.Response {
+    if r.path == "/slow" {
+        os.Sleep(600)
+        return http.server.Text("slow")
+    }
+    if r.path == "/spin" {
+        mut x := 1
+        while x != 0 {
+            x = x * 3 | 1
+        }
+        return http.server.Text("${x}")
+    }
+    if r.path == "/stream" {
+        return http.server.Response{status: 200, contentType: "text/plain", stream: (out, emit) => endless(mut out, emit)}
+    }
+    if r.path == "/stop" {
+        task.Update(d, (st mut Flag) => {
+            st.set = true
+            0
+        })
+    }
+    if r.path == "/big" {
+        mut b := mut []byte{}
+        for _ <- iter.Range(0, 30000000) {
+            b = append(b, 120)
+        }
+        return http.server.Response{status: 200, contentType: "text/plain", body: freeze(b)}
+    }
+    // 接続の受け付けの累計（葉のプールの節〔Serve の接続の節〕の入場の和。この問い合わせの接続も数える）。検査が、ほかの接続が受け付けられたことを
+    // 時間でなく数で確かめる。入場は親の節にも数えられるので、ほかの節の親になっている節は足さない
+    if r.path == "/admits" {
+        ps := task.Ledger().pools
+        mut a := 0
+        for p <- ps {
+            mut leaf := p.parent >= 0
+            for q <- ps {
+                if q.parent == p.id {
+                    leaf = false
+                }
+            }
+            if leaf {
+                a += p.admit
+            }
+        }
+        return http.server.Text("${a}")
+    }
+    if r.path == "/echo" {
+        return http.server.Text("got ${len(r.body)}")
+    }
+    return http.server.Text("fast")
+}
+
+func endless(out mut http.server.Out, emit func(out mut http.server.Out, b []byte) error?) error? {
+    while true {
+        emit(mut out, bytes("tick\n"))?
+        os.Sleep(50)
+    }
+    return nil
+}
+
+// 出力の順の規則（親の出力は子の後）を待たずに、すぐ1行書く
+func say(s string) {
+    _ = io.WriteStderr(bytes(s + "\n"))
+}
+
+func label(e error?) string {
+    return if e == nil { "nil" } else {
+        switch e {
+        case io.Expired{}: "expired"
+        case net.AddrInUse{}: "other 98"
+        case io.Other{errno}: "other ${errno}"
+        default: "error"
+        }
+    }
+}
+
+func echo(c net.Conn) error? {
+    for b <- net.Recv(c)? {
+        net.Send(c, b)?
+    }
+    return nil
+}
+
+// http.server.Serve の形（STOPCHECK_SERVE）。tls があれば1つ目の待ち受けは addr の TLS
+func serveAll(mode string, addr string, cfg tls.Config?, dr int?, d task.Domain[Flag]) error? {
+    t := http.server.NewTable(handler: (r) => route(r, d))
+    ls := []http.server.Listen{{addr: addr, tls: cfg, proto: http.server.Both}, {addr: "127.0.0.2:0"}}
+    up := (open []http.server.Bound) => {
+        if cfg == nil {
+            say("port ${open[0].port}")
+        }
+    }
+    e := if mode == "term" || mode == "gone" || mode == "tlsterm" {
+        http.server.Serve(ls, t, stop: os.Terminated, drain: dr, ready: up)
+    } else if mode == "cond" {
+        http.server.Serve(ls, t, stop: () => waitSet(d), drain: dr, ready: up)
+    } else if mode == "die" {
+        http.server.Serve(ls, t, stop: () => {
+            _ = panic(InvariantBroken{})
+        }, drain: dr, ready: up)
+    } else {
+        http.server.Serve(ls, t, drain: dr, ready: up)
+    }
+    r := if e == nil { "nil" } else {
+        switch e {
+        case io.Expired{}: "expired"
+        case net.AddrInUse{}: "other 98"
+        default: "error"
+        }
+    }
+    println("returned ${r}")
+    return nil
+}
+
+func byServe() bool {
+    v, _ := os.Getenv("STOPCHECK_SERVE")
+    return v != nil
+}
+
+func serve(mode string, dr int?, args []string, d task.Domain[Flag]) error? {
+    if mode != "raw" && byServe() {
+        return serveAll(mode, "127.0.0.1:0", nil, dr, d)
+    }
+    for l <- net.Listen("127.0.0.1:0")? {
+        say("port ${net.Port(l)}")
+        t := http.server.NewTable(handler: (r) => route(r, d))
+        e := if mode == "term" || mode == "gone" {
+            net.Serve(l, (c) => http.server.ServeConn(c, t, proto: http.server.Both), stop: os.Terminated, drain: dr)
+        } else if mode == "cond" {
+            net.Serve(l, (c) => http.server.ServeConn(c, t, proto: http.server.Both), stop: () => waitSet(d), drain: dr)
+        } else if mode == "die" {
+            net.Serve(l, (c) => http.server.ServeConn(c, t, proto: http.server.Both), stop: () => {
+                _ = panic(InvariantBroken{})
+            }, drain: dr)
+        } else if mode == "raw" {
+            net.Serve(l, echo, drain: dr)
+        } else {
+            net.Serve(l, (c) => http.server.ServeConn(c, t, proto: http.server.Both), drain: dr)
+        }
+        println("returned ${label(e)}")
+    }
+    return nil
+}
+
+// 待つ上限のms（-1 = 省く）
+func limit(s string) int? {
+    ms, _ := convert.ParseInt(s)
+    if s == "-1" {
+        return nil
+    }
+    return ms * task.MS
+}
+
+// /stop が来るまで待つ。待ちの上限は包む task.Run の期限（cap）より長くし、1回の Await で待つ。期限が過ぎた後の Await は
+// 待たずに io.Expired を返すので、Expired で待ち直す輪は期限の後に CPU を使い続ける（期限で返れば、Serve は止め始める）
+func waitSet(d task.Domain[Flag]) {
+    _, _ = task.Await(d, (st mut Flag) => 0, when: (st Flag) => st.set, wait: 3600000 * task.MS)
+}
+
+func tlsServe(args []string, dr int?, d task.Domain[Flag]) error? {
+    cfg := tls.Load(args[3], args[4])?
+    if byServe() {
+        return serveAll(args[1], "127.0.0.1:${args[5]}", cfg, dr, d)
+    }
+    t := http.server.NewTable(handler: (r) => route(r, d))
+    e := if args[1] == "tls" {
+        tls.Serve("127.0.0.1:${args[5]}", cfg, (c) => http.server.ServeConn(c, t, proto: http.server.Both), drain: dr)
+    } else {
+        tls.Serve("127.0.0.1:${args[5]}", cfg, (c) => http.server.ServeConn(c, t, proto: http.server.Both), stop: os.Terminated, drain: dr)
+    }
+    println("returned ${label(e)}")
+    return nil
+}
+
+func main() {
+    args, _ := os.Args()
+    if len(args) < 3 {
+        return
+    }
+    mode := args[1]
+    dr := limit(args[2])
+    if mode == "sleep" {
+        say("port 0")
+        os.Sleep(30000)
+        return
+    }
+    cap := if mode == "gone" { 1500 } else { 60000 }
+    _, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Flag{set: false})
+        if mode == "wait" {
+            h := task.Spawn(s, () => {
+                os.Terminated()
+                1
+            })
+            say("port 0")
+            os.Terminated()
+            println("returned ${task.Join(h)}")
+            os.Terminated()
+            os.Sleep(1000)
+            println("after")
+        } else if mode == "tls" || mode == "tlsterm" {
+            say("port ${args[5]}")
+            _ = tlsServe(args, dr, d)
+        } else {
+            if mode == "alarm" {
+                os.Alarm(1000)
+            }
+            if mode == "other" {
+                _ = task.Spawn(s, () => {
+                    os.Terminated()
+                    say("terminated")
+                    0
+                })
+            }
+            if mode == "two" {
+                _ = task.Spawn(s, () => {
+                    _ = serve("plain", limit("10000"), args, d)
+                    0
+                })
+            }
+            _ = serve(mode, dr, args, d)
+        }
+        0
+    }, deadline: cap * task.MS)
+    println("main ${if e == nil { "ok" } else { "err" }}")
+}

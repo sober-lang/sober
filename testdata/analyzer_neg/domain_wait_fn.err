@@ -1,0 +1,1 @@
+testdata/analyzer_neg/domain_wait_fn.sober:19:23: error: this function value of type 'Step' may have the effect block via the call of 'std/os.Sleep', which the @effects of 'Step' does not allow (allowed: none) (Analyzer)

@@ -208,7 +208,7 @@ domainは `std/task` の関数4つで使います。新しい構文はありま�
 | `task.NewDomain(s, init, wait: …)` | scope `s` の中に、初期値 `init` の状態を持つdomainを作る |
 | `task.Update(d, (st mut S) => 本体)` | 本体で状態を書き、本体の値を返す |
 | `task.Read(d, (st S) => 本体)` | 状態を変えずに読み、本体の値を返す |
-| `task.Await(d, (st mut S) => 本体, when: (st S) => 条件)` | 条件が真になるまで待ってから本体を適用する。待ちが上限を越えたら `io.Expired` |
+| `task.Await(d, (st mut S) => 本体, when: (st S) => 条件)` | 条件が真になるまで待ってから本体を適用する。待ちが上限を越えたら `io.Timeout`（包む `task.Run` の期限が過ぎていたら `io.Expired`） |
 
 Goを知っている読み手へ: Goなら `sync.Mutex` と条件変数（`sync.Cond`）で書く仕事を、Soberではdomainの3つの呼び出しで書きます。domainにはlockの値が無いので、取り忘れも返し忘れも起こりません。lockを持ったまま待つ形は、検査が拒否します（5.5節）。
 
@@ -281,12 +281,14 @@ func main() {
 
 domainは捕獲でき（子のtaskへも）、関数の実引数にもできます。structのフィールドに入れて渡せるので、ハンドラを名前つきの関数のまま書けます。
 
+domainを捕獲したラムダを値として持てるのは、宣言に `@scoped` を付けた名前つきの関数型だけです（`@scoped type H func(k int) int`）。`http.server.Handler`・`Before`・`After` には付いているので、経路のハンドラは、domainや `pg.Pool` を捕獲できます。捕獲した値は、domainを作ったscopeの外へは出せません（[examples/scoped_capture.sober](../../examples/scoped_capture.sober)）。
+
 ```sober
 // examples/domain_arg.sober
 package main
 
 // A domain can be passed to a function (also inside a struct): the handlers are named functions that take the shared state.
-// It cannot be returned from a function, put in a task result or sent on a channel — it stays inside the scope that made it
+// It stays inside the scope that made it: it cannot be the value of that scope or a task result, and only a channel made in that scope or an inner one can carry it
 
 import "std/task"
 
@@ -347,14 +349,14 @@ demo: 5 hits, 150 bytes
 
 ### 5.3 Await — 条件が成り立つまで待つ
 
-`task.Await(d, 本体, when: 条件)` は、状態について条件が真になるまで待ってから本体を適用します。値は `(R, error?)` で、待ちが上限を越えたときのerrは `io.Expired` です。
+`task.Await(d, 本体, when: 条件)` は、状態について条件が真になるまで待ってから本体を適用します。値は `(R, error?)` で、待ちが上限を越えたときのerrは `io.Timeout`、包む `task.Run` の期限の後は `io.Expired` です。
 
 ```sober
 // examples/domain_await.sober
 package main
 
 // task.Await takes one slot from a counter: it waits until when: is true, and waiting calls enter in arrival order. A wait longer
-// than wait: returns io.Expired (here a slot is free, so it does not wait)
+// than wait: returns io.Timeout (here a slot is free, so it does not wait)
 
 import "std/task"
 
@@ -467,17 +469,18 @@ taken 200 / left 0
 待ちについて言語が約束すること:
 
 - **順番**: 待っている呼び出しどうしは、来た順に状態へ入ります。ウェイクアップされても条件がまだ偽なら、列の元の位置へ戻ります（`examples/domain_requeue.sober`）
-- **期限**: 待ちには上限があります。`NewDomain` の `wait:` に書き（省略すると2秒）、呼び出しごとに `wait:` で上書きできます。越えた呼び出しは本体を走らせずに `io.Expired` を返し、状態は変わりません
+- **期限**: 待ちには上限があります。`NewDomain` の `wait:` に書き（省略すると2秒）、呼び出しごとに `wait:` で上書きできます。越えた呼び出しは本体を走らせずに `io.Timeout` を返し、状態は変わりません
 - **観測**: `task.Ledger().domains` が、全domainをまとめた1行（今待っている数 `waiting`・到着から入るまでの待ちの最大 `maxWait`（読むと0に戻る）・満了の累計 `expired`・毒になったdomainの累計 `poisoned`）を返します
 
-条件が真にならない `Await` は、上限で `io.Expired` を返します。domainの待ちで止まったままになるtaskはありません。
+条件が真にならない `Await` は、上限で `io.Timeout` を返します。包む `task.Run` の期限の後の `Await` は待たずに `io.Expired` を返すので、`io.Timeout` で待ち直す輪は期限で抜けます。domainの待ちで止まったままになるtaskはありません。
 
 ```sober
 // examples/domain_expire.sober
 package main
 
-// An Await whose when: never becomes true returns io.Expired once it has waited wait: (the bound on the wait is declared,
-// so a domain wait never hangs). The body does not run and the state is unchanged. task.Ledger().domains counts the expiry
+// An Await whose when: never becomes true returns io.Timeout once it has waited wait: (the bound on the wait is declared,
+// so a domain wait never hangs). The body does not run and the state is unchanged. An Await after the deadline of the enclosing
+// task.Run returns io.Expired instead. task.Ledger().domains counts the wait that ended without entering
 // (one row for all domains — waiting / maxWait / expired / poisoned)
 
 import "std/io"
@@ -497,7 +500,8 @@ func main() {
         }, when: (st Gate) => st.open)
         label := switch err {
         case nil: "entered ${v}"
-        case io.Expired{}: "expired"
+        case io.Timeout{}: "timed out"
+        case io.Expired{}: "deadline passed"
         }
         "${label} / passed ${task.Read(d, (st Gate) => st.passed)}"
     })
@@ -510,7 +514,7 @@ func main() {
 出力:
 
 ```
-expired / passed 0
+timed out / passed 0
 ledger: waiting 0 / expired 1 / poisoned 0
 ```
 
@@ -572,7 +576,7 @@ poisoned domains: 1
 
 本体はdomainを持ったまま走ります。だから、持ったまま待つ形や、状態を際限なく伸ばす形は検査が拒否します。拒否の文面は、どれも書き換えの形を示します。
 
-本体は待たず、ioをせず、別のdomainも呼びません（エフェクトを持たない — 明示の `panic` もなし）。
+本体は待たず、ioをせず、別のdomainも呼びません（エフェクトを持たない — 明示の `panic` もなし）。待つ形（ioの待ち・チャネル・子のtaskの待ち・別のdomain）は、`sober check` だけでなく `sober build` も拒否します。
 
 ```sober
 // examples/domain_neg_nested.sober
@@ -648,7 +652,7 @@ sober: load error at examples/domain_neg_grow.sober:17:16: the body of a domain 
 - 本体が呼び手のmutの束縛を捕まえて書く（`examples/domain_neg_capture.sober`）— 本体は呼び手と別のtaskで走りうるので、捕まえられるのはimmの値だけです
 - 状態のsliceをmutの束縛にしてappendする（`mut v := st.items` — `examples/domain_neg_alias.sober`）
 - 状態を、状態を伸ばしうる関数へmutの実引数で渡す（`examples/domain_neg_mutarg.sober`）。呼び先が本体と同じ規則で書くと呼び先の本体から分かるなら渡せます（`examples/domain_mutarg.sober`）
-- domainを作ったscopeの外へ出す — scopeの値・taskの結果・チャネルで送る値・関数の戻り値にする、scopeの外で作った場所へ入れる（`examples/domain_neg_escape.sober`・`examples/domain_neg_return.sober`・`examples/domain_neg_outlive_*.sober`）。domainはscopeの出口で状態ごと消えるからです
+- domainを作ったscopeの外へ出す — scopeの値・taskの結果・チャネルで送る値にする、scopeの外で作った場所へ入れる（`examples/domain_neg_escape.sober`・`examples/domain_neg_outlive_*.sober`）。domainはscopeの出口で状態ごと消えるからです。引数で受けたdomainを関数から返すのは構いません（`examples/domain_return.sober`）
 
 初期値はdomainへコピーして入れ、本体の値も呼び手へコピーして返します。だから、状態のsliceやmapがdomainの外から書かれることはありません。
 

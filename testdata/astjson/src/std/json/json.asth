@@ -1,10 +1,6 @@
-@@full	43921c871fb02f3e	20730	728864
+@@full	fce7a22a7f79249a	21124	742605
 @head	3713ec52a7284e62	4	459
-const BadUtf8	52c78936c6b66cdf	1	47
-const DuplicateKey	8e3ff6f3b3c8ec46	1	52
 const MaxDepth	6a64a3acd31119fc	1	51
-const Syntax	8e229ea4f3850852	1	46
-const TooDeep	3d3b202c08002826	1	47
 const kArr	26fda45ca98b3c8d	1	44
 const kFalse	9ddee2200c3aeea2	1	46
 const kNull	06121dbc366c5749	1	45
@@ -17,10 +13,10 @@ func At	07f0328661bd602b	97	3693
 func Format	792a2cabc7151ac8	193	6178
 func Get	c35bc7bddff50a86	13	541
 func GetAt	7c6d1f08a6fd0daf	159	5228
-func Parse	c57dee43a11dc071	620	20976
+func Parse	0f525e848a8f9dd6	610	20463
 func Pos	659ba250219e265f	8	378
 func Root	e695f4cf93bac34f	9	382
-func Tree	bfa3a6a0dab86668	161	5377
+func Tree	bbdac39720d4b7cb	252	8247
 func bound	920009e3f2b95ffc	42	1489
 func closeFrame	cef607ed54176496	128	4148
 func dupKey	8745f737d1414871	90	2904
@@ -43,7 +39,7 @@ func putLit	16fb477c054c4f36	9	454
 func putRune	28c5899fb4e6cc81	139	4310
 func quote	ba8b75909a90c55c	30	1095
 func quoteEsc	655359b4f8dbf321	144	4613
-func readKey	44613ea2c9b91099	89	3091
+func readKey	956fa08a20fc08f1	86	2938
 func scalar	c50d74fa532a48b2	68	2259
 func shut	0fc986b20e599927	11	456
 func skipWs	a12063200d44ba41	23	858
@@ -53,8 +49,11 @@ func text	7e636fb413b86437	40	1334
 func unesc	9fe92f4d7b5cdc3e	39	1346
 func unescape	116536cd4427b013	99	3309
 func zeroFill	0be380c3dfbd5974	18	733
-type BadJson	d5af55b224855dd9	3	164
 type Doc	e71d662d616e38b6	16	704
+type DuplicateKey	4d9e9a91df491c72	2	120
+type Malformed	171891c55b236a36	2	117
+type MalformedUtf8	8516a3cf8722a98b	2	121
+type TooDeep	6fc332ddf89e29a2	2	115
 type Value	a7a09f50ff015ef7	10	648
 type View	65f3410f1d469ceb	10	667
 type nodes	bf1989bc811b5e9a	13	572

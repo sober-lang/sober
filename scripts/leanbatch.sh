@@ -13,15 +13,16 @@ source scripts/gatelib.sh
 ROOT=$PWD
 SOBER=${SOBER:-$ROOT/bin/sober}   # src/compiler/tools のコア AST は主の sober（Sober の脱糖器）が作る — 主役交代 R39
 export SOBER_CHECK=${SOBER_CHECK:-$ROOT/lean/.lake/build/bin/sober-check}
-[ -x "$SOBER_CHECK" ] || { echo "error: $SOBER_CHECK not found (cd lean && lake build)"; exit 1; }
+[ -x "$SOBER_CHECK" ] || { echo "error: $SOBER_CHECK not found (run scripts/leanbin.sh)"; exit 1; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/in"
 
 scripts/corejson.sh --gen > /dev/null || { echo "FAIL: scripts/corejson.sh --gen"; exit 1; }
-gold_rlock core
-cp out/gold/core/*.json "$tmp/in/"
+gsnap=$(gold_snap core) || { echo "FAIL: gold_snap core"; exit 1; }
+trap 'rm -rf "$tmp" "$gsnap"' EXIT
+cp "$gsnap"/*.json "$tmp/in/"
 python3 - testdata/corevec.jsonl "$tmp/in/corevec" <<'EOF'
 import json, sys
 for n, line in enumerate(open(sys.argv[1])):
@@ -68,7 +69,7 @@ for r in "${reps[@]}"; do
 done
 if [ "${1:-}" = "--all" ]; then
     mkdir -p "$tmp/mut"
-    node scripts/checkmut.ts "$tmp/mut" out/gold/core/*.json > /dev/null
+    node scripts/checkmut.ts "$tmp/mut" "$gsnap"/*.json > /dev/null
     cp "$tmp/mut"/*.json "$tmp/in/"
 fi
 # 端の入力
@@ -76,9 +77,22 @@ fi
 printf '{"k":"lit","n":' > "$tmp/in/edge_truncated.json"
 printf 'not json at all' > "$tmp/in/edge_garbage.json"
 printf '{"k":"ref","m":true}\n' > "$tmp/in/edge_unknown_kind.json"
-jq . out/gold/core/examples_fib.json > "$tmp/in/edge_pretty_fib.json"
+jq . "$gsnap"/examples_fib.json > "$tmp/in/edge_pretty_fib.json"
 printf '{\n  "k": "lit",\n  "n": 1\n' > "$tmp/in/edge_pretty_truncated.json"
 printf '{"k":"lit","n":1} {"k":"triv"}' > "$tmp/in/edge_two_values.json"
+# 型の表（"tys" と tref）の壊れた形: 範囲の外・前を指さない参照・自分を指す参照・表の無い参照（どれも parse error — 下で確かめる）と正しい形
+printf '%s\n' '{"tys":[{"k":"int"}],"defs":[],"e":{"k":"nil","t":{"k":"opt","t":{"k":"tref","i":0}}}}' > "$tmp/in/edge_tref_ok.json"
+printf '%s\n' '{"tys":[{"k":"int"}],"defs":[],"e":{"k":"nil","t":{"k":"opt","t":{"k":"tref","i":3}}}}' > "$tmp/in/edge_tref_range.json"
+printf '%s\n' '{"tys":[{"k":"opt","t":{"k":"tref","i":1}},{"k":"int"}],"defs":[],"e":{"k":"nil","t":{"k":"tref","i":0}}}' > "$tmp/in/edge_tref_forward.json"
+printf '%s\n' '{"tys":[{"k":"opt","t":{"k":"tref","i":0}}],"defs":[],"e":{"k":"nil","t":{"k":"tref","i":0}}}' > "$tmp/in/edge_tref_self.json"
+printf '%s\n' '{"defs":[],"e":{"k":"nil","t":{"k":"opt","t":{"k":"tref","i":0}}}}' > "$tmp/in/edge_tref_notable.json"
+# 出力は変数に受けてから見る（sober-check は断ると終了コード 1 を返すので、pipefail の下の `… | grep -q` は断った入力を「受けた」と読む）
+for e in range forward self notable; do
+    r=$("$SOBER_CHECK" < "$tmp/in/edge_tref_$e.json" || true)
+    [[ $r == *'"ok":false'* ]] || { echo "FAIL: edge_tref_$e: sober-check accepted a broken type table: $r"; exit 1; }
+done
+r=$("$SOBER_CHECK" < "$tmp/in/edge_tref_ok.json" || true)
+[[ $r == *'"ok":true'* ]] || { echo "FAIL: edge_tref_ok: sober-check rejected a valid type table: $r"; exit 1; }
 
 find "$tmp/in" -type f | LC_ALL=C sort > "$tmp/list"
 n=$(wc -l < "$tmp/list")

@@ -1,4 +1,4 @@
-@@full	29be6b4a97fa0bb6	509	8918
+@@full	5027c5e2b4552128	533	9351
 @head	6c9189114ad45e38	0	31
 const BadRequest	0376d0a361169dc8	3	117
 const ContentTooLarge	de0f4b9d5bb0defa	3	122
@@ -18,6 +18,7 @@ const PreconditionFailed	e37c1c4fd86a3e89	3	125
 const RequestHeaderFieldsTooLarge	d44e65734fa0036a	3	134
 const ServiceUnavailable	420ac341f68cefa4	3	125
 const Unauthorized	5d3bdf4df9c43778	3	119
+const UnsupportedMediaType	8736fcca39b82d95	3	127
 type BadHeader	b9882d2d8b4d5053	2	121
 type Field	28247f4ec71b2d1d	3	171
 type StatusCode	7c8bc54ad66c5cc0	2	94

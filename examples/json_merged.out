@@ -1,0 +1,12 @@
+{"id":1,"name":"a","tags":["x","y"],"rating":{"score":4,"count":2},"note":null,"total":8}
+{"items":[{"id":1,"name":"a","tags":["x","y"],"rating":{"score":4,"count":2},"note":null,"total":40},{"id":2,"name":"b\n","tags":[],"rating":{"score":-1,"count":0},"note":"n","total":-10}],"best":null,"last":{"score":3,"count":1,"ok":true,"more":[{"total":5}]},"count":2}
+b
+ -10 5 true
+[{"score":4,"count":2,"total":1}]
+[{"id":1,"name":"a","tags":["x","y"],"rating":{"score":4,"count":2},"note":null,"total":40},{"id":2,"name":"b\n","tags":[],"rating":{"score":-1,"count":0},"note":"n","total":-10}]
+{"score":-1,"count":0,"total":7,"ok":false,"more":[]}
+7 false
+{"ID":1,"name":"a","tags":["x","y"],"rating":{"score":4,"count":2},"note":null,"sum":8}
+1 8
+{"raw":{"ID":1,"name":"a","tags":["x","y"],"rating":{"score":4,"count":2},"note":null,"sum":8},"total":0}
+missing total

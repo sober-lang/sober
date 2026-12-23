@@ -520,7 +520,7 @@ func asmProgram(vals []PkgVal, md Mod, out mut Program) string {
     // 型引数の推論の保留の行（Program.inf — finishはlay.pendを置く）はpackageの値に無いので空。組み立ての経路（SOBER_PKG_FIN）は保留の推論を運ばない
     p := Program{freeze(tp), pt.file_pkg, pt.path, pt.name, pt.lo, pt.hi, it.pkg, it.ref, it.path,
         freeze(ff), freeze(fnd), freeze(fe), freeze(fm), freeze(fc), freeze(ftr), freeze(fclo), freeze(fchi), freeze(cal),
-        freeze(cf), freeze(cn), freeze(cv), freeze(ch), freeze(cd), freeze(en), freeze(ep), freeze(paths), freeze(stds), map[string]string{},
+        freeze(cf), freeze(cn), freeze(cv), freeze(ch), freeze(cd), freeze(en), freeze(ep), freeze(paths), freeze(stds), map[string]string{}, map[string]string{},
         freeze(kf), freeze(kn), freeze(klo), freeze(khi), freeze(knm), freeze(kb),
         fvPendPack(freeze(pk), freeze(fl), freeze(pl3), freeze(ph3), freeze(pr3)), freeze(zd), []int{}, "", []string{}, []int{}, logs, []int{}, ""}
     cx := ProgCx(p)

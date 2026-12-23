@@ -27,31 +27,49 @@ gen() { # gen <名前> [ミュータントの番号]: Bで今の木を（ミュ�
     (cd "$T" && SOBER_WORKERS=1 "$W/B" build app ${2:+"--rt-mutant=$2"} -o "$W/$1") > "$W/$1.log" 2>&1 || { echo "FAIL: nextgen — B で $1 が建たない: $(head -c 300 "$W/$1.log")"; return 1; }
     chmod +x "$W/$1"
 }
-gen B2 || exit 1
 self() { # self <バイナリ> <出力の名前> <環境…>: 自己 build（rc を返す）
     local b=$1 o=$2
     shift 2
     (cd "$T" && env "$@" "$b" build app --emit=elf --passes -o "$W/$o") > "$W/$o.log" 2>&1
 }
-self "$W/B2" e1 SOBER_WORKERS=1 || { echo "FAIL: nextgen — B2 の自己 build（W1）rc=$?: $(head -c 300 "$W/e1.log")"; exit 1; }
+# 並べ方: B の後の仕事は、B2 とミュータントの B（M20・M21）の build が互いに独立で、B2 の後の自己 build・check とミュータントの自己 build も
+# 互いに独立（出力は別名）。$JOBS 本（最低1）ずつ背景で走らせ、結果は名前ごとのファイル（$W/<名前>.rc）で受ける。判定は並べ方に依らない
+J=${JOBS:-1}; [ "$J" -ge 1 ] 2> /dev/null || J=1
+bg() { # bg <名前> <コマンド…>: $J 本を越えないように待ってから背景で走らせ、終了コードを $W/<名前>.rc に書く
+    local nm=$1; shift
+    while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do wait -n || true; done
+    ( "$@"; echo $? > "$W/$nm.rc" ) &
+}
+rc() { cat "$W/$1.rc" 2> /dev/null || echo 99; }
+bg B2 gen B2
+for m in 20 21; do bg "M$m" gen "M$m" "$m"; done
+wait
+[ "$(rc B2)" = 0 ] || exit 1
+bg e1 self "$W/B2" e1 SOBER_WORKERS=1
+bg e2p self "$W/B2" e2p SOBER_WORKERS=2 SOBER_BUILD_PAR=0
+bg e8 self "$W/B2" e8 SOBER_WORKERS=8
+bg e8p self "$W/B2" e8p SOBER_WORKERS=8 SOBER_BUILD_PAR=0
+bg c1 sh -c 'cd "$1" && SOBER_WORKERS=1 "$2" check app > "$3" 2>&1' _ "$T" "$W/B2" "$W/c1"
+bg c8 sh -c 'cd "$1" && SOBER_WORKERS=8 "$2" check app > "$3" 2>&1' _ "$T" "$W/B2" "$W/c8"
+for m in 20 21; do [ "$(rc "M$m")" = 0 ] && bg "m$m" self "$W/M$m" "m$m" SOBER_WORKERS=2 SOBER_BUILD_PAR=0; done
+wait
+[ "$(rc e1)" = 0 ] || { echo "FAIL: nextgen — B2 の自己 build（W1）rc=$(rc e1): $(head -c 300 "$W/e1.log")"; exit 1; }
 for v in "e2p SOBER_WORKERS=2 SOBER_BUILD_PAR=0" "e8 SOBER_WORKERS=8" "e8p SOBER_WORKERS=8 SOBER_BUILD_PAR=0"; do
     set -- $v
     o=$1
     shift
-    if ! self "$W/B2" "$o" "$@"; then
-        echo "FAIL: nextgen — B2 の自己 build（$*）rc=$?（81 = 深度を飛ばした enter）: $(head -c 300 "$W/$o.log")"; fail=$((fail + 1))
+    if [ "$(rc "$o")" != 0 ]; then
+        echo "FAIL: nextgen — B2 の自己 build（$*）rc=$(rc "$o")（81 = 深度を飛ばした enter）: $(head -c 300 "$W/$o.log")"; fail=$((fail + 1))
     elif ! cmp -s "$W/e1" "$W/$o"; then
         echo "FAIL: nextgen — B2 の自己 build（$*）の ELF が W1 と食い違う"; fail=$((fail + 1))
     fi
 done
-(cd "$T" && SOBER_WORKERS=1 "$W/B2" check app > "$W/c1" 2>&1)
-(cd "$T" && SOBER_WORKERS=8 "$W/B2" check app > "$W/c8" 2>&1)
 grep -q '"ok":true' "$W/c1" || { echo "FAIL: nextgen — B2 の自己 check（W1）が通らない: $(head -c 200 "$W/c1")"; fail=$((fail + 1)); }
 cmp -s "$W/c1" "$W/c8" || { echo "FAIL: nextgen — B2 の自己 check の判定が W1 と W8 で食い違う"; fail=$((fail + 1)); }
 # 検査の自己検査（ミュータントは割れなければならない）
 for m in 20 21; do
-    gen "M$m" "$m" || { fail=$((fail + 1)); continue; }
-    if self "$W/M$m" "m$m" SOBER_WORKERS=2 SOBER_BUILD_PAR=0 && cmp -s "$W/e1" "$W/m$m"; then
+    [ "$(rc "M$m")" = 0 ] || { fail=$((fail + 1)); continue; }
+    if [ "$(rc "m$m")" = 0 ] && cmp -s "$W/e1" "$W/m$m"; then
         echo "FAIL: nextgen — 変異 $m の B2 で W2 の自己 build が割れない（網が穴を捕まえない）"; fail=$((fail + 1))
     fi
 done

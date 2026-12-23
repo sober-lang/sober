@@ -1,3 +1,2 @@
-examples/net_region_mix.sober:28:10: error: case convert.BadInt is unreachable: the subject never carries it (it may carry: io.Denied, io.Timeout, io.Expired, io.Closed, io.Other, net.NoHost, net.NonASCIIHost, net.Bad, strings.BadUtf8) — remove the case (Analyzer)
-examples/net_region_mix.sober:29:10: error: case convert.IntOutOfRange is unreachable: the subject never carries it (it may carry: io.Denied, io.Timeout, io.Expired, io.Closed, io.Other, net.NoHost, net.NonASCIIHost, net.Bad, strings.BadUtf8) — remove the case (Analyzer)
-exit=1
+{"ok":true,"ty":{"k":"unit"}}
+exit=0

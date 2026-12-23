@@ -1,0 +1,10 @@
+package main
+
+// crypto.sha256.State は封の型: 外では欄つきのリテラルを書けない（tail が 64 バイト以上の偽物は、Write の専用命令が data の前を読む）
+
+import "std/crypto/sha256"
+
+func main() {
+    s := crypto.sha256.State{h: []int{0, 0, 0, 0, 0, 0, 0, 0}, tail: []byte{}, n: 0}
+    println(len(crypto.sha256.Sum(s)))
+}

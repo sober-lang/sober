@@ -29,6 +29,8 @@ const PAR_LEASE_PREP = 27
 const PAR_LEASE_RESERVED = 28
 // std/net の Serve のプール task.ServePool を std の外から呼んだ
 const PAR_SERVEPOOL_RESERVED = 38
+// net.ListenOn・net.PortOn・tls.ServeOn を std の外から呼んだ
+const PAR_LISTENON_RESERVED = 47
 
 // ウィンドウのTの形: Scratchのフィールドの名前（宣言の順）
 type LShape struct {
@@ -40,17 +42,25 @@ type LShape struct {
 func leaseAll(cx Cx) ([]ast.Tree, error?) {
     ppar := pkgOf(cx, "std/task")
     ppool := pkgOf(cx, "std/pool")
+    pnet := pkgOf(cx, "std/net")
+    ptls := pkgOf(cx, "std/tls")
     mut out := mut []ast.Tree{}
     for f <- iter.Range(0, len(cx.trees)) {
         t := cx.trees[f]
         // 合成の束縛 $lp<k> / $at<k> の番号はファイルごとに数える（ほかのファイルのウィンドウの数で名前が変わらない）
         mut k := 0
         // std/taskもstd/poolもimportしないファイルは触る所が無い（ウィンドウのラムダはparserが $task / $poolを足すので、ここに入る）— 自己buildのコスト
+        std := strings.HasPrefix(cx.pkg_path[cx.file_pkg[f]], "std/")
+        if !std && leaseImports(cx, f, pnet, ptls) {
+            at := listenOnUse(cx, f, pnet, ptls)
+            if at >= 0 {
+                return []ast.Tree{}, diag.Par{at: diag.Pos{file: f, tok: at}, kind: PAR_LISTENON_RESERVED}
+            }
+        }
         if !leaseImports(cx, f, ppar, ppool) {
             out = append(out, t)
             continue
         }
-        std := strings.HasPrefix(cx.pkg_path[cx.file_pkg[f]], "std/")
         // 変換先の直の呼び出し（stdの外 — 変換先はエリアの付け外しを信じるAPI）
         if !std {
             for i <- iter.Range(0, len(t.nodes)) {
@@ -60,7 +70,7 @@ func leaseAll(cx Cx) ([]ast.Tree, error?) {
                     if b.kind == ast.EIdent {
                         pk := fileImportOf(cx, f, Name(t, b.a))
                         if pk >= 0 && (pk == ppar || pk == ppool) {
-                            return []ast.Tree{}, diag.Par{at: diag.Pos{file: f, tok: x.tok}, kind: if StrIs(t, x.b, "ServePool") || StrIs(t, x.b, "ServeAcceptRetry") { PAR_SERVEPOOL_RESERVED } else { PAR_LEASE_RESERVED }}
+                            return []ast.Tree{}, diag.Par{at: diag.Pos{file: f, tok: x.tok}, kind: if StrIs(t, x.b, "ServePool") || StrIs(t, x.b, "ServeAcceptRetry") || StrIs(t, x.b, "ServeBegin") || StrIs(t, x.b, "ServeEnd") || StrIs(t, x.b, "ServeHalt") { PAR_SERVEPOOL_RESERVED } else { PAR_LEASE_RESERVED }}
                         }
                     }
                 }
@@ -88,15 +98,33 @@ func leaseAll(cx Cx) ([]ast.Tree, error?) {
     return freeze(out), nil
 }
 
-// stdの中だけが呼べる std/task の関数の名前か（task.NewLocal / task.Leaseの変換先と、std/netのServeのプール ServePool と受け付けの失敗の扱い ServeAcceptRetry）。
+// std の外のファイル f が net.ListenOn・net.PortOn・tls.ServeOn を書いた位置（字句の番号。無ければ −1）
+func listenOnUse(cx Cx, f int, pnet int, ptls int) int {
+    t := cx.trees[f]
+    for i <- iter.Range(0, len(t.nodes)) {
+        x := t.nodes[i]
+        if x.kind == ast.ESelector && (StrIs(t, x.b, "ListenOn") || StrIs(t, x.b, "PortOn") || StrIs(t, x.b, "ServeOn")) {
+            b := t.nodes[x.a]
+            if b.kind == ast.EIdent {
+                pk := fileImportOf(cx, f, Name(t, b.a))
+                if pk >= 0 && (pk == pnet || pk == ptls) {
+                    return x.tok
+                }
+            }
+        }
+    }
+    return -1
+}
+
+// stdの中だけが呼べる std/task の関数の名前か（task.NewLocal / task.Leaseの変換先と、std/netのServeのプール ServePool と受け付けの失敗の扱い ServeAcceptRetry と、止め方の ServeBegin・ServeEnd・ServeHalt）。
 // docs/std の生成（tools/docgen）もこの表で外す
 func StdOnlyName(s string) bool {
-    return s == "LocalNew" || s == "LeaseTake" || s == "LeaseGive" || s == "LeaseBlock" || s == "LeaseAttach" || s == "ServePool" || s == "ServeAcceptRetry"
+    return s == "LocalNew" || s == "LeaseTake" || s == "LeaseGive" || s == "LeaseBlock" || s == "LeaseAttach" || s == "ServePool" || s == "ServeAcceptRetry" || s == "ServeBegin" || s == "ServeEnd" || s == "ServeHalt" || s == "ListenOn" || s == "PortOn" || s == "ServeOn"
 }
 
 // フィールドの名前sがstdの中だけが呼べる名前か（StdOnlyName と同じ表）
 func leaseReserved(t ast.Tree, s int) bool {
-    return StrIs(t, s, "LocalNew") || StrIs(t, s, "LeaseTake") || StrIs(t, s, "LeaseGive") || StrIs(t, s, "LeaseBlock") || StrIs(t, s, "LeaseAttach") || StrIs(t, s, "ServePool") || StrIs(t, s, "ServeAcceptRetry")
+    return StrIs(t, s, "LocalNew") || StrIs(t, s, "LeaseTake") || StrIs(t, s, "LeaseGive") || StrIs(t, s, "LeaseBlock") || StrIs(t, s, "LeaseAttach") || StrIs(t, s, "ServePool") || StrIs(t, s, "ServeAcceptRetry") || StrIs(t, s, "ServeBegin") || StrIs(t, s, "ServeEnd") || StrIs(t, s, "ServeHalt")
 }
 
 // 節 x が std/task の NewLocal（1）/ Lease（2）の呼び出しか（違えば 0）。`task.NewLocal[T](…)` の型引数の形も

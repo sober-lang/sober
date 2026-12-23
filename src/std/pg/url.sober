@@ -5,6 +5,7 @@ package pg
 
 import "std/arg"
 import "std/convert"
+import "std/internal/bless"
 import "std/internal/x509"
 import "std/strings"
 import "std/url"
@@ -25,26 +26,29 @@ func noTarget() target {
     return target{user: "", host: "", port: 0, db: ""}
 }
 
-// sのフィールド（読めなければfalse）
-func parseUrl(s string) (target, bool) {
+// sのフィールド（passwordを書いた形はPasswordInUrl・ほかの読めない形はMalformedUrl）
+func parseUrl(s string) (target, error?) {
     mut rest := ""
     if strings.HasPrefix(s, "postgres://") {
         rest = strings.TrimPrefix(s, "postgres://")
     } else if strings.HasPrefix(s, "postgresql://") {
         rest = strings.TrimPrefix(s, "postgresql://")
     } else {
-        return noTarget(), false
+        return noTarget(), MalformedUrl{}
     }
     if strings.Contains(rest, "?") || strings.Contains(rest, "#") {
-        return noTarget(), false
+        return noTarget(), MalformedUrl{}
     }
     auth, hostpath, hasAt := strings.CutLast(rest, "@")
-    if !hasAt || auth == "" || strings.Contains(auth, ":") {
-        return noTarget(), false
+    if strings.Contains(auth, ":") {
+        return noTarget(), PasswordInUrl{}
+    }
+    if !hasAt || auth == "" {
+        return noTarget(), MalformedUrl{}
     }
     hp, path, _ := strings.Cut(hostpath, "/")
-    user := url.Unescape(auth) catch return noTarget(), false
-    db0 := url.Unescape(path) catch return noTarget(), false
+    user := url.Unescape(auth) catch return noTarget(), MalformedUrl{}
+    db0 := url.Unescape(path) catch return noTarget(), MalformedUrl{}
     db := if db0 == "" { user } else { db0 }
     mut host := hp
     mut port := 5432
@@ -52,13 +56,13 @@ func parseUrl(s string) (target, bool) {
         // IPv6 の字句 [addr]:port
         inner, after, ok := strings.Cut(strings.TrimPrefix(hp, "["), "]")
         if !ok {
-            return noTarget(), false
+            return noTarget(), MalformedUrl{}
         }
         host = inner
         if after != "" {
             p, ok2 := portOf(strings.TrimPrefix(after, ":"))
             if !ok2 || !strings.HasPrefix(after, ":") {
-                return noTarget(), false
+                return noTarget(), MalformedUrl{}
             }
             port = p
         }
@@ -68,15 +72,15 @@ func parseUrl(s string) (target, bool) {
         if hasPort {
             p, ok2 := portOf(ps)
             if !ok2 {
-                return noTarget(), false
+                return noTarget(), MalformedUrl{}
             }
             port = p
         }
     }
     if host == "" || strings.Contains(host, ",") || strings.Contains(db, "/") {
-        return noTarget(), false
+        return noTarget(), MalformedUrl{}
     }
-    return target{user: user, host: host, port: port, db: db}, true
+    return target{user: user, host: host, port: port, db: db}, nil
 }
 
 func portOf(s string) (int, bool) {
@@ -114,4 +118,40 @@ func resolve(t target, p Policy) cfg {
         maxRow: if pm == nil { defaultMaxRow } else if pm < 1 || pm > limitMaxRow { panic(arg.OutOfRange{name: "maxRow", value: pm, lo: 1, hi: limitMaxRow}) } else { pm },
         appName: if pa == nil { "sober" } else { pa },
         plaintext: p.dangerouslyPlaintext, allowNoBinding: p.dangerouslyAllowNoChannelBinding, allowTls12: p.dangerouslyAllowTls12}
+}
+
+// password つきの URL u（"postgres://user:pass@host[:port]/db"。環境変数 DATABASE_URL などの形）を、Open・OpenPool に渡す password の無い URL と、
+// policy（省略 = Policy{}。Open・OpenPool の policy: の既定と同じ）の password のフィールド（@secret）に password を入れた Policy に分ける
+// （password は percent-encoding を戻す・ほかのフィールドは policy のまま）。URL に password が無ければ u と policy をそのまま返す。
+// userinfo に ':' があれば、空でも password ありと数える。分けた後の URL が読めなければ MalformedUrl。password が URL と policy の両方にあれば TwoPasswords
+// （どちらかを黙って勝たせない）:
+//
+//     at, pol := pg.SplitUrl(url, policy: pg.Policy{appName: "shop"})?   // url = os.Getenv("DATABASE_URL") の値（nil を除いた string）
+//     pg.OpenPool(at, (p) => serve(p), policy: pol)?
+@errors(MalformedUrl, TwoPasswords)
+@effects()
+func SplitUrl(u string, policy Policy?) (string, Policy, error?) {
+    mut base := Policy{}
+    if policy != nil {
+        base = policy
+    }
+    scheme, rest, ok := strings.Cut(u, "://")
+    auth, hostpath, hasAt := strings.CutLast(rest, "@")
+    mut at := u
+    if ok && hasAt {
+        user, p, hasPw := strings.Cut(auth, ":")
+        if hasPw {
+            // 渡した password の有無を見るために長さを公開する（中身は出さない。呼び出しは接続の前に1回で、長さは呼び手が渡した値の長さ）
+            if internal.bless.Int(len(bytes(base.password))) != 0 {
+                return "", Policy{}, TwoPasswords{}
+            }
+            at = "${scheme}://${user}@${hostpath}"
+            base.password = url.Unescape(p) catch return "", Policy{}, MalformedUrl{}
+        }
+    }
+    _, ue := parseUrl(at)
+    if ue != nil {
+        return "", Policy{}, MalformedUrl{}
+    }
+    return at, base, nil
 }

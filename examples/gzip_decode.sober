@@ -1,7 +1,8 @@
 package main
 
 // std/compress/gzip・flate の復号の実物: Content-Encoding: gzip の本文の往復・出力の上限（maxSize — 展開爆弾の封: 1 MiB の 0 は 1 KiB ほどに縮むので、
-// 入力の大きさの上限は出力の上限にならない）・壊れた列のラベル（包みの誤り = compress.gzip.Bad・中身の誤り = compress.flate.Bad・上限超え = compress.flate.TooLarge）
+// 入力の大きさの上限は出力の上限にならない）・壊れた列のラベル（gzipヘッダの誤り = compress.gzip.MalformedHeader・末尾の切り詰め = compress.gzip.Truncated・CRC-32の不一致 = compress.gzip.ChecksumMismatch・
+// 中身の誤り = compress.flate.Malformed・中身の切り詰め = compress.flate.Truncated・上限超え = compress.flate.TooLarge）
 
 import "std/compress/flate"
 import "std/compress/gzip"
@@ -10,8 +11,11 @@ import "std/iter"
 func label(e error?) string {
     return switch e {
     case nil: "ok"
-    case compress.gzip.Bad{}: "gzip.Bad"
-    case compress.flate.Bad{}: "flate.Bad"
+    case compress.gzip.MalformedHeader{}: "gzip.MalformedHeader"
+    case compress.gzip.Truncated{}: "gzip.Truncated"
+    case compress.gzip.ChecksumMismatch{}: "gzip.ChecksumMismatch"
+    case compress.flate.Malformed{}: "flate.Malformed"
+    case compress.flate.Truncated{}: "flate.Truncated"
     case compress.flate.TooLarge{}: "flate.TooLarge"
     }
 }
@@ -37,4 +41,13 @@ func main() {
     println(label(e3))
     _, e4 := compress.flate.Decode([]byte{0x07})
     println(label(e4))
+    _, e5 := compress.flate.Decode(bomb[0:len(bomb) / 2])
+    println(label(e5))
+    // 末尾の CRC-32 の 1 バイトを替える
+    mut zc := mut []byte{}
+    for i <- iter.Range(0, len(z)) {
+        zc = append(zc, if i == len(z) - 8 { byte(int(z[i]) ^ 0xff) } else { z[i] })
+    }
+    _, e6 := compress.gzip.Decode(freeze(zc))
+    println(label(e6))
 }

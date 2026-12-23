@@ -14,6 +14,7 @@ type Rand struct {
     s1 int
     s2 int
     s3 int
+    seal randSeal
 }
 ```
 

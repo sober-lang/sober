@@ -1,0 +1,31 @@
+package main
+
+// A value that captures a domain of the outer scope goes through a channel made in an inner scope
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        d := task.NewDomain(s, C{n: 7})
+        v, _ := task.Run((t) => {
+            tx, rx := task.NewChannel[Handler](1)
+            task.Send(tx, Handler((k) => k + task.Read(d, (st C) => st.n)))
+            g := task.Recv(rx)
+            if g == nil { -1 } else { g(3) }
+        })
+        v
+    })
+    println("${r} ${e == nil}")
+}

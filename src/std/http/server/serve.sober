@@ -1,0 +1,245 @@
+package server
+
+// 待ち受けの全部を1つのサーバーとして動かす口（Serve）。待ち受けごとに net.Serve・tls.Serve と同じ受け付けのループを1つのtaskで走らせ、
+// どれか1つが終わったら、残りも同じ止め方で終わらせる
+
+import "std/internal/conn"
+import "std/internal/sys"
+import "std/io"
+import "std/net"
+import "std/task"
+import "std/tls"
+
+// 待ち受け1つと、そこで受けた接続の設定。欄の意味と既定は、同じ名前の net.Serve・tls.Serve・ServeConn の引数と同じ（省けば既定）。
+// addr は net.Listen の番地。tls があれば TLS で受け、ALPN は proto から決める（H1 は http/1.1・H2 は h2・Both は両方。Config の ALPN は使わない）
+type Listen struct {
+    addr string
+    tls tls.Config?
+    proto Proto?
+    maxHead int?
+    maxBody int?
+    headWait int?
+    bodyWait int?
+    sendWait int?
+    compression Gzip?
+    work task.Local?
+    conns int?
+    budget int?
+    region int?
+    reject string?
+    backlog int?
+}
+
+// 開いた待ち受け。port = 実際のポート（addr のポートが 0 なら、カーネルが割り当てた番号）
+type Bound struct {
+    listen Listen
+    port int
+}
+
+// addr を開く権限が無い
+type ListenDenied error {
+    addr string
+}
+
+// addr を開けない（ポートが使用中の net.AddrInUse と、ListenDenied のほか）。errno = カーネルの誤りの番号
+type ListenFailed error {
+    addr string
+    errno int
+}
+
+// addr は開いたが、接続を受けている途中で、受け付けが続けられなくなった。errno = カーネルの誤りの番号
+type AcceptFailed error {
+    addr string
+    errno int
+}
+
+// listen の全部を開いてから、表 t で要求に答える。どれか1つでも開けなければ、1つも受けずに誤りを返す。
+// ready は、全部を開いた後・受け始める前に1回だけ呼ぶ（listen と同じ順）。返るのは、受け付けの1つが失敗したとき・stop が返ったとき・
+// 包む scope の期限のとき（io.Expired）で、どの場合も残りの待ち受けを止めてから返る。止め方（stop・drain・SIGTERM・SIGINT の扱い）は net.Serve と同じ。
+// 範囲の外の region・backlog・drain は、net.Serve と同じく panic(arg.OutOfRange) で、1つも開かずに終わる。
+// 同じユーザーの別の Sober のサーバーが使っているポートは、net.AddrInUse にならずに両方が受ける（net.Listen の SO_REUSEPORT）
+@errors(net.MalformedAddr, net.AddrInUse, ListenDenied, ListenFailed, AcceptFailed, io.Expired)
+@effects(block, io, panic, nondet, Stream, Handler, Before, After)
+func Serve(listen []Listen, t Table, stop (func())?, drain int?, ready (func(open []Bound))?) error? {
+    checkArgs(listen, drain)
+    mut fds := mut []int{}
+    mut open := mut []Bound{}
+    for x <- listen {
+        fd, e := net.ListenOn(x.addr)
+        if e != nil {
+            closeFds(freeze(fds))
+            switch e {
+            case net.MalformedAddr{addr}: return net.MalformedAddr{addr: addr}
+            case net.AddrInUse{addr}: return net.AddrInUse{addr: addr}
+            case io.Denied{}: return ListenDenied{addr: x.addr}
+            case io.Expired{}: return io.Expired{}
+            case io.Other{errno}: return ListenFailed{addr: x.addr, errno: errno}
+            }
+        }
+        fds = append(fds, fd)
+        open = append(open, Bound{listen: x, port: net.PortOn(fd)})
+    }
+    fs := freeze(fds)
+    // 止め始める合図を待つfd（待ち受けごとに1つ）と、合図を書くfd（最後の1つ）
+    hs, he := haltFds(len(fs) + 1)
+    if he != 0 {
+        closeFds(fs)
+        return ListenFailed{addr: if len(listen) > 0 { listen[0].addr } else { "" }, errno: he}
+    }
+    if ready != nil {
+        ready(freeze(open))
+    }
+    // 終わりの理由は、待ち受けごとのtaskの値で受ける。at = 受け付けに失敗した待ち受け・code = そのerrno・past = 期限で終わった
+    mut at := -1
+    mut code := 0
+    mut past := false
+    mut died := false
+    _, _ = task.Run((s) => {
+        mut ts := mut []task.Handle[int]{}
+        mut hp := mut []task.Handle[int]{}
+        mut i := 0
+        while i < len(fs) {
+            k := i
+            ts = append(ts, task.Spawn(s, () => haltBy(hs[len(fs)], serveOne(listen, k, fs[k], t, hs[k], drain))))
+            i += 1
+        }
+        if stop != nil {
+            hp = append(hp, task.Spawn(s, () => {
+                // stop は死んでも止め始める（net.Serve と同じ）。値 = 死んだか（1）
+                _, se := task.Run((s2) => {
+                    _ = task.Spawn(s2, () => {
+                        stop()
+                        0
+                    })
+                    0
+                })
+                _ = haltBy(hs[len(fs)], 0)
+                switch se {
+                case nil: 0
+                case task.ChildDied{}: 1
+                default: 0
+                }
+            }))
+        }
+        mut j := 0
+        while j < len(ts) {
+            c := switch task.Try(ts[j]) {
+            case task.Ok{v}: v
+            case task.Failed{}: 0
+            case task.Died{}: 0
+            }
+            if c > 0 && at < 0 {
+                at = j
+                code = c
+            }
+            past = past || c < 0
+            j += 1
+        }
+        if stop != nil {
+            // 受け付けの失敗か期限で終わったなら、stop の待ちを切る
+            _ = sysNetOp(42, 0, 0, 0)
+            died = switch task.Try(hp[0]) {
+            case task.Ok{v}: v != 0
+            case task.Failed{}: false
+            case task.Died{}: true
+            }
+        }
+        0
+    }, wait: true)
+    closeFds(fs)
+    closeFds(hs)
+    if died {
+        stopDied()
+    }
+    if at >= 0 {
+        return AcceptFailed{addr: listen[at].addr, errno: code}
+    }
+    if past {
+        return io.Expired{}
+    }
+    return nil
+}
+
+// 止め始める合図の eventfd を n 個（同じ1つの複製）と、失敗の errno（0 = 成功）。1つに書くと、全部が読めるようになる。
+// 待つ task ごとに複製を持つ: epoll の経路では、同じ fd を同じワーカーの2つの task が待てない
+func haltFds(n int) ([]int, int) {
+    mut out := mut []int{}
+    mut fd := internal.sys.EventFd()
+    while fd >= 0 {
+        out = append(out, fd)
+        if len(out) == n {
+            return freeze(out), 0
+        }
+        fd = internal.sys.Fcntl(out[0], internal.sys.F_DUPFD_CLOEXEC, 0)
+    }
+    closeFds(freeze(out))
+    return []int{}, 0 - fd
+}
+
+// 待ち受けが理由 code で終わったか、stop が返った（code = 0）: 残りの待ち受けも止め始める
+func haltBy(fd int, code int) int {
+    _ = internal.sys.Write(fd, []byte{1, 0, 0, 0, 0, 0, 0, 0})
+    return code
+}
+
+// 止め始めるまで待つ（包む scope の期限でも戻る）。待ちに上限を付けない: 期限つきの待ち手が居るワーカーは、要求ごとに期限を見直す
+func waitHalt(fd int) {
+    _ = sysWaitFd(fd, 1)
+}
+
+@intrinsic("wait_fd")
+func sysWaitFd(fd int, ev int) int
+
+// 待ち受け1つの受け付けのループ → 0（止められて終わった）・−1（期限）・正 = 受け付けの失敗のerrno。
+// ServeConn は接続を受けるラムダに直に書く（名前つきの関数に包むと、要求を待つ接続がスタックを持ったまま待つ — net.Serve の注記）
+func serveOne(ls []Listen, i int, fd int, t Table, halt int, drain int?) int {
+    // 接続のラムダが捕捉するのは ls と i だけ（Listen を値で捕捉すると、欄の全部が接続の本体の枠に写る）。
+    // HTTP/1.1 だけの待ち受けの接続は、proto: を書かない ServeConn を本体に直に書く: 本体に HTTP/2 の部分が入らず、枠が小さいので、待つ接続が浅い待ちになる
+    // HTTP/2 にも応じる待ち受けの接続は、名前つきの関数（serveBoth）を挟む: 本体の枠が余白に入らず、直に書くと待つ接続ごとのメモリが増える
+    // 2つを1つの本体で実行時に分ける: 呼び出しごとに ServeConn の展開が増えるので、待ち受けの種類ごとに本体を作らない
+    cfg := ls[i].tls
+    p := ls[i].proto
+    h1 := p == nil || p == H1
+    e := if cfg == nil {
+        internal.conn.Serve(fd, (c) => if h1 { ServeConn(c, t, maxHead: ls[i].maxHead, maxBody: ls[i].maxBody, headWait: ls[i].headWait, bodyWait: ls[i].bodyWait, sendWait: ls[i].sendWait, compression: ls[i].compression, work: ls[i].work) } else { serveBoth(c, ls, i, t) }, budget: ls[i].budget, conns: ls[i].conns, reject: ls[i].reject, region: ls[i].region, backlog: ls[i].backlog, stop: () => waitHalt(halt), drain: drain)
+    } else {
+        tls.ServeOn(fd, tls.Alpn(cfg, alpnOf(ls[i].proto)), (c) => if h1 { ServeConn(c, t, maxHead: ls[i].maxHead, maxBody: ls[i].maxBody, headWait: ls[i].headWait, bodyWait: ls[i].bodyWait, sendWait: ls[i].sendWait, compression: ls[i].compression, work: ls[i].work) } else { serveBoth(c, ls, i, t) }, budget: ls[i].budget, conns: ls[i].conns, reject: ls[i].reject, region: ls[i].region, backlog: ls[i].backlog, headWait: ls[i].headWait, stop: () => waitHalt(halt), drain: drain)
+    }
+    return switch e {
+    case nil: 0
+    case io.Expired{}: -1
+    case io.Other{errno}: errno
+    case io.Denied{}: 13
+    case io.Closed{}: 104
+    case io.Timeout{}: 110
+    }
+}
+
+// HTTP/2 にも応じる接続1本（平文と TLS）。
+// FIXME(F-shallowfn1): 浅い待ちと深い待ちの選びをコンパイラが決める形が入ったら、呼び出しの点に直に書く
+func serveBoth(c net.Conn, ls []Listen, i int, t Table) error? {
+    return ServeConn(c, t, maxHead: ls[i].maxHead, maxBody: ls[i].maxBody, headWait: ls[i].headWait, bodyWait: ls[i].bodyWait, sendWait: ls[i].sendWait, compression: ls[i].compression, work: ls[i].work, proto: ls[i].proto)
+}
+
+func alpnOf(p Proto?) []string {
+    return if p == nil || p == H1 { []string{"http/1.1"} } else if p == H2 { []string{"h2"} } else { []string{"h2", "http/1.1"} }
+}
+
+// 範囲の外の region・backlog・drain を呼び手の panic にする。
+// FIXME(F-ifaceimport1): Serve の本体に直に書くと、.sobi に std/internal/conn の import が付かず、焼き込みの検査が落ちる。直ったら Serve の本体へ戻す
+func checkArgs(listen []Listen, drain int?) {
+    for x <- listen {
+        internal.conn.CheckArgs(x.region, x.backlog, drain)
+    }
+}
+
+func closeFds(fs []int) {
+    for f <- fs {
+        internal.conn.CloseFd(f)
+    }
+}
+
+// stop の関数が死んだ（net.Serve と同じ死のラベルで終える）
+func stopDied() {
+    internal.conn.DieStop()
+}

@@ -61,9 +61,9 @@ const EIndex = 8       // a = base, b = idx
 const ESlice3 = 9      // a = base, b = lo, c = hi
 const EStrlit = 10     // a = 値（文字列）, b = ソースの綴り（引用符を除く）の1要素の列 + 1（0 = 無し。\x を含むリテラルだけが持つ — 整形が書かれた綴りのまま書く）
 const EInterp = 11     // a = lits（文字列の列）, b = holes（列）, c = 1 なら印字できない型の穴で全体を空文字に（assert の値の行 — loader/assert.sober。ソースには書けない）, d = 定数部ごとのソースの綴りの列 + 1（0 = 無し。\x を含むリテラルだけ）
-const ESlicelit = 12   // a = elem（型）, b = elems（列）, c = mut
-const EMaplit = 13     // a = key（型）, b = value（型）, c = entries（KEntry の列）, d = mut
-const EComposite = 14  // a = type_name（文字列）, b = elems（KElem の列）, c = type_args（列）
+const ESlicelit = 12   // a = elem（型）, b = elems（列）, c = mut, d = 1 なら型を省いた形（外側のリテラルの型から決まる。printer と脱糖の拒否の文だけが見る）
+const EMaplit = 13     // a = key（型）, b = value（型）, c = entries（KEntry の列）, d = mut, e = 1 なら型を省いた形
+const EComposite = 14  // a = type_name（文字列）, b = elems（KElem の列）, c = type_args（列）, d = 1 なら型を省いた形
 const ESelector = 15   // a = base, b = field（文字列）
 const ELambda = 16     // a = params（KLParam の列）, b = body
 const EIf = 17         // a = cond, b = then（KBlock）, c = else（-1 可）
@@ -83,6 +83,9 @@ const EFieldTy = 27
 // `map[string][]byte` の受け皿の @embed の値（imm `[]byte`）。中身は木に入れない: a = パス（文字列。ルート相対）, b = 長さ（バイト）, c = 中身の指紋
 // （中身の SHA-256 の32バイトの文字列）。ソースには書けず、loader/embed.soberだけが作る。lowerの書き手がrodataを書くときにファイルを読み直し、長さと指紋で照合する
 const EEmbed = 28
+// 添字の位置に書いた型の並び `f[[]Item](…)`・`f[A, B](…)`（syntax.mdのIndex）: a = 型の節の列。EIndexのbにだけ現れる。parserは式として読めない並びをこの節にし、
+// loader/tyargs.soberは、関数か型の名前に付いた添字（型名・`p.T`・`T?`・`G[T]` は式として読まれている）もこの節へ変換する。以降の層が見る明示の型引数はこの節だけ
+const ETypeList = 29
 
 // ── 文 ──
 const SBind = 30       // a = names（文字列の列）, b = mutable, c = values（列）
@@ -110,7 +113,7 @@ const TMutP = 48
 // ── 宣言・その他 ──
 const KFile = 50       // a = package（文字列）, b = imports, c = types, d = funcs, e = consts（すべて列）, f = intrinsics（KIntrinsic の列 — 無ければ 0。std だけ）か package 節の前置の注釈 1 つの列（KReplaces / KDoubles / KLogs）
 const KImport = 51     // a = alias（文字列、-1 可）, b = path（文字列）
-const KTypeDecl = 52   // a = 名前, b = type_params（文字列の列）, c = body, d = span.start, e = span.end, f = 1 なら `@layout`（language.md 36 節）
+const KTypeDecl = 52   // a = 名前, b = type_params（文字列の列）, c = body, d = span.start, e = span.end, f = ビット0が `@layout`（language.md 36 節）・ビット1が `@scoped`（25 節）
 const BStruct = 53     // a = fields（列）, b = 後置の `@personal`（1）
 const BUnion = 54      // a = variants（列）
 const BFunc = 55       // a = params（列）, b = results（列）, c = 仮引数名の列（名前なしは -1 — TFunc と同じ）, d = 後置の `@errors` のラベル名の列 + 1（0 = 無し）, e = その `@` の字句, f = 後置の `@effects` の項の列 + 1（0 = 無し — その `@` の字句は節の tok）

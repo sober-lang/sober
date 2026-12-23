@@ -1,0 +1,20 @@
+package main
+
+// Only a function type marked @scoped may capture a domain (diag.Par kind 42)
+
+import "std/task"
+
+type Count struct {
+    n int
+}
+
+type Handler func(k int) int
+
+func get(d task.Domain[Count]) Handler {
+    return (k) => task.Read(d, (st Count) => st.n) + k
+}
+
+func main() {
+    r, _ := task.Run((s) => get(task.NewDomain(s, Count{n: 1}))(2))
+    println(r)
+}

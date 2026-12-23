@@ -1,0 +1,27 @@
+package main
+
+// domainの本体から、エフェクトの無い関数を呼ぶ（受理）
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+func twice(n int) int {
+    return n * 2
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n = twice(st.n)
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

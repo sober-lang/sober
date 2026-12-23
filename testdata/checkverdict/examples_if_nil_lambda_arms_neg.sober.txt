@@ -1,0 +1,4 @@
+sober: type error at examples/if_nil_lambda_arms_neg.sober:8:63
+  the value of the body does not have the result type of a function literal
+{"errors":[{"msg":"def error"}],"ok":false}
+exit=1

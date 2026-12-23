@@ -1,0 +1,216 @@
+package server
+
+// conns: を書いたnet.Serveの天井で、待っている間も借りを持つHTTP/2のストリームの子（routeで待って独立したtaskへ切り替わり、その後で
+// 予約を越える応答を組む子）が切られないこと。天井の余白（ワーカー数 × 64 KiB）は入場に使わず、借りだけに残る。SOBER_WORKERS=1で走らせる形がいちばん狭い
+// （scripts/unittest.shがW1で回す）
+
+import "std/http"
+import "std/internal/h2frame"
+import "std/iter"
+import "std/net"
+import "std/os"
+import "std/task"
+
+// /e3 = routeで待ってから、予約を越える応答（20,000バイトのemitを含む4回）・/w100 = routeで待ってから100,000バイトを1回のemit・
+// /small = 1,000バイト・/big = 待たずに20,000バイトを1回のemit
+func h2cRoute(r Request) Response {
+    if r.path == "/e3" || r.path == "/w100" || r.path == "/w400" {
+        os.Sleep(1)
+    }
+    if r.path == "/e3" {
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            _ = emit(mut out, bytes("abc"))
+            _ = emit(mut out, h2cPat(20000))
+            _ = emit(mut out, []byte{})
+            emit(mut out, bytes("xyz"))
+        }}
+    }
+    if r.path == "/w100" {
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            emit(mut out, h2cPat(100000))
+        }}
+    }
+    if r.path == "/w400" {
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            emit(mut out, h2cPat(400000))
+        }}
+    }
+    if r.path == "/big" {
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            emit(mut out, h2cPat(20000))
+        }}
+    }
+    return Response{status: http.OK, contentType: "text/plain", body: h2cPat(1000)}
+}
+
+func h2cPat(n int) []byte {
+    mut b := mut []byte{}
+    for i <- iter.Range(0, n) {
+        b = append(b, byte(97 + i % 26))
+    }
+    return freeze(b)
+}
+
+// 窓を16 MiBに広げた要求（応答の合計が既定の窓65,535を越えても、クライアントのWINDOW_UPDATEなしで届く）
+func h2cReq(paths []string) []byte {
+    mut out := mut []byte{}
+    for x <- bytes(internal.h2frame.Preface) {
+        out = append(out, x)
+    }
+    internal.h2frame.PutSettings(mut out, []int{internal.h2frame.InitialWindowSize}, []int{16777216})
+    internal.h2frame.PutWindowUpdate(mut out, 0, 16777216)
+    mut i := 0
+    while i < len(paths) {
+        blk := h2tBlock("GET", paths[i])
+        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, i * 2 + 1)
+        for x <- blk {
+            out = append(out, x)
+        }
+        i += 1
+    }
+    return freeze(out)
+}
+
+func h2cClientRun(port int, paths []string) []int {
+    return h2tClient(port, h2cReq(paths), len(paths)) catch []int{-1}
+}
+
+// 結果のうちストリームsidの組（[状態, DATAのバイト数]・無ければ [0, −1]）
+func h2cOf(r []int, sid int) []int {
+    mut i := 0
+    while i + 2 < len(r) {
+        if r[i] == sid {
+            return []int{r[i + 1], r[i + 2]}
+        }
+        i += 3
+    }
+    return []int{0, -1}
+}
+
+func h2cConn(c net.Conn) error? {
+    return ServeConn(c, h2cRoute, proto: H2)
+}
+
+func h2cServe(port int) error? {
+    for l <- net.Listen("127.0.0.1:${port}")? {
+        net.Serve(l, h2cConn, conns: 2)?
+    }
+    return nil
+}
+
+type h2cGot struct {
+    v mut []int
+    n int
+}
+
+
+// net.Serve(conns: 2・budget: なし)で受け、pathsを1本の接続で同時に送る。結果はh2tClientと同じ（sid・状態〔RSTなら −誤りの符号〕・DATAのバイト数の組）
+func h2cRun(paths []string) []int {
+    port := h2lPort() catch 0
+    v, e := task.Run((s task.Scope) => {
+        mut z := mut []int{}
+        for i <- iter.Range(0, 64) {
+            z = append(z, 0)
+        }
+        d := task.NewDomain(s, h2cGot{v: z, n: 0 - 3})
+        _, e2 := task.Run((s2 task.Scope) => {
+            _ = task.Spawn(s2, () => {
+                _ = h2cServe(port)
+                0
+            })
+            _ = task.Spawn(s2, () => {
+                mut up := false
+                mut tries := 0
+                while !up && tries < 200 {
+                    up = h2nProbe(port) == nil
+                    if !up {
+                        os.Sleep(20)
+                    }
+                    tries += 1
+                }
+                r := h2cClientRun(port, paths)
+                task.Update(d, (g mut h2cGot) => {
+                    mut i := 0
+                    while i < len(r) && i < len(g.v) {
+                        g.v[i] = r[i]
+                        i += 1
+                    }
+                    g.n = len(r)
+                    0
+                })
+                // net.Serveは止める口を持たないので、子の死でscopeを畳む
+                xs := []int{1}
+                xs[9]
+            })
+            0
+        }, deadline: 10000 * task.MS)
+        _ = e2
+        task.Read(d, (g h2cGot) => {
+            mut out := mut []int{}
+            if g.n < 0 {
+                out = append(out, g.n)
+            }
+            mut i := 0
+            while i < g.n {
+                out = append(out, g.v[i])
+                i += 1
+            }
+            freeze(out)
+        })
+    })
+    return if e == nil { v } else { []int{-2} }
+}
+
+// 結果のうち、RST_STREAMで閉じたストリームの数（全部が届かなければ −1）
+func h2cRst(r []int, want int) int {
+    if len(r) != 3 * want {
+        return -1
+    }
+    mut n := 0
+    mut i := 0
+    while i < len(r) {
+        if r[i + 1] < 0 {
+            n += 1
+        }
+        i += 3
+    }
+    return n
+}
+
+// 再現の形（design-strmbudget-1）: 待ってから予約を越える応答を組む子と、待たずに走る子が、同じ接続で重なる
+func TestH2StrmCeiling() {
+    for k <- iter.Range(1, 5) {
+        mut paths := mut []string{"/e3", "/small"}
+        for j <- iter.Range(0, k) {
+            paths = append(paths, "/big")
+        }
+        r := h2cRun(freeze(paths))
+        assert(h2cRst(r, len(paths)) == 0, "big x${k}: ${len(r)} / ${h2cRst(r, len(paths))}")
+        // /e3の本文は全部届く
+        e3 := h2cOf(r, 1)
+        assert(e3[0] == 200 && e3[1] == 3 + 20000 + 3, "e3 ${e3[0]} ${e3[1]}")
+    }
+    // 待つ子が2本
+    for k <- iter.Range(1, 3) {
+        mut paths := mut []string{"/e3", "/e3", "/small"}
+        for j <- iter.Range(0, k) {
+            paths = append(paths, "/big")
+        }
+        r := h2cRun(freeze(paths))
+        assert(h2cRst(r, len(paths)) == 0, "e3 x2 big x${k}: ${len(r)} / ${h2cRst(r, len(paths))}")
+    }
+}
+
+// 余白を越える形: 接続あたり2本以上の子が、待ってから大きく借りる。切られた子はRST_STREAMで閉じ（同じ接続のほかのストリームは届く）、
+// プールの節のcutに数える（標準エラーの1行はscripts/unittest.shが見る）
+func TestH2CeilCut() {
+    paths := []string{"/w400", "/w400", "/w400", "/w400", "/small"}
+    r := h2cRun(paths)
+    assert(len(r) == 3 * len(paths), "len ${len(r)}")
+    assert(h2cRst(r, len(paths)) > 0, "no stream was cut")
+    mut cut := 0
+    for p <- task.Ledger().pools {
+        cut += p.cut
+    }
+    assert(cut > 0)
+}

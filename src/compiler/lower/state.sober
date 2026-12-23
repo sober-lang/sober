@@ -150,6 +150,8 @@ type St struct {
     rtTaskNewIn FnRef
     rtPoolNew FnRef
     rtLedger FnRef
+    rtCeilNote FnRef
+    poolNoteG int
     smG int            // 小さいスロットの手元の列（rt.smslots）・共有の列（rt.ssm）— 名前つきプールを使うプログラムだけ（task.sober needSmallRt）
     ssmG int
     rtSmGive FnRef
@@ -317,6 +319,10 @@ type St struct {
     rtDvmUnc FnRef
     rtDvmExit FnRef
     dvmWalkN int
+    // 再帰型の値の印の歩きの補助（dvmark.sober の dvmRecMarkFn — 型 → 補助）と、補助の本体で1レベルだけその場で開く型（-1 = なし）
+    dvmRmT []int
+    dvmRmF []int
+    dvmRmTop int
     relocMark bool
     csTbl int
     csBlob int
@@ -428,6 +434,7 @@ type St struct {
     errAllocDone bool // errAllocLower が済んだ（以後 rt.err_alloc を呼ぶ命令は作られない — 2回目の歩きを飛ばす）
     rtVdso FnRef      // rt.vdso_get（rt.vdsoの初回の引き — 歩きをホットパスの外に置く・deadline.sober needVdso・-1 = 無し）
     rtJClean FnRef    // rt.jclean（JSON のエスケープの要らない区間の長さ — rt8.sober の needJClean・-1 = 無し）
+    rtJCopy FnRef     // rt.jcopy（写しながらJSONのエスケープが要る最初の位置を探す — rt8.sober の needJCopy・-1 = 無し）
     rtMapfind FnRef   // 最初にビルドしたmapの引き（有無のマーク — 系統はmapFinds）
     mapFinds int      // mapの引きの系統の表（maprepr.sober — [数, 鍵, 関数…]・-1 = 無し）
     hseed int         // mapのハッシュのシードの大域rt.hash_seed（2ワード — mumの引きがあるときだけ・入口が埋める）・-1 = 無し
@@ -552,6 +559,7 @@ type St struct {
     closKs int // クロージャの値形（closure.sober）: Kごとのenvの形のチェーンの頭 + 1（0 = 無し）
     closFns int // 持ち上げたクロージャの関数の捕捉の記録のチェーンの頭 + 1（0 = 無し）
     closPrepping int // closPrepの途中か（1 — closBorrowFtが関数値に倒した借りの仮引数を控える）
+    typesDone bool   // programTypesを済ませたか（束の鍵がクロージャのenvの形の表を読むので、buildBodyが束の事前の引きの前に呼ぶ）
     brwLate int // closPrepの途中で関数値に倒した借りの仮引数の記録 [next, 仮引数の列, 添字, 関数型] のチェーン（-1 = 無し）
     liftBrw int // 次の liftClosure が借りの実引数のラムダか（1 — emitCall の間接呼び出しの実引数が立て、liftClosure が入口で消費する）
     callEnv int // 次の emitCall が隠れ第 1 引数に渡す env の番地 + 1（0 = 無し — emitCall が入口で消費する）
@@ -632,6 +640,9 @@ type St struct {
     rtRdlJoin FnRef
     rtRdlLeave FnRef
     rtRdlSweep FnRef
+    rtRdlTick FnRef
+    rtRdlKick FnRef
+    rtRdlArm FnRef
     rtRdlMove FnRef
     // 開発用の出力（SOBER_CONN_DUMP — rdl.sober）: 各ワーカーの期限の列のtaskの状態を標準エラーへ
     rtConnDump FnRef
@@ -641,6 +652,16 @@ type St struct {
     // 署名の列（sign.sober。net_op 31を使うstd/taskのプログラムだけ）: signOn = 組む・rt.sign_wait
     signOn bool
     rtSignWait FnRef
+    // 停止のリクエスト（stopsig.sober。net_op 37〜44を使うプログラムだけ）: stopOn = 部品を組む・stopIni = シグナルのハンドラを置く
+    stopOn bool
+    stopIni bool
+    stopG int
+    stopNG int
+    rtStopOp FnRef
+    rtStopGate FnRef
+    rtStopMain FnRef
+    rtStopDie FnRef
+    rtStopDue FnRef
     // ワーカー局所の lease の rt（lease.sober — lease_op を使うプログラムだけ）
     rtLeaseOp FnRef
     rtLeaseDrain FnRef
@@ -742,6 +763,7 @@ func initScalars(st mut St) {
     st.rcCur = -1
     st.rtRecPush = -1
     st.rtJClean = -1
+    st.rtJCopy = -1
     st.rtVdso = -1
     st.rtMapfind = -1
     st.mapFinds = -1
@@ -809,11 +831,21 @@ func initScalars(st mut St) {
     st.rtRdlJoin = -1
     st.rtRdlLeave = -1
     st.rtRdlSweep = -1
+    st.rtRdlTick = -1
+    st.rtRdlKick = -1
+    st.rtRdlArm = -1
     st.rtRdlMove = -1
     st.rtConnDump = -1
     st.rtCeilNeed = -1
     st.rtCeilWake = -1
     st.rtSignWait = -1
+    st.stopG = -1
+    st.stopNG = -1
+    st.rtStopOp = -1
+    st.rtStopGate = -1
+    st.rtStopMain = -1
+    st.rtStopDie = -1
+    st.rtStopDue = -1
     st.rtLeaseOp = -1
     st.rtLeaseDrain = -1
     st.rtFrameNew = -1

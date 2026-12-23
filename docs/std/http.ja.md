@@ -92,7 +92,7 @@ const Forbidden = 403
 const NotFound = 404
 ```
 
-404 Not Found（Dispatch の一致なし・Static のファイルなし）
+404 Not Found（dispatch の一致なし・Static のファイルなし）
 
 ## MethodNotAllowed
 
@@ -100,7 +100,7 @@ const NotFound = 404
 const MethodNotAllowed = 405
 ```
 
-405 Method Not Allowed（Dispatch — Allow を付ける）
+405 Method Not Allowed（dispatch — Allow を付ける）
 
 ## PreconditionFailed
 
@@ -117,6 +117,14 @@ const ContentTooLarge = 413
 ```
 
 413 Content Too Large（本文が上限を超える）
+
+## UnsupportedMediaType
+
+```sober
+const UnsupportedMediaType = 415
+```
+
+415 Unsupported Media Type（本文の Content-Type を受けない）
 
 ## RequestHeaderFieldsTooLarge
 

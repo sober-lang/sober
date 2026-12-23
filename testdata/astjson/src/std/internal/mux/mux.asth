@@ -1,4 +1,4 @@
-@@full	d48633c3b3b58834	11639	341010
+@@full	327aa0fafc3d659f	11733	345173
 @head	6851576555428807	34	2325
 const End	a5c6b588d5e194c5	1	43
 const Expired	75edc5f0e1f4a600	3	107
@@ -19,6 +19,7 @@ const WAnchor	05fcac569fb064db	1	49
 const WSeat	84d4591801334965	1	47
 const Whole	2563d43c0a1ccdbb	1	45
 const Words	0165a8f633cf6011	1	47
+const halted	987b0cf4a5eca268	2	81
 func AdmitRoom	ab80c8196a139075	11	428
 func AppendAt	364ef18beb1c5203	39	1486
 func Bytes	b9f533bd4273a428	40	1404
@@ -48,7 +49,7 @@ func PostWhole	9e36203cffc48f1d	70	2388
 func PutBlob	077b8dca053f58bc	14	520
 func PutBlobFrom	f72d85d74a604dba	16	649
 func RecWord	53412ec52bbf7167	11	463
-func RecvAfter	fef1a8f7db5d62c8	186	5922
+func RecvAfter	edeafd1a48a3945d	202	6346
 func RecvFrom	e794fd28d9aaa27c	227	7291
 func RecvMux	b9f9b119416a2aa9	129	4106
 func RefGen	ff3aebb7346ac0a4	21	846

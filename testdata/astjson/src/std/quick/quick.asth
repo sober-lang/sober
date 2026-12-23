@@ -1,4 +1,4 @@
-@@full	8e1c5129361d6c19	15501	481245
+@@full	b9b1c2347439f512	15532	481963
 @head	4e006156acf39289	1	525
 const defaultHang	7c2b524e45762ccb	1	54
 const defaultTrials	79f58908ef9f8f2a	1	55
@@ -22,7 +22,7 @@ func New	0fbbbf46c51aec02	5	226
 func Pick	ec6cb65d30abcce6	42	1535
 func Reporting	a8a510ace47b0e47	5	272
 func Runes	a32a1bd4540c6203	77	2754
-func Seed	985861f46dd0ccab	21	1049
+func Seed	31216e4270d5be53	22	1138
 func Slice	c7c5ed0d98b00fba	76	2707
 func String	1510071fd08f4b80	64	2303
 func begin	604840bfa13eb29b	36	1412
@@ -62,6 +62,7 @@ type BadEnv	b23cc897cc1db27e	3	171
 type BadRange	6aab5f98565bc869	3	162
 type Crashed	4a234d4169c2a948	2	116
 type Falsified	477dfe7aa8a70dbe	1	70
-type Src	41009efeb8547901	15	737
+type Src	6edbf659c95c1114	16	790
 type TooManyDiscards	3e4cc62a876a6834	3	180
+type srcSeal	2ec9668221dcab01	1	69
 type tried	6330ee1270c6c6c7	4	202

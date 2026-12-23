@@ -159,6 +159,15 @@ func shareBody(st mut S, fi int, args ListRef, at NodeRef) (int, error?) {
     st.taskFloor = 0
     saved_ps := st.parScope1
     st.parScope1 = 0
+    saved_dh := st.domHome
+    st.domHome = 0
+    saved_idf := st.inlDomFloor
+    st.inlDomFloor = 0
+    saved_tv := st.tvOn
+    st.tvOn = tvAtCaller(mut st, fi)
+    saved_do := st.domOn
+    // 呼び所の関数の名前を本体へ渡すので、呼び所の package の値も見る
+    st.domOn = pkgDomOn(mut st, fnPkg(mut st, fi), -1) || pkgDomOn(mut st, cpk, -1)
     saved_op := st.opos
     if st.track {
         st.opos = PackPos(posOf(mut st, fnNode(mut st, fi)))
@@ -166,6 +175,10 @@ func shareBody(st mut S, fi int, args ListRef, at NodeRef) (int, error?) {
     defer {
         st.taskFloor = saved_tf
         st.parScope1 = saved_ps
+        st.domHome = saved_dh
+        st.inlDomFloor = saved_idf
+        st.tvOn = saved_tv
+        st.domOn = saved_do
         st.opos = saved_op
     }
     pk := fnPkg(mut st, fi)

@@ -11,11 +11,16 @@ type Block struct {
     der []byte
 }
 
-// PEM の形が違う（BEGIN と END が対にならない・base64 の綴りが違う）
-type Bad error
+// BEGIN の行に対になる END の行（同じ label）が無い
+type MissingEnd error {
+    label string
+}
+
+// BEGIN と END の間の本文が base64 の綴りでない
+type MalformedBase64 error
 
 // textの中のPEMのチャンクの全部（チャンクの外の行は無視 — RFC 7468の説明文の扱い）
-@errors(Bad)
+@errors(MissingEnd, MalformedBase64)
 @effects(!io, !block, !nondet)
 func Parse(text string) ([]Block, error?) {
     lines := splitLines(bytes(text))
@@ -43,11 +48,11 @@ func Parse(text string) ([]Block, error?) {
             }
         }
         if !found {
-            return []Block{}, Bad{}
+            return []Block{}, MissingEnd{label: label}
         }
         der, e := base64(freeze(body))
         if e {
-            return []Block{}, Bad{}
+            return []Block{}, MalformedBase64{}
         }
         out = append(out, Block{label: label, der: der})
         i = j + 1

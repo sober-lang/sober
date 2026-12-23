@@ -1,0 +1,27 @@
+package main
+
+// 受理の例: 内側にmutの列を持つ状態で、内側の列をcloneしてから変える・外側のcloneを読む
+
+import "std/task"
+
+type Buf struct {
+    grid mut []mut []string
+    n int
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Buf{grid: mut []mut []string{mut []string{"a", "b"}}, n: 1})
+        a := task.Read(d, (st Buf) => {
+            z := clone(st.grid[0])
+            z[0] = "n=${st.n}"
+            y := clone(st.grid)
+            len(append(z, "c")) + len(y) + len(y[0])
+        })
+        b := task.Update(d, (st mut Buf) => {
+            len(append(clone(st.grid[0]), "d"))
+        })
+        a + b
+    })
+    println(r, e == nil)
+}

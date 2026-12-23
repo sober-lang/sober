@@ -9,11 +9,12 @@ import "loader"
 import "std/iter"
 
 // 根の型の読みの結果
-const InfOk = 0        // 型パラメータなしの型宣言（pkg・name。structか json.Value かはloaderが引く）
-const InfNotDecl = 1   // 型宣言でない（int・slice など）か、型引数つきの型宣言
+const InfOk = 0        // 型パラメータなしの型宣言（pkg・name。structか json.Value かはloaderが引く）か、それかスカラーのslice（下のname）
+const InfNotDecl = 1   // それ以外（int・map など）か、型引数つきの型宣言（json.Mergedを除く）
 const InfTParam = 2    // 型パラメータを含む
 const InfUnknown = 3   // 型が決まらなかった（実引数の式に型の誤りがある）
 
+// name は、sliceなら包みを外から並べた接頭辞（`[]`・`?`）+ 中身の名前（loader/jsonshape.soberの inferredReq が読む。pkg = "" はスカラー）
 type InfTy struct {
     kind int
     pkg string
@@ -56,14 +57,52 @@ func infRoot(st mut S, p loader.Program, f int, n int) InfTy {
     if YHasVar(mut st, y) {
         return InfTy{kind: InfTParam, pkg: "", name: ""}
     }
-    x := YAt(mut st, y)
-    if x.k != YDecl || x.c != -1 || !isTreeNode(x.a) {
+    // 根がsliceなら、包みを外から剥がす（mutのsliceも — 仮引数はimmなので、渡す点で暗黙にfreezeされる）
+    mut wraps := ""
+    mut b := y
+    mut x := YAt(mut st, b)
+    while x.k == YSlice || wraps != "" && x.k == YOpt {
+        wraps = wraps + (if x.k == YSlice { "[]" } else { "?" })
+        b = x.a
+        x = YAt(mut st, b)
+    }
+    sc := if wraps == "" { "" } else if x.k == YInt { "int" } else if x.k == YFloat { "float" } else if x.k == YBool { "bool" } else if x.k == YString { "string" } else { "" }
+    if sc != "" {
+        return InfTy{kind: InfOk, pkg: "", name: wraps + sc}
+    }
+    nm, ok := infName(mut st, p, b, 8)
+    if !ok {
         return InfTy{kind: InfNotDecl, pkg: "", name: ""}
     }
-    df := refFile(x.a)
-    t := p.trees[df]
-    td := t.nodes[refIdx(x.a)]
-    return InfTy{kind: InfOk, pkg: p.pkg_path[FilePkg(mut st, df)], name: loader.Name(t, td.a)}
+    return InfTy{kind: InfOk, pkg: p.pkg_path[FilePkg(mut st, refFile(x.a))], name: wraps + nm}
+}
+
+// 表層型yの宣言の名前（packageのパスは付けない）。json.Mergedは型引数の正規形まで綴る（`Merged[main.A,main.B]` — loader/jsonshape.soberのMERGEDと同じ形）。
+// 型宣言でないか、ほかの型引数つきの型宣言なら偽。fuel = Mergedの入れ子の上限
+func infName(st mut S, p loader.Program, y int, fuel int) (string, bool) {
+    x := YAt(mut st, y)
+    if x.k != YDecl || !isTreeNode(x.a) || fuel == 0 {
+        return "", false
+    }
+    t := p.trees[refFile(x.a)]
+    nm := loader.Name(t, t.nodes[refIdx(x.a)].a)
+    if x.c == -1 {
+        return nm, true
+    }
+    if nm != "Merged" || p.pkg_path[FilePkg(mut st, refFile(x.a))] != "std/json" {
+        return "", false
+    }
+    mut s := ""
+    for i <- iter.Range(0, 2) {
+        z := latI(mut st, yLc(x), i)
+        n, ok := infName(mut st, p, z, fuel - 1)
+        if !ok {
+            return "", false
+        }
+        c := "${p.pkg_path[FilePkg(mut st, refFile(YAt(mut st, z).a))]}.${n}"
+        s = if i == 0 { c } else { "${s},${c}" }
+    }
+    return "Merged[${s}]", true
 }
 
 // 保留の呼び出し（ファイルfs[i]・節ns[i]）を含む関数のマーク（関数の外 — constの初期化式 — はTypeAllの頭で全部付く）

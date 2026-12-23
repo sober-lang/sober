@@ -1,0 +1,14 @@
+@@full	95e1c32ea6eb4e43	2486	78082
+@head	a20eda1f325f3c38	0	174
+func bad	a1d64288c0026cb5	31	1070
+func deep	9c6dab449e1497e3	47	1591
+func fromUnion	780076e17dec6834	17	716
+func main	ae4b4901870ad39f	203	6778
+func show	68994a21f444fa13	34	1526
+func wrap	985400f5118bc89d	15	596
+func wrap2	c13fc10376c53dac	15	599
+type Flag	a1d3cff7c5cd311e	2	112
+type Name	1d62967d60d0702a	2	113
+type Pos	805ddecae8a62cae	2	110
+type Res	a5d446b138ed8719	4	177
+type Step	7bab821c9e84d629	2	110

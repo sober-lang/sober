@@ -73,10 +73,10 @@ type Response struct {
 }
 
 // 名前の解決の失敗（cause = net.NoHost / net.NonASCIIHost）
-type Dns error
+type NoHost error
 
 // TLSの失敗（証明書のチェーンの検証・相手のalert・recordの形の誤り — causeに内側の誤り）
-type Tls error
+type HandshakeFailed error
 
 // リクエスト1本の期限（Policyのtimeout）が過ぎた・相手が応答しない
 type Timeout error
@@ -93,11 +93,20 @@ type BodyTooLarge error
 // 相手が接続を拒んだ・レスポンスの途中で閉じた
 type Closed error
 
-// URL の形の誤り（scheme が http / https でない・userinfo・角括弧の中が IPv6 の番地でない・IPv6 の zone〔RFC 6874〕・空白や制御文字）
-type BadUrl error
+// 渡した URL の形の誤り（scheme が http / https でない・userinfo・角括弧の中が IPv6 の番地でない・IPv6 の zone〔RFC 6874〕・空白や制御文字・ホスト名が DNS の名前の綴りでない）
+type MalformedUrl error
 
-// レスポンスの形の誤り（状態行・頭・chunkedの形・頭の上限64 KiB超え）
-type BadResponse error
+// redirect のレスポンスの Location が URL の形でない（相手のサーバの誤りで、呼び手は直せない）
+type MalformedRedirect error
+
+// Session の Send に、Session と別の origin の URL を渡した
+type CrossOrigin error
+
+// レスポンスの形の誤り（状態行・ヘッダ・chunked の形・ヘッダの上限 64 KiB 超え）
+type MalformedResponse error
+
+// proxy の CONNECT への応答の形の誤り（応答のヘッダの後ろに余分なバイトがあるときも）
+type MalformedProxyResponse error
 
 // 既定の上限と期限
 const defaultMaxBody = 8 * 1024 * 1024
@@ -174,7 +183,7 @@ func lowerStr(s string) string {
 // 書くと panic(http.BadHeader)〕・body があれば Content-Length をつけて送る・cookies は Cookie の頭に載せる・policy の既定 = Policy{}）。
 // redirect を追う — 301 / 302 / 303 は POST を GET に変えて本文を落とす・307 / 308 は保つ・origin が変われば Authorization と Cookie の頭と cookies を落とす。
 // 接続はリクエストごとに張って閉じる
-@errors(Dns, Tls, Timeout, TooManyRedirects, InsecureRedirect, BodyTooLarge, Closed, BadUrl, BadResponse, ProxyRefused, io.Expired)
+@errors(NoHost, HandshakeFailed, Timeout, TooManyRedirects, InsecureRedirect, BodyTooLarge, Closed, MalformedUrl, MalformedRedirect, MalformedResponse, MalformedProxyResponse, ProxyRefused, io.Expired)
 @effects(block, io, panic, nondet)
 func Request(url string, method string?, headers ([]http.Field)?, body ([]byte)?, cookies ([]Cookie)?, policy Policy?) (Response, error?) {
     c := resolve(policyOf(policy))
@@ -184,7 +193,7 @@ func Request(url string, method string?, headers ([]http.Field)?, body ([]byte)?
     while true {
         t, ok := parseTarget(cur.url)
         if !ok {
-            return noResponse(), BadUrl{}
+            return noResponse(), MalformedUrl{}
         }
         res := once(c, t, cur, ck)?
         loc := Header(res, "location")
@@ -198,7 +207,7 @@ func Request(url string, method string?, headers ([]http.Field)?, body ([]byte)?
         nu := resolveLocation(t, loc)
         nt, nok := parseTarget(nu)
         if !nok {
-            return noResponse(), BadUrl{}
+            return noResponse(), MalformedRedirect{}
         }
         if t.tls && !nt.tls {
             return noResponse(), InsecureRedirect{}
@@ -277,7 +286,7 @@ func carried(fs []http.Field, same bool, keepBody bool) []http.Field {
 }
 
 // 1往復（接続 → 経路の層 → リクエスト → レスポンス → 閉じる — 期限つき）
-@errors(Dns, Tls, Timeout, BodyTooLarge, Closed, BadUrl, BadResponse, ProxyRefused, io.Expired)
+@errors(NoHost, HandshakeFailed, Timeout, BodyTooLarge, Closed, MalformedUrl, MalformedRedirect, CrossOrigin, MalformedResponse, MalformedProxyResponse, ProxyRefused, io.Expired)
 @effects(block, io, panic, nondet)
 func once(c cfg, t target, r outgoing, cookie string) (Response, error?) {
     rt := viaOf(c, t)
@@ -318,10 +327,10 @@ func once(c cfg, t target, r outgoing, cookie string) (Response, error?) {
         return noResponse(), BodyTooLarge{}
     }
     if st.bad {
-        return noResponse(), BadResponse{}
+        return noResponse(), MalformedResponse{}
     }
     if st.end < 0 {
-        return noResponse(), if st.hend < 0 && len(b) == 0 { Closed{} } else { BadResponse{} }
+        return noResponse(), if st.hend < 0 && len(b) == 0 { Closed{} } else { MalformedResponse{} }
     }
     return Response{status: st.status, headers: fieldsOf(b, st), body: bodyOf(b, len(b), st), url: ""}, nil
 }
@@ -331,23 +340,23 @@ func noErr() error? {
 }
 
 // 内側の誤りを公開のラベルに包み替える
-@errors(Dns, Tls, Timeout, Closed, BadUrl, BadResponse, ProxyRefused, io.Expired)
+@errors(NoHost, HandshakeFailed, Timeout, Closed, MalformedUrl, MalformedRedirect, CrossOrigin, MalformedResponse, MalformedProxyResponse, ProxyRefused, io.Expired)
 func classify(e error, timedOut bool) error? {
     k := kindOf(e)
     if k == kProxy {
         return ProxyRefused{status: refusedStatus(e)}
     }
-    if k == kBadResponse {
-        return BadResponse{}
+    if k == kProxyResponse {
+        return MalformedProxyResponse{}
     }
     if k == kDns {
-        wrap(e)? Dns{}
+        wrap(e)? NoHost{}
     }
     if k == kTls {
-        wrap(e)? Tls{}
+        wrap(e)? HandshakeFailed{}
     }
     if k == kBadUrl {
-        return BadUrl{}
+        return MalformedUrl{}
     }
     if k == kTimeout || (k == kExpired && timedOut) {
         return Timeout{}
@@ -366,7 +375,7 @@ const kBadUrl = 3
 const kTimeout = 4
 const kExpired = 5
 const kProxy = 6
-const kBadResponse = 7
+const kProxyResponse = 7
 
 func refusedStatus(e error) int {
     return switch e {
@@ -379,13 +388,14 @@ func kindOf(e error) int {
     return switch e {
     case net.NoHost{}: kDns
     case net.NonASCIIHost{}: kDns
-    case net.Bad{}: kBadUrl
+    case net.MalformedAddr{}: kBadUrl
+    case net.MalformedHostName{}: kBadUrl
     case internal.record.Alert{}: kTls
     case internal.hsc.CertFailed{}: kTls
     case io.Expired{}: kExpired
     case io.Timeout{}: kTimeout
     case ProxyRefused{}: kProxy
-    case BadResponse{}: kBadResponse
+    case MalformedProxyResponse{}: kProxyResponse
     default: kOther
     }
 }

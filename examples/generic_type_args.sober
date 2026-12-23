@@ -1,0 +1,58 @@
+package main
+
+// 明示の型引数 `f[T](…)` の角括弧の中には、型の位置で書ける型を全部書ける: slice・map・`T?`・型引数を持つ型・ほかのpackageの型・2つ以上の型。
+// 角括弧の中が型か添字かは、角括弧の前の名前で決まる（関数の名前なら型・値なら添字）
+
+import "std/json"
+import "std/task"
+
+type Box[T] struct {
+    v T
+}
+
+type Op func(x int) int
+
+func empty[T]() []T {
+    return []T{}
+}
+
+func none[T]() T? {
+    return nil
+}
+
+func first[A, B](a A, b B) A {
+    return a
+}
+
+// 総称の関数の中から、型パラメータを含む型を渡す
+func nested[T](x T) int {
+    xs := first[[]T, map[string]T]([]T{x, x}, map[string]T{})
+    return len(xs) + len(empty[[]T]())
+}
+
+func main() {
+    println(len(empty[[]int]()))
+    println(len(empty[map[string]int]()))
+    println(len(empty[Box[[]int]]()))
+    println(nested[string]("a"))
+    a := none[[]int]()
+    println(if a == nil { "nil" } else { "some" })
+    b := first[int?, []string](nil, []string{})
+    println(if b == nil { "nil" } else { "some" })
+    v := first[json.Value?, Box[int]](nil, Box[int]{v: 1})
+    println(if v == nil { "nil" } else { "some" })
+    c := first[Box[int], int](Box[int]{v: 7}, 0)
+    println(c.v)
+    // 2つ目の型引数があっても、名前付き関数型の型引数の仮引数にはラムダを書ける
+    op := first[Op, []int]((x) => x + 5, []int{})
+    println(op(1))
+    tx, rx := task.NewChannel[[]int](cap: 1)
+    task.Send(tx, []int{1, 2, 3})
+    r := task.Recv(rx)
+    println(if r != nil { len(r) } else { -1 })
+    // 値の添字: 角括弧の中は式
+    ops := []Op{(x) => x + 1, (x) => x * 2}
+    i := 1
+    println(ops[i](10))
+    println(ops[[]int{1, 0}[1]](10))
+}

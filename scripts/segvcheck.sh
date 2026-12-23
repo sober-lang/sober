@@ -56,6 +56,7 @@ srv=testdata/segvcheck/srv.sober
 # 順は時間でなく合図で作る: 眠る8本が全部眠りに入った（/tasks = 8 + 問い合わせ）後に /deep を送り、/ok を見た後に合図のファイル（SEGV_GATE）を置いて眠りを解く
 conn() {
     rm -f "$W/gate"
+    : > "$W/so"
     SOBER_WORKERS=2 SEGV_GATE="$W/gate" "$1" > "$W/so" 2> "$W/se" &
     local p=$! port="" k cps=()
     for _ in $(seq 600); do port=$(sed -n 's/^ready //p' "$W/so"); [ -n "$port" ] && break; sleep 0.1; done
@@ -67,15 +68,24 @@ conn() {
     : > "$W/gate"
     wait "${cps[@]}"
     local alive=dead
+    # fatal の行を書いたサーバーは終わる途中なので、終わり切るのを待ってから生死を見る（書いてから exit までの間の kill -0 は生きて見える）
+    if grep -q 'fatal:' "$W/se"; then for _ in $(seq 300); do kill -0 $p 2> /dev/null || break; sleep 0.1; done; fi
     kill -0 $p 2> /dev/null && alive=alive
+    # 30秒待っても消えないなら、fatal の後に終われない rt の側の不具合として名前を付けて落とす（生きている扱いにしない）
+    grep -q 'fatal:' "$W/se" && [ $alive = alive ] && alive=undead
     { kill $p; wait $p; } 2> /dev/null
     echo "slept $(cat "$W"/c[1-8] | grep -o slept | wc -l) ok ${ok:-none} $alive $(head -c 80 "$W/se" | tr '\n' ' ')"
 }
+# 自己点検: fatal の行を書いてから2秒後に終わる偽のサーバー（testdata/segvcheck/slowexit.mjs）を、conn が dead と読む事（生死を見る前に終わるのを待つ）
+printf '#!/bin/sh\nexec node %s\n' "$PWD/testdata/segvcheck/slowexit.mjs" > "$W/slowexit"; chmod +x "$W/slowexit"
+rs=$( { conn "$W/slowexit"; } 2> /dev/null)
+[[ "$rs" == *" dead fatal: invalid memory access"* ]] || { echo "segvcheck: FAIL self-check: a server that exits 2 s after its fatal line was read as: $rs"; fail=1; }
 for k in 1 2 3; do
     r=$(conn "$W/srv")
     [[ "$r" == "slept 8 ok ok alive "* ]] || { echo "segvcheck: FAIL connection tasks (run $k): $r"; fail=1; }
 done
 r183=$( { conn "$W/srv183"; } 2> /dev/null)
+[[ "$r183" == *" undead "* ]] && { echo "segvcheck: FAIL mutant 183: the server wrote the fatal line but was still running 30 s later: $r183"; fail=1; }
 [[ "$r183" == *" dead fatal: invalid memory access"* ]] || { echo "segvcheck: FAIL mutant 183 not caught: $r183"; fail=1; }
 echo "segvcheck: stack overflow of a child task and of main = StackExceeded, invalid access (mutant 97) = SIGSEGV with the fatal line, W1 and W8; connection tasks after deep sleeps × 3 runs (mutant 183: ${r183:0:60}), fail=$fail"
 exit $fail

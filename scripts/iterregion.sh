@@ -47,6 +47,11 @@
 #   ⑲ 命令数: std/jsonの重複したキーの検査（testdata/jsondup — 表の位置をぶつけたキーの本文で、キーの数を2倍にしたときの命令数の比が2.5倍以下・ミュータント json-dup-fnv で3倍以上）
 #   ⑭ RSS: dest_append_rec（宛先構築の返る列への追記 — loader/dest.soberのフラグ3・report-repr-2）: `ks = append(ks, mk(…))` の再帰で組む深さnのチェーンが
 #      深さの数だけコピーされないこと — 90 → 900レベルで +16 MB以下（深度ごとのregionのページ ≈ 4 KB / レベルだけ。壊れると1.7 → 135 MB）
+#   ⑳ RSS: dest_append_try（返る列への追記と `?` の脱出）: 追記の後に同じループの `?` で失敗する関数にはフラグを立てない — 失敗する呼び出し40回を
+#      同じ深度で、件数 2,000 → 20,000 で +16 MB以下（立てると追記した子が宛先に残り、4 → 51 MB）
+#   ㉑ RSS: dest_append_arm（返る列への追記と、返る列を含まない return）: switch の別の腕の `return t` へは追記を通る経路が無いので、フラグを立てる。
+#      深さnのチェーンの turn が 45 → 450レベルで +16 MB以下（立てないと部分木が深さの数だけコピーされ、0.8 → 57 MB）。1レベルで深度を2つ使うので深さは450まで
+#   ㉒ RSS: iter_region_scoped（domain を捕捉した値の表を反復ごとに作る — scope の本体と子の task）: 反復を 10 倍にしても RSS は 1 MiB 以内
 #   scripts/iterregion.sh
 #   scripts/iterregion.sh --mut   検査の自己確認（反復のenterを置く位置。lower/rsink.sober）: SOBER_RSINK_MUT=1（敏感な点を越えて沈める）で
 #                                 フェーズごとの検証器（SOBER_VERIFY=each）がInvalidIRで落ち、SOBER_RSINK_MUT=2（同じ沈めすぎ・検証の記録なし）でこの検査がFAILになること
@@ -154,6 +159,27 @@ if [ "$e2" -gt $((e1 + 1024)) ]; then
     echo "FAIL: iter_region_errcont: RSS grows with the caught failures ($e1 KB at 20000 → $e2 KB at 200000 — the error cells must go to the iteration's region)"
     fail=$((fail + 1))
 fi
+# ㉓ RSS + 出力: errinline（1ワードのスカラーのフィールドのerrorラベルは、列が空のときフィールドを値に直に置き、セルを確保しない — lower/errs.sober errInline）:
+#    testdata/errinline/loops.sober の9形で失敗を 100000 → 1000000 回にしても RSS は 1 MiB 以内。examples/errinline の出力（直の形とセルの形）が
+#    ミュータント errinline-noword・errinline-switch-cells で変わること
+"$S2" build testdata/errinline/loops.sober -o "$W/errloops" > /dev/null 2>&1 || { echo "FAIL: build testdata/errinline/loops"; exit 1; }
+el=""
+for fm in 1 2 3 4 5 6 7 8 9; do
+    /usr/bin/time -f %M -o "$W/l1" "${PIN1[@]}" "$W/errloops" $fm 100000 > /dev/null || fail=$((fail + 1))
+    /usr/bin/time -f %M -o "$W/l2" "${PIN1[@]}" "$W/errloops" $fm 1000000 > /dev/null || fail=$((fail + 1))
+    l1=$(cat "$W/l1"); l2=$(cat "$W/l2"); el="$el $fm:$l1→$l2"
+    if [ "$l2" -gt $((l1 + 1024)) ]; then
+        echo "FAIL: errinline loops form $fm: RSS grows with the caught failures ($l1 KB at 100000 → $l2 KB at 1000000)"
+        fail=$((fail + 1))
+    fi
+done
+for m in errinline-noword errinline-switch-cells; do
+    "$S2" build examples/errinline.sober --rt-mutant=$m -o "$W/eim" > /dev/null 2>&1 || { echo "FAIL: build examples/errinline (mutant $m)"; exit 1; }
+    if "$W/eim" 2>/dev/null | cmp -s - examples/errinline.out; then
+        echo "FAIL: mutant $m was not caught — examples/errinline printed the expected output"
+        fail=$((fail + 1))
+    fi
+done
 "$S2" build examples/iter_region_nonret.sober -o "$W/nonret" > /dev/null 2>&1 || { echo "FAIL: build iter_region_nonret"; exit 1; }
 /usr/bin/time -f %M -o "$W/n1" "${PIN1[@]}" "$W/nonret" 20000 > /dev/null || fail=$((fail + 1))
 /usr/bin/time -f %M -o "$W/n2" "${PIN1[@]}" "$W/nonret" 200000 > /dev/null || fail=$((fail + 1))
@@ -254,6 +280,24 @@ if [ "$a2" -gt $((a1 + 16384)) ]; then
     echo "FAIL: dest_append_rec: RSS grows with the square of the depth ($a1 KB at 90 → $a2 KB at 900)"
     fail=$((fail + 1))
 fi
+"$S2" build examples/dest_append_try.sober -o "$W/datry" > /dev/null 2>&1 || { echo "FAIL: build dest_append_try"; exit 1; }
+/usr/bin/time -f %M -o "$W/t1" "${PIN1[@]}" "$W/datry" 2000 > /dev/null || fail=$((fail + 1))
+/usr/bin/time -f %M -o "$W/t2" "${PIN1[@]}" "$W/datry" 20000 > /dev/null || fail=$((fail + 1))
+t1=$(cat "$W/t1"); t2=$(cat "$W/t2")
+# 失敗する呼び出し40回が宛先（mainのregion）に何も残さない — 残すと件数に比例（2,000 → 20,000で +45 MB）。残さなければ g 1回分の作業の伸び（≈ 4 MB）
+if [ "$t2" -gt $((t1 + 16384)) ]; then
+    echo "FAIL: dest_append_try: RSS grows with the failed calls ($t1 KB at 2000 → $t2 KB at 20000 — the appended children stay in the destination region)"
+    fail=$((fail + 1))
+fi
+"$S2" build examples/dest_append_arm.sober -o "$W/daarm" > /dev/null 2>&1 || { echo "FAIL: build dest_append_arm"; exit 1; }
+/usr/bin/time -f %M -o "$W/u1" "${PIN1[@]}" "$W/daarm" 45 > /dev/null || fail=$((fail + 1))
+/usr/bin/time -f %M -o "$W/u2" "${PIN1[@]}" "$W/daarm" 450 > /dev/null || fail=$((fail + 1))
+u1=$(cat "$W/u1"); u2=$(cat "$W/u2")
+# 文の switch の腕の return と式の switch の腕の値の2つの形を1回ずつ — 部分木を深さの数だけコピーすると2乗（45 → 450で +56 MB）
+if [ "$u2" -gt $((u1 + 16384)) ]; then
+    echo "FAIL: dest_append_arm: RSS grows with the square of the depth ($u1 KB at 45 → $u2 KB at 450)"
+    fail=$((fail + 1))
+fi
 "$S2" build examples/iter_region_domain_mut.sober -o "$W/dmut" > /dev/null 2>&1 || { echo "FAIL: build iter_region_domain_mut"; exit 1; }
 /usr/bin/time -f %M -o "$W/q1" "${PIN1[@]}" "$W/dmut" 20000 > /dev/null || fail=$((fail + 1))
 /usr/bin/time -f %M -o "$W/q2" "${PIN1[@]}" "$W/dmut" 200000 > /dev/null || fail=$((fail + 1))
@@ -261,6 +305,15 @@ q1=$(cat "$W/q1"); q2=$(cat "$W/q2")
 # ⑯ domain の状態の mut の器（その場で書く）は呼び出しごとに region を伸ばさない
 if [ "$q2" -gt $((q1 + 1024)) ]; then
     echo "FAIL: iter_region_domain_mut: RSS grows with the calls ($q1 KB at 20000 → $q2 KB at 200000)"
+    fail=$((fail + 1))
+fi
+"$S2" build examples/iter_region_scoped.sober -o "$W/scoped" > /dev/null 2>&1 || { echo "FAIL: build iter_region_scoped"; exit 1; }
+/usr/bin/time -f %M -o "$W/sc1" "${PIN1[@]}" "$W/scoped" 2000 > /dev/null || fail=$((fail + 1))
+/usr/bin/time -f %M -o "$W/sc2" "${PIN1[@]}" "$W/scoped" 20000 > /dev/null || fail=$((fail + 1))
+sc1=$(cat "$W/sc1"); sc2=$(cat "$W/sc2")
+# ㉒ domain を運ぶ値を返す関数の結果と実引数は、domain の家の region でなく反復の region に置かれる
+if [ "$sc2" -gt $((sc1 + 1024)) ]; then
+    echo "FAIL: iter_region_scoped: RSS grows with the iterations ($sc1 KB at 2000 → $sc2 KB at 20000)"
     fail=$((fail + 1))
 fi
 # 入口の enter の検査器（compiler/lower/entvfy.sober — llight は入口のブロックの外の enter を入れ子の region とみなす）の自己検査:
@@ -343,5 +396,5 @@ if [ $jpc = 0 ] && { [ -z "$jm1" ] || [ -z "$jm2" ] || [ $(( jm2 * 10 )) -le $((
     echo "FAIL: jsondup: the mutant json-dup-fnv grew only ${jm1:-?} → ${jm2:-?} instructions (the check is weak)"
     fail=$((fail + 1))
 fi
-echo "iterregion: 5 loop shapes (enters kept/removed after llight) + entry enter checker (mutant entry-unmark caught) + task entry enter kept (mutant relide-task-entry caught) + inline dest direct (entry-depth allocs ${got}) + RSS $r1 → $r2 KB at 10x iterations + caught errors RSS $e1 → $e2 KB + nonret RSS $n1 → $n2 KB + writer RSS $w1 → $w2 KB + map dest RSS $m1 → $m2 KB + region cell RSS $c1 → $c2 KB + inline dest RSS $d1 → $d2 KB + dest reg RSS $g1 → $g2 KB + fnval dest RSS $v1 → $v2 KB + discarded spawn residual RSS W1 $pd1 / W4 $pd4 KB + discarded deaths residual RSS W1 $pe1 / W4 $pe4 KB + lease RSS W1 $pl1 / W4 $pl4 KB + recursive cons RSS $k1 → $k2 KB + opt cons RSS $o1 → $o2 KB + dest append RSS $a1 → $a2 KB + domain mut state RSS $q1 → $q2 KB + bulk append off the tip RSS $b1 → $b2 KB (mutant $bm KB at 8000) + 200 lists grown in turn RSS $t1 → $t2 KB (mutant $tm KB at 2000) + json duplicate keys $j1 → $j2 instructions (mutant $jm1 → $jm2), fail=$fail"
+echo "iterregion: 5 loop shapes (enters kept/removed after llight) + entry enter checker (mutant entry-unmark caught) + task entry enter kept (mutant relide-task-entry caught) + inline dest direct (entry-depth allocs ${got}) + RSS $r1 → $r2 KB at 10x iterations + caught errors RSS $e1 → $e2 KB + errinline loops RSS$el + nonret RSS $n1 → $n2 KB + writer RSS $w1 → $w2 KB + map dest RSS $m1 → $m2 KB + region cell RSS $c1 → $c2 KB + inline dest RSS $d1 → $d2 KB + dest reg RSS $g1 → $g2 KB + fnval dest RSS $v1 → $v2 KB + discarded spawn residual RSS W1 $pd1 / W4 $pd4 KB + discarded deaths residual RSS W1 $pe1 / W4 $pe4 KB + lease RSS W1 $pl1 / W4 $pl4 KB + recursive cons RSS $k1 → $k2 KB + opt cons RSS $o1 → $o2 KB + dest append RSS $a1 → $a2 KB + dest append arm RSS $u1 → $u2 KB (45 → 450) + domain mut state RSS $q1 → $q2 KB + bulk append off the tip RSS $b1 → $b2 KB (mutant $bm KB at 8000) + 200 lists grown in turn RSS $t1 → $t2 KB (mutant $tm KB at 2000) + json duplicate keys $j1 → $j2 instructions (mutant $jm1 → $jm2), fail=$fail"
 [ "$fail" = 0 ]

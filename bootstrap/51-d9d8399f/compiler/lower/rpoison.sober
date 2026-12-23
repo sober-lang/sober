@@ -1,0 +1,58 @@
+package lower
+
+import "std/os"
+
+// regionの毒（開発用 — 環境変数SOBER_REGION_POISONをbuildのときに立てる）: 深度を下ろす点（region.setdepth — rtlowerが
+// 各setdepthの前に rt.region_poison(新しい深度) の呼び出しを入れる）で、出る深度 (新, 今] の各regionの [先頭, bump) を POISON_PAT で塗る。
+// regionを出た後の読みは、ポインタならSEGV（非正準の番地）、長さなら境界の検査のpanic、整数なら出力の食い違いになる。
+// bumpは変えない（rt.depth_reportの高水位・region_enterの返却は前の命のbumpを読む）。旗の無いbuildには関数も呼び出しも入らない。
+// 深度を下げるのはsetdepthだけ（taskの切り替えは別のtaskの深度・罠は張った側が後でsetdepthする・parkとslot_trimは下ろし済みの深度を手放すだけ）なので、
+// 塗る点はsetdepthだけで足りる。enter（軽いenterも）はbumpを先頭へ戻すだけで、その深度の前の命は先の下ろしで塗ってある
+
+const POISON_PAT = 6510615555426900570 // 0x5a5a5a5a5a5a5a5a（parkPoison・SOBER_SLOT_POISONと同じ模様）
+
+// SOBER_REGION_POISONが立っているか（値は問わない）
+func RegionPoisonEnv() bool {
+    v, err := os.Getenv("SOBER_REGION_POISON")
+    if err != nil {
+        return false
+    }
+    return v != nil
+}
+
+// rt.region_poison(nd) の本体: 今の深度から nd + 1 まで、各深度のregionの [先頭, bump) を塗る（nd ≥ 今なら何もしない）
+func buildRegionPoison(st mut St) {
+    begin(mut st, st.rtRPoison)
+    nd := 0
+    meta := globaladdr(mut st, st.meta)
+    depth := load(mut st, meta, W_DEPTH)
+    loop := newBlock(mut st)
+    k := param(mut st, loop, TyI64)
+    body := newBlock(mut st)
+    done := newBlock(mut st)
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, nd, iconst(mut st, 1))))
+    setCur(mut st, loop)
+    condbr(mut st, cmp(mut st, CLe, k, depth), body, -1, done, -1)
+    setCur(mut st, body)
+    start := if st.taskUse { regionStart(mut st, meta, load(mut st, gepWord(mut st, globaladdr(mut st, st.slotsG), k), 0), curTcb(mut st)) } else { bin(mut st, BAdd, load(mut st, meta, W_SLOTS), bin(mut st, BMul, k, load(mut st, meta, W_SLOT_SIZE))) }
+    e := load(mut st, gepWord(mut st, meta, k), W_BUMP)
+    pl := newBlock(mut st)
+    p := param(mut st, pl, TyI64)
+    pb := newBlock(mut st)
+    pd := newBlock(mut st)
+    br(mut st, pl, list1(mut st, start))
+    setCur(mut st, pl)
+    condbr(mut st, cmp(mut st, CLt, p, e), pb, -1, pd, -1)
+    setCur(mut st, pb)
+    store(mut st, itop(mut st, p), 0, iconst(mut st, POISON_PAT))
+    br(mut st, pl, list1(mut st, bin(mut st, BAdd, p, iconst(mut st, 8))))
+    setCur(mut st, pd)
+    br(mut st, loop, list1(mut st, bin(mut st, BAdd, k, iconst(mut st, 1))))
+    setCur(mut st, done)
+    ret(mut st, -1)
+}
+
+// SOBER_DEST_CONV=1 か（一様な規約の口 — 出力が変わるので build のキャッシュを切る。キャッシュの鍵に口が入っていない）
+func DestConvEnv() bool {
+    return lsEnvInt("SOBER_DEST_CONV") == 1 || ydMode() == 1
+}

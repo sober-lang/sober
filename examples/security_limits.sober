@@ -12,16 +12,17 @@ func route(r http.server.Request) http.server.Response {
 }
 
 // app serves one connection; oversized heads and bodies get 431 / 413 before route runs
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route, maxHead: 8 * task.KB, maxBody: 64 * task.KB)
+func app(c net.Conn, t http.server.Table) error? {
+    return http.server.ServeConn(c, t, maxHead: 8 * task.KB, maxBody: 64 * task.KB)
 }
 
 func run() error? {
+    t := http.server.NewTable(handler: route)
     for l <- net.Listen("0.0.0.0:8080")? {
         // at most 2,000 connections at once (the 2,001st gets the reject bytes and is closed without running app);
         // each connection reserves 256 KiB (beyond that it borrows from the free part of the ceiling, and dies if the ceiling is full);
         // a connection whose region passes 32 MiB dies alone
-        net.Serve(l, app, budget: 256 * task.KB, conns: 2000, reject: "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n", region: 32 * task.MB)?
+        net.Serve(l, (c) => app(c, t), budget: 256 * task.KB, conns: 2000, reject: "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n", region: 32 * task.MB)?
     }
     return nil
 }

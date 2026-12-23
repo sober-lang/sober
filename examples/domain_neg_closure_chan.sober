@@ -1,0 +1,29 @@
+package main
+
+// A lambda kept as a value cannot capture a domain: a channel would carry it out of the scope
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+type H func(k int) int
+
+type Box struct {
+    hs []H
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        tx, rx := task.NewChannel[Box](cap: 1)
+        _, _ = task.Run((s2) => {
+            d := task.NewDomain(s2, St{n: 5})
+            task.Send(tx, Box{hs: []H{(k) => task.Read(d, (st St) => st.n) + k}})
+            0
+        })
+        v := task.Recv(rx)
+        if v != nil { v.hs[0](1) } else { 0 }
+    })
+    println(r)
+}

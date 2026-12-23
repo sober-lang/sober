@@ -1,0 +1,15 @@
+package main
+
+// 負例: 封の型を値で持つフィールドは、宣言したpackageの外のリテラルで省けない。型引数を通しても同じ（docs/spec/02-types T-22）
+
+import "std/utf8"
+
+type Box[T] struct {
+    v T
+    n int
+}
+
+func main() {
+    b := Box[utf8.View]{n: 1}
+    println(len(utf8.Bytes(b.v)), b.n)
+}

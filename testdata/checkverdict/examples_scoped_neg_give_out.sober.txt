@@ -1,0 +1,2 @@
+sober: load error at examples/scoped_neg_give_out.sober:27:22: the payload of this channel may hold a domain, and the channel was made inside the scope of an inner task.Run, so the endpoint cannot move to a task spawned on an outer scope — the task could receive a domain that is already gone. Rewrite: spawn the task on the inner scope, or make the channel in the outer scope
+exit=1

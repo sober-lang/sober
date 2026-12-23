@@ -4,7 +4,7 @@
 
 ## Stack
 
-- Language: Sober 0.7.11
+- Language: Sober 0.7.12
 - Framework: none beyond the standard library: `std/http/server` (server, router, middleware, gzip), `std/json`, `std/tls`, `std/pg`
 - Build: the release tarball of the compiler (one static ELF, standard library built in) on `alpine`, static binary on `scratch`.
   `sober build --profile=main.prof`: the server's hot-code profile places cold code blocks after the hot code (layout only)
@@ -19,6 +19,7 @@
 | `/baseline2` | GET | 8080, 8082 | Sums query parameter values (the h2c profiles) |
 | `/delay/{ms}` | GET | 8080 | Sleeps `ms` milliseconds, returns `ms` |
 | `/json/{count}?m=N` | GET | 8080, 8081, 8082 | First `count` dataset items with `total = price * quantity * m` |
+| `/json?k=N` | POST | 8080, 8081, 8082 | Parses the body, reverses every array and rotates it right by `k`, writes it back (body limit 1 MiB; 128 KiB elsewhere) |
 | `/echo` | POST | 8080, 8081 | Returns the request body back verbatim |
 | `/async-db?min=&max=&limit=` | GET | 8080 | Items with `price` between `min` and `max` from Postgres, up to `limit` (1 to 50) |
 | `/spec`, `/spec/headers` | GET, HEAD, OPTIONS, POST | 8080, 8081 | The compliance route (h1 suite) |
@@ -26,18 +27,19 @@
 ## Notes
 
 - Routing through a plain table of `http.server.Route` values (method, `:param` / `*rest` patterns, per-route
-  `before` / `after` middleware, `Mount` / `Merge` to compose tables), dispatched with `http.server.Dispatch`
+  `before` / `after` middleware, `Mount` / `Merge` to compose tables), built once into an `http.server.Table` with
+  `http.server.NewTable`. One `http.server.Serve` call serves all four ports from that table, and stops them all if one fails
 - The request arrives parsed: `http.server.Param`, `http.server.Query`, `http.server.Header` / `http.server.HeaderList`, a buffered body
   (Content-Length or chunked), `http.server.Form` and `http.server.JsonDoc`. The response is a value
   (`http.server.Text`, `http.server.Json`, or `http.server.Response{status, contentType, body | stream, headers}`)
 - JSON serialized per request by `std/json` (`json.Encode`)
-- gzip is the server's built-in response compression (`http.server.ServeConn(..., compression: http.server.Gzip{})`),
+- gzip is the server's built-in response compression (`compression: http.server.Gzip{}` of the `http.server.Listen` value),
   at the default level, negotiated per request off `Accept-Encoding`, with `Vary: Accept-Encoding`
 - `json-tls` and `8gbit` listen on `8081` when `/certs/server.crt` and `/certs/server.key` (or `TLS_CERT` /
-  `TLS_KEY`) can be read: `tls.Serve` hands each connection to the same route table only after the handshake,
-  and `http.server.ServeConn` serves it like a plain connection (the connection carries the TLS state). TLS 1.3 only, X25519, AES-128-GCM and
+  `TLS_KEY`) can be read: a `http.server.Listen` with `tls:` serves a connection from the same route table only after
+  the handshake. TLS 1.3 only, X25519, AES-128-GCM and
   ChaCha20-Poly1305, no session resumption
-- `baseline-h2c` and `json-h2c` connect to `8082`: the same route table through `http.server.ServeConn(..., proto: http.server.H2)`
+- `baseline-h2c` and `json-h2c` connect to `8082`: the same route table through a `http.server.Listen` with `proto: http.server.H2`
   (HTTP/2 with prior knowledge, RFC 9113). Each stream runs its route in a task of its own, so a slow route does not hold up
   the other streams of the connection
 - One task per connection (`net.Serve`), on a work-stealing scheduler with one worker per CPU in the

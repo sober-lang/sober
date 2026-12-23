@@ -1,0 +1,112 @@
+package server
+
+// ストリームの子（遅延の子）が眠る前に自分のregionに組んだ値は、眠り（昇格）の後も変わらない。接続のtaskがmainのtaskのとき
+// （ServeConnをmainで呼ぶ形）に、昇格前の子がmainの深度ごとの固定のスロットを取り、後から来た遅延の子が同じ番地を使って上書きした。
+// 眠る前に組む量（0〜17000バイト）と、後ろに短い要求を並べるかを振る
+
+import "std/convert"
+import "std/net"
+import "std/os"
+import "std/task"
+import "std/utf8"
+
+// /la/<N>: 頭の形の文字列と、Nバイトの列を組んでから眠り、両方と要求の頭が組んだときのままかを本文の長さで返す
+// （"ok" = 2・頭 = 7・文字列 = 9・列 = 8・列の長さ = 12）
+func h2laRoute(r Request) Response {
+    if len(bytes(r.path)) > 4 && h2Is(bytes(r.path), 0, 4, "/la/") {
+        n := convert.ParseInt(bytesToString(bytes(r.path)[4:len(bytes(r.path))])) catch 0
+        want := "GET ${r.path} HTTP/2\r\nhost: localhost\r\n\r\n"
+        mut lpad := mut []byte{}
+        while len(lpad) < n {
+            lpad = append(lpad, byte(97 + len(lpad) % 26))
+        }
+        lpf := freeze(lpad)
+        os.Sleep(100)
+        hb := utf8.Bytes(r.head)
+        lit := "GET /la/${n} HTTP/2\r\nhost: localhost\r\n\r\n"
+        mut bad := ""
+        if !h2Is(hb, 0, len(hb), lit) {
+            bad = "headbad"
+        } else if !h2Is(bytes(want), 0, len(bytes(want)), lit) {
+            bad = "wantbad-x"
+        }
+        mut i := 0
+        while i < len(lpf) && bad == "" {
+            if lpf[i] != byte(97 + i % 26) {
+                bad = "padbad-x"
+            }
+            i += 1
+        }
+        if bad == "" && len(lpf) != n {
+            bad = "padlenbad-xx"
+        }
+        return Text(if bad == "" { "ok" } else { bad })
+    }
+    return Text("hello ${r.path}")
+}
+
+func h2laServe(l net.Listener) (int, error?) {
+    for c <- net.Accept(l)? {
+        ServeConn(c, h2laRoute, proto: Both)?
+        break
+    }
+    return 0, nil
+}
+
+// 1接続（接続のtaskはテストのtask）: 待つ子（/la/<N>）を送る。othersなら後ろに短い要求2本を一度に並べる。結果 = 待つ子の判定
+func h2laRun(n int, others bool) string {
+    r := h2laRun2(n, others) catch []int{}
+    st := h2tStat(r, 1)
+    ln := h2laLen(r, 1)
+    return if st == 200 && ln == 2 { "ok" } else if ln == 7 { "headbad" } else if ln == 9 { "wantbad" } else if ln == 8 { "padbad" } else if ln == 12 { "padlenbad" } else { "status ${st} len ${ln}" }
+}
+
+func h2laRun2(n int, others bool) ([]int, error?) {
+    mut res := mut []int{}
+    for l <- net.Listen("127.0.0.1:0")? {
+        port := net.Port(l)
+        paths := if others { []string{"/la/${n}", "/b", "/c"} } else { []string{"/la/${n}"} }
+        v, e := task.Run((s task.Scope) => {
+            h := task.Spawn(s, () => h2tClient(port, h2tRequests(paths, []byte{}), len(paths)) catch []int{-1})
+            _ = h2laServe(l) catch -1
+            task.Join(h)
+        }, deadline: 5000 * task.MS)
+        if e == nil {
+            for x <- v {
+                res = append(res, x)
+            }
+        }
+    }
+    return freeze(res), nil
+}
+
+// 結果の列（[sid, status, 本文の長さ, …]）のストリームsidの本文の長さ（無ければ −1）
+func h2laLen(r []int, sid int) int {
+    mut i := 0
+    while i + 2 < len(r) {
+        if r[i] == sid {
+            return r[i + 2]
+        }
+        i += 3
+    }
+    return 0 - 1
+}
+
+func TestH2LazyAlloc() {
+    mut bad := 0
+    others := []bool{false, true}
+    for o <- others {
+        for n <- h2laSizes() {
+            got := h2laRun(n, o)
+            if got != "ok" {
+                println("lazy alloc ${n} others=${o}: ${got}")
+                bad += 1
+            }
+        }
+    }
+    assert(bad == 0)
+}
+
+func h2laSizes() []int {
+    return []int{0, 1000, 2000, 2500, 3000, 4000, 6000, 9000, 17000}
+}

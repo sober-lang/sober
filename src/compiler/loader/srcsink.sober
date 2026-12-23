@@ -1,0 +1,104 @@
+package loader
+
+// 読み込みが読んだ利用者のファイルの中身の鍵。鍵はファイルを読んだ時に1回だけ取り、後の段はこの鍵だけを使う。
+// 診断の位置は、読み直した中身の鍵がこれと合うときだけ数える（判定に使った中身と位置を数える中身を同じにする）。
+// 答えの再生・runの実行ファイル・testの結果を覚える鍵もこれから作る（覚える時にファイルを読み直さない）。
+// std の焼き込みは表から引けるので持たない。
+
+import "std/hash"
+import "std/hex"
+import "std/io"
+import "std/iter"
+import "std/table"
+
+type SrcGot struct {
+    path string
+    key string
+}
+
+// 読み込みの途中で取った鍵を積む（読んだ順。同じパスは後のものが勝つ）
+type SrcSink struct {
+    t table.Table[SrcGot]
+}
+
+// 鍵を持つファイルか（std は焼き込みの表から引く・テストの合成の main は位置を出さない）
+func keepSrc(path string, std bool) bool {
+    return !std && path != TestMainPath()
+}
+
+// key = SrcKey(読んだ中身)。持たないファイルは呼び手が "" を渡す
+func srcPut(ss mut SrcSink, path string, std bool, key string) {
+    if keepSrc(path, std) && key != "" {
+        table.Push(mut ss.t, SrcGot{path, key})
+    }
+}
+
+// 積んだ鍵の列（積んだ順）
+func srcList(ss mut SrcSink) []SrcGot {
+    mut out := mut []SrcGot{}
+    for i <- iter.Range(0, table.Len(mut ss.t)) {
+        out = append(out, table.Get(mut ss.t, i))
+    }
+    return freeze(out)
+}
+
+// p に積んだ鍵を持たせる（パス → 鍵。同じパスは後のものが勝つ — finish の並べ替えと合成のファイルの追加に依らない）
+func withSrc(p Program, ss mut SrcSink) Program {
+    mut at := mut map[string]string{}
+    for g <- srcList(mut ss) {
+        at[g.path] = g.key
+    }
+    mut q := p
+    q.src_keys = freeze(at)
+    return q
+}
+
+// ディレクトリ dir の .sober の通常ファイルの一覧の鍵（読めなければ "" — 答えの再生が問い合わせで照合する形。読み込みが読んだ一覧と同じ規則 readPkgDir）
+func ListKey(dir string) string {
+    d := if dir == "" { "." } else { dir }
+    _ = io.ReadDir(d) catch return ""
+    return listKeyOf(readPkgDir(d))
+}
+
+// readPkgDir の値（パスの列）の鍵
+func listKeyOf(paths []string) string {
+    mut s := ""
+    for p <- paths {
+        s = s + "${len(bytes(p))}:${p}"
+    }
+    return SrcKey(bytes("list ${len(paths)}\n${s}"))
+}
+
+// 中身の鍵（SHA-256 の16進 — 答えの再生が格納場所に書くファイルの要約と同じ形）
+func SrcKey(b []byte) string {
+    return hex.Format(hash.Sha256(b))
+}
+
+// パスの列 files の各ファイルについて、読み込みが読んだ中身の鍵（鍵を持たないファイルは "" — 比べない・覚えない）
+func SrcKeys(p Program, files []string) []string {
+    mut out := mut []string{}
+    for path <- files {
+        k := p.src_keys[path]
+        out = append(out, if k != nil { k } else { "" })
+    }
+    return freeze(out)
+}
+
+// read[i] = 判定で読んだ中身の鍵（"" = 比べない）・cur[i] = いまの中身の鍵（読めなければ "!"）。違うファイルの添字（無ければ -1）
+func SrcChanged(read []string, cur []string) int {
+    for i <- iter.Range(0, len(read)) {
+        if read[i] != "" && (i >= len(cur) || cur[i] != read[i]) {
+            return i
+        }
+    }
+    return -1
+}
+
+// watch が続けて回し直す回数の上限
+const REDO_MAX = 3
+
+// watch の回の後: 判定で読んだ中身（read）といまの中身（cur）が違えば、結果を出さずに回し直すか（tries = 続けて回し直した数）。
+// 上限に届いたら結果を出す。保存が続いても結果が出ないままにしないため。出した結果より後の編集は、回の前に採った時刻との差で次の回が拾う
+func RedoRound(read []string, cur []string, tries int) bool {
+    return tries < REDO_MAX && SrcChanged(read, cur) >= 0
+}

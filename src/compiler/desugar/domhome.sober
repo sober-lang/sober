@@ -1,0 +1,501 @@
+package desugar
+
+// 式の値が運ぶdomainの家のregion。型の注釈のdomainの位置（pointTy）は、いちばん内で囲むtask.Runのregionを上界に使うが、それではtask.Runの本体で作った
+// 捕捉の無い値まで、そのscopeより外へ渡せない。値の材料（捕捉・実引数・要素）の型が運ぶdomainのregionの最大が家で、材料がdomainを運ばなければ最も外。
+// mutの束縛には後から別の値を書けるので、家は上界のまま（DH_WIDE）
+
+import "ast"
+import "loader"
+import "std/iter"
+import "std/table"
+
+const DH_WIDE = -1
+
+// プログラムpが、std/taskの外でdomainを名前で参照するか（`task.NewDomain` の呼び出しか、型式 `task.Domain[S]`）、`@scoped` の型を宣言するか。
+// どれも無ければdomainを運ぶ型は無い
+func domUsed(p loader.Program) bool {
+    for f <- iter.Range(0, len(p.trees)) {
+        if domNamed(p.trees[f]) {
+            return true
+        }
+    }
+    return false
+}
+
+// packageごとに、そのpackageかimportの閉包のpackageのどれかが、domainを名前で参照するか（domUsedと同じ判定をpackageの木ごとに）。
+// domainの値は、NewDomainか、Domainか@scopedを名前で書いた型を通してしか作れない・受け取れないので、閉包のどれも書かないpackageの
+// 関数の本体にdomainを運ぶ値は無い（型変数の値は tyHasVar の側で扱う。総称のインスタンスの本体は defOf が型引数で見る）
+func domPkgs(p loader.Program) []bool {
+    np := len(p.pkg_path)
+    mut own := mut []bool{}
+    for _ <- iter.Range(0, np) {
+        own = append(own, false)
+    }
+    for f <- iter.Range(0, len(p.trees)) {
+        if !own[p.file_pkg[f]] && domNamed(p.trees[f]) {
+            own[p.file_pkg[f]] = true
+        }
+    }
+    mut byPath := mut map[string]int{}
+    for q <- iter.Range(0, np) {
+        byPath[p.pkg_path[q]] = q
+    }
+    mut out := mut []bool{}
+    for q <- iter.Range(0, np) {
+        mut seen := mut []bool{}
+        for _ <- iter.Range(0, np) {
+            seen = append(seen, false)
+        }
+        mut work := mut []int{q}
+        seen[q] = true
+        mut hit := false
+        mut h := 0
+        while h < len(work) && !hit {
+            x := work[h]
+            h += 1
+            if own[x] {
+                hit = true
+            }
+            for i <- iter.Range(0, len(p.imp_pkg)) {
+                if p.imp_pkg[i] == x {
+                    y := byPath[p.imp_path[i]]
+                    if y != nil && !seen[y] {
+                        seen[y] = true
+                        work = append(work, y)
+                    }
+                }
+            }
+        }
+        out = append(out, hit)
+    }
+    return freeze(out)
+}
+
+// package pk の domOn（総称のインスタンスの外 — 束の鍵が package の成分へ混ぜる）
+func PkgDomOn(st mut S, pk int) bool {
+    return pkgDomOn(mut st, pk, -1)
+}
+
+// package pk の関数の本体を脱糖するときの domOn: package の閉包が domain を名前で書くか、総称のインスタンス（型環境 ienv）の型引数が domain を持つか
+func pkgDomOn(st mut S, pk int, ienv int) bool {
+    if pk >= 0 && pk < len(st.domPk) && st.domPk[pk] {
+        return true
+    }
+    if ienv == -1 {
+        return pk < 0 || pk >= len(st.domPk)
+    }
+    for i <- iter.Range(0, hget(mut st, ienv)) {
+        t := hget(mut st, ienv + 2 + i * 3)
+        if t >= TBASE && tyHasDom(mut st, TyRef(t)) {
+            return true
+        }
+    }
+    return false
+}
+
+// 木tが、domainを名前で参照するか（`NewDomain` の選択・型式 `….Domain[S]`・`@scoped` の型の宣言）
+func domNamed(t ast.Tree) bool {
+    for i <- iter.Range(0, len(t.nodes)) {
+        k := t.nodes[i].kind
+        if k == ast.ESelector {
+            b := t.nodes[i].b
+            if b >= 0 && t.data[b] == 9 && dataIs(t.data, b + 1, bytes("NewDomain")) {
+                return true
+            }
+        } else if k == ast.KTypeDecl {
+            if (t.nodes[i].f & 2) != 0 {
+                return true
+            }
+        } else if k == ast.TGeneric {
+            a := t.nodes[i].a
+            n := if a >= 0 { t.data[a] } else { 0 }
+            if n > 7 && dataIs(t.data, a + 1 + n - 7, bytes(".Domain")) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// 式eの型と脱糖の間に使う家を置く（戻り値 = 前の値。呼び手がst.domHomeへ戻す）
+func domEnter(st mut S, e NodeRef, eb int, ef int) int {
+    saved := st.domHome
+    if st.domHome == DH_WIDE {
+        return saved
+    }
+    k := kindN(mut st, e)
+    if k == ast.ECall || k == ast.ELambda || k == ast.ESlicelit || k == ast.EMaplit || k == ast.EComposite || k == ast.EIf {
+        if k != ast.ECall || callHasDom(mut st, e, eb) {
+            st.domHome = 0
+            h := domHomeOf(mut st, e, eb, ef)
+            st.domHome = h + 1
+        }
+    }
+    return saved
+}
+
+// 呼び出しeの結果がdomainを運びうるか（結果の宣言の型で見る。関数値の呼び出しと変換は運びうる）
+func callHasDom(st mut S, e NodeRef, eb int) bool {
+    cal := nA(nodeOf(mut st, e))
+    fi := findFn(mut st, if kindN(mut st, cal) == ast.EIndex { nA(nodeOf(mut st, cal)) } else { cal }, eb)
+    if fi < 0 {
+        return true
+    }
+    if ParKey(mut st, fi) != 0 || DomKey(mut st, fi) != 0 {
+        return false
+    }
+    rl := fnResults(mut st, fi)
+    for i <- iter.Range(0, lenL(mut st, rl)) {
+        t := tyOf(mut st, fnPkg(mut st, fi), latN(mut st, rl, i), e, TYFUEL) catch return false
+        if tyHasDom(mut st, t) {
+            return true
+        }
+    }
+    return false
+}
+
+// 式eの値の家（分からなければ -1）
+func domHomeOf(st mut S, e NodeRef, eb int, ef int) int {
+    x := nodeOf(mut st, e)
+    k := x.kind
+    if k == ast.ELambda {
+        return lamHome(mut st, e, eb)
+    }
+    if k == ast.ECall {
+        h := listHome(mut st, lB(x), eb, ef)
+        // 関数値の呼び出しは、呼ぶ値の捕捉も材料
+        fi := findFn(mut st, if kindN(mut st, nA(x)) == ast.EIndex { nA(nodeOf(mut st, nA(x))) } else { nA(x) }, eb)
+        c := if h >= 0 && fi < 0 { partHome(mut st, nA(x), eb, ef) } else { h }
+        // コアの呼び出しは、結果のdomainの家をtaskの床より外にできない。展開する呼び出しは、材料の家のまま
+        fl := if fi >= 0 && domValInline(mut st, fi, lB(x), eb, ef) { 0 } else { st.taskFloor }
+        return if h < 0 || c < 0 { -1 } else { maxI(maxI(h, c), fl) }
+    }
+    if k == ast.ESlicelit {
+        return listHome(mut st, lB(x), eb, ef)
+    }
+    if k == ast.EMaplit {
+        l := lC(x)
+        mut best := 0
+        for i <- iter.Range(0, lenL(mut st, l)) {
+            h := partHome(mut st, nB(nodeOf(mut st, latN(mut st, l, i))), eb, ef)
+            if h < 0 {
+                return -1
+            }
+            best = maxI(best, h)
+        }
+        return best
+    }
+    if k == ast.EComposite {
+        l := lB(x)
+        mut best := 0
+        for i <- iter.Range(0, lenL(mut st, l)) {
+            h := partHome(mut st, nB(nodeOf(mut st, latN(mut st, l, i))), eb, ef)
+            if h < 0 {
+                return -1
+            }
+            best = maxI(best, h)
+        }
+        return best
+    }
+    if k == ast.EIf && nC(x) != -1 {
+        a := branchHome(mut st, nB(x), eb, ef)
+        b := branchHome(mut st, nC(x), eb, ef)
+        return if a < 0 || b < 0 { -1 } else { maxI(a, b) }
+    }
+    return -1
+}
+
+// 分岐nの値の家（文を持つ分岐は分からない — 中の束縛がここでは見えない）
+func branchHome(st mut S, n NodeRef, eb int, ef int) int {
+    k := kindN(mut st, n)
+    if k != ast.EBlock && k != ast.KBlock {
+        return partHome(mut st, n, eb, ef)
+    }
+    l := lA(nodeOf(mut st, n))
+    if lenL(mut st, l) != 1 || kindN(mut st, latN(mut st, l, 0)) != ast.SExpr {
+        return -1
+    }
+    return partHome(mut st, nA(nodeOf(mut st, latN(mut st, l, 0))), eb, ef)
+}
+
+func listHome(st mut S, l ListRef, eb int, ef int) int {
+    mut best := 0
+    for i <- iter.Range(0, lenL(mut st, l)) {
+        h := partHome(mut st, latN(mut st, l, i), eb, ef)
+        if h < 0 {
+            return -1
+        }
+        best = maxI(best, h)
+    }
+    return best
+}
+
+// 材料の式nの家: ラムダは捕捉、ほかは型が運ぶdomainのregion（domainを運ばなければ最も外）
+func partHome(st mut S, n NodeRef, eb int, ef int) int {
+    k := kindN(mut st, n)
+    if k == ast.ELambda {
+        return lamHome(mut st, n, eb)
+    }
+    if k == ast.EBlock || k == ast.KBlock {
+        return branchHome(mut st, n, eb, ef)
+    }
+    if k == ast.EComposite || k == ast.ESlicelit || k == ast.EMaplit || k == ast.EIf && nC(nodeOf(mut st, n)) != -1 {
+        return domHomeOf(mut st, n, eb, ef)
+    }
+    if k == ast.ENil {
+        return 0
+    }
+    t := computeTy(mut st, n, eb, ef)
+    return if t == -1 { -1 } else { maxI(domMax(mut st, t), 0) }
+}
+
+// ラムダlamの捕捉の家（捕捉の名前が束縛のチェーンebで引けなければ分からない）
+func lamHome(st mut S, lam NodeRef, eb int) int {
+    fr := LamFree(mut st, lam)
+    mut best := 0
+    for i <- iter.Range(0, lenL(mut st, fr)) {
+        b := lookup(mut st, eb, latS(mut st, fr, i))
+        if b >= 0 && bnd(mut st, b).ty != -1 {
+            h := domMax(mut st, bnd(mut st, b).ty)
+            best = maxI(best, h)
+        }
+    }
+    return best
+}
+
+// 型tが運ぶdomainのregionの最大（運ばなければ -1）
+func domMax(st mut S, t TyRef) int {
+    x := tg(mut st, t)
+    return switch x {
+    case TOpt: domMax(mut st, tInner(mut st, t))
+    case TUn | TPr: maxI(domMax(mut st, tLeft(mut st, t)), domMax(mut st, tRight(mut st, t)))
+    case TSl | TRef: domMax(mut st, tElem(mut st, t))
+    case TMp: domMax(mut st, tVal(mut st, t))
+    case TOwn: if tyAt(mut st, t).a == OWN_DOM { tyAt(mut st, t).b } else { -1 }
+    case TMuRs: if tyHasDom(mut st, t) { tyAt(mut st, t).a } else { -1 }
+    default: -1
+    }
+}
+
+func maxI(a int, b int) int {
+    return if a > b { a } else { b }
+}
+
+// FIXME(F-homeinl1): コアの呼び出しの規則が、家の番号を1つしか持たないことを避けている。規則にdomainの家の番号が入ったら、展開せずに2つの番号を書く
+// mut仮引数を持つ関数fiの呼び出しを展開するか: 呼び出しの規則のanchorは1つで、mutの実引数の根のregionに決まる。domainは家がanchor以下でないと渡せず、
+// 結果のdomainの家はanchorになるので、根がdomainの家より外にある呼び出しと、根が内側にあって結果がdomainを運ぶ呼び出しは、Defの呼び出しでは型が付かない
+func domMutInline(st mut S, fi int, args ListRef, eb int, ef int) bool {
+    if !st.domOn {
+        return false
+    }
+    for q <- iter.Range(0, st.mvInlN) {
+        if table.Get(mut st.mvInl, q) == fi {
+            return false
+        }
+    }
+    mut root := -1
+    mut home := -1
+    for q <- iter.Range(0, lenL(mut st, args)) {
+        a := latN(mut st, args, q)
+        k := kindN(mut st, a)
+        if k == ast.EMutArg {
+            b := lookup(mut st, eb, latS(mut st, DotParts(mut st, nodeOf(mut st, a).a), 0))
+            if b >= 0 && (root < 0 || bnd(mut st, b).region < root) {
+                root = bnd(mut st, b).region
+            }
+            // セルの中身の型は部分型で動かないので、中のdomainの家がセルのregionと違えば、anchorに揃わない
+            if b >= 0 && bnd(mut st, b).ty != -1 && tyHasDom(mut st, bnd(mut st, b).ty) && domMax(mut st, bnd(mut st, b).ty) != bnd(mut st, b).region {
+                return true
+            }
+        } else if k != ast.ELambda {
+            t := computeTy(mut st, a, eb, ef)
+            home = maxI(home, if t == -1 { -1 } else { domMax(mut st, t) })
+        }
+    }
+    // 型変数の値は呼び手の空間にあるので、根がそれより内側のmutの実引数とはanchorが合わない
+    if root > st.taskFloor && st.tvOn && lenL(mut st, fnTParams(mut st, fi)) > 0 {
+        return true
+    }
+    return root >= 0 && home >= 0 && (home > root || home < root && st.domHome > 0)
+}
+
+// FIXME(F-homeinl1): コアの呼び出しの規則が、家の番号を1つしか持たないことを避けている。規則にdomainの家の番号が入ったら、展開せずに2つの番号を書く
+// mut仮引数を持たない関数fiの呼び出しを展開するか。コアの呼び出しの規則は家を1つの番号（anchor）で決めるので、次の2つは型が付かない:
+// ① taskの中で、結果がdomainを運びうる関数を、床より外の家の材料だけで呼ぶ（結果の家が床になり、外のチャネルなどへ渡せない）
+// ② 状態がdomainを運ぶdomainを、家の違うまま2つ以上渡す
+func domValInline(st mut S, fi int, args ListRef, eb int, ef int) bool {
+    if !st.domOn || fnMutDef(mut st, fi) || ParKey(mut st, fi) != 0 || DomKey(mut st, fi) != 0 {
+        return false
+    }
+    for q <- iter.Range(0, st.mvInlN) {
+        if table.Get(mut st.mvInl, q) == fi {
+            return false
+        }
+    }
+    mut fix := -1
+    for q <- iter.Range(0, lenL(mut st, args)) {
+        a := latN(mut st, args, q)
+        if kindN(mut st, a) != ast.ELambda {
+            t := computeTy(mut st, a, eb, ef)
+            r := if t == -1 { -1 } else { tyFixDomR(mut st, t) }
+            if r >= 0 && fix >= 0 && r != fix {
+                return true
+            }
+            fix = maxI(fix, r)
+        }
+    }
+    if st.taskFloor == 0 || !fnResDom(mut st, fi) {
+        return false
+    }
+    h := listHome(mut st, args, eb, ef)
+    return h >= 0 && h < st.taskFloor
+}
+
+// 関数fiの結果の宣言の型がdomainを運びうるか
+func fnResDom(st mut S, fi int) bool {
+    rl := fnResults(mut st, fi)
+    for i <- iter.Range(0, lenL(mut st, rl)) {
+        t := tyOf(mut st, fnPkg(mut st, fi), latN(mut st, rl, i), fnNode(mut st, fi), TYFUEL) catch return false
+        if tyHasDom(mut st, t) {
+            return true
+        }
+    }
+    return false
+}
+
+// 展開の仮引数の型tのdomainの位置へ、実引数argの家を置く（宣言の座標のままだと、本体の中で家が最も外と読まれる）
+func domWant(st mut S, t TyRef, arg NodeRef, eb int, ef int) TyRef {
+    if !st.domOn || t == -1 || !tyHasDom(mut st, t) {
+        return t
+    }
+    h := partHome(mut st, arg, eb, ef)
+    return domSet(mut st, t, if h < 0 { domBound(mut st, st.rdepth - 1) } else { h })
+}
+
+// 型tのdomainのregionをhにした型
+func domSet(st mut S, t TyRef, h int) TyRef {
+    if !tyHasDom(mut st, t) {
+        return t
+    }
+    x := tg(mut st, t)
+    return switch x {
+    case TOpt: tOpt(mut st, domSet(mut st, tInner(mut st, t), h))
+    case TUn | TPr:
+        l := domSet(mut st, tLeft(mut st, t), h)
+        tPair(mut st, x, l, domSet(mut st, tRight(mut st, t), h))
+    case TSl: tSliceOf(mut st, tMutBit(mut st, t), tRegion(mut st, t), domSet(mut st, tElem(mut st, t), h), tStrBit(mut st, t))
+    case TRef: tRefOf(mut st, tMutBit(mut st, t), tRegion(mut st, t), domSet(mut st, tElem(mut st, t), h))
+    case TMp: tMapOf(mut st, tMutBit(mut st, t), tRegion(mut st, t), tKey(mut st, t), domSet(mut st, tVal(mut st, t), h))
+    case TOwn: if tyAt(mut st, t).a == OWN_DOM { domAt(mut st, t, h) } else { t }
+    case TMuRs: tMuRsAt(mut st, t, h)
+    default: t
+    }
+}
+
+// 束縛の型の成分tを点座標へ写した型ptの、domainのregionを元の成分のものに戻した型（値の置き場所のdomainの家は束縛が決める）
+func domKeep(st mut S, pt TyRef, t TyRef) TyRef {
+    return if st.domOn && tyHasDom(mut st, t) { domSet(mut st, pt, domMax(mut st, t)) } else { pt }
+}
+
+// 宣言の座標の型tのdomainの位置へ、いま置いている家（点の最内r）を置く
+func domPoint(st mut S, t TyRef, r int) TyRef {
+    return if st.domOn { domSet(mut st, t, domAnnR(mut st, r)) } else { t }
+}
+
+// domainを運ぶ値の型tを、点の座標と、いま置いている家に揃えた型（リテラルの成分・分岐ごとに違う家を1つにする）。domainを運ばなければtのまま
+func domJoin(st mut S, t TyRef) TyRef {
+    return if st.domOn && t != -1 && tyHasDom(mut st, t) && tyMutFreeD(mut st, t) { domPoint(mut st, pointTy(mut st, t), st.rdepth - 1) } else { t }
+}
+
+// 型tが、regionのある値かdomainを運ぶか（置く場所の型へannで緩める必要がありうるか）
+func hasRegionOrDom(st mut S, t TyRef) bool {
+    return hasRegion(mut st, t) || st.domOn && tyHasDom(mut st, t)
+}
+
+// 総称関数fiの本体で、型変数の値がいつも呼び手の空間にあるか。値は引数から来たものだけで、本体では作れない。例外は3つで、総称の呼び先の中も同じに見る。
+// チャネルから受けた値は、手元へ写したコピーになる。関数値を呼んで得た値は、呼んだ所で作られる。mut仮引数を持つ再帰する関数は展開できず、呼び出しの規則が値のregionをmutの実引数の根に揃える。
+// 判定はfiのpackageの中だけで決める（推論したkindはpackageの単位で保存され、プログラムごとに変わってはいけない）。
+// プログラムがdomainを使うかでは切り替えない。別のpackageの総称の呼び先は、本体を見ずに辿れた側に倒す
+func tvAtCaller(st mut S, fi int) bool {
+    if lenL(mut st, fnTParams(mut st, fi)) == 0 {
+        return false
+    }
+    mut fns := mut []int{}
+    mut ok := !tvReach(mut st, fi, -1, mut fns)
+    mut i := 0
+    while ok && i < len(fns) {
+        g := fns[i]
+        mut rest := mut []int{}
+        ok = !fnMutDef(mut st, g) || !tvReach(mut st, g, g, mut rest)
+        i += 1
+    }
+    return ok
+}
+
+// 総称関数fiから総称の呼び先を辿って、関数toの呼び出し（to = -1はチャネルからの受け取り）に着くか。通った関数をfnsに積む
+func tvReach(st mut S, fi int, to int, fns mut []int) bool {
+    fns = append(fns, fi)
+    saved := st.curPkg
+    mut i := 0
+    mut r := false
+    while !r && i < len(fns) {
+        g := fns[i]
+        st.curPkg = fnPkg(mut st, g)
+        r = tvReachIn(mut st, fnBody(mut st, g), to, mut fns)
+        i += 1
+    }
+    st.curPkg = saved
+    return r
+}
+
+func tvReachIn(st mut S, n NodeRef, to int, fns mut []int) bool {
+    if n == -1 {
+        return false
+    }
+    x := nodeOf(mut st, n)
+    if x.kind == ast.ECall {
+        g := findFn(mut st, if kindN(mut st, nA(x)) == ast.EIndex { nA(nodeOf(mut st, nA(x))) } else { nA(x) }, -1)
+        // 関数値の呼び出しは、型変数の値を本体の中で作りうる（呼ぶ値が返す値は、呼んだ所で作られる）
+        if g < 0 && to == -1 {
+            y := YTypeOf(mut st, nA(x))
+            if y >= 0 && yk(mut st, y) == YFn {
+                return true
+            }
+        }
+        if g >= 0 {
+            if if to == -1 { ParKey(mut st, g) == PAR_RECV } else { g == to } {
+                return true
+            }
+            if lenL(mut st, fnTParams(mut st, g)) > 0 {
+                if fnPkg(mut st, g) != fnPkg(mut st, fns[0]) {
+                    return true
+                }
+                mut seen := false
+                for j <- iter.Range(0, len(fns)) {
+                    seen = seen || fns[j] == g
+                }
+                if !seen {
+                    fns = append(fns, g)
+                }
+            }
+        }
+    }
+    c := pcDesc(mut st, x)
+    for j <- iter.Range(0, 6) {
+        d := c / pow8(j) % 8
+        v := pcField(x, j)
+        if d == 1 && v != -1 {
+            if tvReachIn(mut st, NodeRef(v), to, mut fns) {
+                return true
+            }
+        } else if d == 3 && v != -1 {
+            l := ListRef(v)
+            for i <- iter.Range(0, lenL(mut st, l)) {
+                if tvReachIn(mut st, latN(mut st, l, i), to, mut fns) {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}

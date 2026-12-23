@@ -7,6 +7,7 @@ import "std/http"
 import "std/internal/h2frame"
 import "std/internal/hpack"
 import "std/internal/mux"
+import "std/iter"
 import "std/net"
 import "std/os"
 import "std/task"
@@ -193,7 +194,7 @@ func h2tSeen(r []int, sid int) bool {
 
 func h2tServe(l net.Listener) (int, error?) {
     for c <- net.Accept(l)? {
-        ServeConn(c, h2tRoute, proto: Both)?
+        ServeConn(c, NewTable(handler: h2tRoute), proto: Both)?
         break
     }
     return 0, nil
@@ -233,6 +234,48 @@ func TestH2SlowFast() {
     assert(len(r) == 9)
     assert(r[6] == 1 && r[7] == 200 && r[8] == 4)
     assert(r[0] != 1 && r[3] != 1)
+}
+
+func h2xData(out mut []byte, sid int, n int, es bool) {
+    internal.h2frame.PutHead(mut out, n, internal.h2frame.Data, if es { internal.h2frame.EndStream } else { 0 }, sid)
+    for _ <- iter.Range(0, n) {
+        out = append(out, 'x')
+    }
+}
+
+// 枠を伸ばすとき（h2SlotsMinを越えたストリーム）に、開いているストリームの状態が保たれる。最初の窓を20バイトにし、h2SlotsMin本のPOSTに本文の途中までと
+// WINDOW_UPDATEを送り、その先を開く間に、取り消しとWINDOW_UPDATEを挟んでから、残りの本文を送る。応答（60バイト以上）は、広げた窓が残っていないと終わらない
+func TestH2SlotsGrow() {
+    mut out := mut []byte{}
+    for x <- bytes(internal.h2frame.Preface) {
+        out = append(out, x)
+    }
+    internal.h2frame.PutSettings(mut out, []int{internal.h2frame.InitialWindowSize}, []int{20})
+    post := h2tBlock("POST", "/echo")
+    get := h2tBlock("GET", "/a")
+    for i <- iter.Range(0, h2SlotsMin) {
+        h2tPut(mut out, post, i * 2 + 1, false)
+        h2xData(mut out, i * 2 + 1, 10 + i, false)
+        internal.h2frame.PutWindowUpdate(mut out, i * 2 + 1, 41 + i)
+    }
+    for i <- iter.Range(h2SlotsMin, h2SlotsMin + 4) {
+        h2tPut(mut out, get, i * 2 + 1, true)
+        if i == h2SlotsMin {
+            internal.h2frame.PutRst(mut out, 3, internal.h2frame.Cancel)
+        }
+        internal.h2frame.PutWindowUpdate(mut out, 5, 1)
+    }
+    for i <- iter.Range(0, h2SlotsMin) {
+        if i != 1 {
+            h2xData(mut out, i * 2 + 1, 50, true)
+        }
+    }
+    r := h2tRun(freeze(out), h2SlotsMin + 3)
+    assert(len(r) == (h2SlotsMin + 3) * 3, "${len(r)}")
+    for j <- iter.Range(0, h2SlotsMin + 3) {
+        i := (r[j * 3] - 1) / 2
+        assert(i != 1 && r[j * 3 + 1] == 200 && r[j * 3 + 2] == (if i < h2SlotsMin { 60 + i } else { 8 }), "${r[j * 3]} ${r[j * 3 + 1]} ${r[j * 3 + 2]}")
+    }
 }
 
 // 本文のある要求（POST /echo）と、窓とMAX_FRAME_SIZEで切られる大きい応答
@@ -510,7 +553,7 @@ func h2sClient(port int, req []byte, want int) ([]int, error?) {
 
 func h2sServe(l net.Listener) (int, error?) {
     for c <- net.Accept(l)? {
-        ServeConn(c, h2sRoute, compression: Gzip{level: 6, fresh: true}, proto: H2)?
+        ServeConn(c, NewTable(handler: h2sRoute), compression: Gzip{level: 6, fresh: true}, proto: H2)?
         break
     }
     return 0, nil
@@ -610,7 +653,7 @@ func h2qRoute(r Request) Response {
 
 func h2qServe(l net.Listener) (int, error?) {
     for c <- net.Accept(l)? {
-        ServeConn(c, h2qRoute, proto: Both)?
+        ServeConn(c, NewTable(handler: h2qRoute), proto: Both)?
         break
     }
     return 0, nil
@@ -806,7 +849,7 @@ func h2wReq() []byte {
 
 func h2wServe(l net.Listener) (int, error?) {
     for c <- net.Accept(l)? {
-        ServeConn(c, h2tRoute, sendWait: 1000 * task.MS, proto: H2)?
+        ServeConn(c, NewTable(handler: h2tRoute), sendWait: 1000 * task.MS, proto: H2)?
         break
     }
     return 0, nil
@@ -882,7 +925,7 @@ func h2dReq(k int) []byte {
 func h2dServe(l net.Listener) (int, error?) {
     internal.mux.SetPoolCap(4)
     for c <- net.Accept(l)? {
-        ServeConn(c, h2dRoute, sendWait: 300 * task.MS, proto: H2)?
+        ServeConn(c, NewTable(handler: h2dRoute), sendWait: 300 * task.MS, proto: H2)?
         break
     }
     return 0, nil
@@ -995,9 +1038,39 @@ func h2gRun2(req []byte) (int, error?) {
     return r, nil
 }
 
-// 相手の誤りで送るRST_STREAMが予算（一度にh2RstBurst本）を越えたらGOAWAY（ENHANCE_YOUR_CALM）で閉じる
+// 相手の誤りで送るRST_STREAMが予算（一度にh2RstBurst本）を越えたらGOAWAY（ENHANCE_YOUR_CALM）で閉じる。予算は時刻で回復するので、
+// 尽き方は時刻を決めた h2RstAt で見る（接続ごしに送ると、サーバーが混雑で遅れた分だけ回復して尽きない回がある）。
+// 接続ごしの試験は、時刻が進まないほど速い回の確かめだけ（下の TestH2RstBudgetWire）
 func TestH2RstBudget() {
-    assert(h2gRun(h2rReq(h2RstBurst + 200)) == internal.h2frame.EnhanceYourCalm)
+    mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    mut out := mut []byte{}
+    // 同じ時刻のうちは h2RstBurst 本まで送れて、次の1本で接続の誤り
+    mut i := 0
+    while i < h2RstBurst {
+        assert(h2RstAt(mut cs, mut out, 100), "rst ${i}")
+        i += 1
+    }
+    assert(!h2RstAt(mut cs, mut out, 100) && cs.gone == internal.h2frame.EnhanceYourCalm)
+    // 時刻の単位が1つ進むと h2RstRefill 本回復する（尽きた後の接続は閉じ始めているので、新しい接続の値で見る）
+    mut c2 := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    mut j := 0
+    while j < h2RstBurst {
+        _ = h2RstAt(mut c2, mut out, 100)
+        j += 1
+    }
+    mut k := 0
+    while k < h2RstRefill {
+        assert(h2RstAt(mut c2, mut out, 101), "refill ${k}")
+        k += 1
+    }
+    assert(!h2RstAt(mut c2, mut out, 101))
+}
+
+// 接続ごし: 相手の誤りのストリームが予算を大きく越える列で、接続が ENHANCE_YOUR_CALM で閉じるか、予算が回復した回は閉じずに終わる
+// （どちらでも、接続が切れずに残ったまま応答を送り続けることは無い）
+func TestH2RstBudgetWire() {
+    r := h2gRun(h2rReq(h2RstBurst + 200))
+    assert(r == internal.h2frame.EnhanceYourCalm || r == -1, "${r}")
 }
 
 // 1つの切片の中で「開く（HEADERS + END_STREAM）→ 取り消す（RST_STREAM CANCEL）」をn回続け、最後に普通の要求を送る列。
@@ -1209,7 +1282,7 @@ func TestH2ChildDeathWait() {
 }
 
 func h2nConn(c net.Conn) error? {
-    return ServeConn(c, h2tRoute, proto: H2)
+    return ServeConn(c, NewTable(handler: h2tRoute), proto: H2)
 }
 
 func h2nServe(port int, big bool) error? {

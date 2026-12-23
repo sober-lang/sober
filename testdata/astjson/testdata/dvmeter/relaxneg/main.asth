@@ -1,0 +1,12 @@
+@@full	e9c09f7d6deab428	2598	85039
+@head	4fe8cc8c5062e1a1	0	99
+func argRet	81681eb79a642c36	46	1658
+func armLoop	83e02bba969ad6d7	60	2078
+func brk	f2ccdfe8dc9206a1	51	1803
+func cut	9a37fec182fde5f1	54	1896
+func inLoop	4e01fee8b5c53fd1	45	1639
+func leaf	d78219a153cbf787	13	599
+func main	4de7f417bca9e6ea	56	1736
+func nested	eeb0967b9920b784	69	2349
+func swap	6e6b32c444378a67	14	614
+type N	3c346eea84c31a2a	6	276

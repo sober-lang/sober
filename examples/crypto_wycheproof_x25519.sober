@@ -43,8 +43,7 @@ func file(fs map[string]string, p string) string {
 
 func main() {
     fs := Files
-    d, err := json.Parse(bytes(file(fs, "testdata/wycheproof/x25519_test.json")))
-    if err != nil {
+    d := json.Parse(bytes(file(fs, "testdata/wycheproof/x25519_test.json"))) catch {
         println("parse error")
         return
     }

@@ -1,0 +1,16 @@
+package main
+
+// A child task gives a value to Join, so a body that ends with println is rejected (docs/spec/05-functions F-17)
+
+import "std/task"
+
+func main() {
+    x := task.Run((s) => {
+        h := task.Spawn(s, () => {
+            println("child")
+        })
+        task.Join(h)
+        3
+    }) catch -1
+    println(x)
+}

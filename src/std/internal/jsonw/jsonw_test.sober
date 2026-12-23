@@ -4,6 +4,7 @@ package jsonw
 
 import "std/convert"
 import "std/iter"
+import "std/task"
 
 func put(n int) string {
     mut b := mut []byte{}
@@ -108,4 +109,31 @@ func TestStrCopy() {
         q := Str(mut b, 0, t)
         assert(q == n + 2 && Finish(freeze(b), q) == "\"" + t + "\"")
     }
+}
+
+func roomKid(n int, p int, need int) int {
+    mut b := mut []byte{}
+    Grow(mut b, n)
+    Room(mut b, p, need)
+    return 1
+}
+
+// Roomを呼んで返れば0、Overflowで死ねば1（子の死はTryで受けてもscopeの誤りになる）
+func roomDies(n int, p int, need int) int {
+    _, e := task.Run((s task.Scope) => {
+        h := task.Spawn(s, () => roomKid(n, p, need))
+        switch task.Try(h) {
+        case task.Ok{}: 0
+        case task.Failed{}: 0
+        case task.Died{}: 1
+        }
+    })
+    return if e == nil { 0 } else { 1 }
+}
+
+func TestRoom() {
+    // 残りの容量 = 上界 + 余白8 ちょうどは通り、1バイトでも足りないか位置が負ならOverflow
+    assert(roomDies(32, 4, 20) == 0)
+    assert(roomDies(32, 5, 20) == 1)
+    assert(roomDies(32, -1, 4) == 1)
 }

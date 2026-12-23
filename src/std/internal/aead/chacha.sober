@@ -1,0 +1,158 @@
+package aead
+
+// AEAD_CHACHA20_POLY1305（RFC 8439 2.8 — 鍵 32 バイト・nonce 12 バイト・tag 16 バイト）の本体。ChaCha20 は鍵の展開を持たないので、準備済みの鍵は鍵そのもの。
+// tag は crypto.Equal（定数時間）で照合し、食い違えば平文を返さない。MACは入力を繋がずにcrypto.poly1305.SumAeadで
+
+import "std/crypto"
+import "std/crypto/chacha20"
+import "std/crypto/poly1305"
+import "std/iter"
+
+// ChaCha20-Poly1305 の鍵の長さ
+const ChaChaKeySize = 32
+
+// key の準備済みの鍵（key そのもの）と 0。鍵の長さが ChaChaKeySize でなければ ErrKeyLength（鍵は空）
+@secret(key)
+@effects(!io, !block, !nondet)
+func ChaChaPrepare(key []byte) ([]byte, int) {
+    if len(key) != ChaChaKeySize {
+        return []byte{}, ErrKeyLength
+    }
+    return key, 0
+}
+
+// head ‖ 暗号文 ‖ tag（平文 = pt ‖ tail — tailは呼び手がptに繋いでコピーせずに渡す後ろの数バイト。無ければ []byte{}・GcmSealToと同じAPI）と 0。
+// nonce は同じ鍵で 1 回だけ使う・nonce の長さが違えば ErrNonceLength
+@secret(ctx)
+@bless
+@effects(!io, !block, !nondet)
+func ChaChaSealTo(ctx []byte, nonce []byte, ad []byte, pt []byte, head []byte, tail []byte) ([]byte, int) {
+    if len(nonce) != NonceSize {
+        return []byte{}, ErrNonceLength
+    }
+    // 鍵の長さは呼び手の不変条件（ChaCha20 は鍵の先頭 32 バイトを読む）。短い鍵は最後のバイトの添字の検査で panic にする
+    _ = ctx[ChaChaKeySize - 1]
+    ct := crypto.chacha20.XorKeyStream(ctx, nonce, 1, pt)
+    h := len(head)
+    mut out := mut []byte{}
+    mut i := 0
+    while i < h {
+        out = append(out, head[i])
+        i += 1
+    }
+    mut j := 0
+    while j < len(ct) {
+        out = append(out, ct[j])
+        j += 1
+    }
+    if len(tail) > 0 {
+        ctTail(mut out, ctx, nonce, len(pt), tail)
+    }
+    n := len(out) - h
+    tag := crypto.poly1305.SumAead(polyKey(ctx, nonce), ad, freeze(out), h, n)
+    mut t := 0
+    while t < Overhead {
+        out = append(out, tag[t])
+        t += 1
+    }
+    return freeze(out), 0
+}
+
+// ChaChaSealToの宛先を呼び手の列dst[at:] にした形（GcmSealIntoと同じAPI — 書いたバイト数・入らなければ / nonceの長さが違えば −1）。
+// ChaChaSealToの結果をコピーする（ChaChaは鍵ストリームの列を作るので直書きの得が無い — 作業の列は呼び手のregionに積もる）
+@secret(ctx)
+@bless
+@effects(!io, !block, !nondet)
+func ChaChaSealInto(ctx []byte, nonce []byte, ad []byte, pt []byte, head []byte, tail []byte, dst mut []byte, at int) int {
+    m := len(head) + len(pt) + len(tail) + Overhead
+    if at < 0 || at + m > len(dst) {
+        return 0 - 1
+    }
+    r, e := ChaChaSealTo(ctx, nonce, ad, pt, head, tail)
+    if e != 0 {
+        return 0 - 1
+    }
+    mut i := 0
+    while i < m {
+        dst[at + i] = r[i]
+        i += 1
+    }
+    return m
+}
+
+// tail を鍵ストリームの位置 1 × 64 + p（pt の直後）から xor して out に積む（ブロックの途中から始まるので、ブロックの頭から q = p % 64 バイトの 0 を前に置いて xor し、
+// 前の q バイト〔捨てる鍵ストリーム〕を飛ばす）
+@secret(key)
+func ctTail(out mut []byte, key []byte, nonce []byte, p int, tail []byte) {
+    q := p % 64
+    mut src := mut []byte{}
+    mut z := 0
+    while z < q {
+        src = append(src, 0)
+        z += 1
+    }
+    mut i := 0
+    while i < len(tail) {
+        src = append(src, tail[i])
+        i += 1
+    }
+    x := crypto.chacha20.XorKeyStream(key, nonce, 1 + p / 64, freeze(src))
+    mut j := q
+    while j < len(x) {
+        out = append(out, x[j])
+        j += 1
+    }
+}
+
+// b[off, off + n)（暗号文 ‖ tag）をコピーせずにtagを照合してから復号した平文と 0。nonceの長さが違う・nがtagより短い・[off, off + n) がbの外なら
+// それぞれ ErrNonceLength・ErrTruncated・ErrRange・tag が合わなければ ErrAuth（平文は空）
+@secret(ctx)
+@effects(!io, !block, !nondet)
+func ChaChaOpenAt(ctx []byte, nonce []byte, ad []byte, b []byte, off int, n int) ([]byte, int) {
+    if len(nonce) != NonceSize {
+        return []byte{}, ErrNonceLength
+    }
+    if n < Overhead {
+        return []byte{}, ErrTruncated
+    }
+    if off < 0 || off + n > len(b) {
+        return []byte{}, ErrRange
+    }
+    // 鍵の長さは呼び手の不変条件（ChaCha20 は鍵の先頭 32 バイトを読む）。短い鍵は最後のバイトの添字の検査で panic にする
+    _ = ctx[ChaChaKeySize - 1]
+    m := n - Overhead
+    if !crypto.Equal(crypto.poly1305.SumAead(polyKey(ctx, nonce), ad, b, off, m), b[off + m:off + n]) {
+        return []byte{}, ErrAuth
+    }
+    return crypto.chacha20.XorKeyStreamAt(ctx, nonce, 1, b, off, m), 0
+}
+
+// b[off, off + n)（暗号文 ‖ tag）を呼び手の列 dst[at:] へ開いて、平文の長さ m = n − Overhead を返す（GcmOpenAtIntoと同じAPI — 平文 = dst[at, at + m)・
+// dst[at, at + n) が dst の外なら ErrRange）。tag を照合してから復号した結果をコピーする（tag が合わなければ dst に書かない）
+@secret(ctx)
+@effects(!io, !block, !nondet)
+func ChaChaOpenAtInto(ctx []byte, nonce []byte, ad []byte, b []byte, off int, n int, dst mut []byte, at int) int {
+    if at < 0 || at + n > len(dst) {
+        return ErrRange
+    }
+    p, e := ChaChaOpenAt(ctx, nonce, ad, b, off, n)
+    if e != 0 {
+        return e
+    }
+    mut i := 0
+    while i < len(p) {
+        dst[at + i] = p[i]
+        i += 1
+    }
+    return len(p)
+}
+
+// 1 回きりの Poly1305 の鍵（ブロック 0 の鍵ストリームの先頭 32 バイト — RFC 8439 2.6）
+func polyKey(key []byte, nonce []byte) []byte {
+    b := crypto.chacha20.Block(key, nonce, 0)
+    mut out := mut []byte{}
+    for i <- iter.Range(0, 32) {
+        out = append(out, b[i])
+    }
+    return freeze(out)
+}

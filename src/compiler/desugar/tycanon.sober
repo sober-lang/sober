@@ -312,6 +312,7 @@ func tcRecord(st mut S, x YT) {
         }
     case YTuple:
         tcList(mut st, ListRef(x.a))
+        tcW(mut st, x.b)
     case YVar:
         tcW(mut st, x.a)
         tcStr(mut st, StrRef(x.b))

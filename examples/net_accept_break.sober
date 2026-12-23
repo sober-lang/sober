@@ -88,7 +88,8 @@ func timedOut(e error?) bool {
     case io.Closed{}: false
     case io.Denied{}: false
     case io.Other{errno}: false
-    case net.Bad{}: false
+    case net.MalformedAddr{}: false
+    case net.MalformedHostName{}: false
     case net.NoHost{}: false
     case net.NonASCIIHost{}: false
     }

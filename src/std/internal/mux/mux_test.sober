@@ -410,11 +410,16 @@ func directOrderOnce() bool {
     _, e := task.Run((s task.Scope) => {
         _ = sysNetOp(5, 0 - 2, 0, 0)
         DieNext(m, 2, 0)
-        _ = task.Spawn(s, () => {
+        // 子1: Headを直接のキューへ積んでから待つ（独立したtaskへ切り替わり、Headは通常のキューへ繋がれる）。RespEndは通常のキューへ。
+        // 子2は待たずに走り切るので、Wholeは直接のキューに残る。取り出しは通常のキューを先に見る（ミュータント166: 直接のキューを先に取ると順が変わる）
+        h1 := task.Spawn(s, () => {
             _ = Post(m, Head, 5, pat(5, 4), 2)
+            os.Sleep(2)
             _ = Post(m, RespEnd, 5, pat(6, 3), 2)
             0
         })
+        // 子2のpanicでscopeが子1を取り消さないよう、子1の終わりを待ってから子2を生む
+        _ = task.Try(h1)
         _ = sysNetOp(5, 0 - 2, 0, 0)
         DieNext(m, 3, 0)
         _ = task.Spawn(s, () => {
@@ -486,7 +491,7 @@ func directPromoteOnce() bool {
             _ = Post(m, RespEnd, 5, pat(6, 3), 2)
             0
         })
-        // 子が先に走って待った（昇格した）なら、Headは積まれている（列か、ミュータント165なら直の列）
+        // 子が先に走って待った（独立したtaskへ切り替わった）なら、Headは積まれている（切り替えで直接のキューから通常のキューへ繋がれる）
         first := rec[1] != 0 || rec[dHead] != 0
         _ = sysNetOp(5, 0 - 2, 0, 0)
         DieNext(m, 3, 0)
@@ -512,8 +517,8 @@ func directPromoteOnce() bool {
     return used
 }
 
-// 直の受けと枠の数え: 昇格前の子でも、枠の前の応答が消費されていなければ直の列に積まずに待つ（待つ点で昇格し、親が先へ進む）。
-// 直の列に積んだ応答も枠に数え、消費で数えが0に戻る（同じ枠の次の子が積める）
+// 直の受けと枠の数え: 昇格前の子でも、終わりを兼ねない応答は、枠の前の応答が消費されていなければ直の列に積まずに待つ（待つ点で昇格し、親が先へ進む）。
+// 終わりを兼ねる応答は枠の数えを見ずに直の列へ積む（その後に同じ枠へのメッセージは来ない）。直の列に積んだ応答も枠に数え、消費で数えが0に戻る（同じ枠の次の子が積める）
 func TestDirectSlot() {
     rec := fresh()
     m := Of(rec)
@@ -522,6 +527,7 @@ func TestDirectSlot() {
         DieNext(m, 2, 0)
         _ = task.Spawn(s, () => {
             _ = Post(m, Resp, 5, pat(5, 4), 2)
+            _ = Post(m, Resp, 5, pat(4, 2), 2)
             _ = Post(m, RespEnd, 5, pat(6, 3), 2)
             0
         })
@@ -530,19 +536,50 @@ func TestDirectSlot() {
         if None(sg) || Kind(sg) != Resp {
             bad += 1
         }
-        // 前の応答を消費するまで、子の最後の応答は積まれない
+        // 前の応答を消費するまで、子の2つ目の（終わりを兼ねない）応答は積まれない
         if !None(Take(m)) {
             bad += 10
         }
         Free(m, sg)
+        mut kinds := 0
         mut done := false
         while !done {
             g := Take(m)
             if None(g) {
                 assert(WaitSig(m) == Ok)
             } else {
+                kinds = kinds * 10 + Kind(g)
                 done = Kind(g) == RespEnd
                 Free(m, g)
+            }
+        }
+        // 残りは 2つ目の Resp → RespEnd の順
+        if kinds != Resp * 10 + RespEnd {
+            bad += 1000
+        }
+        // 終わりを兼ねる応答は、前の応答の消費を待たずに直の列へ積まれる（子は待たずに終わる）。直の列はワーカーが複数のときだけ使う
+        if !coop() {
+            _ = sysNetOp(5, 0 - 2, 0, 0)
+            DieNext(m, 2, 0)
+            _ = task.Spawn(s, () => {
+                _ = Post(m, Resp, 11, pat(5, 4), 2)
+                _ = Post(m, RespEnd, 11, pat(6, 3), 2)
+                0
+            })
+            h1 := Take(m)
+            h2 := Take(m)
+            if None(h1) || Kind(h1) != Resp || None(h2) || Kind(h2) != RespEnd {
+                bad += 10000
+            }
+            if !None(h1) {
+                Free(m, h1)
+            }
+            if !None(h2) {
+                Free(m, h2)
+            }
+            // 2つ目として積んだ終わりの応答もスロットに数える: 2つとも消費すると数えは0に戻る
+            if RecWord(rec, 8 + 2 * 2) != 0 {
+                bad += 100000
             }
         }
         mut k := 0

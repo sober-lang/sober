@@ -14,59 +14,68 @@ const kInt = 3
 const kChoice = 4
 const kList = 5
 
-// args（0番 = プログラム名 — os.Argsの並び）をappの表で読む。誤りのときも、そこまでに当たったコマンドのパスを持つParsedを返す
-// （Format が文面の頭に使う）。予約の綴りは error の Request で返す。表の宣言の誤りは panic(Misdeclared)
-@errors(UnknownFlag, UnknownCommand, MissingValue, BadValue, Missing, Extra, Duplicate, Request)
+// args（0番 = プログラム名 — os.Argsの並び）をappの表で読む。予約の綴りは error の Request で返す（誤りと要求の文面は Format が args から作る）。
+// 表の宣言の誤りは panic(Misdeclared)
+@errors(UnknownFlag, UnknownCommand, MissingValue, InvalidValue, Missing, Extra, Duplicate, Request)
 @effects(io, panic)
 func Parse(app App, args []string) (Parsed, error?) {
     checkApp(app)
-    mut i := 1
-    mut ci := 0 - 1
-    mut path := ""
-    if len(app.commands) == 1 && app.commands[0].name == "" {
-        ci = 0
-    } else {
-        if i < len(args) && args[i] == "help" {
-            return helpCmd(app, args)
-        }
-        while i < len(args) && !flagLike(args[i]) {
-            cand := join2(path, args[i])
-            k := cmdIndex(app, cand)
-            if k < 0 && !hasGroup(app, cand) {
-                if ci >= 0 {
-                    break
-                }
-                return bare(path), UnknownCommand{arg: i, word: args[i], near: closest(args[i], nextWords(app, path))}
-            }
-            path = cand
-            ci = k
-            i += 1
-        }
-        if ci < 0 {
-            if i < len(args) {
-                rq := reserved(args[i])
-                if rq != "" {
-                    return bare(path), Request{word: rq}
-                }
-                return bare(path), UnknownFlag{arg: i, word: args[i], near: closest(args[i], []string{"--help", "-h", "--version"})}
-            }
-            return bare(path), Missing{flag: "<command>"}
-        }
+    path, ci, i, e := walk(app, args)
+    if e != nil {
+        return bare(path), e
     }
     return parseCmd(app.commands[ci], args, i)
 }
 
-// `prog help [コマンドの語…]`（= `prog <コマンド> --help`）
-func helpCmd(app App, args []string) (Parsed, error?) {
+// args の頭のコマンドの語を表でたどる → (当たったパス, コマンドの添字, 読み残しの先頭, 誤り)。誤りのときのパスは、そこまでに当たった分
+func walk(app App, args []string) (string, int, int, error?) {
+    if len(app.commands) == 1 && app.commands[0].name == "" {
+        return "", 0, 1, nil
+    }
+    if len(args) > 1 && args[1] == "help" {
+        path, e := helpCmd(app, args)
+        return path, -1, len(args), e
+    }
+    mut i := 1
+    mut ci := 0 - 1
+    mut path := ""
+    while i < len(args) && !flagLike(args[i]) {
+        cand := join2(path, args[i])
+        k := cmdIndex(app, cand)
+        if k < 0 && !hasGroup(app, cand) {
+            if ci >= 0 {
+                break
+            }
+            return path, -1, i, UnknownCommand{arg: i, word: args[i], near: closest(args[i], nextWords(app, path))}
+        }
+        path = cand
+        ci = k
+        i += 1
+    }
+    if ci < 0 {
+        if i < len(args) {
+            rq := reserved(args[i])
+            if rq != "" {
+                return path, -1, i, Request{word: rq}
+            }
+            return path, -1, i, UnknownFlag{arg: i, word: args[i], near: closest(args[i], []string{"--help", "-h", "--version"})}
+        }
+        return path, -1, i, Missing{flag: "<command>"}
+    }
+    return path, ci, i, nil
+}
+
+// `prog help [コマンドの語…]`（= `prog <コマンド> --help`）→ (当たったパス, 要求か誤り)
+func helpCmd(app App, args []string) (string, error?) {
     mut path := ""
     for i <- iter.Range(2, len(args)) {
         cand := join2(path, args[i])
         if cmdIndex(app, cand) < 0 && !hasGroup(app, cand) {
-            return bare(path), UnknownCommand{arg: i, word: args[i], near: closest(args[i], nextWords(app, path))}
+            return path, UnknownCommand{arg: i, word: args[i], near: closest(args[i], nextWords(app, path))}
         }
         path = cand
     }
-    return bare(path), Request{word: "help"}
+    return path, Request{word: "help"}
 }
 
 // 値の無いParsed（誤りのときのパスだけ）
@@ -156,7 +165,7 @@ func parseCmd(c Command, args []string, start int) (Parsed, error?) {
         sp := spell(name)
         if kind == kBool {
             if eq {
-                return bare(c.name), BadValue{arg: i, flag: sp, word: val, want: "no value"}
+                return bare(c.name), InvalidValue{arg: i, flag: sp, word: val, want: "no value"}
             }
             if ba[k] >= 0 {
                 return bare(c.name), Duplicate{arg: i, flag: sp, first: ba[k]}
@@ -191,7 +200,7 @@ func parseCmd(c Command, args []string, start int) (Parsed, error?) {
             }
             n, ok := intOf(c.ints[k], v)
             if !ok {
-                return bare(c.name), BadValue{arg: at0, flag: sp, word: v, want: intWant(c.ints[k])}
+                return bare(c.name), InvalidValue{arg: at0, flag: sp, word: v, want: intWant(c.ints[k])}
             }
             iv[k] = n
             ia[k] = at0
@@ -201,7 +210,7 @@ func parseCmd(c Command, args []string, start int) (Parsed, error?) {
             }
             f := c.choices[k]
             if !has(f.choices, v) && !has(f.dev, v) {
-                return bare(c.name), BadValue{arg: at0, flag: sp, word: v, want: choiceWant(f)}
+                return bare(c.name), InvalidValue{arg: at0, flag: sp, word: v, want: choiceWant(f)}
             }
             cv[k] = v
             ca[k] = at0
@@ -247,7 +256,7 @@ func parseCmd(c Command, args []string, start int) (Parsed, error?) {
             if ev != nil {
                 n, good := intOf(f, ev)
                 if !good {
-                    return bare(c.name), BadValue{arg: 0 - 1, flag: envName(f.env), word: ev, want: intWant(f)}
+                    return bare(c.name), InvalidValue{arg: 0 - 1, flag: envName(f.env), word: ev, want: intWant(f)}
                 }
                 iv[k] = n
                 ok = true

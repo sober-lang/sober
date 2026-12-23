@@ -1,0 +1,36 @@
+package main
+
+// 欄の無いstruct（封の型など）を欄に持つstructを、関数型のmut仮引数で受け渡す。
+// structの欄はmutの仮引数で1つずつ渡り、欄の無いstructには渡すものが無い。ラムダの仮引数は、ほかの欄だけのstructと同じく `mut` の仮引数になる
+
+type Mark struct {}
+
+type S struct {
+    n int
+    mark Mark
+}
+
+// 借りの関数型emitも、同じstructをmutで受ける
+type F func(s mut S, emit func(s mut S, x int) int) int
+
+type R struct {
+    f F?
+}
+
+func twice(s mut S, emit func(s mut S, x int) int) int {
+    a := emit(mut s, 3)
+    return a * 100 + emit(mut s, 4)
+}
+
+func main() {
+    r := R{f: (s, emit) => twice(mut s, emit)}
+    mut s := S{n: 1}
+    f := r.f
+    if f != nil {
+        // 型を書かない形
+        println(f(mut s, (t, x) => { t.n += x; t.n }))
+        // 型とmutを書く形
+        println(f(mut s, (t mut S, x int) => { t.n += x * 2; t.n }))
+    }
+    println(s.n)
+}

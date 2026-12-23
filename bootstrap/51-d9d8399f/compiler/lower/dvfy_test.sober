@@ -1,0 +1,41 @@
+package lower
+
+// 宛先構築の検査器（dvfy.sober）の負の例（`cd compiler && ../bin/sober test lower`）: 利用者のプログラムからは違反のIRが出ないので、IRを手で組む。
+// SOBER_TEST_RT_MUTANT=dvfy-cycle-pass / dvfy-depth-pass で検査器を素通しにすると落ちる（scripts/unittest.sh が確かめる）
+
+import "desugar"
+import "std/os"
+
+func dvfyT(kind int) DvCnt {
+    mut st := St{}
+    initScalars(mut st)
+    kindsInit(mut st)
+    desugar.HeapPush(mut st.d, 0)
+    mv, err := os.Getenv("SOBER_TEST_RT_MUTANT")
+    if err == nil && mv != nil {
+        st.rtMut = mv
+    }
+    pp := listN(mut st, 0)
+    f := addFunc(mut st, 0, desugar.ListRef(pp), -1)
+    begin(mut st, f)
+    if kind == 0 {
+        // V4: 入口にenterの無い関数が自分を呼ぶ
+        _ = call(mut st, f, list0(mut st))
+        ret(mut st, -1)
+    } else {
+        // V5: 自分のregionへ入ったまま、入口の深度へ戻らずに出る
+        regionEnter(mut st)
+        ret(mut st, -1)
+    }
+    return dvRun(mut st, false)
+}
+
+func TestDvfyV4() {
+    c := dvfyT(0)
+    assert(c.v4 == 1 && c.v5 == 0)
+}
+
+func TestDvfyV5() {
+    c := dvfyT(1)
+    assert(c.v5 == 1 && c.v4 == 0)
+}

@@ -51,6 +51,7 @@ type TyStore struct {
     // yFieldAtのmemo（フィールドの型 — 型引数なしのstructは型宣言 × フィールド・型引数つきは記録 × フィールド）: yfmh = チェーンの頭・yfm = [鍵, next, フィールドの数, 値 + 2…]
     yfmh table.Table[int]
     yfm table.Table[int]
+    yhm table.Table[int]  // yHasMut のメモ（YHM_N 個の枠 × [宣言の節 + 1, 答え, 型付け中の package]・同じ枠は上書き。空 = まだ）
     // 正準の直列化の作業（tycanon.sober — 混ぜの2ワード・今のpackage・参照表〔package → 番号 + 1 / 番号 → package〕・推移のimportの表・扉の数）
     ch1 int
     ch2 int

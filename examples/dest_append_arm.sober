@@ -1,0 +1,75 @@
+package main
+
+// 宛先構築の返る列への追記（loader/dest.soberのフラグ3）で、返る列を含まない return がある形: switch の腕の一方で追記して返し、別の腕で
+// 受けた値をそのまま返す再帰の関数。入口からその return へ至る経路は追記を通らないので、追記した子は関数の宛先に直に作られる（部分木が深さの数だけ
+// コピーされるのが1回に減る）。turn は文の switch の腕の return、turnx は式の switch の腕の値。scripts/iterregion.sh が深さを 10 倍にして RSS の伸びを見る
+
+import "std/convert"
+import "std/iter"
+import "std/os"
+
+type T union {
+    Leaf { v int }
+    Node { pad []int; kids []T }
+}
+
+// 深さdのチェーン（子1本）
+func mk(d int) T {
+    if d == 0 {
+        return Leaf{v: 1}
+    }
+    mut ks := mut []T{}
+    for i <- iter.Range(0, 1) {
+        ks = append(ks, mk(d - 1))
+    }
+    return Node{pad: []int{d, d, d, d}, kids: freeze(ks)}
+}
+
+// 子の並びを逆にした木
+func turn(t T) T {
+    switch t {
+    case Leaf{v}: return t
+    case Node{pad, kids}: {
+        n := len(kids)
+        mut out := mut []T{}
+        for i <- iter.Range(0, n) {
+            out = append(out, turn(kids[n - 1 - i]))
+        }
+        return Node{pad: pad, kids: freeze(out)}
+    }
+    }
+}
+
+func turnx(t T) T {
+    return switch t {
+    case Node{pad, kids}: {
+        n := len(kids)
+        mut out := mut []T{}
+        for i <- iter.Range(0, n) {
+            out = append(out, turnx(kids[n - 1 - i]))
+        }
+        Node{pad: pad, kids: freeze(out)}
+    }
+    default: t
+    }
+}
+
+func depth(t T) int {
+    return switch t {
+    case Leaf{v}: 0
+    case Node{pad, kids}: 1 + depth(kids[0])
+    }
+}
+
+func main() {
+    args, e := os.Args()
+    mut d := 100
+    if e == nil && len(args) >= 2 {
+        x, pe := convert.ParseInt(args[1])
+        if pe == nil {
+            d = x
+        }
+    }
+    t := mk(d)
+    println(depth(turn(t)), depth(turnx(t)))
+}

@@ -1,0 +1,2 @@
+sober: load error at examples/sealed_neg_zero.sober:8:10: this type is sealed (a field has a non-public type of its package): only its own package writes a literal of it, and outside it has no zero value (`T{}`) — use the package's constructor, or `T?` with nil for no value
+exit=1

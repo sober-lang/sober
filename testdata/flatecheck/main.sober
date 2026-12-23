@@ -196,16 +196,16 @@ func one(dir string, lw task.Local, sw mut compress.flate.Work, name string, dat
 // decoded は data の符号化 z（生の DEFLATE）・g（gzip）の復号の照合（往復・maxSize の境目）
 func decoded(name string, lv int, data []byte, z []byte, g []byte) {
     at := "${name} ${convert.FormatInt(lv)}"
-    d := compress.flate.Decode(z) catch bytes("<Bad>")
+    d := compress.flate.Decode(z) catch bytes("<rejected>")
     if !same(d, data) {
         println("FAIL decode ${at}: flate.Decode differs from the input")
     }
-    e := compress.gzip.Decode(g) catch bytes("<Bad>")
+    e := compress.gzip.Decode(g) catch bytes("<rejected>")
     if !same(e, data) {
         println("FAIL decode ${at}: gzip.Decode differs from the input")
     }
-    d2 := compress.flate.Decode(z, maxSize: len(data)) catch bytes("<Bad>")
-    e2 := compress.gzip.Decode(g, maxSize: len(data)) catch bytes("<Bad>")
+    d2 := compress.flate.Decode(z, maxSize: len(data)) catch bytes("<rejected>")
+    e2 := compress.gzip.Decode(g, maxSize: len(data)) catch bytes("<rejected>")
     if !same(d2, data) || !same(e2, data) {
         println("FAIL decode ${at}: maxSize = length rejected")
     }
@@ -223,8 +223,11 @@ func isLarge(e error?) bool {
     return switch e {
     case nil: false
     case compress.flate.TooLarge{}: true
-    case compress.flate.Bad{}: false
-    case compress.gzip.Bad{}: false
+    case compress.flate.Malformed{}: false
+    case compress.flate.Truncated{}: false
+    case compress.gzip.MalformedHeader{}: false
+    case compress.gzip.Truncated{}: false
+    case compress.gzip.ChecksumMismatch{}: false
     }
 }
 

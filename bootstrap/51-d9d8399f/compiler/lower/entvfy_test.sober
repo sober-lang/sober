@@ -1,0 +1,52 @@
+package lower
+
+// 入口の enter の検査器（entvfy.sober）の検査: IRを手で組んで entVerify の判定を見る（`cd src/compiler && ../../bin/sober test lower`）
+
+import "desugar"
+import "std/table"
+
+// `f() i64` に kind の形の本体を組み、f を記録して entFnMsg の文面を返す（"" = 通る）。
+// 0 = 入口のブロックに enter（通る）・1 = 入口のブロックを condbr で割り、enter を後ろのブロックへ移した形・2 = enter を消した形・
+// 3 = 2 の形で記録を外した（入口の enter を消したパスの形 — 通る）・4 = 入口のブロックに enter があり、後ろのブロックにも入れ子の enter（通る）
+func entT(kind int) string {
+    mut st := St{}
+    initScalars(mut st)
+    desugar.HeapPush(mut st.d, 0)
+    f := addFunc(mut st, 0, desugar.ListRef(listN(mut st, 0)), TyI64)
+    st.fn = f
+    entry := newBlock(mut st)
+    st.cur = entry
+    table.Push(mut st.entOpen, int(f))
+    d := regionDepth(mut st)
+    if kind == 0 || kind == 4 {
+        regionEnter(mut st)
+    }
+    if kind == 1 || kind == 4 {
+        b1 := newBlock(mut st)
+        b2 := newBlock(mut st)
+        condbr(mut st, cmp(mut st, CEq, d, iconst(mut st, -1)), b1, -1, b2, -1)
+        setCur(mut st, b1)
+        ret(mut st, iconst(mut st, 1))
+        setCur(mut st, b2)
+        regionEnter(mut st)
+    }
+    if kind == 3 {
+        entUnmark(mut st, f)
+    }
+    regionSetDepth(mut st, d)
+    ret(mut st, iconst(mut st, 0))
+    if !entMarked(mut st, f) {
+        return ""
+    }
+    return entFnMsg(mut st, f)
+}
+
+func TestEntryEnter() {
+    assert(entT(0) == "")
+    assert(entT(4) == "")
+    // 入口のブロックが割れて enter が後ろへ移った形
+    assert(entT(1) == "the entry enter is not in the entry block")
+    // 記録したまま enter が消えた形（ミュータント entry-unmark の形）
+    assert(entT(2) == "the entry enter is gone")
+    assert(entT(3) == "")
+}

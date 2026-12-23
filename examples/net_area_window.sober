@@ -39,7 +39,8 @@ func run() (string, error?) {
             for k <- iter.Range(0, 9) {
                 cs = append(cs, task.Spawn(s, () => client(port, k)))
             }
-            _, _ = task.Run((s2 task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route)), deadline: 3000 * task.MS)
+            t := http.server.NewTable(handler: route)
+            _, _ = task.Run((s2 task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, t)), deadline: 3000 * task.MS)
             mut acc := "served"
             for v <- task.Gather(cs) {
                 acc = acc + "\n" + v

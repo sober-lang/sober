@@ -55,15 +55,15 @@ std/net（したがってstd/http/serverとstd/tls）を使うプログラムは
 - memlock: ワーカーごとにio_uringのringを1本持ち、古いカーネルはringのメモリをユーザー全体の `RLIMIT_MEMLOCK` で数えます。ringの作成がENOMEMで失敗すると上と同じくフォールバックして遅くなるので、上限を上げてください（`ulimit -l unlimited`・systemdなら `LimitMEMLOCK=infinity`・Dockerなら `--ulimit memlock=-1`）。Linux 5.12以降はcgroupで数えるので、ほぼ問題になりません
 - nofile: 接続1本がファイル記述子1つです。systemdや多くのシェルのsoftの上限は既定で1024 — 見込む接続の数以上に上げてください（`ulimit -n`・`LimitNOFILE=`・`--ulimit nofile=…`）
 
-コンテナのinit（PID 1）として走らせてもSIGTERM / SIGINTで止まります（終了コード143 / 130）— tiniや `--init` は要りません。止まるのは即座で、処理中の接続は切れます（接続を流し切る優雅な停止はまだありません）。
+コンテナのinit（PID 1）として走らせてもSIGTERM / SIGINTで止まります（終了コード143 / 130）。tiniや `--init` は要りません。`net.Serve` か `tls.Serve` が走っていれば、新しい接続を断り、処理中の要求に答え終えてから終わります。待つのは既定で8秒までで、`docker stop` の猶予（10秒）に収まります。長くするなら `drain:` を書き、猶予もそれより長くしてください（[webサーバーのガイド12節](web-server.ja.md#12-交代の境界--バイナリを入れ替える)）。
 
 ## 開発者向け: 検査一式を回す
 
-コンパイラ自身に手を入れるときは、`scripts/gates.sh --full` が全部の検査を回します。入力が前回PASSしたときと同じ検査は、その記録を再利用します（`--no-cache` を付けると全部を走らせます）。検査一式には追加で次が要ります:
+コンパイラ自身に手を入れるときは、`scripts/gates.sh --level 1` が、変更ごとの検査を回します。時間の掛かる検査と、ほかの変更と合わせた後の検査は、変更を取り込むときに `--level 2` が回します。手元で両方をまとめて回すには `--level 3` を使います（リリースの前だけに回す検査は `--level 4`）。入力が前回PASSしたときと同じ検査は、その記録を再利用します（`--no-cache` を付けると、記録を使わずに走らせます。`--level 3` はいつも記録を使いません）。検査一式には追加で次が要ります:
 [Lean 4](https://lean-lang.org/)（`lean/lean-toolchain` の版。`cd lean && lake build` でビルドする）、Go（独立のオラクルとbenchの比較用の実装）、Rust（benchの比較用の実装）、Node.js（一部の道具）、`perf`（命令数の上限値とbench）、valgrind（リクエスト1件の命令数）、python3、clangかzig（.llの検査）、GNU as（命令のエンコーダの照合）。
 
 道具・権限・CPUの機能・CPUの数が足りずに照合できない検査は、FAILになります。黙ってSKIPにはしません。
-その照合を外すときは、`SOBER_GATES_ALLOW_SKIP` に条件の名前を空白区切りで書きます（例: `SOBER_GATES_ALLOW_SKIP="perf cpus" scripts/gates.sh --full`）。
+その照合を外すときは、`SOBER_GATES_ALLOW_SKIP` に条件の名前を空白区切りで書きます（例: `SOBER_GATES_ALLOW_SKIP="perf cpus" scripts/gates.sh --level 1`）。
 FAILの行に、外すときの条件の名前が出ます。外した回の結果は `ALL PASS` ではなく `PASS with N skipped` になり、外した検査と条件の名前が出ます。
 
 次へ: [最初のプログラム](first-program.ja.md)

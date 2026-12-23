@@ -33,6 +33,10 @@ func switchExpr(st mut S, sw NodeRef, eb int, ef int, depth int, want TyRef) (Co
             }
         }
     }
+    ev := ErrCaseVal(mut st, sw)
+    if ev != -1 {
+        return 0, diag.Malformed{at: posOf(mut st, ev), kind: 3}
+    }
     r := if typed { unionSwitch(mut st, sw, eb, ef, depth)? } else { constSwitch(mut st, sw, eb, ef, depth)? }
     st.swWant = saved
     st.swUnreach = savedU
@@ -52,6 +56,12 @@ func armBody(st mut S, l ListRef, eb int, ef int, d int) (CoreRef, error?) {
         t := armTy(mut st, l, eb, ef)
         if t != -1 && !tyEql(mut st, t, st.swWant) && tyLooser(mut st, t, st.swWant) {
             return cAnn(mut st, b, st.swWant), nil
+        }
+    } else if st.swStmt == 0 && st.domOn {
+        // domainを運ぶ値: 家は分岐ごとに違うので、switchの値の型（computeTyのESwitch）へ揃える
+        t := armTy(mut st, l, eb, ef)
+        if t != -1 && tyHasDom(mut st, t) {
+            return cAnn(mut st, b, domJoin(mut st, t)), nil
         }
     }
     return b, nil

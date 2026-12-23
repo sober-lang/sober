@@ -14,11 +14,11 @@ type bothGot struct {
 }
 
 func bothH1(c net.Conn) error? {
-    return http.server.ServeConn(c, route, headWait: 5000 * task.MS)
+    return http.server.ServeConn(c, http.server.NewTable(handler: route), headWait: 5000 * task.MS)
 }
 
 func bothH2(c net.Conn) error? {
-    return http.server.ServeConn(c, route, headWait: 5000 * task.MS, proto: http.server.H2)
+    return http.server.ServeConn(c, http.server.NewTable(handler: route), headWait: 5000 * task.MS, proto: http.server.H2)
 }
 
 // 空いているポート（Listenして閉じる）
@@ -33,8 +33,7 @@ func bothPort() (int, error?) {
 // h2 = trueならHTTP/2の形・falseならHTTP/1.1の形のサーバーを立て、相手の役（bothPeer — 番号kind）が返ったら畳む。結果 = 期待の値と合った項目のビット
 func bothServe(h2 bool, kind int) int {
     port := bothPort() catch 0
-    cfg0, ce := tls.Parse(certFile("testdata/crypto/httparena-server.crt"), certFile("testdata/crypto/httparena-server.key"))
-    assert(ce == nil)
+    cfg0 := tls.Parse(certFile("testdata/crypto/httparena-server.crt"), certFile("testdata/crypto/httparena-server.key")) catch panic(InvariantBroken{})
     tc := tls.Alpn(cfg0, if h2 { []string{"h2"} } else { []string{"http/1.1"} })
     v, e := task.Run((s task.Scope) => {
         d := task.NewDomain(s, bothGot{v: 0 - 1})
@@ -72,7 +71,7 @@ func bothPeer(kind int, base string) int {
     return if kind == 1 {
         bothBits(bothRequests(base), []string{"200:hello GET", "200:ping", "200:hello GET", "BodyTooLarge", "302:", "TooManyRedirects"})
     } else if kind == 2 {
-        bothBits(sessionSummary(base, []string{"/hello", "/big", "/nope", "http://other.example/x", "/hello"}, true), []string{"200:hello GET", "200:0123456789abcdef0123456789abcdef", "404:", "BadUrl", "200:hello GET"})
+        bothBits(sessionSummary(base, []string{"/hello", "/big", "/nope", "http://other.example/x", "/hello"}, true), []string{"200:hello GET", "200:0123456789abcdef0123456789abcdef", "404:", "CrossOrigin", "200:hello GET"})
     } else if kind == 3 {
         bothBits(bothCookies(base), []string{"302", "abc", "sid=abc", "anonymous", "sid=abc"})
     } else {
@@ -146,7 +145,7 @@ func TestBothRequest() {
     }
 }
 
-// TestSessionPlainと同じ往復（Openの1本の接続で続けて送る・別のoriginはBadUrl）
+// TestSessionPlainと同じ往復（Openの1本の接続で続けて送る・別のoriginはCrossOrigin）
 func TestBothSession() {
     for h2 <- bothForms() {
         assert(bothServe(h2, 2) == 31, "h2 ${h2}")

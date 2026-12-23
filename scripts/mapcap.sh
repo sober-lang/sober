@@ -105,7 +105,8 @@ fi
 #   攻撃の間の新しい正常な接続が 200 か断り（閉じる）で決着する（probe ok か shed — 決着までの時間は見ず、30秒はハングの保険）。
 #   断るのは、全体の上限で SpawnIn が Shed を返すため。自己点検: ミュータント220（根であふれたら超過で入場）では殺される（oom_kill > 0）。
 #   頭を途中まで送って待つ接続（head・25,000本）でも同じ。待つ接続の数えが、触ったページと2つの深度のページテーブルを含むため。
-#   自己点検: ミュータント223（本物のスロットも使った量だけを数える）では、断り始めるまでの実際のメモリがメモリ制限の85%を越える（殺されることもある）。
+#   待つ接続の数えが実際のメモリを下回らないことは、天井に届かない本数（頭の途中で待つ接続 3,000本・ワーカー4）を張り、台帳の計上（GET /used）の増えと
+#   cgroup の memory.current の増えを比べて見る（数え ÷ 実際 ≥ 1。正しい形は約1.3）。自己点検: ミュータント223（本物のスロットも使った量だけを数える）では1を下回る（約0.78）。
 #   head は殺されるかでなく、断りが出た後のピーク（memory.peak ÷ memory.max）で判定する。待つ接続の数えは実際のメモリを下回らないので、正しい形のピークは制限より十分下にある。
 #   GET /sleep の後に送り続ける接続（send・8,000本）でも同じ。リングが尽きて読みの張りが外れた接続を受信の上界で数え、入らない接続は shutdown(2) で断るため。
 #   自己点検: ミュータント222（張りが外れても数えない）では殺される。send では眠っているハンドラが接続を持ち続けるので、張った接続を閉じた後の新しい GET は
@@ -128,6 +129,7 @@ elif need_nofile mapcap 200000; nf=$?; [ $nf != 0 ]; then
 else
     "$S2" build testdata/mapcap/mem.sober --emit=elf --passes -o "$W/mem" > "$W/b.log" 2>&1 && "$S2" build testdata/mapcap/mem.sober --emit=elf --passes --rt-mutant=220 -o "$W/mem220" > "$W/b.log" 2>&1 \
         && "$S2" build testdata/mapcap/mem.sober --emit=elf --passes --rt-mutant=222 -o "$W/mem222" > "$W/b.log" 2>&1 \
+        && "$S2" build testdata/mapcap/mem.sober --emit=elf --passes --rt-mutant=rcv-noroot -o "$W/memrnr" > "$W/b.log" 2>&1 \
         && "$S2" build testdata/mapcap/mem.sober --emit=elf --passes --rt-mutant=223 -o "$W/mem223" > "$W/b.log" 2>&1 \
         && "$S2" build testdata/mapcap/mem.sober --emit=elf --passes --rt-mutant=230 -o "$W/mem230" > "$W/b.log" 2>&1 \
         && "$S2" build testdata/mapcap/mem.sober --emit=elf --passes --rt-mutant=231 -o "$W/mem231" > "$W/b.log" 2>&1 \
@@ -194,12 +196,12 @@ else
     read -r _ l _ n _ _ _ _ _ _ _ k _ <<< "$mg"
     [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant 220 not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
     echo "  ⑤ mutant 220: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
-    for st in "head 25000 223" "send 8000 222"; do
+    for st in "head 25000 -" "send 8000 222"; do
         read -r md nn mu <<< "$st"
         mg=$(memRun "env SOBER_WORKERS=4 $W/mem" "$md" "$nn")
         read -r _ l _ n _ pr _ _ _ _ _ k _ a _ c _ rc _ sd _ <<< "$mg"
-        # head のピークのしきい値 85%: 正しい形は 65.2〜73.3%（単独5回・並走2回）、223 で殺されなかった回は 93.2% 以上。
-        # 正しい形が80%を越えるようになったら、数えの余白が減ったという意味なので、しきい値を上げずに原因を見る
+        # head のピークのしきい値 85%: 正しい形は 65.2〜73.3%（単独5回・並走2回）。
+        # 80%を越えるようになったら、数えの余白が減ったという意味なので、しきい値を上げずに原因を見る
         pk=$(sed -n 's/^peak \([0-9]*\).*/\1/p' "$W/memx" 2> /dev/null)
         if [ "$md" = head ]; then
             [ "${sd:-0}" -gt 0 ] 2> /dev/null && [ "${pk:-x}" -le $((512 * 1048576 * 85 / 100)) ] 2> /dev/null \
@@ -209,13 +211,55 @@ else
         [ "${k:-1}" = 0 ] && [ "${a:-0}" = 1 ] && probeOk "${pr:-}" && { [ "${c:-}" = 200 ] || { [ "$md" = send ] && [ "${rc:-28}" != 28 ]; }; } && [ "${n:-0}" -gt 0 ] \
             || { echo "mapcap: FAIL ⑤ $md: $mg [$(cat "$W/memx" 2> /dev/null)] (want oom_kill 0, alive 1, probe ok or shed, code 200 or for send a refusal within 3 s, lost > 0)"; fail=1; }
         echo "  ⑤ $md 512 MiB: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
+        [ "$mu" = - ] && continue
         mg=$(memRun "env SOBER_WORKERS=4 $W/mem$mu" "$md" "$nn")
         read -r _ l _ n _ _ _ _ _ _ _ k _ <<< "$mg"
-        pk=$(sed -n 's/^peak \([0-9]*\).*/\1/p' "$W/memx" 2> /dev/null)
-        over=0; [ "$md" = head ] && [ "${pk:-0}" -gt $((512 * 1048576 * 85 / 100)) ] 2> /dev/null && over=1
-        [ $over = 1 ] || [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant $mu not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
+        [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant $mu not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
         echo "  ⑤ mutant $mu: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
     done
+    # cntRun <実行ファイル> → "held N count C real R ratio P"（C・R = 1本あたりの数えと実際のバイト・P = 数え ÷ 実際の百分率。読めなければ P は空）
+    cntRun() {
+        local cg=$cgP/mapcap-cnt-$$ p h port="" n="" u0 u1 m0 m1
+        mkdir "$cg" && echo $((512 * 1048576)) > "$cg/memory.max" || { echo "cgroup-fail"; return; }
+        used() { curl -s --max-time 10 "http://127.0.0.1:$port/used" | sed -n 's/^used=//p'; }
+        : > "$W/cnt.out"; : > "$W/cnth.out"
+        sh -c "echo \$\$ > $cg/cgroup.procs; SOBER_WORKERS=4 exec $1" > "$W/cnt.out" 2>&1 &
+        p=$!
+        for _ in $(seq 600); do port=$(sed -n 's/^ready //p' "$W/cnt.out"); [ -n "$port" ] && break; sleep 0.1; done
+        # 最初の問い合わせで、遅れて作る分（ワーカーの起動など）を済ませてから基準を読む
+        used > /dev/null; sleep 0.5; u0=$(used); m0=$(cat "$cg/memory.current")
+        mkfifo "$W/cnt.in"
+        node --experimental-strip-types --no-warnings scripts/mapcap.ts "$port" headhold 3000 < "$W/cnt.in" > "$W/cnth.out" 2>&1 &
+        h=$!
+        exec 7> "$W/cnt.in"
+        for _ in $(seq 600); do grep -q held "$W/cnth.out" && break; sleep 0.1; done
+        n=$(sed -n 's/^held //p' "$W/cnth.out")
+        # 張り終えた接続が全部、受けの待ちに入って数えが落ち着くまで読み直す（同じ値が2回続くまで。60 × 0.5 秒はハングの保険）
+        u1=$(used); for _ in $(seq 60); do sleep 0.5; local u=$u1; u1=$(used); [ -n "$u1" ] && [ "$u" = "$u1" ] && break; done
+        m1=$(cat "$cg/memory.current")
+        exec 7>&-; wait $h; rm -f "$W/cnt.in"; kill $p 2> /dev/null; wait $p 2> /dev/null; rmdir "$cg" 2> /dev/null
+        if [ "${n:-0}" -gt 0 ] && [ -n "$u0" ] && [ -n "$u1" ] && [ "$m1" -gt "$m0" ]; then
+            echo "held $n count $(((u1 - u0) / n)) real $(((m1 - m0) / n)) ratio $(((u1 - u0) * 100 / (m1 - m0)))"
+        else
+            echo "held ${n:--} count - real - ratio"
+        fi
+    }
+    cg1=$(cntRun "$W/mem"); cg2=$(cntRun "$W/mem223"); r1=${cg1##*ratio}; r1=${r1# }; r2=${cg2##*ratio}; r2=${r2# }
+    [[ "$cg1" == "held 3000 "* ]] && [ "${r1:-0}" -ge 100 ] || { echo "mapcap: FAIL ⑤ count: $cg1 (want held 3000 and ratio >= 100: the ledger counts at least what a waiting connection really takes)"; fail=1; }
+    [[ "$cg2" == "held 3000 "* ]] && [ -n "$r2" ] && [ "$r2" -lt 100 ] || { echo "mapcap: FAIL ⑤ mutant 223 not caught: $cg2 (want ratio < 100)"; fail=1; }
+    echo "  ⑤ count: $cg1 · mutant 223: $cg2" >> "$W/sum"
+    # send をepollの経路（SOBER_IO=1）でも: 読みを張らない接続の受信の上界は、Serveの節でなく全体の上限（根）に数えるので、
+    # 眠っているハンドラの接続はメモリ制限の内で根の天井に止まる（殺されない・新しい接続は断られる）。ミュータント rcv-noroot（根にも足さない）では、
+    # 8,000本 × 受信の上界136 KiB ≈ 1 GiB が512 MiBを越えて殺される
+    mg=$(memRun "env SOBER_WORKERS=4 SOBER_IO=1 $W/mem" send 8000)
+    read -r _ l _ n _ pr _ _ _ _ _ k _ a _ c _ rc _ <<< "$mg"
+    [ "${k:-1}" = 0 ] && [ "${a:-0}" = 1 ] && probeOk "${pr:-}" && [ "${n:-0}" -gt 0 ] \
+        || { echo "mapcap: FAIL ⑤ send epoll: $mg [$(cat "$W/memx" 2> /dev/null)] (want oom_kill 0, alive 1, probe ok or shed, lost > 0)"; fail=1; }
+    echo "  ⑤ send epoll 512 MiB: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
+    mg=$(memRun "env SOBER_WORKERS=4 SOBER_IO=1 $W/memrnr" send 8000)
+    read -r _ l _ n _ _ _ _ _ _ _ k _ <<< "$mg"
+    [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant rcv-noroot (send epoll) not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
+    echo "  ⑤ mutant rcv-noroot send epoll: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
     mg=$(memRun "env SOBER_WORKERS=4 $W/mem230" send 8000)
     read -r _ l _ n _ pr _ _ _ _ _ k _ <<< "$mg"
     # 待つ受け入れの誤りは、時間の窓が足りれば攻撃の間の新しい接続が決着しない（timeout）形で、メモリが先に尽きればOOMで殺される形で表に出る（並走の負荷で後者になる）
@@ -233,7 +277,34 @@ else
     [ "${k:-1}" = 0 ] && [ "${hm%%/*}" -gt 0 ] 2> /dev/null && [ "${he:-}" = 0/0 ] \
         || { echo "mapcap: FAIL ⑤ held nap: $mg [$(cat "$W/memx" 2> /dev/null)] (want oom_kill 0, rcvHeld > 0 during the attack, 0/0 after)"; fail=1; }
     echo "  ⑤ held nap 400: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
-    sndSeen=0
+    # 送りの数えを外したミュータント（231 = 数えない・229 = 累計を足さず1回の送りの長さだけを見る）の判定: 殺された（oom_kill > 0）か、
+    # 攻撃の間の /held が読めて送りの側（sndHeld）が0なら捕まえた。読めず殺されてもいない回は、どちらとも決めずにFAILにする。
+    # 送りの側が0はミュータントでだけ成り立つ: 正しい形は、送りの累計が WB_MAX（16 KiB）を越えた接続を数える（sndCharge）。この段の応答は
+    # 2 MiB 以上で、読まない相手の受信の窓（読まない間は自動調整されない — 既定 128 KiB）より大きいので、送信バッファが空になる点（数えを戻す点）に
+    # 着かず、数えは攻撃の間ずっと残る。231 は数えの点を通らず、229 は1回の送りが16 KiB以下（stream の4 KiB・h2c の DATA 16 KiB）では数えない。
+    # どちらも溜まりの大きさ（カーネルの送信バッファの自動調整で揺れる）と時間に依らない
+    mutCaught() {
+        local name=$1 st=$2 mg=$3 k hm
+        k=$(sed -n "s/.* oom_kill \\([0-9]*\\) .*/\\1/p" <<< "$mg"); hm=$(sed -n "s/.* held \\([^ ]*\\) end.*/\\1/p" <<< "$mg")
+        [ "${k:-0}" -gt 0 ] 2> /dev/null && return 0
+        if [ "${hm:--}" = - ] || [ -z "${hm#*/}" ]; then
+            echo "mapcap: FAIL ⑤ mutant $name ($st): not killed and /held unreadable during the attack — cannot judge: $mg [$(cat "$W/memx" 2> /dev/null)]"; return 1
+        fi
+        [ "${hm#*/}" = 0 ] && return 0
+        echo "mapcap: FAIL ⑤ mutant $name ($st) not caught: not killed and sndHeld ${hm#*/} > 0 during the attack: $mg [$(cat "$W/memx" 2> /dev/null)]"; return 1
+    }
+    # 正しい形の送りの段: 攻撃の間の数えが読めて、送りの側 > 0（上の判定の対の側。読む接続は処理中の要求〔GET /watch〕を持ち続けるので、天井が埋まっても切られない）
+    sndPos() { [ "${1:--}" != - ] && [ "${1#*/}" -gt 0 ] 2> /dev/null; }
+    # 判定の自己検査（ゲートが走るたびに）: 記録した観測の行に、期待の判定が出ること。殺された・殺されないで送りの側0（mapcap.20261215-202310 の
+    # 捕まえなかった行と同じ形 — 新しい判定では捕まえる）は捕まえた、殺されないで送りの側 > 0・/held が読めないのは捕まえない（FAIL）
+    for ob in "0|live 784 lost 16 probe shed back - ledger - oom_kill 1 alive 0 code 000 rc - shed  held - end " \
+              "0|live 400 lost 0 probe ok back - ledger - oom_kill 0 alive 1 code 200 rc 0 shed 0 held 0/0 end 0/0" \
+              "1|live 400 lost 0 probe ok back - ledger - oom_kill 0 alive 1 code 200 rc 0 shed 0 held 0/5 end 0/0" \
+              "1|live 400 lost 0 probe ok back - ledger - oom_kill 0 alive 1 code 200 rc 0 shed 0 held - end 0/0"; do
+        want=${ob%%|*}; got=0
+        mutCaught self check "${ob#*|}" > /dev/null || got=1
+        [ "$got" = "$want" ] || { echo "mapcap: FAIL ⑤ self-check of the mutant judgement: want $want got $got for: ${ob#*|}"; fail=1; }
+    done
     # 送りの数えは、ringの経路とepollの経路（SOBER_IO=1 — ringの無い配備: Dockerの既定のseccomp）で別の点に置くので、両方で見る（io = 空 / epoll）
     for io in "" epoll; do
     for md in big64 big2; do
@@ -243,15 +314,18 @@ else
         [ "${k:-1}" = 0 ] && [ "${a:-0}" = 1 ] && probeOk "${pr:-}" && [ "${c:-}" = 200 ] \
             || { echo "mapcap: FAIL ⑤ $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)] (want oom_kill 0, alive 1, probe ok or shed, code 200)"; fail=1; }
         # Ledgerの sndHeld: 途中は送りの溜まった接続が数えられ（> 0）、閉じた後は0へ戻る
-        # 台帳を読む接続は、天井が埋まると枠の取り戻しで切られることがある（h2c・epoll）: 読めなかった段（-）は途中の値を見ず、送りの段のどれかで1回は見えること
-        [ "${hm:--}" != - ] && [ "${hm#*/}" -gt 0 ] 2> /dev/null && sndSeen=1
+        sndPos "${hm:-}" || { echo "mapcap: FAIL ⑤ held $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)] (want sndHeld > 0 during the attack)"; fail=1; }
         [ "${he:-}" = 0/0 ] || { echo "mapcap: FAIL ⑤ held $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)] (want sndHeld 0/0 after the attack)"; fail=1; }
         echo "  ⑤ $md${io:+ $io} 512 MiB: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
-        # 数えを外したミュータント231は、送りの溜まりが上限を越えて殺されることを見る。big64 は1本あたりの溜まりがカーネルのバッファの
-        # 自動調整で揺れ、400本では上限に届かない回があった（殺されずに残る）ので、800本で確実に越える側へ（殺されるまでの時間は変わらない — 約10秒）
-        mg=$(memRun "env $ev $W/mem231" $md $([ $md = big64 ] && echo 800 || echo 400) until)
+        # ミュータント231: big2 は上の mutCaught で判定する。big64 は、数えないと溜まりが上限を越えて殺されることの確かめとして、殺されることだけを見る。
+        # 1本あたりの溜まりはカーネルの送信バッファの自動調整で揺れるので、本数（1,600）で上限を越える側へ置く
+        mg=$(memRun "env $ev $W/mem231" $md $([ $md = big64 ] && echo 1600 || echo 400) until)
         read -r _ l _ n _ _ _ _ _ _ _ k _ <<< "$mg"
-        [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant 231 ($md${io:+ $io}) not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
+        if [ $md = big64 ]; then
+            [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant 231 ($md${io:+ $io}) not killed: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
+        else
+            mutCaught 231 "$md${io:+ $io}" "$mg" || fail=1
+        fi
         echo "  ⑤ mutant 231 $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
     done
     done
@@ -269,17 +343,14 @@ else
         [ "${hm:--}" != - ] && [ "${hm#*/}" -gt 0 ] 2> /dev/null && sh2=1
         [ "${k:-1}" = 0 ] && [ "${a:-0}" = 1 ] && probeOk "${pr:-}" && [ "${c:-}" = 200 ] && [ $sh2 = 1 ] \
             || { echo "mapcap: FAIL ⑤ $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)] (want oom_kill 0, alive 1, probe ok or shed, code 200, ledger shed > 0 or sndHeld > 0 during the attack)"; fail=1; }
-        # 台帳を読む接続は、天井が埋まると枠の取り戻しで切られることがある（h2c・epoll）: 読めなかった段（-）は途中の値を見ず、送りの段のどれかで1回は見えること
-        [ "${hm:--}" != - ] && [ "${hm#*/}" -gt 0 ] 2> /dev/null && sndSeen=1
+        sndPos "${hm:-}" || { echo "mapcap: FAIL ⑤ held $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)] (want sndHeld > 0 during the attack)"; fail=1; }
         [ "${he:-}" = 0/0 ] || { echo "mapcap: FAIL ⑤ held $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)] (want sndHeld 0/0 after the attack)"; fail=1; }
         echo "  ⑤ $md${io:+ $io} 512 MiB: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
         mg=$(memRun "env $ev $W/mem229" $md 400 until)
-        read -r _ l _ n _ _ _ _ _ _ _ k _ <<< "$mg"
-        [ "${k:-0}" -gt 0 ] || { echo "mapcap: FAIL ⑤ mutant 229 ($md${io:+ $io}) not caught: $mg [$(cat "$W/memx" 2> /dev/null)]"; fail=1; }
+        mutCaught 229 "$md${io:+ $io}" "$mg" || fail=1
         echo "  ⑤ mutant 229 $md${io:+ $io}: $mg [$(cat "$W/memx" 2> /dev/null)]" >> "$W/sum"
     done
     done
 fi
-[ "${sndSeen:-1}" = 1 ] || { echo "mapcap: FAIL ⑤ held: sndHeld was never seen > 0 during a send stage"; fail=1; }
 echo "mapcap: $(tr '\n' ' ' < "$W/sum")· mutant 120: ${got:-no output}, fail=$fail"
 exit $fail

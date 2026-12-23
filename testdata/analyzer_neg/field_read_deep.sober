@@ -1,0 +1,12 @@
+package main
+
+// 負例: ほかのpackageの構造体の、mutのsliceを9レベル包んだ欄を読む（深さに依らず断る。読めると、別の値と中身を共有できる）
+import "testdata/fieldpkg/deep"
+
+func main() {
+    mut a := testdata.fieldpkg.deep.Box{}
+    testdata.fieldpkg.deep.New(mut a)
+    x := a.in
+    testdata.fieldpkg.deep.Set(mut a, 1)
+    _ = x
+}

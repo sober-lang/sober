@@ -28,7 +28,7 @@ type Denied error
 type Timeout error
 ```
 
-相手の事情のタイムアウト（errno の ETIMEDOUT〔110〕— connect の不達・TCP の再送の尽き）: リトライの余地がある側。自分の期限（deadline:）が尽きたのは Expired — 呼び手の行動が違うのでラベルを分ける（[language.md 28 節](../language.md)「壊れ方の規律」）
+相手の事情のタイムアウト・待ちの上限: リトライの余地がある側。errno の ETIMEDOUT〔110〕（connect の不達・TCP の再送の尽き）と、呼び出しごとに決めた待ちの上限を越えた時（task.Await の wait:・pg の Policy.timeout と With の空き待ち・http.server の受けと送りの期限・DNS）。包む task.Run の期限（deadline:）が尽きたのは Expired — 呼び手の行動が違うのでラベルを分ける（[language.md 28 節](../language.md)「壊れ方の規律」）
 
 ## Expired
 
@@ -36,7 +36,7 @@ type Timeout error
 type Expired error
 ```
 
-自分の期限が尽きた（[language.md 28 節](../language.md)「デッドライン」）: 囲む task.Run の deadline: が過ぎた後に I/O 呼び出しを行った。走っていた io は完了まで待つ — 期限の後に「次に呼んだ」I/O 関数がこれを返す（待ちの上限であって実行時間の上限ではない）。同じ期限の中でリトライしても無駄 — 上へ抜けるのが正
+自分の期限が尽きた（[language.md 28 節](../language.md)「デッドライン」）: 囲む task.Run の deadline: が過ぎた後に I/O 呼び出しを行った。走っていたファイルの io は完了まで走り、期限の後に「次に呼んだ」I/O 関数がこれを返す。net の待ちは期限で切れてこれを返す（待ちの上限であって実行時間の上限ではない）。同じ期限の中でリトライしても無駄 — 上へ抜けるのが正
 
 ## Closed
 
@@ -65,7 +65,7 @@ type Stream struct {
 }
 ```
 
-標準ストリーム（[language.md 28 節](../language.md)「標準ストリーム」— Stdin / Stdout / Stderr の 3 つだけ）。プロセスの寿命で開いていて Close が無く、コピーしても害が無い値の型（同一性なし — Open が返す同一性の型 io.File とは別の型）。fd の番号は値にしない — 非公開の型の封のフィールドsealがあるので外からはフィールドつきで書けず（utf8.Viewと同じ形）、intとStreamの間の変換の関数は無い。番号はstdとrtの中にだけある。ゼロ値 `io.Stream{}` は番号0（Writerのフィールドとしては標準出力へ読み替える — 下のWriter）
+標準ストリーム（[language.md 28 節](../language.md)「標準ストリーム」— Stdin / Stdout / Stderr の 3 つだけ）。プロセスの寿命で開いていて Close が無く、コピーしても害が無い値の型（同一性なし — Open が返す同一性の型 io.File とは別の型）。fd の番号は値にしない — 封の型なので、`io.Stream{}` を含めてリテラルは外で書けず（utf8.Viewと同じ形）、intとStreamの間の変換の関数は無い。番号はstdとrtの中にだけある。Writerの `to` を省くと標準出力になる（下のWriter）
 
 ## Stdin
 
@@ -366,20 +366,20 @@ ReadDir が返すディレクトリの項目 1 つ（名前と種類）
 ## ReadDir
 
 ```sober
-@errors(NotFound, Denied, Other, Timeout, Expired, strings.BadUtf8)
+@errors(NotFound, Denied, Other, Timeout, Expired, strings.MalformedUtf8)
 @effects(io, nondet)
 func ReadDir(path string) ([]DirEntry, error?)
 ```
 
-path の項目を名前のバイト順で返す（`.` / `..` は含めない — Go の os.ReadDir と同じ）。並びはファイルシステムの列挙順に依らない（loader の決定性 — [language.md 29 節](../language.md)）。名前が 1 つでも不正な UTF-8 なら全体が strings.BadUtf8
+path の項目を名前のバイト順で返す（`.` / `..` は含めない — Go の os.ReadDir と同じ）。並びはファイルシステムの列挙順に依らない（loader の決定性 — [language.md 29 節](../language.md)）。名前が 1 つでも不正な UTF-8 なら全体が strings.MalformedUtf8
 
-失敗のラベル: [`NotFound`](#notfound)・[`Denied`](#denied)・[`Other`](#other)・[`Timeout`](#timeout)・[`Expired`](#expired)・`strings.BadUtf8`
+失敗のラベル: [`NotFound`](#notfound)・[`Denied`](#denied)・[`Other`](#other)・[`Timeout`](#timeout)・[`Expired`](#expired)・`strings.MalformedUtf8`
 
 ## Writer
 
 ```sober
 type Writer struct {
-    to Stream
+    to Stream?
     buf mut []byte
     n int
     err int
@@ -389,7 +389,7 @@ type Writer struct {
 書きバッファ（定常メモリで流す — 64 KiBのバッファを添字で使い回し、満杯で書き出す。バッファして最後に1回書く形のRSSの回避）:
 
 ```sober
-mut w := io.Writer{}            // ゼロ値は標準出力へ書く（フィールドtoのゼロ値 = 番号0は標準出力へ読み替える — 標準入力へは書かない）。標準エラーへはio.SetFile(mut w, io.Stderr)
+mut w := io.Writer{}            // ゼロ値は標準出力へ書く（フィールドtoのnil）。標準エラーへはio.SetFile(mut w, io.Stderr)
 io.WriteString(mut w, "hello\n")
 io.WriteByte(mut w, 'x')
 err := io.Flush(mut w)          // 残りを書き出す — 最後に Flush しないとバッファに残った分は書かれない

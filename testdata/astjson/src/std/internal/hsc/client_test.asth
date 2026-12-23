@@ -1,4 +1,4 @@
-@@full	43bbd22e90ff4c22	13021	409631
+@@full	34da56cb63341a3c	12999	409179
 @head	75417962907afe02	0	623
 const Certs	e5e1400ec76f696e	3	135
 const EcCerts	2a44e0f71ce32545	3	137
@@ -15,7 +15,7 @@ func alertDesc	dd38ae93fb252c9c	17	811
 func certCause	69727032c7b175ab	27	1377
 func certFile	19349d26f74fa30a	15	564
 func ecFile	043495b5cdadbbb8	15	564
-func ecParams	74de1494bd3d60b5	72	2673
+func ecParams	a5c364456279dd8e	65	2384
 func ext	0c40f34bd2734fa4	29	1015
 func failWith	97754ec677224f70	47	1854
 func fetch	c765ebe8550cf65b	279	9326
@@ -25,7 +25,7 @@ func phaseNo	7c607c9375bb1445	29	1296
 func phaseOf	169c7d2d5127dfaf	11	523
 func rep32	13f2a310385b9e06	26	944
 func shRecord	19bab620082426b9	68	2247
-func srvParams	b605465f55e5ac2c	53	2016
+func srvParams	b2d3d78622f7fbdf	57	2170
 func testRoots	0c70e83f9f5d462c	12	556
 func toClient	54569619bb8bf8ae	72	2442
 func toServer	6264e693884c2014	39	1442

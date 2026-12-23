@@ -1,0 +1,39 @@
+package analyzer
+
+import "std/iter"
+import "std/table"
+
+// 集合の表（LsTab）の単体テスト: 番号は中身ごとに1つで、バケツの鎖が短い（集合の大半は1〜2個のビットだけが立ち、上のビットだけが違う）
+
+// ワード w のビット j だけが立つ中身の、ワード k の値
+func word(w int, j int, k int) int {
+    return if w == k { 1 << j } else { 0 }
+}
+
+func TestLsInternChains() {
+    mut t := LsTab{w: table.Table[int]{}, next: table.Table[int]{}, head: table.Table[int]{}, mhead: table.Table[int]{}, mnext: table.Table[int]{}, mka: table.Table[int]{}, mkb: table.Table[int]{}, mval: table.Table[int]{}}
+    lsTabInit(mut t)
+    for w <- iter.Range(0, 4) {
+        for j <- iter.Range(0, 63) {
+            for k <- iter.Range(0, 63) {
+                v := (w + 1) & 3
+                id := lsIntern(mut t, word(w, j, 0) | word(v, k, 0), word(w, j, 1) | word(v, k, 1), word(w, j, 2) | word(v, k, 2), word(w, j, 3) | word(v, k, 3))
+                assert(id == lsIntern(mut t, word(w, j, 0) | word(v, k, 0), word(w, j, 1) | word(v, k, 1), word(w, j, 2) | word(v, k, 2), word(w, j, 3) | word(v, k, 3)))
+            }
+        }
+    }
+    assert(table.Len(mut t.next) == 3 + 4 * 63 * 63)
+    mut longest := 0
+    for h <- iter.Range(0, LS_NB) {
+        mut n := 0
+        mut i := table.Get(mut t.head, h)
+        while i >= 0 {
+            n += 1
+            i = table.Get(mut t.next, i)
+        }
+        if n > longest {
+            longest = n
+        }
+    }
+    assert(longest <= 16)
+}

@@ -1,0 +1,3078 @@
+effects/effects_annot	effects main.double bits=none declared
+effects/effects_annot	effects main.each bits=none declared
+effects/effects_annot	effects main.main bits=block, io, panic, nondet, obs
+effects/effects_annot	effects main.run bits=block, io, panic, nondet, obs declared
+effects/effects_annot	effects main.shout bits=none declared
+effects/effects_annot	ftype Iter union=none
+effects/effects_annot	ftype Step union=panic
+effects/effects_annot	summary any=io, panic any-calls=0 fvalues=0 violations=0
+effects/effects_neg_any	effects main.call bits=io declared
+effects/effects_neg_any	effects main.main bits=io
+effects/effects_neg_any	summary any=io any-calls=1 fvalues=0 violations=1
+effects/effects_neg_any	violation 'main.call' may have the effect io via a call through a function value (the effects of every function value in the program), which its @effects does not allow (allowed: block, panic, nondet)
+effects/effects_neg_fnvalue	effects main.all bits=block, io, nondet, obs
+effects/effects_neg_fnvalue	effects main.main bits=block, io, nondet, obs
+effects/effects_neg_fnvalue	ftype Check union=panic
+effects/effects_neg_fnvalue	ftype Iter union=none
+effects/effects_neg_fnvalue	summary any=panic any-calls=0 fvalues=0 violations=1
+effects/effects_neg_fnvalue	violation this function value of type 'Check' may have the effect panic via the call of 'panic', which the @effects of 'Check' does not allow (allowed: block, io, nondet)
+effects/effects_neg_leak	effects main.log bits=io
+effects/effects_neg_leak	effects main.main bits=io
+effects/effects_neg_leak	effects main.sum bits=io declared
+effects/effects_neg_leak	ftype Iter union=none
+effects/effects_neg_leak	summary any=none any-calls=0 fvalues=0 violations=1
+effects/effects_neg_leak	violation 'main.sum' may have the effect io via the call of 'main.log', which its @effects does not allow (allowed: block, panic, nondet)
+effects/effects_neg_mixed	effects main.f bits=io declared
+effects/effects_neg_mixed	effects main.main bits=io
+effects/effects_neg_mixed	summary any=none any-calls=0 fvalues=0 violations=1
+effects/effects_neg_mixed	violation @effects is either all positive (`@effects(io, block)`) or all negated (`@effects(!io)`): '!block' mixes the two
+effects/effects_neg_negtype	effects main.main bits=io
+effects/effects_neg_negtype	effects main.run bits=none declared
+effects/effects_neg_negtype	ftype Op union=none
+effects/effects_neg_negtype	summary any=none any-calls=0 fvalues=0 violations=1
+effects/effects_neg_negtype	violation @effects: '!Op' — only the effects block, io, panic, nondet, obs can be negated
+effects/effects_neg_obs	effects main.$logW_0_0 bits=obs
+effects/effects_neg_obs	effects main.main bits=io, obs
+effects/effects_neg_obs	effects main.next bits=obs declared
+effects/effects_neg_obs	effects print.Log bits=obs
+effects/effects_neg_obs	ftype Iter union=none
+effects/effects_neg_obs	summary any=none any-calls=0 fvalues=0 violations=1
+effects/effects_neg_obs	violation 'main.next' may have the effect obs via the call of 'print.Log', which its @effects does not allow (allowed: block, io, panic, nondet)
+effects/effects_neg_target	sober: load error: source does not match the grammar
+effects/effects_neg_transparent	effects main.each bits=none
+effects/effects_neg_transparent	effects main.main bits=io
+effects/effects_neg_transparent	effects main.show bits=io declared
+effects/effects_neg_transparent	ftype Iter union=none
+effects/effects_neg_transparent	summary any=io any-calls=0 fvalues=0 violations=1
+effects/effects_neg_transparent	violation 'main.show' may have the effect io via a function literal in its body (a lambda passed to a parameter of anonymous function type, or bound to a local name, is transparent), which its @effects does not allow (allowed: block, panic, nondet)
+effects/effects_neg_union	effects main.apply bits=io declared
+effects/effects_neg_union	effects main.main bits=io
+effects/effects_neg_union	ftype Job union=io
+effects/effects_neg_union	summary any=io any-calls=0 fvalues=0 violations=1
+effects/effects_neg_union	violation 'main.apply' may have the effect io via a call through a value of type 'Job', which its @effects does not allow (allowed: block, panic, nondet)
+effects/effects_neg_word	effects main.f bits=none declared
+effects/effects_neg_word	effects main.main bits=io
+effects/effects_neg_word	summary any=none any-calls=0 fvalues=0 violations=1
+effects/effects_neg_word	violation @effects: '!alloc' — only the effects block, io, panic, nondet, obs can be negated
+effects/effects_std	effects main.loud bits=none declared
+effects/effects_std	effects main.main bits=io
+effects/effects_std	effects main.show bits=io declared
+effects/effects_std	ftype Iter union=none
+effects/effects_std	ftype Render union=none
+effects/effects_std	summary any=none any-calls=0 fvalues=0 violations=0
+effects/self	summary any=block, io, panic, nondet any-calls=0 fvalues=0 violations=0
+effects/std	effects main.main bits=none
+effects/std	effects std/base64.Decode bits=none declared
+effects/std	effects std/base64.DecodeUrl bits=none declared
+effects/std	effects std/base64.Encode bits=none declared
+effects/std	effects std/base64.EncodeUrl bits=none declared
+effects/std	effects std/base64.decode bits=none
+effects/std	effects std/base64.encode bits=none
+effects/std	effects std/base64.sixBits bits=none
+effects/std	effects std/binary.AppendWord bits=panic declared
+effects/std	effects std/binary.Load64 bits=panic declared
+effects/std	effects std/binary.MatchLen bits=panic declared
+effects/std	effects std/binary.appendBytes bits=none
+effects/std	effects std/binary.matchLenBad bits=panic
+effects/std	effects std/binary.outOfRange bits=panic
+effects/std	effects std/builder.Build bits=none declared
+effects/std	effects std/builder.Get bits=none declared
+effects/std	effects std/builder.Len bits=none declared
+effects/std	effects std/builder.Push bits=none declared
+effects/std	effects std/builder.PushAll bits=none declared
+effects/std	effects std/builder.PushBetween bits=none declared
+effects/std	effects std/builder.PushString bits=none declared
+effects/std	effects std/builder.PushWord bits=none declared
+effects/std	effects std/builder.pushAllSlow bits=none
+effects/std	effects std/builder.pushBetweenSlow bits=none
+effects/std	effects std/builder.pushSlow bits=none
+effects/std	effects std/builder.pushWordSlow bits=none
+effects/std	effects std/cli.Bool bits=panic declared
+effects/std	effects std/cli.Choice bits=panic declared
+effects/std	effects std/cli.ChoiceOpt bits=panic declared
+effects/std	effects std/cli.Format bits=none declared
+effects/std	effects std/cli.Int bits=panic declared
+effects/std	effects std/cli.IntOpt bits=panic declared
+effects/std	effects std/cli.Is bits=none declared
+effects/std	effects std/cli.List bits=panic declared
+effects/std	effects std/cli.Main bits=io, panic, nondet declared
+effects/std	effects std/cli.Parse bits=io, panic declared
+effects/std	effects std/cli.Pos bits=panic declared
+effects/std	effects std/cli.PosList bits=panic declared
+effects/std	effects std/cli.PosOpt bits=panic declared
+effects/std	effects std/cli.Run bits=io, panic, nondet declared
+effects/std	effects std/cli.Spec bits=none declared
+effects/std	effects std/cli.Str bits=panic declared
+effects/std	effects std/cli.StrOpt bits=panic declared
+effects/std	effects std/cli.Usage bits=none declared
+effects/std	effects std/cli.addSpell bits=none
+effects/std	effects std/cli.appUsage bits=none
+effects/std	effects std/cli.argAt bits=none
+effects/std	effects std/cli.argOr bits=none
+effects/std	effects std/cli.at bits=panic
+effects/std	effects std/cli.bare bits=none
+effects/std	effects std/cli.blank bits=none
+effects/std	effects std/cli.boolNames bits=none
+effects/std	effects std/cli.byKey bits=none
+effects/std	effects std/cli.checkApp bits=panic
+effects/std	effects std/cli.checkCmd bits=panic
+effects/std	effects std/cli.choiceNames bits=none
+effects/std	effects std/cli.choiceText bits=none
+effects/std	effects std/cli.choiceWant bits=none
+effects/std	effects std/cli.closest bits=none
+effects/std	effects std/cli.cmdIndex bits=none
+effects/std	effects std/cli.cmdUsage bits=none
+effects/std	effects std/cli.dashOf bits=none
+effects/std	effects std/cli.defMark bits=none
+effects/std	effects std/cli.devChoices bits=none
+effects/std	effects std/cli.dist bits=none
+effects/std	effects std/cli.envName bits=none
+effects/std	effects std/cli.envOf bits=io
+effects/std	effects std/cli.envRows bits=none
+effects/std	effects std/cli.fixedCount bits=none
+effects/std	effects std/cli.flagAt bits=none
+effects/std	effects std/cli.flagHead bits=none
+effects/std	effects std/cli.flagLeft bits=none
+effects/std	effects std/cli.flagLike bits=none
+effects/std	effects std/cli.flagRows bits=none
+effects/std	effects std/cli.has bits=none
+effects/std	effects std/cli.hasGroup bits=none
+effects/std	effects std/cli.hasInt bits=none
+effects/std	effects std/cli.helpCmd bits=none
+effects/std	effects std/cli.hidden bits=none
+effects/std	effects std/cli.hit bits=none
+effects/std	effects std/cli.intNames bits=none
+effects/std	effects std/cli.intOf bits=none
+effects/std	effects std/cli.intWant bits=none
+effects/std	effects std/cli.join2 bits=none
+effects/std	effects std/cli.less bits=none
+effects/std	effects std/cli.listNames bits=none
+effects/std	effects std/cli.manyIndex bits=none
+effects/std	effects std/cli.nearLine bits=none
+effects/std	effects std/cli.nextWords bits=none
+effects/std	effects std/cli.para bits=none
+effects/std	effects std/cli.parseCmd bits=io
+effects/std	effects std/cli.pick bits=none
+effects/std	effects std/cli.posLeft bits=none
+effects/std	effects std/cli.posNames bits=none
+effects/std	effects std/cli.posSpell bits=none
+effects/std	effects std/cli.progOf bits=none
+effects/std	effects std/cli.putCmd bits=none
+effects/std	effects std/cli.putEnv bits=none
+effects/std	effects std/cli.putOptInt bits=none
+effects/std	effects std/cli.putOptStr bits=none
+effects/std	effects std/cli.putStrs bits=none
+effects/std	effects std/cli.quote bits=none
+effects/std	effects std/cli.request bits=none
+effects/std	effects std/cli.reserved bits=none
+effects/std	effects std/cli.section bits=none
+effects/std	effects std/cli.spell bits=none
+effects/std	effects std/cli.spellings bits=none
+effects/std	effects std/cli.strNames bits=none
+effects/std	effects std/cli.walk bits=none
+effects/std	effects std/cli.wrap bits=none
+effects/std	effects std/compress/flate.Decode bits=none declared
+effects/std	effects std/compress/flate.Encode bits=panic declared
+effects/std	effects std/compress/flate.EncodeHistory bits=panic declared
+effects/std	effects std/compress/flate.EncodeWith bits=panic declared
+effects/std	effects std/compress/flate.EncodeWithHistory bits=panic declared
+effects/std	effects std/compress/flate.NewWork bits=panic declared
+effects/std	effects std/compress/gzip.Decode bits=panic declared
+effects/std	effects std/compress/gzip.Encode bits=panic declared
+effects/std	effects std/compress/gzip.EncodeHistory bits=panic declared
+effects/std	effects std/compress/gzip.EncodeWith bits=panic declared
+effects/std	effects std/compress/gzip.EncodeWithHistory bits=panic declared
+effects/std	effects std/compress/gzip.header bits=panic
+effects/std	effects std/compress/gzip.le32 bits=none
+effects/std	effects std/compress/gzip.member bits=panic
+effects/std	effects std/compress/gzip.zeroEnd bits=none
+effects/std	effects std/compress/zlib.Decode bits=none declared
+effects/std	effects std/compress/zlib.Encode bits=panic declared
+effects/std	effects std/compress/zlib.EncodeWith bits=panic declared
+effects/std	effects std/compress/zlib.adler32 bits=none
+effects/std	effects std/convert.FormatBool bits=none declared
+effects/std	effects std/convert.FormatFixed bits=none declared
+effects/std	effects std/convert.FormatFloat bits=none declared
+effects/std	effects std/convert.FormatInt bits=none declared
+effects/std	effects std/convert.ParseBool bits=none declared
+effects/std	effects std/convert.ParseFloat bits=none declared
+effects/std	effects std/convert.ParseInt bits=none declared
+effects/std	effects std/convert.decWord bits=none
+effects/std	effects std/convert.fastFloat bits=none
+effects/std	effects std/convert.floatMalformedAt bits=none
+effects/std	effects std/convert.formatUint bits=none
+effects/std	effects std/crypto.Equal bits=none declared
+effects/std	effects std/crypto.NonZero bits=none declared
+effects/std	effects std/crypto.Rand bits=io, panic declared
+effects/std	effects std/crypto.RandIntn bits=io, panic declared
+effects/std	effects std/crypto.Select bits=none declared
+effects/std	effects std/crypto.Wipe bits=none declared
+effects/std	effects std/crypto/aescbc.Available bits=none declared
+effects/std	effects std/crypto/aescbc.Decrypt bits=none declared
+effects/std	effects std/crypto/aescbc.DecryptAt bits=none declared
+effects/std	effects std/crypto/aescbc.Encrypt bits=none declared
+effects/std	effects std/crypto/aescbc.Prepare bits=none declared
+effects/std	effects std/crypto/aescbc.newState bits=none
+effects/std	effects std/crypto/aescbc.zeros bits=none
+effects/std	effects std/crypto/aesgcm.Available bits=none declared
+effects/std	effects std/crypto/aesgcm.Open bits=none declared
+effects/std	effects std/crypto/aesgcm.OpenAt bits=none declared
+effects/std	effects std/crypto/aesgcm.OpenAtInto bits=none declared
+effects/std	effects std/crypto/aesgcm.Prepare bits=none declared
+effects/std	effects std/crypto/aesgcm.Seal bits=none declared
+effects/std	effects std/crypto/aesgcm.SealInto bits=none declared
+effects/std	effects std/crypto/aesgcm.SealTo bits=none declared
+effects/std	effects std/crypto/aesgcm.openErr bits=none
+effects/std	effects std/crypto/chacha20.Block bits=none declared
+effects/std	effects std/crypto/chacha20.XorKeyStream bits=none declared
+effects/std	effects std/crypto/chacha20.XorKeyStreamAt bits=none declared
+effects/std	effects std/crypto/chacha20.initState bits=none
+effects/std	effects std/crypto/chacha20.le32 bits=none
+effects/std	effects std/crypto/chacha20.put32 bits=none
+effects/std	effects std/crypto/chacha20.qr bits=none
+effects/std	effects std/crypto/chacha20.rotl bits=none
+effects/std	effects std/crypto/chacha20.rounds bits=none
+effects/std	effects std/crypto/chacha20poly1305.Open bits=none declared
+effects/std	effects std/crypto/chacha20poly1305.OpenAt bits=none declared
+effects/std	effects std/crypto/chacha20poly1305.OpenAtInto bits=none declared
+effects/std	effects std/crypto/chacha20poly1305.Prepare bits=none declared
+effects/std	effects std/crypto/chacha20poly1305.Seal bits=none declared
+effects/std	effects std/crypto/chacha20poly1305.SealInto bits=none declared
+effects/std	effects std/crypto/chacha20poly1305.SealTo bits=none declared
+effects/std	effects std/crypto/chacha20poly1305.openErr bits=none
+effects/std	effects std/crypto/hkdf.Expand bits=none declared
+effects/std	effects std/crypto/hkdf.Extract bits=none declared
+effects/std	effects std/crypto/hmac.Sum256 bits=none declared
+effects/std	effects std/crypto/password.Argon2id bits=io, panic declared
+effects/std	effects std/crypto/password.Bcrypt bits=io, panic declared
+effects/std	effects std/crypto/password.NeedsRehash bits=none declared
+effects/std	effects std/crypto/password.Pbkdf2 bits=io, panic declared
+effects/std	effects std/crypto/password.Verify bits=none declared
+effects/std	effects std/crypto/password.argon2Ok bits=none
+effects/std	effects std/crypto/password.argon2idKey bits=none declared
+effects/std	effects std/crypto/password.b2compress bits=none
+effects/std	effects std/crypto/password.b2g bits=none
+effects/std	effects std/crypto/password.b2iv bits=none
+effects/std	effects std/crypto/password.b2sigma bits=none
+effects/std	effects std/crypto/password.b64 bits=none
+effects/std	effects std/crypto/password.b64char bits=none
+effects/std	effects std/crypto/password.bcryptDecode bits=none
+effects/std	effects std/crypto/password.bcryptEncode bits=none
+effects/std	effects std/crypto/password.bcryptHash bits=none declared
+effects/std	effects std/crypto/password.bcryptPwOk bits=none
+effects/std	effects std/crypto/password.bfEncrypt bits=none
+effects/std	effects std/crypto/password.bfExpand bits=none
+effects/std	effects std/crypto/password.bfInit bits=none
+effects/std	effects std/crypto/password.bfWord bits=none
+effects/std	effects std/crypto/password.bff bits=none
+effects/std	effects std/crypto/password.blake2b bits=none declared
+effects/std	effects std/crypto/password.blamka bits=none
+effects/std	effects std/crypto/password.cat2 bits=none
+effects/std	effects std/crypto/password.fillBlock bits=none
+effects/std	effects std/crypto/password.gb bits=none
+effects/std	effects std/crypto/password.hprime bits=none declared
+effects/std	effects std/crypto/password.le32 bits=none
+effects/std	effects std/crypto/password.lenPrefixed bits=none
+effects/std	effects std/crypto/password.nextAddresses bits=none
+effects/std	effects std/crypto/password.noStored bits=none
+effects/std	effects std/crypto/password.parseArgon2id bits=none
+effects/std	effects std/crypto/password.parseBcrypt bits=none
+effects/std	effects std/crypto/password.parsePbkdf2 bits=none
+effects/std	effects std/crypto/password.parseStored bits=none
+effects/std	effects std/crypto/password.pbkdf2Key bits=none declared
+effects/std	effects std/crypto/password.phcField bits=none
+effects/std	effects std/crypto/password.phcInt bits=none
+effects/std	effects std/crypto/password.pround bits=none
+effects/std	effects std/crypto/password.putBlock bits=none
+effects/std	effects std/crypto/password.rotr64 bits=none
+effects/std	effects std/crypto/password.unb64 bits=none
+effects/std	effects std/crypto/pem.Parse bits=none declared
+effects/std	effects std/crypto/pem.base64 bits=none
+effects/std	effects std/crypto/pem.between bits=none
+effects/std	effects std/crypto/pem.sixBits bits=none
+effects/std	effects std/crypto/pem.splitLines bits=none
+effects/std	effects std/crypto/pem.trim bits=none
+effects/std	effects std/crypto/poly1305.Sum bits=none declared
+effects/std	effects std/crypto/poly1305.SumAead bits=none declared
+effects/std	effects std/crypto/poly1305.absorb bits=none
+effects/std	effects std/crypto/poly1305.finish bits=none
+effects/std	effects std/crypto/poly1305.le32 bits=none
+effects/std	effects std/crypto/poly1305.put32 bits=none
+effects/std	effects std/crypto/poly1305.start bits=none
+effects/std	effects std/crypto/poly1305.tail bits=none
+effects/std	effects std/crypto/rsa.DecryptPremaster bits=none declared
+effects/std	effects std/crypto/rsa.NewPublic bits=none declared
+effects/std	effects std/crypto/rsa.ParsePKCS8 bits=none declared
+effects/std	effects std/crypto/rsa.Public bits=none declared
+effects/std	effects std/crypto/rsa.SignPKCS1v15 bits=none declared
+effects/std	effects std/crypto/rsa.SignPSS bits=none declared
+effects/std	effects std/crypto/rsa.Size bits=none declared
+effects/std	effects std/crypto/rsa.VerifyPSS bits=none declared
+effects/std	effects std/crypto/rsa.addMod bits=none
+effects/std	effects std/crypto/rsa.bnAddMul bits=none
+effects/std	effects std/crypto/rsa.bnBits bits=none
+effects/std	effects std/crypto/rsa.bnFromBytes bits=none
+effects/std	effects std/crypto/rsa.bnLess bits=none
+effects/std	effects std/crypto/rsa.bnToBytes bits=none
+effects/std	effects std/crypto/rsa.bnTrim bits=none
+effects/std	effects std/crypto/rsa.bw bits=none
+effects/std	effects std/crypto/rsa.condSub bits=none
+effects/std	effects std/crypto/rsa.crtPow bits=none
+effects/std	effects std/crypto/rsa.cy bits=none
+effects/std	effects std/crypto/rsa.digestPrefix bits=none
+effects/std	effects std/crypto/rsa.expMont bits=none
+effects/std	effects std/crypto/rsa.expPub bits=none
+effects/std	effects std/crypto/rsa.mgf1 bits=none
+effects/std	effects std/crypto/rsa.montMul bits=none
+effects/std	effects std/crypto/rsa.montMulS bits=none
+effects/std	effects std/crypto/rsa.montSqr bits=none
+effects/std	effects std/crypto/rsa.newMont bits=none
+effects/std	effects std/crypto/rsa.newPublic bits=none
+effects/std	effects std/crypto/rsa.noMont bits=none
+effects/std	effects std/crypto/rsa.noPublic bits=none
+effects/std	effects std/crypto/rsa.pssEncode bits=none
+effects/std	effects std/crypto/rsa.pssVerify bits=none
+effects/std	effects std/crypto/rsa.put bits=none
+effects/std	effects std/crypto/rsa.sameBytes bits=none
+effects/std	effects std/crypto/rsa.sameTail bits=none
+effects/std	effects std/crypto/rsa.sel bits=none
+effects/std	effects std/crypto/rsa.selS bits=none
+effects/std	effects std/crypto/rsa.subMod bits=none
+effects/std	effects std/crypto/rsa.tlv bits=none
+effects/std	effects std/crypto/rsa.toMont bits=none
+effects/std	effects std/crypto/rsa.zeros bits=none
+effects/std	effects std/crypto/sha256.New bits=none declared
+effects/std	effects std/crypto/sha256.Sum bits=none declared
+effects/std	effects std/crypto/sha256.Sum256 bits=none declared
+effects/std	effects std/crypto/sha256.Write bits=none declared
+effects/std	effects std/crypto/sha256.cat bits=none
+effects/std	effects std/crypto/sha256.compress bits=none
+effects/std	effects std/crypto/sha256.kPacked bits=none
+effects/std	effects std/crypto/sha256.load bits=none
+effects/std	effects std/crypto/sha256.rotr bits=none
+effects/std	effects std/crypto/sha256.sha256K bits=none
+effects/std	effects std/crypto/sha256.sumS bits=none
+effects/std	effects std/crypto/sha256.writeHw bits=none
+effects/std	effects std/crypto/sha256.writeS bits=none
+effects/std	effects std/crypto/x25519.Base bits=none declared
+effects/std	effects std/crypto/x25519.Shared bits=none declared
+effects/std	effects std/crypto/x25519.carry bits=none
+effects/std	effects std/crypto/x25519.carryTop bits=none
+effects/std	effects std/crypto/x25519.cswap bits=none
+effects/std	effects std/crypto/x25519.fadd bits=none
+effects/std	effects std/crypto/x25519.fmul bits=none
+effects/std	effects std/crypto/x25519.fmulS bits=none
+effects/std	effects std/crypto/x25519.fsqrn bits=none
+effects/std	effects std/crypto/x25519.fsub bits=none
+effects/std	effects std/crypto/x25519.invert bits=none
+effects/std	effects std/crypto/x25519.ladderStep bits=none
+effects/std	effects std/crypto/x25519.make0 bits=none
+effects/std	effects std/crypto/x25519.pack bits=none
+effects/std	effects std/crypto/x25519.unpack bits=none
+effects/std	effects std/env.Bool bits=panic declared
+effects/std	effects std/env.Format bits=none declared
+effects/std	effects std/env.Int bits=panic declared
+effects/std	effects std/env.IntOpt bits=panic declared
+effects/std	effects std/env.Load bits=io, panic declared
+effects/std	effects std/env.Parse bits=panic declared
+effects/std	effects std/env.Spec bits=none declared
+effects/std	effects std/env.Str bits=panic declared
+effects/std	effects std/env.StrOpt bits=panic declared
+effects/std	effects std/env.at bits=panic
+effects/std	effects std/env.declared bits=panic
+effects/std	effects std/env.head bits=none
+effects/std	effects std/env.inRange bits=none
+effects/std	effects std/env.intWant bits=none
+effects/std	effects std/env.lookup bits=none
+effects/std	effects std/env.putInt bits=none
+effects/std	effects std/env.putStr bits=none
+effects/std	effects std/env.quote bits=none
+effects/std	effects std/hash.Sha256 bits=none declared
+effects/std	effects std/hash/crc32.Sum bits=panic declared
+effects/std	effects std/hex.Format bits=none declared
+effects/std	effects std/hex.Parse bits=none declared
+effects/std	effects std/hex.nib bits=none
+effects/std	effects std/http/client.CookieValue bits=none declared
+effects/std	effects std/http/client.Header bits=none declared
+effects/std	effects std/http/client.Open bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.ParseProxy bits=none declared
+effects/std	effects std/http/client.Request bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.Send bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.Stream bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.badTarget bits=none
+effects/std	effects std/http/client.bodyOf bits=none
+effects/std	effects std/http/client.carried bits=none
+effects/std	effects std/http/client.catBytes bits=none
+effects/std	effects std/http/client.chunks bits=none
+effects/std	effects std/http/client.classify bits=none
+effects/std	effects std/http/client.classifyTrip bits=none
+effects/std	effects std/http/client.closeTop bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.colon bits=none
+effects/std	effects std/http/client.cookieLine bits=panic declared
+effects/std	effects std/http/client.cookieValueOk bits=none
+effects/std	effects std/http/client.cookiesOf bits=none
+effects/std	effects std/http/client.crlf2 bits=none
+effects/std	effects std/http/client.dead bits=none
+effects/std	effects std/http/client.dialAddr bits=none
+effects/std	effects std/http/client.digits bits=none
+effects/std	effects std/http/client.digits2 bits=none
+effects/std	effects std/http/client.endsChunked bits=none
+effects/std	effects std/http/client.feed bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.fieldOk bits=none
+effects/std	effects std/http/client.fieldsOf bits=none
+effects/std	effects std/http/client.firstHop bits=none
+effects/std	effects std/http/client.flagsOf bits=none
+effects/std	effects std/http/client.fold bits=none
+effects/std	effects std/http/client.getBytes bits=none
+effects/std	effects std/http/client.h2Block bits=none
+effects/std	effects std/http/client.h2Chunk bits=none
+effects/std	effects std/http/client.h2End bits=none
+effects/std	effects std/http/client.h2Fold bits=none
+effects/std	effects std/http/client.h2Frame bits=none
+effects/std	effects std/http/client.h2Frames bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.h2Get bits=none
+effects/std	effects std/http/client.h2Index bits=none
+effects/std	effects std/http/client.h2On bits=none
+effects/std	effects std/http/client.h2Piece bits=none
+effects/std	effects std/http/client.h2Poll bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.h2Send bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.h2Set bits=none
+effects/std	effects std/http/client.h2Shut bits=none
+effects/std	effects std/http/client.h2SkipSp bits=none
+effects/std	effects std/http/client.handshakeAt bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.headOf bits=none
+effects/std	effects std/http/client.headOf2 bits=none
+effects/std	effects std/http/client.hexDigit bits=none
+effects/std	effects std/http/client.hexOf bits=none
+effects/std	effects std/http/client.hexOf2 bits=none
+effects/std	effects std/http/client.hostHeader bits=none
+effects/std	effects std/http/client.isRedirect bits=none
+effects/std	effects std/http/client.kindOf bits=none
+effects/std	effects std/http/client.lineEnd bits=none
+effects/std	effects std/http/client.lineEnd2 bits=none
+effects/std	effects std/http/client.linkPoll bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.linkSend bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.linkTrip bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.lit bits=none
+effects/std	effects std/http/client.location bits=none
+effects/std	effects std/http/client.lower bits=none
+effects/std	effects std/http/client.lowerStr bits=none
+effects/std	effects std/http/client.newBody bits=none
+effects/std	effects std/http/client.newLink bits=none
+effects/std	effects std/http/client.newScan bits=none
+effects/std	effects std/http/client.nilStr bits=none
+effects/std	effects std/http/client.noErr bits=none
+effects/std	effects std/http/client.noResponse bits=none
+effects/std	effects std/http/client.once bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.openOn bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.origin bits=none
+effects/std	effects std/http/client.outgoingOf bits=none
+effects/std	effects std/http/client.params bits=io declared
+effects/std	effects std/http/client.parseTarget bits=none
+effects/std	effects std/http/client.policyOf bits=none
+effects/std	effects std/http/client.portOf bits=none
+effects/std	effects std/http/client.prefixFold bits=none
+effects/std	effects std/http/client.putApp bits=none
+effects/std	effects std/http/client.putBytes bits=none
+effects/std	effects std/http/client.putConn bits=panic
+effects/std	effects std/http/client.rawPoll bits=block, io, nondet declared
+effects/std	effects std/http/client.readBody bits=none
+effects/std	effects std/http/client.recordAt bits=none
+effects/std	effects std/http/client.refusedStatus bits=none
+effects/std	effects std/http/client.requestBytes bits=panic
+effects/std	effects std/http/client.requestTarget bits=none
+effects/std	effects std/http/client.resolve bits=panic declared
+effects/std	effects std/http/client.resolveLocation bits=none
+effects/std	effects std/http/client.sameOrigin bits=none
+effects/std	effects std/http/client.scan bits=none
+effects/std	effects std/http/client.seal bits=panic declared
+effects/std	effects std/http/client.sendAt bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.setFlag bits=none
+effects/std	effects std/http/client.settled bits=none
+effects/std	effects std/http/client.setupLink bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.skipWs bits=none
+effects/std	effects std/http/client.slicePiece bits=none
+effects/std	effects std/http/client.slotOf bits=none
+effects/std	effects std/http/client.step bits=none
+effects/std	effects std/http/client.streamLink bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.streamOnce bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.sub bits=none
+effects/std	effects std/http/client.tailOf bits=none
+effects/std	effects std/http/client.tailOf2 bits=none
+effects/std	effects std/http/client.tchar bits=none
+effects/std	effects std/http/client.textOf bits=none
+effects/std	effects std/http/client.tlsPoll bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.tokenOk bits=none
+effects/std	effects std/http/client.topLayer bits=none
+effects/std	effects std/http/client.trimWs bits=none
+effects/std	effects std/http/client.tripSend bits=block, io, panic, nondet declared
+effects/std	effects std/http/client.uriHost bits=none
+effects/std	effects std/http/client.viaOf bits=none
+effects/std	effects std/http/client.view bits=none
+effects/std	effects std/http/client.withProxyAuth bits=none
+effects/std	effects std/http/client.wrap bits=none
+effects/std	effects std/http/server.Authorization bits=none declared
+effects/std	effects std/http/server.Cookie bits=none declared
+effects/std	effects std/http/server.Delayed bits=none declared
+effects/std	effects std/http/server.Form bits=none declared
+effects/std	effects std/http/server.FormatEvent bits=panic declared
+effects/std	effects std/http/server.Header bits=none declared
+effects/std	effects std/http/server.HeaderList bits=none declared
+effects/std	effects std/http/server.Json bits=none declared
+effects/std	effects std/http/server.JsonDoc bits=none declared
+effects/std	effects std/http/server.Ledger bits=nondet declared
+effects/std	effects std/http/server.Merge bits=none declared
+effects/std	effects std/http/server.Mount bits=none declared
+effects/std	effects std/http/server.Multipart bits=none declared
+effects/std	effects std/http/server.NewTable bits=none declared
+effects/std	effects std/http/server.Param bits=none declared
+effects/std	effects std/http/server.Query bits=none declared
+effects/std	effects std/http/server.Serve bits=block, io, panic, nondet declared
+effects/std	effects std/http/server.ServeConn bits=block, io, panic, nondet declared
+effects/std	effects std/http/server.Static bits=panic declared
+effects/std	effects std/http/server.Status bits=none declared
+effects/std	effects std/http/server.Text bits=none declared
+effects/std	effects std/http/server.WithHeader bits=none declared
+effects/std	effects std/http/server.accepts bits=none
+effects/std	effects std/http/server.acceptsGzip bits=none
+effects/std	effects std/http/server.allowOf bits=none
+effects/std	effects std/http/server.alpnOf bits=none
+effects/std	effects std/http/server.armSend bits=block, io
+effects/std	effects std/http/server.attrOk bits=none
+effects/std	effects std/http/server.badField bits=none
+effects/std	effects std/http/server.bodyHead bits=panic
+effects/std	effects std/http/server.boundaryOk bits=none
+effects/std	effects std/http/server.cacheLine bits=none
+effects/std	effects std/http/server.cacheValue bits=none
+effects/std	effects std/http/server.carryIn bits=block, io, panic
+effects/std	effects std/http/server.carryOut bits=block, io, panic
+effects/std	effects std/http/server.ceilNeed bits=block, io
+effects/std	effects std/http/server.chain bits=block, io, nondet
+effects/std	effects std/http/server.chainAt bits=block, io, nondet
+effects/std	effects std/http/server.checkArgs bits=panic
+effects/std	effects std/http/server.checkField bits=panic
+effects/std	effects std/http/server.chunkDone bits=none
+effects/std	effects std/http/server.chunkEnd bits=none
+effects/std	effects std/http/server.chunkExt bits=none
+effects/std	effects std/http/server.chunkOf bits=none
+effects/std	effects std/http/server.chunkedEnd bits=panic
+effects/std	effects std/http/server.civilOf bits=none
+effects/std	effects std/http/server.closeFds bits=block, io
+effects/std	effects std/http/server.closeTail bits=block, io
+effects/std	effects std/http/server.compressible bits=none
+effects/std	effects std/http/server.condOf bits=none
+effects/std	effects std/http/server.contentEnd bits=none
+effects/std	effects std/http/server.cookieIn bits=none
+effects/std	effects std/http/server.cookieLine bits=panic
+effects/std	effects std/http/server.cookieLineIn bits=panic
+effects/std	effects std/http/server.cookieOk bits=none
+effects/std	effects std/http/server.credName bits=none
+effects/std	effects std/http/server.crlfAt bits=none
+effects/std	effects std/http/server.dateInto bits=none
+effects/std	effects std/http/server.dateOf bits=none
+effects/std	effects std/http/server.daysOf bits=none
+effects/std	effects std/http/server.delimAt bits=none
+effects/std	effects std/http/server.digits bits=none
+effects/std	effects std/http/server.dispatch bits=block, io, nondet declared
+effects/std	effects std/http/server.drainBody bits=none
+effects/std	effects std/http/server.eqFold bits=none
+effects/std	effects std/http/server.etagOf bits=none
+effects/std	effects std/http/server.eventBad bits=none
+effects/std	effects std/http/server.fieldByte bits=none
+effects/std	effects std/http/server.fieldLine bits=panic
+effects/std	effects std/http/server.fieldLineOk bits=none
+effects/std	effects std/http/server.fieldOk bits=none
+effects/std	effects std/http/server.findIn bits=none
+effects/std	effects std/http/server.findSlow bits=none
+effects/std	effects std/http/server.firstByte bits=none
+effects/std	effects std/http/server.fr bits=none
+effects/std	effects std/http/server.frameAt bits=panic
+effects/std	effects std/http/server.freeLim bits=none
+effects/std	effects std/http/server.freshValue bits=none
+effects/std	effects std/http/server.growLen bits=none
+effects/std	effects std/http/server.gzFeed bits=panic
+effects/std	effects std/http/server.gzLevel bits=panic
+effects/std	effects std/http/server.gzSize bits=none
+effects/std	effects std/http/server.gzWants bits=none
+effects/std	effects std/http/server.h2AddSeg bits=none
+effects/std	effects std/http/server.h2Alloc bits=none
+effects/std	effects std/http/server.h2Anchor bits=io
+effects/std	effects std/http/server.h2ArmSend bits=block, io
+effects/std	effects std/http/server.h2Block bits=none
+effects/std	effects std/http/server.h2Block2 bits=block, io, panic
+effects/std	effects std/http/server.h2Bye bits=block, io
+effects/std	effects std/http/server.h2CacheForm bits=none
+effects/std	effects std/http/server.h2Cancel bits=block, io
+effects/std	effects std/http/server.h2Cap bits=none
+effects/std	effects std/http/server.h2Cat bits=none
+effects/std	effects std/http/server.h2Check bits=panic
+effects/std	effects std/http/server.h2Child bits=block, io, panic, nondet
+effects/std	effects std/http/server.h2Commit bits=block, io, nondet
+effects/std	effects std/http/server.h2ConnErr bits=none
+effects/std	effects std/http/server.h2Cookies bits=none
+effects/std	effects std/http/server.h2Crlf bits=none
+effects/std	effects std/http/server.h2Ctl bits=block, io
+effects/std	effects std/http/server.h2DStr bits=none
+effects/std	effects std/http/server.h2Data bits=block, io, panic
+effects/std	effects std/http/server.h2Dead bits=block, io
+effects/std	effects std/http/server.h2Dequeue bits=none
+effects/std	effects std/http/server.h2Died bits=block, io
+effects/std	effects std/http/server.h2Direct bits=block, io, panic, nondet
+effects/std	effects std/http/server.h2DirectOut bits=io, panic
+effects/std	effects std/http/server.h2Done bits=none
+effects/std	effects std/http/server.h2Drain bits=block, io
+effects/std	effects std/http/server.h2DropName bits=none
+effects/std	effects std/http/server.h2DropStore bits=none
+effects/std	effects std/http/server.h2Empty bits=block, panic
+effects/std	effects std/http/server.h2EncAdd bits=none
+effects/std	effects std/http/server.h2EncBump bits=none
+effects/std	effects std/http/server.h2EncConst bits=none
+effects/std	effects std/http/server.h2EncDecide bits=none
+effects/std	effects std/http/server.h2EncEvict bits=none
+effects/std	effects std/http/server.h2EncField bits=none
+effects/std	effects std/http/server.h2EncMemo bits=none
+effects/std	effects std/http/server.h2EncNameLen bits=none
+effects/std	effects std/http/server.h2EncPeer bits=none
+effects/std	effects std/http/server.h2EncPlain bits=none
+effects/std	effects std/http/server.h2EncPop bits=none
+effects/std	effects std/http/server.h2EncPut bits=none
+effects/std	effects std/http/server.h2EncSlot bits=none
+effects/std	effects std/http/server.h2EncValid bits=none
+effects/std	effects std/http/server.h2Enqueue bits=block, io
+effects/std	effects std/http/server.h2Eq bits=none
+effects/std	effects std/http/server.h2EqB bits=none
+effects/std	effects std/http/server.h2Feed bits=block, io, panic
+effects/std	effects std/http/server.h2Fill bits=none
+effects/std	effects std/http/server.h2Fin bits=io
+effects/std	effects std/http/server.h2Find bits=none
+effects/std	effects std/http/server.h2Finish bits=block, panic
+effects/std	effects std/http/server.h2FinishTab bits=block, panic
+effects/std	effects std/http/server.h2First bits=block, io, nondet declared
+effects/std	effects std/http/server.h2FlushAll bits=block, io, nondet
+effects/std	effects std/http/server.h2FlushSlot bits=block, io, nondet
+effects/std	effects std/http/server.h2Frame bits=block, io, panic
+effects/std	effects std/http/server.h2FromBlob bits=block, panic
+effects/std	effects std/http/server.h2Fuse bits=block, panic
+effects/std	effects std/http/server.h2Fuse2 bits=block, panic
+effects/std	effects std/http/server.h2FuseIn bits=block, panic
+effects/std	effects std/http/server.h2GRef bits=block, io, nondet
+effects/std	effects std/http/server.h2HbCopy bits=none
+effects/std	effects std/http/server.h2Head bits=io, panic
+effects/std	effects std/http/server.h2HeadCl bits=none
+effects/std	effects std/http/server.h2HeadD bits=io, panic
+effects/std	effects std/http/server.h2HeadLen bits=none
+effects/std	effects std/http/server.h2HeadOk bits=block, panic
+effects/std	effects std/http/server.h2Headers bits=block, io, panic
+effects/std	effects std/http/server.h2Idle bits=block, io
+effects/std	effects std/http/server.h2Init bits=none
+effects/std	effects std/http/server.h2Is bits=none
+effects/std	effects std/http/server.h2IsFin bits=none
+effects/std	effects std/http/server.h2IsM bits=none
+effects/std	effects std/http/server.h2Join bits=none
+effects/std	effects std/http/server.h2Keep bits=none
+effects/std	effects std/http/server.h2Kind bits=none
+effects/std	effects std/http/server.h2Ld bits=none
+effects/std	effects std/http/server.h2LengthOk bits=none
+effects/std	effects std/http/server.h2Lim bits=none
+effects/std	effects std/http/server.h2Line bits=none
+effects/std	effects std/http/server.h2Lit bits=none
+effects/std	effects std/http/server.h2LitAt bits=none
+effects/std	effects std/http/server.h2MemoAdd bits=block, panic
+effects/std	effects std/http/server.h2MemoHash bits=none
+effects/std	effects std/http/server.h2MemoHit bits=none
+effects/std	effects std/http/server.h2MemoNext bits=none
+effects/std	effects std/http/server.h2MemoPin bits=none
+effects/std	effects std/http/server.h2MemoRoom bits=none
+effects/std	effects std/http/server.h2MemoSeenAdd bits=none
+effects/std	effects std/http/server.h2MemoSeenKey bits=none
+effects/std	effects std/http/server.h2MemoSlot bits=none
+effects/std	effects std/http/server.h2NextLine bits=none
+effects/std	effects std/http/server.h2OvCut bits=none
+effects/std	effects std/http/server.h2OvDrop bits=block, io
+effects/std	effects std/http/server.h2OvFill bits=none
+effects/std	effects std/http/server.h2Plain bits=io
+effects/std	effects std/http/server.h2PlainD bits=io
+effects/std	effects std/http/server.h2Pop bits=none
+effects/std	effects std/http/server.h2PostData bits=block, io
+effects/std	effects std/http/server.h2PreState bits=none
+effects/std	effects std/http/server.h2PrefaceAt bits=none
+effects/std	effects std/http/server.h2PriLine bits=none
+effects/std	effects std/http/server.h2PutReq bits=block, io
+effects/std	effects std/http/server.h2RdInt bits=none
+effects/std	effects std/http/server.h2RdyCompact bits=none
+effects/std	effects std/http/server.h2Ready bits=none
+effects/std	effects std/http/server.h2RefStale bits=block, io
+effects/std	effects std/http/server.h2Reject bits=block, io
+effects/std	effects std/http/server.h2Release bits=io
+effects/std	effects std/http/server.h2ReqLine bits=none
+effects/std	effects std/http/server.h2Reserve bits=none
+effects/std	effects std/http/server.h2Rest bits=none
+effects/std	effects std/http/server.h2Rewrite bits=block, io
+effects/std	effects std/http/server.h2Room bits=none
+effects/std	effects std/http/server.h2Rst bits=block, io
+effects/std	effects std/http/server.h2RstAt bits=block, io
+effects/std	effects std/http/server.h2RwBuf bits=none
+effects/std	effects std/http/server.h2RwHit bits=none
+effects/std	effects std/http/server.h2RwMiss bits=none
+effects/std	effects std/http/server.h2RwOk bits=none
+effects/std	effects std/http/server.h2SeatBack bits=io
+effects/std	effects std/http/server.h2Seg bits=none
+effects/std	effects std/http/server.h2Self bits=none
+effects/std	effects std/http/server.h2Send bits=block, io, nondet
+effects/std	effects std/http/server.h2SendRec bits=block, io
+effects/std	effects std/http/server.h2Settings bits=block, io
+effects/std	effects std/http/server.h2Settings0 bits=none
+effects/std	effects std/http/server.h2Sigs bits=block, io, nondet
+effects/std	effects std/http/server.h2SlotBytes bits=none
+effects/std	effects std/http/server.h2SlotsTo bits=none
+effects/std	effects std/http/server.h2St bits=none
+effects/std	effects std/http/server.h2Stall bits=block, io
+effects/std	effects std/http/server.h2Start bits=block, io, nondet
+effects/std	effects std/http/server.h2StreamErr bits=block, io
+effects/std	effects std/http/server.h2Tab bits=none
+effects/std	effects std/http/server.h2Take bits=none
+effects/std	effects std/http/server.h2TakeKind bits=none
+effects/std	effects std/http/server.h2TblUpd bits=none
+effects/std	effects std/http/server.h2ToReset bits=none
+effects/std	effects std/http/server.h2TooBig bits=block, io, panic
+effects/std	effects std/http/server.h2Unpin bits=block, io
+effects/std	effects std/http/server.h2UpdLen bits=none
+effects/std	effects std/http/server.h2UpdOne bits=none
+effects/std	effects std/http/server.h2UpdWrite bits=none
+effects/std	effects std/http/server.h2Valid bits=io
+effects/std	effects std/http/server.h2ValidD bits=io
+effects/std	effects std/http/server.h2ValueOkM bits=none
+effects/std	effects std/http/server.h2W bits=none
+effects/std	effects std/http/server.h2Wait bits=block, io
+effects/std	effects std/http/server.h2WinOf bits=none
+effects/std	effects std/http/server.h2Window bits=block, io
+effects/std	effects std/http/server.h2Wm bits=none
+effects/std	effects std/http/server.h2WmFrom bits=none
+effects/std	effects std/http/server.h2WmInto bits=none
+effects/std	effects std/http/server.h2WqCompact bits=none
+effects/std	effects std/http/server.h2Wr bits=none
+effects/std	effects std/http/server.h2WrInt bits=none
+effects/std	effects std/http/server.h2Zeros bits=none
+effects/std	effects std/http/server.h2oBlk bits=block, io
+effects/std	effects std/http/server.h2oHead bits=none
+effects/std	effects std/http/server.h2oPv bits=none
+effects/std	effects std/http/server.h2oRoom bits=none
+effects/std	effects std/http/server.h2oSig bits=block, io
+effects/std	effects std/http/server.h2oSpill bits=none
+effects/std	effects std/http/server.h2oUpd bits=none
+effects/std	effects std/http/server.haltBy bits=io
+effects/std	effects std/http/server.haltFds bits=block, io
+effects/std	effects std/http/server.handled bits=block, io, nondet
+effects/std	effects std/http/server.hasToken bits=none
+effects/std	effects std/http/server.headerOf bits=none
+effects/std	effects std/http/server.hexInto bits=none
+effects/std	effects std/http/server.hexOf bits=none
+effects/std	effects std/http/server.hexVal bits=none
+effects/std	effects std/http/server.hi32 bits=none
+effects/std	effects std/http/server.hostCheck bits=panic
+effects/std	effects std/http/server.hostFull bits=none
+effects/std	effects std/http/server.httpDate bits=none
+effects/std	effects std/http/server.imax bits=none
+effects/std	effects std/http/server.imin bits=none
+effects/std	effects std/http/server.indexIn bits=none
+effects/std	effects std/http/server.isDay bits=none
+effects/std	effects std/http/server.isLit bits=none
+effects/std	effects std/http/server.isMedia bits=none
+effects/std	effects std/http/server.isSeg bits=none
+effects/std	effects std/http/server.ixGet bits=none
+effects/std	effects std/http/server.ixGetM bits=none
+effects/std	effects std/http/server.joined bits=none
+effects/std	effects std/http/server.lineClean bits=none
+effects/std	effects std/http/server.lineEnd bits=panic
+effects/std	effects std/http/server.linger bits=block, io
+effects/std	effects std/http/server.lingerHalf bits=block, io
+effects/std	effects std/http/server.lo32 bits=none
+effects/std	effects std/http/server.lower bits=none
+effects/std	effects std/http/server.lowerName bits=none
+effects/std	effects std/http/server.matchKind bits=none
+effects/std	effects std/http/server.mimeOf bits=none
+effects/std	effects std/http/server.monthNames bits=none
+effects/std	effects std/http/server.monthOf bits=none
+effects/std	effects std/http/server.moreSpecific bits=none
+effects/std	effects std/http/server.multipartOf bits=none
+effects/std	effects std/http/server.noHead bits=block, panic
+effects/std	effects std/http/server.nowSec bits=block, io
+effects/std	effects std/http/server.otherForm bits=block, panic
+effects/std	effects std/http/server.overRow bits=panic
+effects/std	effects std/http/server.pad bits=none
+effects/std	effects std/http/server.pairOf bits=none
+effects/std	effects std/http/server.paramOf bits=none
+effects/std	effects std/http/server.parseDate bits=none
+effects/std	effects std/http/server.pendLim bits=none
+effects/std	effects std/http/server.policed bits=none
+effects/std	effects std/http/server.put2 bits=none
+effects/std	effects std/http/server.putAt bits=none
+effects/std	effects std/http/server.putFused bits=block, io, nondet
+effects/std	effects std/http/server.putHead bits=panic
+effects/std	effects std/http/server.putTimed bits=block, io, nondet
+effects/std	effects std/http/server.qOf bits=none
+effects/std	effects std/http/server.quotedEnd bits=none
+effects/std	effects std/http/server.rdlOff bits=block, io
+effects/std	effects std/http/server.recInfo bits=none
+effects/std	effects std/http/server.recTag bits=none
+effects/std	effects std/http/server.regChar bits=none
+effects/std	effects std/http/server.request bits=block, panic
+effects/std	effects std/http/server.respHead bits=io, panic
+effects/std	effects std/http/server.routeHash bits=none
+effects/std	effects std/http/server.rowLim bits=none
+effects/std	effects std/http/server.rowMax bits=none
+effects/std	effects std/http/server.rowMin bits=none
+effects/std	effects std/http/server.secH2 bits=none
+effects/std	effects std/http/server.segEnd bits=none
+effects/std	effects std/http/server.segEq bits=none
+effects/std	effects std/http/server.segHash bits=none
+effects/std	effects std/http/server.segKind bits=none
+effects/std	effects std/http/server.sendArmed bits=block, io
+effects/std	effects std/http/server.sendCounted bits=none
+effects/std	effects std/http/server.sendFused bits=block, io, nondet
+effects/std	effects std/http/server.sendGather bits=block, io, nondet
+effects/std	effects std/http/server.sendRec bits=block, io, nondet
+effects/std	effects std/http/server.sendTimed bits=block, io, nondet
+effects/std	effects std/http/server.sendUnder bits=block, io, nondet
+effects/std	effects std/http/server.serveBoth bits=block, io, panic, nondet
+effects/std	effects std/http/server.serveBuf bits=block, io, panic, nondet
+effects/std	effects std/http/server.serveBuf$z1 bits=block, io, panic, nondet
+effects/std	effects std/http/server.serveConnAny bits=block, io, panic, nondet
+effects/std	effects std/http/server.serveCore bits=block, io, panic, nondet
+effects/std	effects std/http/server.serveCore$z7 bits=block, io, panic, nondet
+effects/std	effects std/http/server.serveH2 bits=block, io, panic, nondet
+effects/std	effects std/http/server.serveOne bits=block, io, panic, nondet
+effects/std	effects std/http/server.sharedValue bits=none
+effects/std	effects std/http/server.singleField bits=none
+effects/std	effects std/http/server.skipOWS bits=none
+effects/std	effects std/http/server.startsDash bits=none
+effects/std	effects std/http/server.statUnder bits=io, nondet
+effects/std	effects std/http/server.staticCode bits=none
+effects/std	effects std/http/server.staticGet bits=block, io, nondet
+effects/std	effects std/http/server.staticIndex bits=none
+effects/std	effects std/http/server.staticOf bits=block, io
+effects/std	effects std/http/server.staticOpen bits=block, io, nondet
+effects/std	effects std/http/server.staticPath bits=none
+effects/std	effects std/http/server.statusLine bits=none
+effects/std	effects std/http/server.stopDied bits=panic
+effects/std	effects std/http/server.storedPolicy bits=none
+effects/std	effects std/http/server.swAny2 bits=none
+effects/std	effects std/http/server.tagIn bits=none
+effects/std	effects std/http/server.tchar bits=none
+effects/std	effects std/http/server.teAdd bits=none
+effects/std	effects std/http/server.teErr bits=none
+effects/std	effects std/http/server.termOf bits=none
+effects/std	effects std/http/server.tokenRun bits=none
+effects/std	effects std/http/server.treeChild bits=none
+effects/std	effects std/http/server.trimOWS bits=none
+effects/std	effects std/http/server.tspecial bits=none
+effects/std	effects std/http/server.unchunk bits=panic
+effects/std	effects std/http/server.unchunkFeed bits=panic
+effects/std	effects std/http/server.unrouted bits=block, io, nondet
+effects/std	effects std/http/server.valueOk bits=none
+effects/std	effects std/http/server.versionErr bits=none
+effects/std	effects std/http/server.waitHalt bits=block, io
+effects/std	effects std/http/server.waitUnits bits=none
+effects/std	effects std/http/server.walk bits=none
+effects/std	effects std/http/server.wire bits=panic
+effects/std	effects std/http/server.withCache bits=none
+effects/std	effects std/http/server.withContinue bits=none
+effects/std	effects std/http/server.withError bits=io, panic
+effects/std	effects std/http/server.year850 bits=none
+effects/std	effects std/http/server.yearOf bits=none
+effects/std	effects std/http/server.zeroQ bits=none
+effects/std	effects std/internal/aead.ChaChaOpenAt bits=none declared
+effects/std	effects std/internal/aead.ChaChaOpenAtInto bits=none declared
+effects/std	effects std/internal/aead.ChaChaPrepare bits=none declared
+effects/std	effects std/internal/aead.ChaChaSealInto bits=none declared
+effects/std	effects std/internal/aead.ChaChaSealTo bits=none declared
+effects/std	effects std/internal/aead.GcmAvailable bits=none declared
+effects/std	effects std/internal/aead.GcmOpenAt bits=none declared
+effects/std	effects std/internal/aead.GcmOpenAtInto bits=none declared
+effects/std	effects std/internal/aead.GcmPrepare bits=none declared
+effects/std	effects std/internal/aead.GcmSealInto bits=none declared
+effects/std	effects std/internal/aead.GcmSealTo bits=none declared
+effects/std	effects std/internal/aead.ctTail bits=none
+effects/std	effects std/internal/aead.newState bits=none
+effects/std	effects std/internal/aead.polyKey bits=none
+effects/std	effects std/internal/aead.putEdge bits=none
+effects/std	effects std/internal/aead.zeros bits=none
+effects/std	effects std/internal/bigint.Add bits=none
+effects/std	effects std/internal/bigint.BitLen bits=none
+effects/std	effects std/internal/bigint.Cmp bits=none
+effects/std	effects std/internal/bigint.DivSmall bits=none
+effects/std	effects std/internal/bigint.Mul bits=none
+effects/std	effects std/internal/bigint.MulAdd bits=none
+effects/std	effects std/internal/bigint.Odd bits=none
+effects/std	effects std/internal/bigint.Set bits=none
+effects/std	effects std/internal/bigint.SetInt bits=none
+effects/std	effects std/internal/bigint.Shl bits=none
+effects/std	effects std/internal/bigint.Shr bits=none
+effects/std	effects std/internal/bigint.Sub bits=none
+effects/std	effects std/internal/bigint.Top bits=none
+effects/std	effects std/internal/bigint.bitLen bits=none
+effects/std	effects std/internal/bless.Bytes bits=none
+effects/std	effects std/internal/bless.Int bits=none
+effects/std	effects std/internal/cbcrec.MacSize bits=none
+effects/std	effects std/internal/cbcrec.New bits=none declared
+effects/std	effects std/internal/cbcrec.Open bits=none declared
+effects/std	effects std/internal/cbcrec.OpenEtm bits=none declared
+effects/std	effects std/internal/cbcrec.Seal bits=none declared
+effects/std	effects std/internal/cbcrec.SealEtm bits=none declared
+effects/std	effects std/internal/cbcrec.blockOf bits=none
+effects/std	effects std/internal/cbcrec.bytesOf bits=none
+effects/std	effects std/internal/cbcrec.cat bits=none
+effects/std	effects std/internal/cbcrec.eqMask bits=none
+effects/std	effects std/internal/cbcrec.head bits=none
+effects/std	effects std/internal/cbcrec.header bits=none
+effects/std	effects std/internal/cbcrec.hmacPub bits=none
+effects/std	effects std/internal/cbcrec.initOf bits=none
+effects/std	effects std/internal/cbcrec.leMask bits=none
+effects/std	effects std/internal/cbcrec.ltMask bits=none
+effects/std	effects std/internal/cbcrec.macCt bits=none
+effects/std	effects std/internal/cbcrec.pads bits=none
+effects/std	effects std/internal/cbcrec.rotr bits=none
+effects/std	effects std/internal/cbcrec.sha256Block bits=none
+effects/std	effects std/internal/cbcrec.sha256Bytes bits=none
+effects/std	effects std/internal/cbcrec.sha256Init bits=none
+effects/std	effects std/internal/cbcrec.sha256K bits=none
+effects/std	effects std/internal/cbcrec.sum3 bits=none
+effects/std	effects std/internal/cbcrec.tail bits=none
+effects/std	effects std/internal/conn.Again bits=block, io
+effects/std	effects std/internal/conn.BoundAddr bits=io
+effects/std	effects std/internal/conn.CheckArgs bits=panic
+effects/std	effects std/internal/conn.CloseFd bits=block, io
+effects/std	effects std/internal/conn.DieStop bits=panic
+effects/std	effects std/internal/conn.ErrOf bits=nondet
+effects/std	effects std/internal/conn.Family bits=none
+effects/std	effects std/internal/conn.Give bits=none
+effects/std	effects std/internal/conn.ListenFd bits=io
+effects/std	effects std/internal/conn.Serve bits=block, io, panic, nondet
+effects/std	effects std/internal/conn.Serve$z1 bits=block, io, panic, nondet
+effects/std	effects std/internal/conn.ServeSec bits=block, io, panic, nondet
+effects/std	effects std/internal/conn.ServeSec$z1 bits=block, io, panic, nondet
+effects/std	effects std/internal/conn.V6onlyOf bits=io
+effects/std	effects std/internal/conn.WaitCounts bits=nondet
+effects/std	effects std/internal/conn.WaitErr bits=nondet
+effects/std	effects std/internal/conn.acceptDiag bits=none
+effects/std	effects std/internal/conn.backlogArg bits=panic
+effects/std	effects std/internal/conn.backlogPlace bits=block, io, nondet
+effects/std	effects std/internal/conn.boxAvail bits=nondet
+effects/std	effects std/internal/conn.boxSplit bits=none
+effects/std	effects std/internal/conn.closeGently bits=block, io, nondet
+effects/std	effects std/internal/conn.drainArg bits=panic
+effects/std	effects std/internal/conn.drainFd bits=block, io, nondet
+effects/std	effects std/internal/conn.drainWait bits=block, io
+effects/std	effects std/internal/conn.dying bits=block, nondet
+effects/std	effects std/internal/conn.kernelConn bits=io, nondet
+effects/std	effects std/internal/conn.loopCode bits=none
+effects/std	effects std/internal/conn.loopsCheck bits=block, io, nondet
+effects/std	effects std/internal/conn.loopsDiag bits=none
+effects/std	effects std/internal/conn.lsnAdd bits=block, io
+effects/std	effects std/internal/conn.lsnCount bits=nondet
+effects/std	effects std/internal/conn.mibUp bits=none
+effects/std	effects std/internal/conn.peerGone bits=io
+effects/std	effects std/internal/conn.regionArg bits=panic
+effects/std	effects std/internal/conn.serveDone bits=block, io, nondet
+effects/std	effects std/internal/conn.serveOn bits=block, io, nondet
+effects/std	effects std/internal/conn.serveOnSec bits=block, io, nondet
+effects/std	effects std/internal/conn.servePlan bits=block, io, nondet
+effects/std	effects std/internal/conn.served bits=block, panic, nondet
+effects/std	effects std/internal/conn.servedNone bits=block, io, nondet
+effects/std	effects std/internal/conn.slotBytes bits=none
+effects/std	effects std/internal/conn.sndBound bits=io, nondet
+effects/std	effects std/internal/conn.somaxconn bits=io, nondet
+effects/std	effects std/internal/conn.stopTask bits=block, io, nondet
+effects/std	effects std/internal/cover.Br bits=none
+effects/std	effects std/internal/cover.Br1 bits=none
+effects/std	effects std/internal/cover.Got bits=none
+effects/std	effects std/internal/cover.Hit bits=none
+effects/std	effects std/internal/cover.N bits=none
+effects/std	effects std/internal/cover.On bits=none
+effects/std	effects std/internal/cover.Sel bits=none
+effects/std	effects std/internal/cover.Start bits=io declared
+effects/std	effects std/internal/cover.StartTest bits=io declared
+effects/std	effects std/internal/cover.decimal bits=none
+effects/std	effects std/internal/cover.open bits=io declared
+effects/std	effects std/internal/crc32.Update bits=panic
+effects/std	effects std/internal/crc32.table bits=none
+effects/std	effects std/internal/crc32.tables8 bits=none
+effects/std	effects std/internal/deflate.Begin bits=panic
+effects/std	effects std/internal/deflate.EncodeHistory bits=panic
+effects/std	effects std/internal/deflate.EncodeWith bits=panic
+effects/std	effects std/internal/deflate.End bits=panic
+effects/std	effects std/internal/deflate.Feed bits=panic
+effects/std	effects std/internal/deflate.HistoryStats bits=none
+effects/std	effects std/internal/deflate.NewWork bits=panic
+effects/std	effects std/internal/deflate.align bits=panic
+effects/std	effects std/internal/deflate.bump bits=none
+effects/std	effects std/internal/deflate.canon bits=none
+effects/std	effects std/internal/deflate.drain bits=none
+effects/std	effects std/internal/deflate.encode bits=panic
+effects/std	effects std/internal/deflate.encodeIn bits=panic
+effects/std	effects std/internal/deflate.entropy bits=none
+effects/std	effects std/internal/deflate.fit bits=panic
+effects/std	effects std/internal/deflate.flush bits=panic
+effects/std	effects std/internal/deflate.flushRep bits=none
+effects/std	effects std/internal/deflate.flushZero bits=none
+effects/std	effects std/internal/deflate.freqs bits=none
+effects/std	effects std/internal/deflate.greedy bits=panic
+effects/std	effects std/internal/deflate.gzHead bits=none
+effects/std	effects std/internal/deflate.hashBits bits=none
+effects/std	effects std/internal/deflate.hput bits=none
+effects/std	effects std/internal/deflate.insert bits=panic
+effects/std	effects std/internal/deflate.keep bits=panic
+effects/std	effects std/internal/deflate.lazy bits=panic
+effects/std	effects std/internal/deflate.lengths bits=none
+effects/std	effects std/internal/deflate.lg16 bits=none
+effects/std	effects std/internal/deflate.longest bits=panic
+effects/std	effects std/internal/deflate.matchCode bits=none
+effects/std	effects std/internal/deflate.newBlock bits=none
+effects/std	effects std/internal/deflate.pad2 bits=none
+effects/std	effects std/internal/deflate.pick bits=none
+effects/std	effects std/internal/deflate.pmaskOf bits=none
+effects/std	effects std/internal/deflate.put bits=panic
+effects/std	effects std/internal/deflate.putFull bits=panic
+effects/std	effects std/internal/deflate.putHead bits=panic
+effects/std	effects std/internal/deflate.rebase bits=none
+effects/std	effects std/internal/deflate.rec bits=none
+effects/std	effects std/internal/deflate.recLit bits=none
+effects/std	effects std/internal/deflate.recMatch bits=none
+effects/std	effects std/internal/deflate.record bits=panic
+effects/std	effects std/internal/deflate.rev bits=none
+effects/std	effects std/internal/deflate.rle bits=none
+effects/std	effects std/internal/deflate.setup bits=none
+effects/std	effects std/internal/deflate.setupFixed bits=none
+effects/std	effects std/internal/deflate.stored bits=panic
+effects/std	effects std/internal/deflate.symbols bits=panic
+effects/std	effects std/internal/deflate.used bits=none
+effects/std	effects std/internal/deflate.xtab bits=none
+effects/std	effects std/internal/deflate.zero bits=none
+effects/std	effects std/internal/ec.P256 bits=none declared
+effects/std	effects std/internal/ec.P384 bits=none declared
+effects/std	effects std/internal/ec.PowMod bits=none declared
+effects/std	effects std/internal/ec.Verify bits=none declared
+effects/std	effects std/internal/ec.VerifyFixed bits=none declared
+effects/std	effects std/internal/ec.VerifyRS bits=none declared
+effects/std	effects std/internal/ec.add bits=none
+effects/std	effects std/internal/ec.addRaw bits=none
+effects/std	effects std/internal/ec.addm bits=none
+effects/std	effects std/internal/ec.bw bits=none
+effects/std	effects std/internal/ec.cy bits=none
+effects/std	effects std/internal/ec.dbl bits=none
+effects/std	effects std/internal/ec.derInt bits=none
+effects/std	effects std/internal/ec.derLen bits=none
+effects/std	effects std/internal/ec.eqn bits=none
+effects/std	effects std/internal/ec.fill bits=none
+effects/std	effects std/internal/ec.fromBytes bits=none
+effects/std	effects std/internal/ec.fromM bits=none
+effects/std	effects std/internal/ec.hv bits=none
+effects/std	effects std/internal/ec.hx bits=none
+effects/std	effects std/internal/ec.inf bits=none
+effects/std	effects std/internal/ec.invm bits=none
+effects/std	effects std/internal/ec.isZero bits=none
+effects/std	effects std/internal/ec.lt bits=none
+effects/std	effects std/internal/ec.mont bits=none
+effects/std	effects std/internal/ec.newFld bits=none
+effects/std	effects std/internal/ec.onCurve bits=none
+effects/std	effects std/internal/ec.oneN bits=none
+effects/std	effects std/internal/ec.powm bits=none
+effects/std	effects std/internal/ec.pubPoint bits=none
+effects/std	effects std/internal/ec.reduce1 bits=none
+effects/std	effects std/internal/ec.subRaw bits=none
+effects/std	effects std/internal/ec.subm bits=none
+effects/std	effects std/internal/ec.toBytes bits=none
+effects/std	effects std/internal/ec.toM bits=none
+effects/std	effects std/internal/ec.top bits=none
+effects/std	effects std/internal/ec.ult bits=none
+effects/std	effects std/internal/fcache.Anchor bits=io
+effects/std	effects std/internal/fcache.Begin bits=none
+effects/std	effects std/internal/fcache.Data bits=none
+effects/std	effects std/internal/fcache.DataAt bits=none
+effects/std	effects std/internal/fcache.End bits=none
+effects/std	effects std/internal/fcache.EpochAt bits=io
+effects/std	effects std/internal/fcache.Gave bits=none
+effects/std	effects std/internal/fcache.Get bits=io
+effects/std	effects std/internal/fcache.GetIn bits=io
+effects/std	effects std/internal/fcache.Give bits=io
+effects/std	effects std/internal/fcache.HandOff bits=io
+effects/std	effects std/internal/fcache.Hold bits=io
+effects/std	effects std/internal/fcache.ModTime bits=none
+effects/std	effects std/internal/fcache.Ready bits=none
+effects/std	effects std/internal/fcache.Release bits=io
+effects/std	effects std/internal/fcache.Root bits=io
+effects/std	effects std/internal/fcache.Seats bits=none
+effects/std	effects std/internal/fcache.SetAnchorCap bits=io
+effects/std	effects std/internal/fcache.Size bits=none
+effects/std	effects std/internal/fcache.Stats bits=none
+effects/std	effects std/internal/fcache.Tag bits=none
+effects/std	effects std/internal/fcache.Unanchor bits=io
+effects/std	effects std/internal/fcache.Valid bits=io
+effects/std	effects std/internal/fcache.alloc bits=none
+effects/std	effects std/internal/fcache.anchored bits=none
+effects/std	effects std/internal/fcache.arena bits=io
+effects/std	effects std/internal/fcache.baseOf bits=none
+effects/std	effects std/internal/fcache.busy bits=none
+effects/std	effects std/internal/fcache.capOf bits=none
+effects/std	effects std/internal/fcache.cas8 bits=none
+effects/std	effects std/internal/fcache.cstr bits=none
+effects/std	effects std/internal/fcache.dataAt bits=none
+effects/std	effects std/internal/fcache.defMem bits=none
+effects/std	effects std/internal/fcache.ent bits=none
+effects/std	effects std/internal/fcache.eqAt bits=none
+effects/std	effects std/internal/fcache.fill bits=io
+effects/std	effects std/internal/fcache.fillFd bits=io
+effects/std	effects std/internal/fcache.find bits=none
+effects/std	effects std/internal/fcache.flip bits=none
+effects/std	effects std/internal/fcache.grow bits=none
+effects/std	effects std/internal/fcache.halfOf bits=none
+effects/std	effects std/internal/fcache.handle bits=none
+effects/std	effects std/internal/fcache.hashKey bits=none
+effects/std	effects std/internal/fcache.hashRoot bits=none
+effects/std	effects std/internal/fcache.hexAt bits=none
+effects/std	effects std/internal/fcache.hx bits=none
+effects/std	effects std/internal/fcache.keyIs bits=none
+effects/std	effects std/internal/fcache.keyOf bits=none
+effects/std	effects std/internal/fcache.ld bits=none
+effects/std	effects std/internal/fcache.lookup bits=io
+effects/std	effects std/internal/fcache.missed bits=none
+effects/std	effects std/internal/fcache.newRec bits=none
+effects/std	effects std/internal/fcache.pad8 bits=none
+effects/std	effects std/internal/fcache.pathAt bits=none
+effects/std	effects std/internal/fcache.peek bits=none
+effects/std	effects std/internal/fcache.rawOf bits=none
+effects/std	effects std/internal/fcache.reap bits=none
+effects/std	effects std/internal/fcache.rootIs bits=none
+effects/std	effects std/internal/fcache.rootOf bits=none
+effects/std	effects std/internal/fcache.same bits=none
+effects/std	effects std/internal/fcache.seatGive bits=none
+effects/std	effects std/internal/fcache.seatTake bits=none
+effects/std	effects std/internal/fcache.st bits=none
+effects/std	effects std/internal/fcache.statx bits=io
+effects/std	effects std/internal/fcache.statxOf bits=none
+effects/std	effects std/internal/fcache.stuck bits=none
+effects/std	effects std/internal/fcache.tagAt bits=none
+effects/std	effects std/internal/fcache.view bits=none
+effects/std	effects std/internal/fcache.xadd bits=none
+effects/std	effects std/internal/floatfmt.Format bits=none
+effects/std	effects std/internal/floatfmt.FormatFixed bits=none
+effects/std	effects std/internal/floatfmt.ParseBits bits=none
+effects/std	effects std/internal/floatfmt.bitLen bits=none
+effects/std	effects std/internal/floatfmt.bnDivScaled bits=none
+effects/std	effects std/internal/floatfmt.decimalBits bits=none
+effects/std	effects std/internal/floatfmt.exactShort bits=none
+effects/std	effects std/internal/floatfmt.parseBits bits=none
+effects/std	effects std/internal/floatfmt.shortest bits=none
+effects/std	effects std/internal/floatfmt.wordAt bits=none
+effects/std	effects std/internal/h2frame.Body bits=none
+effects/std	effects std/internal/h2frame.Check bits=none
+effects/std	effects std/internal/h2frame.CheckPriority bits=none
+effects/std	effects std/internal/h2frame.CheckSettings bits=none
+effects/std	effects std/internal/h2frame.Flags bits=none
+effects/std	effects std/internal/h2frame.GoawayInfo bits=none
+effects/std	effects std/internal/h2frame.Has bits=none
+effects/std	effects std/internal/h2frame.Head bits=none
+effects/std	effects std/internal/h2frame.Increment bits=none
+effects/std	effects std/internal/h2frame.IsPreface bits=none
+effects/std	effects std/internal/h2frame.Len bits=none
+effects/std	effects std/internal/h2frame.PutGoaway bits=none
+effects/std	effects std/internal/h2frame.PutHead bits=none
+effects/std	effects std/internal/h2frame.PutPing bits=none
+effects/std	effects std/internal/h2frame.PutRst bits=none
+effects/std	effects std/internal/h2frame.PutSettings bits=none
+effects/std	effects std/internal/h2frame.PutSettingsAck bits=none
+effects/std	effects std/internal/h2frame.PutWindowUpdate bits=none
+effects/std	effects std/internal/h2frame.RstCode bits=none
+effects/std	effects std/internal/h2frame.Setting bits=none
+effects/std	effects std/internal/h2frame.Sid bits=none
+effects/std	effects std/internal/h2frame.Type bits=none
+effects/std	effects std/internal/h2frame.put24 bits=none
+effects/std	effects std/internal/h2frame.put32 bits=none
+effects/std	effects std/internal/h2frame.u16 bits=none
+effects/std	effects std/internal/h2frame.u24 bits=none
+effects/std	effects std/internal/h2frame.u32 bits=none
+effects/std	effects std/internal/hpack.Begin bits=none
+effects/std	effects std/internal/hpack.Decode bits=none
+effects/std	effects std/internal/hpack.Field bits=none
+effects/std	effects std/internal/hpack.Fields bits=none
+effects/std	effects std/internal/hpack.Init bits=none
+effects/std	effects std/internal/hpack.Mark bits=none
+effects/std	effects std/internal/hpack.Next bits=none
+effects/std	effects std/internal/hpack.Over bits=none
+effects/std	effects std/internal/hpack.Status bits=none
+effects/std	effects std/internal/hpack.Str bits=none
+effects/std	effects std/internal/hpack.TableLen bits=none
+effects/std	effects std/internal/hpack.TableSize bits=none
+effects/std	effects std/internal/hpack.add bits=none
+effects/std	effects std/internal/hpack.appendAll bits=none
+effects/std	effects std/internal/hpack.emitIndexed bits=none
+effects/std	effects std/internal/hpack.evict bits=none
+effects/std	effects std/internal/hpack.fast4 bits=none
+effects/std	effects std/internal/hpack.fits bits=none
+effects/std	effects std/internal/hpack.hex2 bits=none
+effects/std	effects std/internal/hpack.hexv bits=none
+effects/std	effects std/internal/hpack.hmGet bits=none
+effects/std	effects std/internal/hpack.hmPut bits=none
+effects/std	effects std/internal/hpack.hput bits=none
+effects/std	effects std/internal/hpack.huffCode bits=none
+effects/std	effects std/internal/hpack.huffDecode bits=none
+effects/std	effects std/internal/hpack.huffEncode bits=none
+effects/std	effects std/internal/hpack.huffLen bits=none
+effects/std	effects std/internal/hpack.literal bits=none
+effects/std	effects std/internal/hpack.lower bits=none
+effects/std	effects std/internal/hpack.nameIndex bits=none
+effects/std	effects std/internal/hpack.outTake bits=none
+effects/std	effects std/internal/hpack.push bits=none
+effects/std	effects std/internal/hpack.put bits=none
+effects/std	effects std/internal/hpack.putInt bits=none
+effects/std	effects std/internal/hpack.putStr bits=none
+effects/std	effects std/internal/hpack.rCat bits=none
+effects/std	effects std/internal/hpack.readInt bits=none
+effects/std	effects std/internal/hpack.readStr bits=none
+effects/std	effects std/internal/hpack.ringWrite bits=none
+effects/std	effects std/internal/hpack.span bits=none
+effects/std	effects std/internal/hpack.staticCk bits=none
+effects/std	effects std/internal/hpack.staticName bits=none
+effects/std	effects std/internal/hpack.staticValue bits=none
+effects/std	effects std/internal/hpack.wCat bits=none
+effects/std	effects std/internal/hpack.wRing bits=none
+effects/std	effects std/internal/hpack.zeroBytes bits=none
+effects/std	effects std/internal/hpack.zeroInts bits=none
+effects/std	effects std/internal/hs.AlertRecord bits=none
+effects/std	effects std/internal/hs.Alpn bits=none
+effects/std	effects std/internal/hs.Bare bits=none
+effects/std	effects std/internal/hs.CloseNotify bits=none
+effects/std	effects std/internal/hs.ConfigParams bits=none
+effects/std	effects std/internal/hs.Dirs bits=none
+effects/std	effects std/internal/hs.Feed bits=io, panic
+effects/std	effects std/internal/hs.IsConnected bits=none
+effects/std	effects std/internal/hs.Keyed bits=none
+effects/std	effects std/internal/hs.New bits=none
+effects/std	effects std/internal/hs.NewParams bits=none
+effects/std	effects std/internal/hs.Probe bits=none
+effects/std	effects std/internal/hs.RecvState bits=none
+effects/std	effects std/internal/hs.Resume bits=none
+effects/std	effects std/internal/hs.ResumeWith bits=none
+effects/std	effects std/internal/hs.SealApp bits=none
+effects/std	effects std/internal/hs.Secrets bits=none
+effects/std	effects std/internal/hs.Step bits=none
+effects/std	effects std/internal/hs.Suite bits=none
+effects/std	effects std/internal/hs.WithEcdsa bits=none
+effects/std	effects std/internal/hs.alert bits=none
+effects/std	effects std/internal/hs.base12 bits=none
+effects/std	effects std/internal/hs.cat bits=none
+effects/std	effects std/internal/hs.ccsOnce bits=none
+effects/std	effects std/internal/hs.certificate bits=none
+effects/std	effects std/internal/hs.certificate12 bits=none
+effects/std	effects std/internal/hs.certificateVerify bits=io, panic
+effects/std	effects std/internal/hs.cur bits=none
+effects/std	effects std/internal/hs.deriveSecret bits=none
+effects/std	effects std/internal/hs.emptyDir bits=none
+effects/std	effects std/internal/hs.emptyHello bits=none
+effects/std	effects std/internal/hs.encryptedExtensions bits=none
+effects/std	effects std/internal/hs.feedIn bits=io, panic
+effects/std	effects std/internal/hs.feedPlain bits=io, panic
+effects/std	effects std/internal/hs.feedPlain12 bits=io, panic
+effects/std	effects std/internal/hs.feedSealed bits=none
+effects/std	effects std/internal/hs.hasInt bits=none
+effects/std	effects std/internal/hs.helloBody bits=none
+effects/std	effects std/internal/hs.helloRetry bits=io, panic
+effects/std	effects std/internal/hs.hrrRandom bits=none
+effects/std	effects std/internal/hs.isAead12 bits=none
+effects/std	effects std/internal/hs.isEc bits=none
+effects/std	effects std/internal/hs.isEcdhe12 bits=none
+effects/std	effects std/internal/hs.kind12 bits=none
+effects/std	effects std/internal/hs.msg bits=none
+effects/std	effects std/internal/hs.none bits=none
+effects/std	effects std/internal/hs.onClientHello bits=io, panic
+effects/std	effects std/internal/hs.onClientHello12 bits=io, panic
+effects/std	effects std/internal/hs.onFinished12 bits=none
+effects/std	effects std/internal/hs.onKeyExchange bits=io, panic
+effects/std	effects std/internal/hs.onSealedMsg bits=none
+effects/std	effects std/internal/hs.parseHello bits=none
+effects/std	effects std/internal/hs.peerAlert bits=none
+effects/std	effects std/internal/hs.pick12 bits=none
+effects/std	effects std/internal/hs.pickAlpn bits=none
+effects/std	effects std/internal/hs.pickSuite bits=none
+effects/std	effects std/internal/hs.plain bits=none
+effects/std	effects std/internal/hs.put16 bits=none
+effects/std	effects std/internal/hs.put24 bits=none
+effects/std	effects std/internal/hs.put8 bits=none
+effects/std	effects std/internal/hs.putBytes bits=none
+effects/std	effects std/internal/hs.rest bits=none
+effects/std	effects std/internal/hs.rnd bits=io, panic
+effects/std	effects std/internal/hs.serverHello bits=none
+effects/std	effects std/internal/hs.serverHello12 bits=none
+effects/std	effects std/internal/hs.serverKeyExchange bits=io, panic
+effects/std	effects std/internal/hs.sliceOf bits=none
+effects/std	effects std/internal/hs.sub bits=none
+effects/std	effects std/internal/hs.suites12 bits=none
+effects/std	effects std/internal/hs.take bits=none
+effects/std	effects std/internal/hs.u16 bits=none
+effects/std	effects std/internal/hs.u24 bits=none
+effects/std	effects std/internal/hs.u8 bits=none
+effects/std	effects std/internal/hs.without bits=none
+effects/std	effects std/internal/hs.zeros bits=none
+effects/std	effects std/internal/hsc.ClientAlert bits=none declared
+effects/std	effects std/internal/hsc.ClientAlpn bits=none declared
+effects/std	effects std/internal/hsc.ClientConnected bits=none declared
+effects/std	effects std/internal/hsc.ClientLeaf bits=none declared
+effects/std	effects std/internal/hsc.ClientSeal bits=none declared
+effects/std	effects std/internal/hsc.FeedClient bits=io, panic declared
+effects/std	effects std/internal/hsc.NewCParams bits=none declared
+effects/std	effects std/internal/hsc.PackConn bits=panic declared
+effects/std	effects std/internal/hsc.StartClient bits=io, panic declared
+effects/std	effects std/internal/hsc.UnpackConn bits=none declared
+effects/std	effects std/internal/hsc.WithTls12 bits=none declared
+effects/std	effects std/internal/hsc.alert bits=none
+effects/std	effects std/internal/hsc.cat bits=none
+effects/std	effects std/internal/hsc.cert12 bits=none
+effects/std	effects std/internal/hsc.cfeed bits=io, panic
+effects/std	effects std/internal/hsc.clientHello bits=none
+effects/std	effects std/internal/hsc.crnd bits=io, panic
+effects/std	effects std/internal/hsc.cur bits=none
+effects/std	effects std/internal/hsc.deriveSecret bits=none
+effects/std	effects std/internal/hsc.eeAlpn bits=none
+effects/std	effects std/internal/hsc.emptyDir bits=none
+effects/std	effects std/internal/hsc.feed12 bits=none
+effects/std	effects std/internal/hsc.flight12 bits=none
+effects/std	effects std/internal/hsc.getWords bits=none
+effects/std	effects std/internal/hsc.hrrRandom bits=none
+effects/std	effects std/internal/hsc.isEcdsa12 bits=none
+effects/std	effects std/internal/hsc.isGcm12 bits=none
+effects/std	effects std/internal/hsc.isIPLit bits=none
+effects/std	effects std/internal/hsc.msg bits=none
+effects/std	effects std/internal/hsc.noLeaf bits=none
+effects/std	effects std/internal/hsc.none bits=none
+effects/std	effects std/internal/hsc.on12 bits=none
+effects/std	effects std/internal/hsc.onCertificate bits=none
+effects/std	effects std/internal/hsc.onClientSealed bits=none
+effects/std	effects std/internal/hsc.onServerHello bits=io, panic
+effects/std	effects std/internal/hsc.onServerHello12 bits=none
+effects/std	effects std/internal/hsc.open12 bits=none
+effects/std	effects std/internal/hsc.plain bits=none
+effects/std	effects std/internal/hsc.put16 bits=none
+effects/std	effects std/internal/hsc.put24 bits=none
+effects/std	effects std/internal/hsc.put8 bits=none
+effects/std	effects std/internal/hsc.putBytes bits=none
+effects/std	effects std/internal/hsc.putDir bits=panic
+effects/std	effects std/internal/hsc.putWords bits=none
+effects/std	effects std/internal/hsc.rest bits=none
+effects/std	effects std/internal/hsc.same bits=none
+effects/std	effects std/internal/hsc.seal12 bits=none
+effects/std	effects std/internal/hsc.seal12App bits=none
+effects/std	effects std/internal/hsc.skx12 bits=none
+effects/std	effects std/internal/hsc.sliceOf bits=none
+effects/std	effects std/internal/hsc.sub bits=none
+effects/std	effects std/internal/hsc.suites12 bits=none
+effects/std	effects std/internal/hsc.take bits=none
+effects/std	effects std/internal/hsc.u16 bits=none
+effects/std	effects std/internal/hsc.u24 bits=none
+effects/std	effects std/internal/hsc.u8 bits=none
+effects/std	effects std/internal/hsc.verifyCV bits=none
+effects/std	effects std/internal/hsc.zeros bits=none
+effects/std	effects std/internal/inflate.At bits=none
+effects/std	effects std/internal/inflate.bits bits=none
+effects/std	effects std/internal/inflate.build bits=none
+effects/std	effects std/internal/inflate.codes bits=none
+effects/std	effects std/internal/inflate.dynamicBlock bits=none
+effects/std	effects std/internal/inflate.fill bits=none
+effects/std	effects std/internal/inflate.fixedBlock bits=none
+effects/std	effects std/internal/inflate.refill bits=none
+effects/std	effects std/internal/inflate.rev bits=none
+effects/std	effects std/internal/inflate.room bits=none
+effects/std	effects std/internal/inflate.storedBlock bits=none
+effects/std	effects std/internal/inflate.sym bits=none
+effects/std	effects std/internal/inflate.tables bits=none
+effects/std	effects std/internal/ip.Format6 bits=none declared
+effects/std	effects std/internal/ip.Parse4 bits=none declared
+effects/std	effects std/internal/ip.Parse6 bits=none declared
+effects/std	effects std/internal/ip.SplitHostPort bits=none declared
+effects/std	effects std/internal/ip.groups bits=none
+effects/std	effects std/internal/ip.hex16 bits=none
+effects/std	effects std/internal/ip.hexAppend bits=none
+effects/std	effects std/internal/ip.parsePort bits=none
+effects/std	effects std/internal/jsonw.Byte bits=none declared
+effects/std	effects std/internal/jsonw.Finish bits=none
+effects/std	effects std/internal/jsonw.Float bits=panic declared
+effects/std	effects std/internal/jsonw.Grow bits=none
+effects/std	effects std/internal/jsonw.Int bits=panic declared
+effects/std	effects std/internal/jsonw.IntSize bits=none declared
+effects/std	effects std/internal/jsonw.Pair bits=none
+effects/std	effects std/internal/jsonw.Put bits=panic declared
+effects/std	effects std/internal/jsonw.Put2 bits=panic declared
+effects/std	effects std/internal/jsonw.Put2U bits=none
+effects/std	effects std/internal/jsonw.Put3 bits=panic declared
+effects/std	effects std/internal/jsonw.Put3U bits=none
+effects/std	effects std/internal/jsonw.PutU bits=none
+effects/std	effects std/internal/jsonw.Room bits=panic declared
+effects/std	effects std/internal/jsonw.Str bits=panic declared
+effects/std	effects std/internal/jsonw.intSlow bits=panic declared
+effects/std	effects std/internal/jsonw.overflow bits=panic
+effects/std	effects std/internal/jsonw.raw bits=panic
+effects/std	effects std/internal/jsonw.word bits=panic declared
+effects/std	effects std/internal/logw.Begin bits=obs declared
+effects/std	effects std/internal/logw.End bits=obs declared
+effects/std	effects std/internal/logw.Float bits=obs declared
+effects/std	effects std/internal/logw.Int bits=obs declared
+effects/std	effects std/internal/logw.Lit bits=obs declared
+effects/std	effects std/internal/logw.Str bits=obs declared
+effects/std	effects std/internal/logw.StrBody bits=obs declared
+effects/std	effects std/internal/logw.Word bits=obs declared
+effects/std	effects std/internal/logw.dec8 bits=none declared
+effects/std	effects std/internal/logw.hex bits=none declared
+effects/std	effects std/internal/logw.pad8 bits=none declared
+effects/std	effects std/internal/lot.Close bits=block, io
+effects/std	effects std/internal/lot.Drop bits=block, io
+effects/std	effects std/internal/lot.Fd bits=none
+effects/std	effects std/internal/lot.Fresh bits=none
+effects/std	effects std/internal/lot.Hold bits=none
+effects/std	effects std/internal/lot.New bits=none
+effects/std	effects std/internal/lot.Park bits=none
+effects/std	effects std/internal/lot.Place bits=none
+effects/std	effects std/internal/lot.Reap bits=block, io
+effects/std	effects std/internal/lot.Release bits=block, io
+effects/std	effects std/internal/lot.TakeFree bits=none
+effects/std	effects std/internal/lot.TakeIdle bits=none
+effects/std	effects std/internal/lot.base bits=none
+effects/std	effects std/internal/lot.cas bits=none
+effects/std	effects std/internal/lot.release bits=block, io
+effects/std	effects std/internal/lot.size bits=none
+effects/std	effects std/internal/lot.state bits=none
+effects/std	effects std/internal/lot.take bits=none
+effects/std	effects std/internal/mux.AdmitRoom bits=block, io
+effects/std	effects std/internal/mux.AppendAt bits=block, io
+effects/std	effects std/internal/mux.Bytes bits=block, io
+effects/std	effects std/internal/mux.CopyAt bits=block, io
+effects/std	effects std/internal/mux.CountShed bits=block, io
+effects/std	effects std/internal/mux.DieNext bits=block, io
+effects/std	effects std/internal/mux.Free bits=block, io
+effects/std	effects std/internal/mux.FreeBlob bits=block, io
+effects/std	effects std/internal/mux.GatherDrop bits=block, io
+effects/std	effects std/internal/mux.GatherPut bits=block, io
+effects/std	effects std/internal/mux.GatherRef bits=block, io
+effects/std	effects std/internal/mux.GatherSend bits=block, io, nondet declared
+effects/std	effects std/internal/mux.HeadLen bits=block, io
+effects/std	effects std/internal/mux.IsRef bits=block, io
+effects/std	effects std/internal/mux.Kind bits=block, io
+effects/std	effects std/internal/mux.Len bits=block, io
+effects/std	effects std/internal/mux.None bits=none
+effects/std	effects std/internal/mux.Of bits=none
+effects/std	effects std/internal/mux.Pin bits=block, io
+effects/std	effects std/internal/mux.PoolCap bits=block, io
+effects/std	effects std/internal/mux.PoolPeak bits=block, io
+effects/std	effects std/internal/mux.PoolUse bits=block, io
+effects/std	effects std/internal/mux.Post bits=block, io
+effects/std	effects std/internal/mux.PostRef bits=block, io
+effects/std	effects std/internal/mux.PostRefEnd bits=block, io
+effects/std	effects std/internal/mux.PostWhole bits=block, io
+effects/std	effects std/internal/mux.PutBlob bits=block, io
+effects/std	effects std/internal/mux.PutBlobFrom bits=block, io
+effects/std	effects std/internal/mux.RecWord bits=none
+effects/std	effects std/internal/mux.RecvAfter bits=block, io, nondet declared
+effects/std	effects std/internal/mux.RecvFrom bits=block, io, nondet
+effects/std	effects std/internal/mux.RecvMux bits=block, io, nondet declared
+effects/std	effects std/internal/mux.RefGen bits=block, io
+effects/std	effects std/internal/mux.RegRoom bits=block, io
+effects/std	effects std/internal/mux.Reserve bits=block, io
+effects/std	effects std/internal/mux.Send bits=block, io, nondet declared
+effects/std	effects std/internal/mux.SendBytes bits=block, io, nondet declared
+effects/std	effects std/internal/mux.SendFd bits=block, io, nondet declared
+effects/std	effects std/internal/mux.SendRange bits=block, io, nondet declared
+effects/std	effects std/internal/mux.SeqNext bits=block, io
+effects/std	effects std/internal/mux.SetPoolCap bits=block, io
+effects/std	effects std/internal/mux.SetRecWord bits=none
+effects/std	effects std/internal/mux.SetWord bits=none
+effects/std	effects std/internal/mux.Sid bits=block, io
+effects/std	effects std/internal/mux.Slot bits=block, io
+effects/std	effects std/internal/mux.Stale bits=block, io
+effects/std	effects std/internal/mux.Take bits=block, io
+effects/std	effects std/internal/mux.TakeBlob bits=block, io
+effects/std	effects std/internal/mux.TakeDead bits=block, io
+effects/std	effects std/internal/mux.TakeRoom bits=block, io
+effects/std	effects std/internal/mux.Unpin bits=block, io
+effects/std	effects std/internal/mux.UnregRoom bits=block, io
+effects/std	effects std/internal/mux.ViewBlob bits=block, io
+effects/std	effects std/internal/mux.WaitSig bits=block, io
+effects/std	effects std/internal/mux.Word bits=none
+effects/std	effects std/internal/mux.errOf bits=nondet
+effects/std	effects std/internal/mux.secAfter bits=block, io, nondet
+effects/std	effects std/internal/mux.secErr bits=none
+effects/std	effects std/internal/mux.secOpen bits=block, io, nondet
+effects/std	effects std/internal/mux.sendAt bits=block, io, nondet
+effects/std	effects std/internal/mux.waitErr bits=nondet
+effects/std	effects std/internal/p256.ParsePKCS8 bits=none
+effects/std	effects std/internal/p256.PublicKey bits=none declared
+effects/std	effects std/internal/p256.Shared bits=none declared
+effects/std	effects std/internal/p256.Sign bits=none declared
+effects/std	effects std/internal/p256.add4 bits=none
+effects/std	effects std/internal/p256.affine bits=none
+effects/std	effects std/internal/p256.affineX bits=none
+effects/std	effects std/internal/p256.bw bits=none
+effects/std	effects std/internal/p256.cat bits=none
+effects/std	effects std/internal/p256.constFe bits=none
+effects/std	effects std/internal/p256.cy bits=none
+effects/std	effects std/internal/p256.decodePoint bits=none
+effects/std	effects std/internal/p256.fadd bits=none
+effects/std	effects std/internal/p256.feIsZero bits=none
+effects/std	effects std/internal/p256.feOf bits=none
+effects/std	effects std/internal/p256.fill bits=none
+effects/std	effects std/internal/p256.finv bits=none
+effects/std	effects std/internal/p256.finvOf bits=none
+effects/std	effects std/internal/p256.fmul bits=none
+effects/std	effects std/internal/p256.fromMont bits=none
+effects/std	effects std/internal/p256.fsub bits=none
+effects/std	effects std/internal/p256.identity bits=none
+effects/std	effects std/internal/p256.inRange bits=none
+effects/std	effects std/internal/p256.infinite bits=none
+effects/std	effects std/internal/p256.isZeroW bits=none
+effects/std	effects std/internal/p256.limb bits=none
+effects/std	effects std/internal/p256.ltP bits=none
+effects/std	effects std/internal/p256.mac bits=none
+effects/std	effects std/internal/p256.nadd bits=none
+effects/std	effects std/internal/p256.newField bits=none
+effects/std	effects std/internal/p256.newScalarField bits=none
+effects/std	effects std/internal/p256.nfe bits=none
+effects/std	effects std/internal/p256.ninv bits=none
+effects/std	effects std/internal/p256.nmul bits=none
+effects/std	effects std/internal/p256.nreduce bits=none
+effects/std	effects std/internal/p256.padd bits=none
+effects/std	effects std/internal/p256.pfe bits=none
+effects/std	effects std/internal/p256.psel bits=none
+effects/std	effects std/internal/p256.putDerInt bits=none
+effects/std	effects std/internal/p256.putFe bits=none
+effects/std	effects std/internal/p256.putWord bits=none
+effects/std	effects std/internal/p256.reduce bits=none
+effects/std	effects std/internal/p256.same bits=none
+effects/std	effects std/internal/p256.sel bits=none
+effects/std	effects std/internal/p256.signRS bits=none declared
+effects/std	effects std/internal/p256.smul bits=none
+effects/std	effects std/internal/p256.sub4 bits=none
+effects/std	effects std/internal/p256.tlv bits=none
+effects/std	effects std/internal/p256.toMont bits=none
+effects/std	effects std/internal/p256.top bits=none
+effects/std	effects std/internal/p256.word bits=none
+effects/std	effects std/internal/p256.zfe bits=none
+effects/std	effects std/internal/pbkdf2.Key bits=none declared
+effects/std	effects std/internal/pbkdf2.mac bits=none declared
+effects/std	effects std/internal/pbkdf2.macPad bits=none declared
+effects/std	effects std/internal/pgwire.Absorb bits=none
+effects/std	effects std/internal/pgwire.CellLen bits=none
+effects/std	effects std/internal/pgwire.CstrOk bits=none
+effects/std	effects std/internal/pgwire.Decode bits=none
+effects/std	effects std/internal/pgwire.EncBind bits=none
+effects/std	effects std/internal/pgwire.EncClose bits=none
+effects/std	effects std/internal/pgwire.EncDescribe bits=none
+effects/std	effects std/internal/pgwire.EncExecute bits=none
+effects/std	effects std/internal/pgwire.EncParse bits=none
+effects/std	effects std/internal/pgwire.EncQuery bits=none
+effects/std	effects std/internal/pgwire.EncSaslInitial bits=none
+effects/std	effects std/internal/pgwire.EncSaslResponse bits=none
+effects/std	effects std/internal/pgwire.EncSslRequest bits=none
+effects/std	effects std/internal/pgwire.EncStartup bits=none
+effects/std	effects std/internal/pgwire.EncStartupApp bits=none
+effects/std	effects std/internal/pgwire.EncSync bits=none
+effects/std	effects std/internal/pgwire.EncTerminate bits=none
+effects/std	effects std/internal/pgwire.FieldOf bits=none
+effects/std	effects std/internal/pgwire.FrameLen bits=none
+effects/std	effects std/internal/pgwire.NewSess bits=none
+effects/std	effects std/internal/pgwire.NoScram bits=none
+effects/std	effects std/internal/pgwire.Param bits=none
+effects/std	effects std/internal/pgwire.RowCol bits=none
+effects/std	effects std/internal/pgwire.RowLen bits=none
+effects/std	effects std/internal/pgwire.ScramContinue bits=none declared
+effects/std	effects std/internal/pgwire.ScramFinal bits=none declared
+effects/std	effects std/internal/pgwire.ScramMech bits=none
+effects/std	effects std/internal/pgwire.ScramStart bits=none declared
+effects/std	effects std/internal/pgwire.cat bits=none
+effects/std	effects std/internal/pgwire.checkRow bits=none
+effects/std	effects std/internal/pgwire.decodeAuth bits=none
+effects/std	effects std/internal/pgwire.decodeCols bits=none
+effects/std	effects std/internal/pgwire.decodeFields bits=none
+effects/std	effects std/internal/pgwire.decodeIn bits=none
+effects/std	effects std/internal/pgwire.done bits=none
+effects/std	effects std/internal/pgwire.frame bits=none
+effects/std	effects std/internal/pgwire.has bits=none
+effects/std	effects std/internal/pgwire.put16 bits=none
+effects/std	effects std/internal/pgwire.put32 bits=none
+effects/std	effects std/internal/pgwire.putAll bits=none
+effects/std	effects std/internal/pgwire.putCstr bits=none
+effects/std	effects std/internal/pgwire.r16 bits=none
+effects/std	effects std/internal/pgwire.r32 bits=none
+effects/std	effects std/internal/pgwire.r8 bits=none
+effects/std	effects std/internal/pgwire.rbytes bits=none
+effects/std	effects std/internal/pgwire.rcstr bits=none
+effects/std	effects std/internal/pgwire.reader bits=none
+effects/std	effects std/internal/pgwire.rrest bits=none
+effects/std	effects std/internal/pgwire.saslName bits=none
+effects/std	effects std/internal/pgwire.setParam bits=none
+effects/std	effects std/internal/pgwire.xorBytes bits=none
+effects/std	effects std/internal/rec12.Open bits=none declared
+effects/std	effects std/internal/rec12.Prf bits=none declared
+effects/std	effects std/internal/rec12.Seal bits=none declared
+effects/std	effects std/internal/rec12.Seq8 bits=none declared
+effects/std	effects std/internal/rec12.aad bits=none
+effects/std	effects std/internal/rec12.cat bits=none
+effects/std	effects std/internal/rec12.nonce bits=none
+effects/std	effects std/internal/rec12.slice bits=none
+effects/std	effects std/internal/record.At bits=none declared
+effects/std	effects std/internal/record.BodyMax bits=none declared
+effects/std	effects std/internal/record.CbcIv bits=none declared
+effects/std	effects std/internal/record.ExpandLabel bits=none declared
+effects/std	effects std/internal/record.Frames bits=none declared
+effects/std	effects std/internal/record.Is12 bits=none declared
+effects/std	effects std/internal/record.NeedUpdate bits=none declared
+effects/std	effects std/internal/record.NewDir bits=none declared
+effects/std	effects std/internal/record.NewDir12 bits=none declared
+effects/std	effects std/internal/record.Open bits=none declared
+effects/std	effects std/internal/record.OpenInto bits=none declared
+effects/std	effects std/internal/record.Pack bits=panic declared
+effects/std	effects std/internal/record.Plain bits=none declared
+effects/std	effects std/internal/record.Seal bits=none declared
+effects/std	effects std/internal/record.SealInto bits=none declared
+effects/std	effects std/internal/record.Seq bits=none declared
+effects/std	effects std/internal/record.Unpack bits=none declared
+effects/std	effects std/internal/record.UnpackView bits=none declared
+effects/std	effects std/internal/record.Update bits=none declared
+effects/std	effects std/internal/record.WithSeq bits=none declared
+effects/std	effects std/internal/record.aad12 bits=none
+effects/std	effects std/internal/record.carry bits=none
+effects/std	effects std/internal/record.cat2 bits=none
+effects/std	effects std/internal/record.emptyDir bits=none
+effects/std	effects std/internal/record.head bits=none
+effects/std	effects std/internal/record.head12 bits=none
+effects/std	effects std/internal/record.isCbc bits=none
+effects/std	effects std/internal/record.joined bits=none
+effects/std	effects std/internal/record.macAlg bits=none
+effects/std	effects std/internal/record.nonceOf bits=none
+effects/std	effects std/internal/record.open12Into bits=none
+effects/std	effects std/internal/record.packBytes bits=panic
+effects/std	effects std/internal/record.room bits=none
+effects/std	effects std/internal/record.seal12 bits=none
+effects/std	effects std/internal/record.sealInto12 bits=none
+effects/std	effects std/internal/record.sealOne bits=none
+effects/std	effects std/internal/record.seq8 bits=none
+effects/std	effects std/internal/record.strip bits=none
+effects/std	effects std/internal/record.stripTail bits=none
+effects/std	effects std/internal/record.unpackBytes bits=none
+effects/std	effects std/internal/record.viewBytes bits=none
+effects/std	effects std/internal/sec.New bits=none declared
+effects/std	effects std/internal/sha1.Block bits=none
+effects/std	effects std/internal/sha1.Bytes bits=none
+effects/std	effects std/internal/sha1.Init bits=none
+effects/std	effects std/internal/sha1.New bits=none declared
+effects/std	effects std/internal/sha1.Sum bits=none declared
+effects/std	effects std/internal/sha1.Sum1 bits=none declared
+effects/std	effects std/internal/sha1.Write bits=none declared
+effects/std	effects std/internal/sha1.cat bits=none
+effects/std	effects std/internal/sha1.compress bits=none
+effects/std	effects std/internal/sha1.rotl bits=none
+effects/std	effects std/internal/sha512.Sum384 bits=none declared
+effects/std	effects std/internal/sha512.Sum512 bits=none declared
+effects/std	effects std/internal/sha512.block bits=none
+effects/std	effects std/internal/sha512.k512 bits=none
+effects/std	effects std/internal/sha512.rotr bits=none
+effects/std	effects std/internal/sha512.shr bits=none
+effects/std	effects std/internal/sha512.sum bits=none
+effects/std	effects std/internal/sock.Close bits=block, io
+effects/std	effects std/internal/sock.Dial bits=block, io, nondet declared
+effects/std	effects std/internal/sock.Poll bits=block, io, nondet declared
+effects/std	effects std/internal/sock.Send bits=block, io, nondet declared
+effects/std	effects std/internal/sock.again bits=block, io
+effects/std	effects std/internal/sock.errOf bits=nondet
+effects/std	effects std/internal/sock.waitErr bits=nondet
+effects/std	effects std/internal/sys.Bind bits=io declared
+effects/std	effects std/internal/sys.ClockGetTime bits=io declared
+effects/std	effects std/internal/sys.Close bits=io declared
+effects/std	effects std/internal/sys.Connect bits=io declared
+effects/std	effects std/internal/sys.EventFd bits=io declared
+effects/std	effects std/internal/sys.ExitGroup bits=io declared
+effects/std	effects std/internal/sys.Fcntl bits=io declared
+effects/std	effects std/internal/sys.GetRandom bits=io declared
+effects/std	effects std/internal/sys.GetSockName bits=io declared
+effects/std	effects std/internal/sys.GetSockOpt bits=io declared
+effects/std	effects std/internal/sys.Ioctl bits=io declared
+effects/std	effects std/internal/sys.Listen bits=io declared
+effects/std	effects std/internal/sys.Mmap bits=io declared
+effects/std	effects std/internal/sys.Munmap bits=io declared
+effects/std	effects std/internal/sys.Open bits=io declared
+effects/std	effects std/internal/sys.OpenAt bits=io declared
+effects/std	effects std/internal/sys.OpenAt2 bits=io declared
+effects/std	effects std/internal/sys.PRead bits=io declared
+effects/std	effects std/internal/sys.PReadAddr bits=io declared
+effects/std	effects std/internal/sys.Recv bits=io declared
+effects/std	effects std/internal/sys.RecvFrom bits=io declared
+effects/std	effects std/internal/sys.Rmdir bits=io declared
+effects/std	effects std/internal/sys.Send bits=io declared
+effects/std	effects std/internal/sys.SendTo bits=io declared
+effects/std	effects std/internal/sys.SetITimer bits=io declared
+effects/std	effects std/internal/sys.SetSockOpt bits=io declared
+effects/std	effects std/internal/sys.Shutdown bits=io declared
+effects/std	effects std/internal/sys.Socket bits=io declared
+effects/std	effects std/internal/sys.SocketPair bits=io declared
+effects/std	effects std/internal/sys.Stat bits=io declared
+effects/std	effects std/internal/sys.StatxAddr bits=io declared
+effects/std	effects std/internal/sys.Unlink bits=io declared
+effects/std	effects std/internal/sys.Write bits=io declared
+effects/std	effects std/internal/utf8.Parse bits=none
+effects/std	effects std/internal/x509.BitLen bits=none declared
+effects/std	effects std/internal/x509.CabLeaf bits=none declared
+effects/std	effects std/internal/x509.Digest bits=none declared
+effects/std	effects std/internal/x509.EndPoint bits=none declared
+effects/std	effects std/internal/x509.Parse bits=none declared
+effects/std	effects std/internal/x509.Roots bits=none declared
+effects/std	effects std/internal/x509.RootsFromPEM bits=none declared
+effects/std	effects std/internal/x509.RsaKey bits=none declared
+effects/std	effects std/internal/x509.Verify bits=none declared
+effects/std	effects std/internal/x509.VerifyEcdsa bits=none declared
+effects/std	effects std/internal/x509.VerifyRsaPss bits=none declared
+effects/std	effects std/internal/x509.VerifyRsaV15 bits=none declared
+effects/std	effects std/internal/x509.atoiOr0 bits=none
+effects/std	effects std/internal/x509.basicConstraints bits=none
+effects/std	effects std/internal/x509.bitStr bits=none
+effects/std	effects std/internal/x509.bitStrPad bits=none
+effects/std	effects std/internal/x509.cat bits=none
+effects/std	effects std/internal/x509.certOk bits=none
+effects/std	effects std/internal/x509.civil bits=none
+effects/std	effects std/internal/x509.content bits=none
+effects/std	effects std/internal/x509.decodeExt bits=none
+effects/std	effects std/internal/x509.dig2 bits=none
+effects/std	effects std/internal/x509.digest bits=none
+effects/std	effects std/internal/x509.dnsSyntax bits=none
+effects/std	effects std/internal/x509.dnsUnder bits=none
+effects/std	effects std/internal/x509.ekuServer bits=none
+effects/std	effects std/internal/x509.elAt bits=none
+effects/std	effects std/internal/x509.extKeyUsage bits=none
+effects/std	effects std/internal/x509.firstChild bits=none
+effects/std	effects std/internal/x509.hasExt bits=none
+effects/std	effects std/internal/x509.hexBytes bits=none
+effects/std	effects std/internal/x509.hexv bits=none
+effects/std	effects std/internal/x509.hostOk bits=none
+effects/std	effects std/internal/x509.inPath bits=none
+effects/std	effects std/internal/x509.ipUnder bits=none
+effects/std	effects std/internal/x509.issuedBelow bits=none
+effects/std	effects std/internal/x509.issues bits=none
+effects/std	effects std/internal/x509.keyOk bits=none
+effects/std	effects std/internal/x509.keyUsage bits=none
+effects/std	effects std/internal/x509.label bits=none
+effects/std	effects std/internal/x509.linkOk bits=none
+effects/std	effects std/internal/x509.mdays bits=none
+effects/std	effects std/internal/x509.mgf1 bits=none
+effects/std	effects std/internal/x509.nameConstraints bits=none
+effects/std	effects std/internal/x509.nameMatch bits=none
+effects/std	effects std/internal/x509.namesOk bits=none
+effects/std	effects std/internal/x509.nextEl bits=none
+effects/std	effects std/internal/x509.noCert bits=none
+effects/std	effects std/internal/x509.noEl bits=none
+effects/std	effects std/internal/x509.oidIs bits=none
+effects/std	effects std/internal/x509.oidText bits=none
+effects/std	effects std/internal/x509.parseExts bits=none
+effects/std	effects std/internal/x509.parseSpki bits=none
+effects/std	effects std/internal/x509.parseTbs bits=none
+effects/std	effects std/internal/x509.pssCheck bits=none
+effects/std	effects std/internal/x509.push bits=none
+effects/std	effects std/internal/x509.rootLines bits=none
+effects/std	effects std/internal/x509.rsaOk bits=none
+effects/std	effects std/internal/x509.rsaV15 bits=none
+effects/std	effects std/internal/x509.same bits=none
+effects/std	effects std/internal/x509.sigAlgOf bits=none
+effects/std	effects std/internal/x509.sigOk bits=none
+effects/std	effects std/internal/x509.subjectAltName bits=none
+effects/std	effects std/internal/x509.timeOf bits=none
+effects/std	effects std/internal/x509.timeOk bits=none
+effects/std	effects std/internal/x509.unknownCritical bits=none
+effects/std	effects std/internal/x509.walk bits=none
+effects/std	effects std/internal/x509.whole bits=none
+effects/std	effects std/internal/x509.wildMeets bits=none
+effects/std	effects std/internal/x509.wildWider bits=none
+effects/std	effects std/internal/x509.worse bits=none
+effects/std	effects std/io.Chunks bits=block, io, nondet declared
+effects/std	effects std/io.ChunksAt bits=block, io, nondet declared
+effects/std	effects std/io.Close bits=io declared
+effects/std	effects std/io.CloseRoot bits=io declared
+effects/std	effects std/io.Flush bits=io, nondet declared
+effects/std	effects std/io.Lines bits=block, io, nondet declared
+effects/std	effects std/io.Open bits=io, nondet declared
+effects/std	effects std/io.OpenRoot bits=io, nondet declared
+effects/std	effects std/io.OpenUnder bits=io, nondet declared
+effects/std	effects std/io.Raw bits=none declared
+effects/std	effects std/io.ReadAll bits=block, io, nondet declared
+effects/std	effects std/io.ReadAt bits=io, nondet declared
+effects/std	effects std/io.ReadDir bits=io, nondet declared
+effects/std	effects std/io.ReadFile bits=io, nondet declared
+effects/std	effects std/io.ReadStdin bits=block, io, nondet declared
+effects/std	effects std/io.SetFile bits=none declared
+effects/std	effects std/io.Stat bits=io, nondet declared
+effects/std	effects std/io.WriteByte bits=io, nondet declared
+effects/std	effects std/io.WriteBytes bits=io, nondet declared
+effects/std	effects std/io.WriteFile bits=io, nondet declared
+effects/std	effects std/io.WriteStderr bits=io, nondet declared
+effects/std	effects std/io.WriteStdout bits=io, nondet declared
+effects/std	effects std/io.WriteString bits=io, nondet declared
+effects/std	effects std/io.chunkEnd bits=block, io
+effects/std	effects std/io.chunksFrom bits=block, io, nondet
+effects/std	effects std/io.cstr bits=none
+effects/std	effects std/io.dot bits=none
+effects/std	effects std/io.dropCR bits=none
+effects/std	effects std/io.errOf bits=none
+effects/std	effects std/io.joined bits=none
+effects/std	effects std/io.kindOf bits=none
+effects/std	effects std/io.le64 bits=none
+effects/std	effects std/io.less bits=none
+effects/std	effects std/io.owned bits=io
+effects/std	effects std/io.writerByteSlow bits=io, nondet
+effects/std	effects std/io.writerRoom bits=io, nondet
+effects/std	effects std/io.writerSpill bits=io, nondet
+effects/std	effects std/iter.Count bits=none declared
+effects/std	effects std/iter.Each bits=none declared
+effects/std	effects std/iter.Range bits=none declared
+effects/std	effects std/iter.Slice bits=none declared
+effects/std	effects std/iter.Sum bits=none declared
+effects/std	effects std/json.At bits=none declared
+effects/std	effects std/json.Done bits=none declared
+effects/std	effects std/json.Format bits=none declared
+effects/std	effects std/json.Get bits=none declared
+effects/std	effects std/json.GetAt bits=none declared
+effects/std	effects std/json.IsNull bits=none declared
+effects/std	effects std/json.Items bits=none declared
+effects/std	effects std/json.KeyOf bits=none declared
+effects/std	effects std/json.Need bits=none declared
+effects/std	effects std/json.NeedAt bits=none declared
+effects/std	effects std/json.NeedObject bits=none declared
+effects/std	effects std/json.Parse bits=none declared
+effects/std	effects std/json.ParseBool bits=none declared
+effects/std	effects std/json.ParseFloat bits=none declared
+effects/std	effects std/json.ParseInt bits=none declared
+effects/std	effects std/json.ParseString bits=none declared
+effects/std	effects std/json.Pos bits=none declared
+effects/std	effects std/json.Put bits=none declared
+effects/std	effects std/json.PutBool bits=none declared
+effects/std	effects std/json.PutFloat bits=panic declared
+effects/std	effects std/json.PutInt bits=none declared
+effects/std	effects std/json.PutKey bits=none declared
+effects/std	effects std/json.PutString bits=none declared
+effects/std	effects std/json.PutValue bits=none declared
+effects/std	effects std/json.Root bits=none declared
+effects/std	effects std/json.Tree bits=none declared
+effects/std	effects std/json.bound bits=none
+effects/std	effects std/json.closeFrame bits=none
+effects/std	effects std/json.dupKey bits=none
+effects/std	effects std/json.dupLarge bits=none
+effects/std	effects std/json.dupSeedless bits=none
+effects/std	effects std/json.dupSmall bits=none
+effects/std	effects std/json.hex4 bits=none
+effects/std	effects std/json.hexDigit bits=none
+effects/std	effects std/json.hexVal bits=none
+effects/std	effects std/json.isDigit bits=none
+effects/std	effects std/json.isWs bits=none
+effects/std	effects std/json.keysOf bits=none
+effects/std	effects std/json.leaf bits=none
+effects/std	effects std/json.litAt bits=none
+effects/std	effects std/json.node bits=none
+effects/std	effects std/json.numEnd bits=none
+effects/std	effects std/json.open bits=none
+effects/std	effects std/json.put bits=none
+effects/std	effects std/json.putDigits bits=none
+effects/std	effects std/json.putLit bits=none
+effects/std	effects std/json.putRune bits=none
+effects/std	effects std/json.quote bits=none
+effects/std	effects std/json.quoteEsc bits=none
+effects/std	effects std/json.readKey bits=none
+effects/std	effects std/json.scalar bits=none
+effects/std	effects std/json.shut bits=none
+effects/std	effects std/json.skipWs bits=none
+effects/std	effects std/json.strNode bits=none
+effects/std	effects std/json.strScan bits=none
+effects/std	effects std/json.text bits=none
+effects/std	effects std/json.unesc bits=none
+effects/std	effects std/json.unescape bits=none
+effects/std	effects std/json.zeroFill bits=none
+effects/std	effects std/layout.FailLength bits=panic declared
+effects/std	effects std/layout.FailWidth bits=panic declared
+effects/std	effects std/math.Abs bits=none declared
+effects/std	effects std/math.Bits bits=none declared
+effects/std	effects std/math.Ceil bits=none declared
+effects/std	effects std/math.Floor bits=none declared
+effects/std	effects std/math.FromBits bits=none declared
+effects/std	effects std/math.Max bits=none declared
+effects/std	effects std/math.Min bits=none declared
+effects/std	effects std/math.Sqrt bits=none declared
+effects/std	effects std/math.Trunc bits=none declared
+effects/std	effects std/net.Accept bits=block, io, nondet declared
+effects/std	effects std/net.Dial bits=block, io, nondet declared
+effects/std	effects std/net.Flush bits=block, io, nondet declared
+effects/std	effects std/net.Listen bits=block, io, nondet declared
+effects/std	effects std/net.ListenOn bits=io, nondet declared
+effects/std	effects std/net.Pair bits=block, io, nondet declared
+effects/std	effects std/net.Port bits=io declared
+effects/std	effects std/net.PortOn bits=io declared
+effects/std	effects std/net.Put bits=block, io, nondet declared
+effects/std	effects std/net.Recv bits=block, io, nondet declared
+effects/std	effects std/net.Send bits=block, io, nondet declared
+effects/std	effects std/net.Serve bits=block, io, panic, nondet declared
+effects/std	effects std/net.Waiting bits=nondet declared
+effects/std	effects std/net.answered0 bits=none
+effects/std	effects std/net.askBoth bits=block, io, nondet declared
+effects/std	effects std/net.badAnswer bits=none
+effects/std	effects std/net.candidates bits=none
+effects/std	effects std/net.cat2 bits=none
+effects/std	effects std/net.connWait bits=block, io declared
+effects/std	effects std/net.connectFd bits=block, io, nondet
+effects/std	effects std/net.decimal bits=none
+effects/std	effects std/net.dialAll bits=block, io, nondet
+effects/std	effects std/net.dialSa bits=block, io, nondet
+effects/std	effects std/net.dnsQuery bits=none
+effects/std	effects std/net.giveConn bits=block, io
+effects/std	effects std/net.hostsLookup bits=none
+effects/std	effects std/net.interleave bits=none
+effects/std	effects std/net.ipSa bits=none
+effects/std	effects std/net.listenErr bits=none
+effects/std	effects std/net.nameCheck bits=none
+effects/std	effects std/net.pairClient bits=block, io
+effects/std	effects std/net.pairServe bits=block, io
+effects/std	effects std/net.parseAnswer bits=none
+effects/std	effects std/net.parseResolvConf bits=none
+effects/std	effects std/net.prefixOf bits=none
+effects/std	effects std/net.readName bits=none
+effects/std	effects std/net.resolveIn bits=block, io, nondet declared
+effects/std	effects std/net.resolveSys bits=block, io, nondet declared
+effects/std	effects std/net.sa4 bits=none
+effects/std	effects std/net.sa6 bits=none
+effects/std	effects std/net.secAfter bits=block, io, nondet
+effects/std	effects std/net.secErr bits=none
+effects/std	effects std/net.secFlush bits=block, io, nondet
+effects/std	effects std/net.secOpen bits=block, io, nondet
+effects/std	effects std/net.secSend bits=block, io, nondet
+effects/std	effects std/net.serverAddr bits=none
+effects/std	effects std/net.sliceBytes bits=none
+effects/std	effects std/net.sockaddr bits=io
+effects/std	effects std/net.tcpAsk bits=block, io, nondet declared
+effects/std	effects std/net.tcpRetry bits=block, io, nondet declared
+effects/std	effects std/net.txid bits=io declared
+effects/std	effects std/net.udpAsk bits=block, io declared
+effects/std	effects std/net.zoneIndex bits=io
+effects/std	effects std/os.Alarm bits=io declared
+effects/std	effects std/os.AppendFile bits=io declared
+effects/std	effects std/os.Args bits=io declared
+effects/std	effects std/os.Getenv bits=io declared
+effects/std	effects std/os.Mkdir bits=io declared
+effects/std	effects std/os.ModTime bits=io declared
+effects/std	effects std/os.Monotonic bits=io declared
+effects/std	effects std/os.Remove bits=io declared
+effects/std	effects std/os.RemoveDir bits=io declared
+effects/std	effects std/os.Rename bits=io declared
+effects/std	effects std/os.Run bits=block, io declared
+effects/std	effects std/os.RunTo bits=block, io declared
+effects/std	effects std/os.RunToEnv bits=block, io declared
+effects/std	effects std/os.Sleep bits=block declared
+effects/std	effects std/os.SleepExpired bits=block declared
+effects/std	effects std/os.Terminated bits=block, io declared
+effects/std	effects std/os.WriteMode bits=io declared
+effects/std	effects std/os.argvz bits=none
+effects/std	effects std/os.argz bits=none
+effects/std	effects std/os.envName bits=none
+effects/std	effects std/os.envz bits=io
+effects/std	effects std/os.errOf bits=none
+effects/std	effects std/os.keyIs bits=none
+effects/std	effects std/os.openOut bits=io
+effects/std	effects std/os.openTrunc bits=io
+effects/std	effects std/os.ranTo bits=io
+effects/std	effects std/os.word bits=none
+effects/std	effects std/pg.Col bits=none declared
+effects/std	effects std/pg.ColBool bits=none declared
+effects/std	effects std/pg.ColBytes bits=none declared
+effects/std	effects std/pg.ColCivil bits=none declared
+effects/std	effects std/pg.ColFloat bits=none declared
+effects/std	effects std/pg.ColInt bits=none declared
+effects/std	effects std/pg.ColJson bits=none declared
+effects/std	effects std/pg.ColJsonText bits=none declared
+effects/std	effects std/pg.ColNumeric bits=none declared
+effects/std	effects std/pg.ColString bits=none declared
+effects/std	effects std/pg.ColTime bits=none declared
+effects/std	effects std/pg.ColUuid bits=none declared
+effects/std	effects std/pg.Exec bits=block, io, panic, nondet declared
+effects/std	effects std/pg.IsNull bits=none declared
+effects/std	effects std/pg.Open bits=block, io, panic, nondet declared
+effects/std	effects std/pg.OpenPool bits=block, io, panic, nondet declared
+effects/std	effects std/pg.Query bits=block, io, panic, nondet declared
+effects/std	effects std/pg.Scaled bits=none declared
+effects/std	effects std/pg.Script bits=block, io, panic, nondet declared
+effects/std	effects std/pg.SplitUrl bits=none declared
+effects/std	effects std/pg.Tx bits=block, io, panic, nondet declared
+effects/std	effects std/pg.Width bits=none declared
+effects/std	effects std/pg.With bits=block, io, panic, nondet declared
+effects/std	effects std/pg.abandon bits=block, io, nondet declared
+effects/std	effects std/pg.argsOf bits=none
+effects/std	effects std/pg.be bits=none
+effects/std	effects std/pg.beBytes bits=none
+effects/std	effects std/pg.begin bits=block, io, panic, nondet declared
+effects/std	effects std/pg.beginText bits=none
+effects/std	effects std/pg.binArg bits=none
+effects/std	effects std/pg.binOf bits=none
+effects/std	effects std/pg.binaryOid bits=none
+effects/std	effects std/pg.boolByte bits=none
+effects/std	effects std/pg.cacheAdd bits=none
+effects/std	effects std/pg.cacheFind bits=none
+effects/std	effects std/pg.cacheMeta bits=none
+effects/std	effects std/pg.cacheSlot bits=none
+effects/std	effects std/pg.catB bits=none
+effects/std	effects std/pg.catBytes bits=none
+effects/std	effects std/pg.cell bits=none
+effects/std	effects std/pg.classify bits=none
+effects/std	effects std/pg.clearFlag bits=none
+effects/std	effects std/pg.closeTls bits=block, io, panic, nondet declared
+effects/std	effects std/pg.colsOf bits=none
+effects/std	effects std/pg.countIn bits=none
+effects/std	effects std/pg.countOf bits=none
+effects/std	effects std/pg.dead bits=none
+effects/std	effects std/pg.decode bits=none
+effects/std	effects std/pg.dialAddr bits=none
+effects/std	effects std/pg.dialInto bits=block, io, panic, nondet declared
+effects/std	effects std/pg.doneCursor bits=none
+effects/std	effects std/pg.drainTo bits=block, io, panic, nondet declared
+effects/std	effects std/pg.emptyRow bits=none
+effects/std	effects std/pg.encCivil bits=none
+effects/std	effects std/pg.encFloat bits=none
+effects/std	effects std/pg.encInt bits=none
+effects/std	effects std/pg.encJson bits=none
+effects/std	effects std/pg.encode bits=none
+effects/std	effects std/pg.encodeAll bits=none
+effects/std	effects std/pg.enter bits=io, panic declared
+effects/std	effects std/pg.errorOf bits=none
+effects/std	effects std/pg.f32 bits=none
+effects/std	effects std/pg.finish bits=block, io, panic, nondet declared
+effects/std	effects std/pg.flagsOf bits=none
+effects/std	effects std/pg.floorDiv bits=none
+effects/std	effects std/pg.floorMod bits=none
+effects/std	effects std/pg.getBytes bits=none
+effects/std	effects std/pg.getW bits=none
+effects/std	effects std/pg.giveBack bits=nondet declared
+effects/std	effects std/pg.handshake bits=block, io, panic, nondet declared
+effects/std	effects std/pg.hashOf bits=none
+effects/std	effects std/pg.intOf bits=none
+effects/std	effects std/pg.intWidth bits=none
+effects/std	effects std/pg.isError bits=none
+effects/std	effects std/pg.isReady bits=none
+effects/std	effects std/pg.isServer bits=none
+effects/std	effects std/pg.iterN bits=none
+effects/std	effects std/pg.limitErr bits=nondet
+effects/std	effects std/pg.miss bits=none
+effects/std	effects std/pg.monoNs bits=io declared
+effects/std	effects std/pg.newLink bits=none
+effects/std	effects std/pg.nextMsg bits=block, io, panic, nondet declared
+effects/std	effects std/pg.nextRow bits=block, io, panic, nondet declared
+effects/std	effects std/pg.noErr bits=none
+effects/std	effects std/pg.noRow bits=none
+effects/std	effects std/pg.noTarget bits=none
+effects/std	effects std/pg.noteReady bits=none
+effects/std	effects std/pg.numericText bits=none
+effects/std	effects std/pg.oidsOf bits=none
+effects/std	effects std/pg.openOn bits=block, io, panic, nondet declared
+effects/std	effects std/pg.paramsOf bits=none
+effects/std	effects std/pg.parseUrl bits=none
+effects/std	effects std/pg.plain bits=block, io, panic, nondet declared
+effects/std	effects std/pg.portOf bits=none
+effects/std	effects std/pg.prepare bits=block, io, panic, nondet declared
+effects/std	effects std/pg.publicOf bits=none
+effects/std	effects std/pg.publicOrServer bits=none
+effects/std	effects std/pg.pull bits=block, io, panic, nondet declared
+effects/std	effects std/pg.pullBy bits=block, io, panic, nondet declared
+effects/std	effects std/pg.putBe bits=none
+effects/std	effects std/pg.putBytes bits=none
+effects/std	effects std/pg.putConn bits=panic
+effects/std	effects std/pg.putGroup bits=none
+effects/std	effects std/pg.rawPoll bits=block, io, nondet declared
+effects/std	effects std/pg.recordAt bits=none
+effects/std	effects std/pg.recvMsg bits=block, io, panic, nondet declared
+effects/std	effects std/pg.resolve bits=panic
+effects/std	effects std/pg.reusable bits=none
+effects/std	effects std/pg.rowBody bits=none
+effects/std	effects std/pg.rowOf bits=none
+effects/std	effects std/pg.rxClose bits=none
+effects/std	effects std/pg.rxOpen bits=none
+effects/std	effects std/pg.sameWords bits=none
+effects/std	effects std/pg.sbe bits=none
+effects/std	effects std/pg.scaleDigits bits=none
+effects/std	effects std/pg.scaleInt bits=none
+effects/std	effects std/pg.scramFinal bits=none declared
+effects/std	effects std/pg.scramStartErr bits=none
+effects/std	effects std/pg.scriptOn bits=block, io, panic, nondet declared
+effects/std	effects std/pg.sendMsg bits=block, io, panic, nondet declared
+effects/std	effects std/pg.serverErr bits=none
+effects/std	effects std/pg.setFlag bits=none
+effects/std	effects std/pg.setW bits=none
+effects/std	effects std/pg.sliceOf bits=none
+effects/std	effects std/pg.startup bits=block, io, panic, nondet declared
+effects/std	effects std/pg.tail bits=none
+effects/std	effects std/pg.tailOf bits=none
+effects/std	effects std/pg.textArg bits=none
+effects/std	effects std/pg.textOid bits=none
+effects/std	effects std/pg.txAbort bits=block, io, panic, nondet declared
+effects/std	effects std/pg.txCommit bits=block, io, panic, nondet declared
+effects/std	effects std/pg.txOpen bits=block, io, panic, nondet declared
+effects/std	effects std/pg.undo bits=block, io, panic, nondet declared
+effects/std	effects std/pg.view bits=none
+effects/std	effects std/pg.wellFormed bits=none
+effects/std	effects std/pool.Acquire bits=none declared
+effects/std	effects std/pool.Cap bits=none declared
+effects/std	effects std/pool.Get bits=none declared
+effects/std	effects std/pool.LeaseAttach bits=panic declared
+effects/std	effects std/pool.Len bits=none declared
+effects/std	effects std/pool.Load bits=none declared
+effects/std	effects std/pool.LoadRaw bits=none declared
+effects/std	effects std/pool.LoadRaw16 bits=none declared
+effects/std	effects std/pool.LoadRaw32 bits=none declared
+effects/std	effects std/pool.NewScratch bits=panic declared
+effects/std	effects std/pool.Release bits=none declared
+effects/std	effects std/pool.Renew bits=none declared
+effects/std	effects std/pool.RenewDense bits=none declared
+effects/std	effects std/pool.Set bits=none declared
+effects/std	effects std/pool.Store bits=panic declared
+effects/std	effects std/pool.StoreRaw bits=none declared
+effects/std	effects std/pool.StoreRaw16 bits=none declared
+effects/std	effects std/pool.StoreRaw32 bits=none declared
+effects/std	effects std/pool.badScratch bits=panic
+effects/std	effects std/pool.live bits=none
+effects/std	effects std/pool.zeros bits=none
+effects/std	effects std/quick.Assume bits=io, nondet declared
+effects/std	effects std/quick.Bool bits=io, panic, nondet declared
+effects/std	effects std/quick.Bytes bits=io, panic, nondet declared
+effects/std	effects std/quick.Check bits=block, io, panic, nondet declared
+effects/std	effects std/quick.Elem bits=io, panic, nondet declared
+effects/std	effects std/quick.Float bits=io, panic, nondet declared
+effects/std	effects std/quick.Int bits=io, panic, nondet declared
+effects/std	effects std/quick.Named bits=io, panic declared
+effects/std	effects std/quick.New bits=io, panic declared
+effects/std	effects std/quick.Pick bits=io, panic, nondet declared
+effects/std	effects std/quick.Reporting bits=none declared
+effects/std	effects std/quick.Runes bits=io, panic, nondet declared
+effects/std	effects std/quick.Seed bits=none declared
+effects/std	effects std/quick.Slice bits=io, panic, nondet declared
+effects/std	effects std/quick.String bits=io, panic, nondet declared
+effects/std	effects std/quick.begin bits=none
+effects/std	effects std/quick.child bits=block, io, panic, nondet
+effects/std	effects std/quick.choose bits=io, panic
+effects/std	effects std/quick.cleanup bits=io
+effects/std	effects std/quick.confirm bits=block, io, panic, nondet
+effects/std	effects std/quick.copyList bits=none
+effects/std	effects std/quick.corpus bits=block, io, panic, nondet
+effects/std	effects std/quick.corpusDir bits=none
+effects/std	effects std/quick.corpusFiles bits=io, nondet
+effects/std	effects std/quick.crashed bits=block, io, panic, nondet
+effects/std	effects std/quick.cut bits=none
+effects/std	effects std/quick.discards bits=none
+effects/std	effects std/quick.drive bits=block, io, panic, nondet
+effects/std	effects std/quick.envInt bits=io, panic
+effects/std	effects std/quick.exists bits=io, nondet
+effects/std	effects std/quick.falsified bits=io, panic, nondet
+effects/std	effects std/quick.firstDeath bits=block, io, panic, nondet
+effects/std	effects std/quick.floatBits bits=io, panic
+effects/std	effects std/quick.floatDyadic bits=io, panic
+effects/std	effects std/quick.floatEdge bits=none
+effects/std	effects std/quick.hexByte bits=none
+effects/std	effects std/quick.insertAt bits=none
+effects/std	effects std/quick.isFalse bits=none
+effects/std	effects std/quick.line bits=io, nondet
+effects/std	effects std/quick.listHash bits=none
+effects/std	effects std/quick.listText bits=none
+effects/std	effects std/quick.listTextSched bits=none
+effects/std	effects std/quick.min bits=none
+effects/std	effects std/quick.mkdirs bits=io
+effects/std	effects std/quick.more bits=io, panic
+effects/std	effects std/quick.mutate bits=panic
+effects/std	effects std/quick.nameHash bits=none
+effects/std	effects std/quick.num bits=panic
+effects/std	effects std/quick.once bits=io, panic, nondet
+effects/std	effects std/quick.panicSig bits=none
+effects/std	effects std/quick.poolLists bits=io, panic, nondet
+effects/std	effects std/quick.quote bits=none
+effects/std	effects std/quick.readList bits=io, panic, nondet
+effects/std	effects std/quick.readRole bits=io, panic
+effects/std	effects std/quick.regular bits=none
+effects/std	effects std/quick.replayList bits=none
+effects/std	effects std/quick.report bits=block, io, panic, nondet
+effects/std	effects std/quick.rest bits=none
+effects/std	effects std/quick.run bits=io
+effects/std	effects std/quick.runTrials bits=io, panic, nondet
+effects/std	effects std/quick.sameDeath bits=none
+effects/std	effects std/quick.say bits=io, nondet
+effects/std	effects std/quick.schedCase bits=block, io, panic, nondet
+effects/std	effects std/quick.schedNote bits=none
+effects/std	effects std/quick.schedOf bits=io, panic, nondet
+effects/std	effects std/quick.scratch bits=io
+effects/std	effects std/quick.search bits=io
+effects/std	effects std/quick.searchGuided bits=io, panic, nondet
+effects/std	effects std/quick.set bits=none
+effects/std	effects std/quick.shorter bits=none
+effects/std	effects std/quick.shrink bits=none
+effects/std	effects std/quick.startTrial bits=panic
+effects/std	effects std/quick.strLess bits=none
+effects/std	effects std/quick.tooWide bits=none
+effects/std	effects std/quick.towardZero bits=none
+effects/std	effects std/quick.trial bits=none
+effects/std	effects std/quick.tryChild bits=block, io, panic, nondet
+effects/std	effects std/quick.tryHere bits=io, nondet
+effects/std	effects std/quick.unmark bits=io
+effects/std	effects std/quick.utf8 bits=none
+effects/std	effects std/quick.widest bits=none
+effects/std	effects std/quick.withHang bits=none
+effects/std	effects std/quick.withSched bits=none
+effects/std	effects std/quick.writeList bits=io, nondet
+effects/std	effects std/rand.Bool bits=none declared
+effects/std	effects std/rand.Float bits=none declared
+effects/std	effects std/rand.Int62 bits=none declared
+effects/std	effects std/rand.Intn bits=panic declared
+effects/std	effects std/rand.New bits=none declared
+effects/std	effects std/rand.Next bits=none declared
+effects/std	effects std/rand.Split bits=none declared
+effects/std	effects std/rand.fmix32 bits=none
+effects/std	effects std/rand.mul32 bits=none
+effects/std	effects std/rand.rotl32 bits=none
+effects/std	effects std/session.Check bits=none declared
+effects/std	effects std/session.KeyFrom bits=panic declared
+effects/std	effects std/session.KeyNew bits=io, panic declared
+effects/std	effects std/session.Mint bits=io, panic declared
+effects/std	effects std/session.Of bits=none declared
+effects/std	effects std/session.Open bits=none declared
+effects/std	effects std/session.Seal bits=none declared
+effects/std	effects std/session.Subject bits=none declared
+effects/std	effects std/session.Who bits=none declared
+effects/std	effects std/session.get64 bits=none
+effects/std	effects std/sort.Order bits=none declared
+effects/std	effects std/sort.OrderUnstable bits=none declared
+effects/std	effects std/sort.breakPattern bits=none
+effects/std	effects std/sort.heapsort bits=none
+effects/std	effects std/sort.insertion bits=none
+effects/std	effects std/sort.swapAt bits=none
+effects/std	effects std/sort.triple bits=none
+effects/std	effects std/strings.Clone bits=none declared
+effects/std	effects std/strings.Contains bits=none declared
+effects/std	effects std/strings.Count bits=none declared
+effects/std	effects std/strings.Cut bits=none declared
+effects/std	effects std/strings.CutLast bits=none declared
+effects/std	effects std/strings.EqualFold bits=none declared
+effects/std	effects std/strings.Fields bits=none declared
+effects/std	effects std/strings.HasPrefix bits=none declared
+effects/std	effects std/strings.HasSuffix bits=none declared
+effects/std	effects std/strings.Index bits=none declared
+effects/std	effects std/strings.IndexByte bits=none declared
+effects/std	effects std/strings.IndexInvalid bits=none declared
+effects/std	effects std/strings.Join bits=none declared
+effects/std	effects std/strings.LastIndex bits=none declared
+effects/std	effects std/strings.Replace bits=none declared
+effects/std	effects std/strings.Split bits=none declared
+effects/std	effects std/strings.ToLower bits=none declared
+effects/std	effects std/strings.ToUpper bits=none declared
+effects/std	effects std/strings.TrimPrefix bits=none declared
+effects/std	effects std/strings.TrimSpace bits=none declared
+effects/std	effects std/strings.TrimSuffix bits=none declared
+effects/std	effects std/strings.Valid bits=none declared
+effects/std	effects std/strings.cont bits=none
+effects/std	effects std/strings.countFrom bits=none
+effects/std	effects std/strings.foldByte bits=none
+effects/std	effects std/strings.hasPrefixAt bits=none
+effects/std	effects std/strings.indexAt bits=none
+effects/std	effects std/strings.isSpace bits=none
+effects/std	effects std/strings.lastIndexAt bits=none
+effects/std	effects std/strings.mapCase bits=none
+effects/std	effects std/strings.runeCount bits=none
+effects/std	effects std/strings.runeEnd bits=none
+effects/std	effects std/strings.seqLen bits=none
+effects/std	effects std/strings.validPrefix bits=none
+effects/std	effects std/table.At bits=none declared
+effects/std	effects std/table.Freeze bits=none declared
+effects/std	effects std/table.FrozenLen bits=none declared
+effects/std	effects std/table.Get bits=none declared
+effects/std	effects std/table.Len bits=none declared
+effects/std	effects std/table.Push bits=none declared
+effects/std	effects std/table.PushAll bits=none declared
+effects/std	effects std/table.Read bits=none declared
+effects/std	effects std/table.Set bits=none declared
+effects/std	effects std/task.Await bits=nondet declared
+effects/std	effects std/task.Close bits=none declared
+effects/std	effects std/task.Fixed bits=nondet declared
+effects/std	effects std/task.Gather bits=block declared
+effects/std	effects std/task.Join bits=block declared
+effects/std	effects std/task.Lease bits=panic declared
+effects/std	effects std/task.LeaseBlock bits=none declared
+effects/std	effects std/task.LeaseGive bits=none declared
+effects/std	effects std/task.LeaseTake bits=panic declared
+effects/std	effects std/task.Ledger bits=nondet declared
+effects/std	effects std/task.LocalNew bits=none declared
+effects/std	effects std/task.Map bits=block declared
+effects/std	effects std/task.MarkFailed bits=none declared
+effects/std	effects std/task.NewChannel bits=none declared
+effects/std	effects std/task.NewDomain bits=none declared
+effects/std	effects std/task.NewLocal bits=panic declared
+effects/std	effects std/task.NewPool bits=panic declared
+effects/std	effects std/task.Read bits=nondet declared
+effects/std	effects std/task.Recv bits=block declared
+effects/std	effects std/task.RecvAll bits=block declared
+effects/std	effects std/task.Run bits=block declared
+effects/std	effects std/task.Send bits=block declared
+effects/std	effects std/task.ServeAcceptRetry bits=block, io declared
+effects/std	effects std/task.ServeBegin bits=block, io declared
+effects/std	effects std/task.ServeEnd bits=block, io declared
+effects/std	effects std/task.ServeHalt bits=block, io declared
+effects/std	effects std/task.ServePool bits=block, io, panic declared
+effects/std	effects std/task.Spawn bits=none declared
+effects/std	effects std/task.SpawnGive bits=none declared
+effects/std	effects std/task.SpawnIn bits=none declared
+effects/std	effects std/task.Try bits=block declared
+effects/std	effects std/task.Update bits=nondet declared
+effects/std	effects std/task.domEnter bits=nondet declared
+effects/std	effects std/task.domExit bits=none declared
+effects/std	effects std/task.domLoad bits=none declared
+effects/std	effects std/task.domMiss bits=none declared
+effects/std	effects std/task.domOut bits=none declared
+effects/std	effects std/task.domView bits=none declared
+effects/std	effects std/task.domWait bits=none declared
+effects/std	effects std/task.fence bits=none
+effects/std	effects std/task.gatherE bits=block
+effects/std	effects std/task.mapE bits=block
+effects/std	effects std/testing.Report bits=io, nondet declared
+effects/std	effects std/time.AbbrAt bits=none declared
+effects/std	effects std/time.Add bits=none declared
+effects/std	effects std/time.Before bits=none declared
+effects/std	effects std/time.DstAt bits=none declared
+effects/std	effects std/time.Elapsed bits=none declared
+effects/std	effects std/time.Equal bits=none declared
+effects/std	effects std/time.FormatHTTP bits=none declared
+effects/std	effects std/time.FormatRFC3339 bits=none declared
+effects/std	effects std/time.FromCivil bits=none declared
+effects/std	effects std/time.FromCivilIn bits=none declared
+effects/std	effects std/time.LoadZone bits=none declared
+effects/std	effects std/time.Mono bits=io declared
+effects/std	effects std/time.Nano bits=none declared
+effects/std	effects std/time.Now bits=io declared
+effects/std	effects std/time.OffsetAt bits=none declared
+effects/std	effects std/time.ParseHTTP bits=none declared
+effects/std	effects std/time.ParseRFC3339 bits=none declared
+effects/std	effects std/time.Since bits=io declared
+effects/std	effects std/time.Sub bits=none declared
+effects/std	effects std/time.ToCivil bits=none declared
+effects/std	effects std/time.ToCivilIn bits=none declared
+effects/std	effects std/time.UTC bits=none declared
+effects/std	effects std/time.Unix bits=none declared
+effects/std	effects std/time.UnixSec bits=none declared
+effects/std	effects std/time.ZoneName bits=none declared
+effects/std	effects std/time.base36 bits=none
+effects/std	effects std/time.civilOf bits=none
+effects/std	effects std/time.dayName bits=none
+effects/std	effects std/time.daysOf bits=none
+effects/std	effects std/time.digits bits=none
+effects/std	effects std/time.floorDiv bits=none
+effects/std	effects std/time.floorMod bits=none
+effects/std	effects std/time.hms bits=none
+effects/std	effects std/time.indexOf bits=none
+effects/std	effects std/time.isLeap bits=none
+effects/std	effects std/time.lookup bits=none
+effects/std	effects std/time.monthDays bits=none
+effects/std	effects std/time.monthName bits=none
+effects/std	effects std/time.monthOf bits=none
+effects/std	effects std/time.noRule bits=none
+effects/std	effects std/time.num bits=none
+effects/std	effects std/time.pad bits=none
+effects/std	effects std/time.parseRule bits=none
+effects/std	effects std/time.parseZone bits=none
+effects/std	effects std/time.ruleAt bits=none
+effects/std	effects std/time.ruleDate bits=none
+effects/std	effects std/time.ruleName bits=none
+effects/std	effects std/time.ruleOffset bits=none
+effects/std	effects std/time.signedDec bits=none
+effects/std	effects std/time.strEndsWith0 bits=none
+effects/std	effects std/time.switchAt bits=none
+effects/std	effects std/time.zoneLines bits=none
+effects/std	effects std/time.zoneLinks bits=none
+effects/std	effects std/tls.Alpn bits=none declared
+effects/std	effects std/tls.DangerouslyAllowTls12 bits=none declared
+effects/std	effects std/tls.Load bits=io, nondet declared
+effects/std	effects std/tls.Parse bits=none declared
+effects/std	effects std/tls.ParseRoots bits=none declared
+effects/std	effects std/tls.Protocol bits=none declared
+effects/std	effects std/tls.Serve bits=block, io, panic, nondet declared
+effects/std	effects std/tls.ServeOn bits=block, io, panic, nondet declared
+effects/std	effects std/tls.ServeOn$z1 bits=block, io, panic, nondet declared
+effects/std	effects std/tls.alertOf bits=none
+effects/std	effects std/tls.bview bits=none
+effects/std	effects std/tls.carry bits=none
+effects/std	effects std/tls.carryTo bits=none
+effects/std	effects std/tls.cat bits=none
+effects/std	effects std/tls.closeOut bits=block, io, nondet
+effects/std	effects std/tls.closeRecord bits=none
+effects/std	effects std/tls.codeNet bits=none
+effects/std	effects std/tls.die bits=block, io, nondet
+effects/std	effects std/tls.dieNet bits=block, io, nondet
+effects/std	effects std/tls.emptyConfig bits=none
+effects/std	effects std/tls.flags bits=none
+effects/std	effects std/tls.flushMode bits=block, io, nondet
+effects/std	effects std/tls.flushNet bits=block, io, nondet
+effects/std	effects std/tls.frameLen bits=none
+effects/std	effects std/tls.handshake bits=block, io, panic, nondet
+effects/std	effects std/tls.hbufOf bits=none
+effects/std	effects std/tls.headCopy bits=none
+effects/std	effects std/tls.hsInit bits=none
+effects/std	effects std/tls.hsRecv bits=none
+effects/std	effects std/tls.hsStep bits=none
+effects/std	effects std/tls.imin bits=none
+effects/std	effects std/tls.newBlk bits=panic
+effects/std	effects std/tls.open bits=block, io, panic, nondet
+effects/std	effects std/tls.openConn bits=block, io, panic, nondet
+effects/std	effects std/tls.pendAt bits=none
+effects/std	effects std/tls.pendCopy bits=none
+effects/std	effects std/tls.pendShift bits=none
+effects/std	effects std/tls.putAt bits=none
+effects/std	effects std/tls.putDir bits=panic
+effects/std	effects std/tls.putHbuf bits=none
+effects/std	effects std/tls.putNet bits=block, io, nondet
+effects/std	effects std/tls.recvNet bits=block, io, nondet
+effects/std	effects std/tls.rest bits=none
+effects/std	effects std/tls.sealPut bits=block, io
+effects/std	effects std/tls.seatUp bits=none
+effects/std	effects std/tls.sendNow bits=block, io, nondet
+effects/std	effects std/tls.setFlags bits=none
+effects/std	effects std/tls.setSeq bits=none
+effects/std	effects std/tls.shift bits=none
+effects/std	effects std/tls.shutConn bits=block, io, nondet
+effects/std	effects std/tls.stateOf bits=none
+effects/std	effects std/tls.view bits=none
+effects/std	effects std/tls.waitUnits bits=none
+effects/std	effects std/tls.workNew bits=none
+effects/std	effects std/tls.writeBytes bits=none
+effects/std	effects std/tls.writeDir bits=none
+effects/std	effects std/url.Escape bits=none declared
+effects/std	effects std/url.FormatQuery bits=none declared
+effects/std	effects std/url.ParseQuery bits=none declared
+effects/std	effects std/url.Unescape bits=none declared
+effects/std	effects std/url.nib bits=none
+effects/std	effects std/url.unescape bits=none
+effects/std	effects std/url.unreserved bits=none
+effects/std	effects std/utf8.Bytes bits=none declared
+effects/std	effects std/utf8.Check bits=block declared
+effects/std	effects std/utf8.Str bits=none declared
+effects/std	effects std/utf8.asciiPrefix bits=none declared
+effects/std	effects std/utf8.boundary bits=none
+effects/std	effects std/utf8.chunkInvalid bits=none
+effects/std	effects std/utf8.indexInvalidFrom bits=none
+effects/std	effects std/utf8.indexInvalidPar bits=block
+effects/std	effects std/uuid.Equal bits=none declared
+effects/std	effects std/uuid.Format bits=none declared
+effects/std	effects std/uuid.NewV4 bits=io, panic declared
+effects/std	effects std/uuid.NewV7 bits=io, panic declared
+effects/std	effects std/uuid.Parse bits=none declared
+effects/std	effects std/uuid.v7 bits=none
+effects/std	ftype After union=none
+effects/std	ftype Before union=none
+effects/std	ftype CodeFn union=none
+effects/std	ftype FlushFn union=block, io, nondet
+effects/std	ftype Handler union=block, io, nondet
+effects/std	ftype Handler union=none
+effects/std	ftype Iter union=none
+effects/std	ftype PutFn union=block, io, nondet
+effects/std	ftype RecvFn union=block, io, nondet
+effects/std	ftype Stream union=block, io, nondet
+effects/std	summary any=block, io, panic, nondet any-calls=0 fvalues=0 violations=0
+secret/origin_http_origin	credential field Request.head
+secret/origin_http_origin	credential std/http/server.Authorization
+secret/origin_http_origin	credential std/http/server.Cookie
+secret/origin_http_origin	eff main.api
+secret/origin_http_origin	eff main.main
+secret/origin_http_origin	meet-point std/http/server.Mount
+secret/origin_http_origin	personal SetCookie
+secret/origin_http_origin	shared Cache the shared cache policy 'Fresh'
+secret/origin_http_origin	shared Cache the shared cache policy 'Shared'
+secret/origin_http_origin	shared Cache the shared cache policy 'Unstated'
+secret/origin_http_origin	shared-field Response.cache response
+secret/origin_http_origin	shared-field Route.cache route
+secret/origin_http_origin	stored Cache the cache policy 'Revalidate'
+secret/origin_http_origin	summary atoms=9 credentials=3 eff-fns=2 shared=3 stored=1 personal=1 shared-fields=2 violations=0
+secret/origin_origin_fix_mount	credential field Request.head
+secret/origin_origin_fix_mount	credential std/http/server.Authorization
+secret/origin_origin_fix_mount	credential std/http/server.Cookie
+secret/origin_origin_fix_mount	meet-point std/http/server.Mount
+secret/origin_origin_fix_mount	personal SetCookie
+secret/origin_origin_fix_mount	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_fix_mount	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_fix_mount	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_fix_mount	shared-field Response.cache response
+secret/origin_origin_fix_mount	shared-field Route.cache route
+secret/origin_origin_fix_mount	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_fix_mount	summary atoms=9 credentials=3 eff-fns=0 shared=3 stored=1 personal=1 shared-fields=2 violations=0
+secret/origin_origin_neg_after	credential field Request.head
+secret/origin_origin_neg_after	credential std/http/server.Authorization
+secret/origin_origin_neg_after	credential std/http/server.Cookie
+secret/origin_origin_neg_after	eff main.main
+secret/origin_origin_neg_after	meet-point std/http/server.Mount
+secret/origin_origin_neg_after	personal SetCookie
+secret/origin_origin_neg_after	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_after	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_after	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_after	shared-field Response.cache response
+secret/origin_origin_neg_after	shared-field Route.cache route
+secret/origin_origin_neg_after	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_after	summary atoms=9 credentials=3 eff-fns=1 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_after	violation the shared cache policy 'Fresh' meets a handler or middleware that reaches a credential source (server.Authorization / server.Cookie / Request.head) in one route — a response that depends on Authorization / Cookie must not be stored by a shared cache — it would be served to other users (language.md 12 節「出所の依存」); use server.Private / server.NoStore for this route, or move the credential read out of it
+secret/origin_origin_neg_before	credential field Request.head
+secret/origin_origin_neg_before	credential std/http/server.Authorization
+secret/origin_origin_neg_before	credential std/http/server.Cookie
+secret/origin_origin_neg_before	eff main.main
+secret/origin_origin_neg_before	meet-point std/http/server.Mount
+secret/origin_origin_neg_before	personal SetCookie
+secret/origin_origin_neg_before	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_before	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_before	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_before	shared-field Response.cache response
+secret/origin_origin_neg_before	shared-field Route.cache route
+secret/origin_origin_neg_before	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_before	summary atoms=9 credentials=3 eff-fns=1 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_before	violation the shared cache policy 'Fresh' meets a handler or middleware that reaches a credential source (server.Authorization / server.Cookie / Request.head) in one route — a response that depends on Authorization / Cookie must not be stored by a shared cache — it would be served to other users (language.md 12 節「出所の依存」); use server.Private / server.NoStore for this route, or move the credential read out of it
+secret/origin_origin_neg_capture	credential field Request.head
+secret/origin_origin_neg_capture	credential std/http/server.Authorization
+secret/origin_origin_neg_capture	credential std/http/server.Cookie
+secret/origin_origin_neg_capture	eff main.routesFor
+secret/origin_origin_neg_capture	meet-point std/http/server.Mount
+secret/origin_origin_neg_capture	personal SetCookie
+secret/origin_origin_neg_capture	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_capture	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_capture	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_capture	shared-field Response.cache response
+secret/origin_origin_neg_capture	shared-field Route.cache route
+secret/origin_origin_neg_capture	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_capture	summary atoms=9 credentials=3 eff-fns=1 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_capture	violation the shared cache policy 'Fresh' meets the credential source 'std/http/server.Authorization' in one route — a response that depends on Authorization / Cookie must not be stored by a shared cache — it would be served to other users (language.md 12 節「出所の依存」); use server.Private / server.NoStore for this route, or move the credential read out of it
+secret/origin_origin_neg_cookie	credential field Request.head
+secret/origin_origin_neg_cookie	credential std/http/server.Authorization
+secret/origin_origin_neg_cookie	credential std/http/server.Cookie
+secret/origin_origin_neg_cookie	eff main.main
+secret/origin_origin_neg_cookie	meet-point std/http/server.Mount
+secret/origin_origin_neg_cookie	personal SetCookie
+secret/origin_origin_neg_cookie	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_cookie	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_cookie	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_cookie	shared-field Response.cache response
+secret/origin_origin_neg_cookie	shared-field Route.cache route
+secret/origin_origin_neg_cookie	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_cookie	summary atoms=9 credentials=3 eff-fns=1 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_cookie	violation the shared cache policy 'Fresh' meets a handler or middleware that reaches a credential source (server.Authorization / server.Cookie / Request.head) in one route — a response that depends on Authorization / Cookie must not be stored by a shared cache — it would be served to other users (language.md 12 節「出所の依存」); use server.Private / server.NoStore for this route, or move the credential read out of it
+secret/origin_origin_neg_fnvalue	credential field Request.head
+secret/origin_origin_neg_fnvalue	credential std/http/server.Authorization
+secret/origin_origin_neg_fnvalue	credential std/http/server.Cookie
+secret/origin_origin_neg_fnvalue	eff main.main
+secret/origin_origin_neg_fnvalue	meet-point std/http/server.Mount
+secret/origin_origin_neg_fnvalue	personal SetCookie
+secret/origin_origin_neg_fnvalue	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_fnvalue	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_fnvalue	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_fnvalue	shared-field Response.cache response
+secret/origin_origin_neg_fnvalue	shared-field Route.cache route
+secret/origin_origin_neg_fnvalue	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_fnvalue	summary atoms=9 credentials=3 eff-fns=1 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_fnvalue	violation the shared cache policy 'Fresh' meets a handler or middleware that reaches a credential source (server.Authorization / server.Cookie / Request.head) in one route — a response that depends on Authorization / Cookie must not be stored by a shared cache — it would be served to other users (language.md 12 節「出所の依存」); use server.Private / server.NoStore for this route, or move the credential read out of it
+secret/origin_origin_neg_head	credential field Request.head
+secret/origin_origin_neg_head	credential std/http/server.Authorization
+secret/origin_origin_neg_head	credential std/http/server.Cookie
+secret/origin_origin_neg_head	eff main.main
+secret/origin_origin_neg_head	meet-point std/http/server.Mount
+secret/origin_origin_neg_head	personal SetCookie
+secret/origin_origin_neg_head	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_head	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_head	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_head	shared-field Response.cache response
+secret/origin_origin_neg_head	shared-field Route.cache route
+secret/origin_origin_neg_head	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_head	summary atoms=9 credentials=3 eff-fns=1 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_head	violation the shared cache policy 'Fresh' meets a handler or middleware that reaches a credential source (server.Authorization / server.Cookie / Request.head) in one route — a response that depends on Authorization / Cookie must not be stored by a shared cache — it would be served to other users (language.md 12 節「出所の依存」); use server.Private / server.NoStore for this route, or move the credential read out of it
+secret/origin_origin_neg_helper	credential field Request.head
+secret/origin_origin_neg_helper	credential std/http/server.Authorization
+secret/origin_origin_neg_helper	credential std/http/server.Cookie
+secret/origin_origin_neg_helper	eff main.authed
+secret/origin_origin_neg_helper	eff main.main
+secret/origin_origin_neg_helper	eff main.page
+secret/origin_origin_neg_helper	eff main.token
+secret/origin_origin_neg_helper	meet-point std/http/server.Mount
+secret/origin_origin_neg_helper	personal SetCookie
+secret/origin_origin_neg_helper	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_helper	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_helper	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_helper	shared-field Response.cache response
+secret/origin_origin_neg_helper	shared-field Route.cache route
+secret/origin_origin_neg_helper	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_helper	summary atoms=9 credentials=3 eff-fns=4 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_helper	violation the shared cache policy 'Shared' meets a handler or middleware that reaches a credential source (server.Authorization / server.Cookie / Request.head) in one route — a response that depends on Authorization / Cookie must not be stored by a shared cache — it would be served to other users (language.md 12 節「出所の依存」); use server.Private / server.NoStore for this route, or move the credential read out of it
+secret/origin_origin_neg_mount	credential field Request.head
+secret/origin_origin_neg_mount	credential std/http/server.Authorization
+secret/origin_origin_neg_mount	credential std/http/server.Cookie
+secret/origin_origin_neg_mount	eff main.main
+secret/origin_origin_neg_mount	meet-point std/http/server.Mount
+secret/origin_origin_neg_mount	personal SetCookie
+secret/origin_origin_neg_mount	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_mount	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_mount	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_mount	shared-field Response.cache response
+secret/origin_origin_neg_mount	shared-field Route.cache route
+secret/origin_origin_neg_mount	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_mount	summary atoms=9 credentials=3 eff-fns=1 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_mount	violation Mount puts routes with the shared cache policy 'Fresh' under middleware that reaches a credential source (server.Authorization / server.Cookie / Request.head) — a response that depends on Authorization / Cookie must not be stored by a shared cache — it would be served to other users (language.md 12 節「出所の依存」)
+secret/origin_origin_neg_resp	credential field Request.head
+secret/origin_origin_neg_resp	credential std/http/server.Authorization
+secret/origin_origin_neg_resp	credential std/http/server.Cookie
+secret/origin_origin_neg_resp	meet-point std/http/server.Mount
+secret/origin_origin_neg_resp	personal SetCookie
+secret/origin_origin_neg_resp	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_resp	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_resp	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_resp	shared-field Response.cache response
+secret/origin_origin_neg_resp	shared-field Route.cache route
+secret/origin_origin_neg_resp	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_resp	summary atoms=9 credentials=3 eff-fns=0 shared=3 stored=1 personal=1 shared-fields=2 violations=1
+secret/origin_origin_neg_resp	violation the shared cache policy 'Fresh' is written into a single response — declare a shared cache policy on the route (Route.cache / Static's cache:), where the analyzer checks that the route does not read credentials; a single response can say server.Private or server.NoStore (language.md 12 節「出所の依存」)
+secret/origin_origin_neg_std	credential field Request.head
+secret/origin_origin_neg_std	credential main.token
+secret/origin_origin_neg_std	credential std/http/server.Authorization
+secret/origin_origin_neg_std	credential std/http/server.Cookie
+secret/origin_origin_neg_std	meet-point std/http/server.Mount
+secret/origin_origin_neg_std	personal SetCookie
+secret/origin_origin_neg_std	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_neg_std	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_neg_std	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_neg_std	shared-field Response.cache response
+secret/origin_origin_neg_std	shared-field Route.cache route
+secret/origin_origin_neg_std	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_neg_std	summary atoms=10 credentials=4 eff-fns=0 shared=3 stored=1 personal=1 shared-fields=2 violations=2
+secret/origin_origin_neg_std	violation @bless(origin) is for std only (credential sources, cache policies, per-user values and their blessings are declared by the standard library. language.md 12 節「出所の依存」)
+secret/origin_origin_neg_std	violation @credential (a function) is for std only (credential sources, cache policies, per-user values and their blessings are declared by the standard library. language.md 12 節「出所の依存」)
+secret/origin_origin_pass_after	credential field Request.head
+secret/origin_origin_pass_after	credential std/http/server.Authorization
+secret/origin_origin_pass_after	credential std/http/server.Cookie
+secret/origin_origin_pass_after	eff main.main
+secret/origin_origin_pass_after	eff main.me
+secret/origin_origin_pass_after	eff std/http/server.Serve
+secret/origin_origin_pass_after	eff std/http/server.ServeConn
+secret/origin_origin_pass_after	eff std/http/server.Static
+secret/origin_origin_pass_after	eff std/http/server.chain
+secret/origin_origin_pass_after	eff std/http/server.chainAt
+secret/origin_origin_pass_after	eff std/http/server.dispatch
+secret/origin_origin_pass_after	eff std/http/server.h2Child
+secret/origin_origin_pass_after	eff std/http/server.handled
+secret/origin_origin_pass_after	eff std/http/server.serveBoth
+secret/origin_origin_pass_after	eff std/http/server.serveBuf
+secret/origin_origin_pass_after	eff std/http/server.serveBuf$z1
+secret/origin_origin_pass_after	eff std/http/server.serveConnAny
+secret/origin_origin_pass_after	eff std/http/server.serveCore
+secret/origin_origin_pass_after	eff std/http/server.serveCore$z7
+secret/origin_origin_pass_after	eff std/http/server.serveH2
+secret/origin_origin_pass_after	eff std/http/server.serveOne
+secret/origin_origin_pass_after	eff std/http/server.staticGet
+secret/origin_origin_pass_after	eff std/http/server.staticOf
+secret/origin_origin_pass_after	eff std/http/server.staticOpen
+secret/origin_origin_pass_after	eff std/http/server.unrouted
+secret/origin_origin_pass_after	meet-point std/http/server.Mount
+secret/origin_origin_pass_after	personal SetCookie
+secret/origin_origin_pass_after	shared Cache the shared cache policy 'Fresh'
+secret/origin_origin_pass_after	shared Cache the shared cache policy 'Shared'
+secret/origin_origin_pass_after	shared Cache the shared cache policy 'Unstated'
+secret/origin_origin_pass_after	shared-field Response.cache response
+secret/origin_origin_pass_after	shared-field Route.cache route
+secret/origin_origin_pass_after	stored Cache the cache policy 'Revalidate'
+secret/origin_origin_pass_after	summary atoms=9 credentials=3 eff-fns=22 shared=3 stored=1 personal=1 shared-fields=2 violations=0
+secret/origin_self	summary atoms=0 credentials=0 eff-fns=0 shared=0 stored=0 personal=0 shared-fields=0 violations=0
+secret/origin_std	credential field Request.head
+secret/origin_std	credential std/http/server.Authorization
+secret/origin_std	credential std/http/server.Cookie
+secret/origin_std	credential std/session.Seal
+secret/origin_std	meet-point std/http/server.Mount
+secret/origin_std	personal SetCookie
+secret/origin_std	shared Cache the shared cache policy 'Fresh'
+secret/origin_std	shared Cache the shared cache policy 'Shared'
+secret/origin_std	shared Cache the shared cache policy 'Unstated'
+secret/origin_std	shared-field Response.cache response
+secret/origin_std	shared-field Route.cache route
+secret/origin_std	stored Cache the cache policy 'Revalidate'
+secret/origin_std	summary atoms=10 credentials=4 eff-fns=0 shared=3 stored=1 personal=1 shared-fields=2 violations=0
+secret/secret_annot	secret main.main
+secret/secret_annot	secret main.mix
+secret/secret_annot	summary atoms=4 secret-fns=2 secret-fields=0 violations=0
+secret/secret_ctx	field Conn.key from the @secret parameter 'k' of 'main.setKey'
+secret/secret_ctx	secret main.mac
+secret/secret_ctx	secret main.main
+secret/secret_ctx	secret main.sum
+secret/secret_ctx	secret main.write
+secret/secret_ctx	summary atoms=2 secret-fns=4 secret-fields=1 violations=0
+secret/secret_flow	secret main.fold
+secret/secret_flow	secret main.main
+secret/secret_flow	secret main.nonZero
+secret/secret_flow	secret main.sel
+secret/secret_flow	summary atoms=2 secret-fns=4 secret-fields=0 violations=0
+secret/secret_neg_alias	secret main.use
+secret/secret_neg_alias	summary atoms=1 secret-fns=1 secret-fields=0 violations=1
+secret/secret_neg_alias	violation a value derived from the @secret parameter 'k' of 'main.use' reaches a branch condition — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_andor	secret main.both
+secret/secret_neg_andor	secret main.main
+secret/secret_neg_andor	summary atoms=1 secret-fns=2 secret-fields=0 violations=1
+secret/secret_neg_andor	violation a value derived from the @secret parameter 'a' of 'main.both' reaches the left side of && / || — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_bless	summary atoms=0 secret-fns=0 secret-fields=0 violations=0
+secret/secret_neg_branch	secret main.first
+secret/secret_neg_branch	summary atoms=1 secret-fns=1 secret-fields=0 violations=1
+secret/secret_neg_branch	violation a value derived from the @secret parameter 'k' of 'main.first' reaches a branch condition — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_call	secret main.main
+secret/secret_neg_call	secret main.small
+secret/secret_neg_call	summary atoms=1 secret-fns=2 secret-fields=0 violations=1
+secret/secret_neg_call	violation a value derived from the @secret field 'Key.k' is passed as 'n' of 'main.small', which uses it in a branch condition — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_ctxfield	secret main.use
+secret/secret_neg_ctxfield	secret main.write
+secret/secret_neg_ctxfield	summary atoms=1 secret-fns=2 secret-fields=0 violations=1
+secret/secret_neg_ctxfield	violation a value derived from the @secret parameter 'k' of 'main.use' reaches a branch condition — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_div	secret main.half
+secret/secret_neg_div	secret main.main
+secret/secret_neg_div	summary atoms=1 secret-fns=2 secret-fields=0 violations=1
+secret/secret_neg_div	violation a value derived from the @secret parameter 'n' of 'main.half' reaches a division (`/` or `%`) — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_empty	sober: load error: source does not match the grammar
+secret/secret_neg_escape	field Box.v from the @secret parameter 'k' of 'main.make'
+secret/secret_neg_escape	secret main.main
+secret/secret_neg_escape	secret main.make
+secret/secret_neg_escape	summary atoms=1 secret-fns=2 secret-fields=1 violations=1
+secret/secret_neg_escape	violation a value derived from the @secret parameter 'k' of 'main.make' reaches a branch condition — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_func_bare	sober: load error: source does not match the grammar
+secret/secret_neg_index	secret main.look
+secret/secret_neg_index	secret main.main
+secret/secret_neg_index	summary atoms=1 secret-fns=2 secret-fields=0 violations=1
+secret/secret_neg_index	violation a value derived from the @secret parameter 'n' of 'main.look' reaches an index or map key — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_log	field Login.key from the @secret parameter 'key' of 'main.audit'
+secret/secret_neg_log	secret main.$logW_0_0
+secret/secret_neg_log	secret std/internal/logw.StrBody
+secret/secret_neg_log	secret std/internal/logw.hex
+secret/secret_neg_log	summary atoms=1 secret-fns=3 secret-fields=1 violations=1
+secret/secret_neg_log	violation the field 'Login.key' holds a value derived from the @secret parameter 'key' of 'main.audit', and print.Log writes it to the log — the log leaves the program, so a secret must not reach it (language.md 13 節の補 2)
+secret/secret_neg_log_interp	field Note.msg from the @secret parameter 'token' of 'main.audit'
+secret/secret_neg_log_interp	secret main.$logW_0_0
+secret/secret_neg_log_interp	secret std/internal/logw.StrBody
+secret/secret_neg_log_interp	secret std/internal/logw.hex
+secret/secret_neg_log_interp	summary atoms=1 secret-fns=3 secret-fields=1 violations=1
+secret/secret_neg_log_interp	violation the field 'Note.msg' holds a value derived from the @secret parameter 'token' of 'main.audit', and print.Log writes it to the log — the log leaves the program, so a secret must not reach it (language.md 13 節の補 2)
+secret/secret_neg_name	summary atoms=0 secret-fns=0 secret-fields=0 violations=0
+secret/secret_neg_switch	summary atoms=1 secret-fns=0 secret-fields=0 violations=1
+secret/secret_neg_switch	violation a value derived from the @secret const 'Mode' reaches a switch subject — its timing would reveal the secret (language.md 12 節「秘密の値の宣言」)
+secret/secret_neg_type	sober: load error: source does not match the grammar
+secret/secret_neg_variant	sober: load error at examples/secret_neg_variant.sober: source does not match the grammar
+secret/self	summary atoms=0 secret-fns=0 secret-fields=0 violations=0
+secret/std	field Ch.cHs from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Ch.hsS from the @secret parameter 'ikm' of 'std/crypto/hkdf.Extract'
+secret/std	field Ch.ms from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Ch.pms from the @secret parameter 'k' of 'std/crypto/x25519.Shared'
+secret/std	field Ch.riv from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Ch.rkey from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Ch.sHs from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Ch.wiv from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Ch.wkey from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Dir.iv from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Dir.key from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Dir.secret from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Hs.cAp from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Hs.cHs from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Hs.expFin from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Hs.ms from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Hs.sAp from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Hs.sHs from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Key.k from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field Key.key from the @secret parameter 'key' of 'std/internal/aead.ChaChaPrepare'
+secret/std	field Keys.mac from a secret value
+secret/std	field Scram.password from the @secret parameter 'password' of 'std/internal/pgwire.ScramStart'
+secret/std	field Store.blk from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field acc.h0 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.h1 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.h2 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.h3 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.h4 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.r0 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.r1 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.r2 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.r3 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field acc.r4 from the @secret parameter 'key' of 'std/crypto/poly1305.Sum'
+secret/std	field cfg.password from a secret value
+secret/std	field fe.l0 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field fe.l1 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field fe.l2 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	field fe.l3 from the @secret parameter 'key' of 'std/crypto/hmac.Sum256'
+secret/std	secret std/binary.Load64
+secret/std	secret std/crypto.Equal
+secret/std	secret std/crypto.NonZero
+secret/std	secret std/crypto.Select
+secret/std	secret std/crypto.Wipe
+secret/std	secret std/crypto/aescbc.DecryptAt
+secret/std	secret std/crypto/aescbc.Encrypt
+secret/std	secret std/crypto/aescbc.Prepare
+secret/std	secret std/crypto/aescbc.newState
+secret/std	secret std/crypto/aesgcm.Open
+secret/std	secret std/crypto/aesgcm.OpenAt
+secret/std	secret std/crypto/aesgcm.OpenAtInto
+secret/std	secret std/crypto/aesgcm.Prepare
+secret/std	secret std/crypto/aesgcm.Seal
+secret/std	secret std/crypto/aesgcm.SealInto
+secret/std	secret std/crypto/aesgcm.SealTo
+secret/std	secret std/crypto/chacha20.Block
+secret/std	secret std/crypto/chacha20.XorKeyStream
+secret/std	secret std/crypto/chacha20.XorKeyStreamAt
+secret/std	secret std/crypto/chacha20.initState
+secret/std	secret std/crypto/chacha20.le32
+secret/std	secret std/crypto/chacha20.put32
+secret/std	secret std/crypto/chacha20.qr
+secret/std	secret std/crypto/chacha20.rotl
+secret/std	secret std/crypto/chacha20.rounds
+secret/std	secret std/crypto/chacha20poly1305.Open
+secret/std	secret std/crypto/chacha20poly1305.OpenAt
+secret/std	secret std/crypto/chacha20poly1305.OpenAtInto
+secret/std	secret std/crypto/chacha20poly1305.Prepare
+secret/std	secret std/crypto/chacha20poly1305.Seal
+secret/std	secret std/crypto/chacha20poly1305.SealInto
+secret/std	secret std/crypto/chacha20poly1305.SealTo
+secret/std	secret std/crypto/hkdf.Expand
+secret/std	secret std/crypto/hkdf.Extract
+secret/std	secret std/crypto/hmac.Sum256
+secret/std	secret std/crypto/password.Argon2id
+secret/std	secret std/crypto/password.Bcrypt
+secret/std	secret std/crypto/password.Pbkdf2
+secret/std	secret std/crypto/password.Verify
+secret/std	secret std/crypto/password.argon2idKey
+secret/std	secret std/crypto/password.b2compress
+secret/std	secret std/crypto/password.b2g
+secret/std	secret std/crypto/password.bcryptHash
+secret/std	secret std/crypto/password.bcryptPwOk
+secret/std	secret std/crypto/password.bfEncrypt
+secret/std	secret std/crypto/password.bfExpand
+secret/std	secret std/crypto/password.bfWord
+secret/std	secret std/crypto/password.bff
+secret/std	secret std/crypto/password.blake2b
+secret/std	secret std/crypto/password.blamka
+secret/std	secret std/crypto/password.cat2
+secret/std	secret std/crypto/password.fillBlock
+secret/std	secret std/crypto/password.gb
+secret/std	secret std/crypto/password.hprime
+secret/std	secret std/crypto/password.lenPrefixed
+secret/std	secret std/crypto/password.nextAddresses
+secret/std	secret std/crypto/password.pbkdf2Key
+secret/std	secret std/crypto/password.pround
+secret/std	secret std/crypto/password.putBlock
+secret/std	secret std/crypto/password.rotr64
+secret/std	secret std/crypto/poly1305.Sum
+secret/std	secret std/crypto/poly1305.SumAead
+secret/std	secret std/crypto/poly1305.absorb
+secret/std	secret std/crypto/poly1305.finish
+secret/std	secret std/crypto/poly1305.le32
+secret/std	secret std/crypto/poly1305.put32
+secret/std	secret std/crypto/poly1305.start
+secret/std	secret std/crypto/poly1305.tail
+secret/std	secret std/crypto/rsa.DecryptPremaster
+secret/std	secret std/crypto/rsa.SignPKCS1v15
+secret/std	secret std/crypto/rsa.SignPSS
+secret/std	secret std/crypto/rsa.addMod
+secret/std	secret std/crypto/rsa.bnAddMul
+secret/std	secret std/crypto/rsa.bnFromBytes
+secret/std	secret std/crypto/rsa.bnToBytes
+secret/std	secret std/crypto/rsa.bw
+secret/std	secret std/crypto/rsa.condSub
+secret/std	secret std/crypto/rsa.crtPow
+secret/std	secret std/crypto/rsa.cy
+secret/std	secret std/crypto/rsa.expMont
+secret/std	secret std/crypto/rsa.mgf1
+secret/std	secret std/crypto/rsa.montMul
+secret/std	secret std/crypto/rsa.montMulS
+secret/std	secret std/crypto/rsa.montSqr
+secret/std	secret std/crypto/rsa.pssEncode
+secret/std	secret std/crypto/rsa.put
+secret/std	secret std/crypto/rsa.sel
+secret/std	secret std/crypto/rsa.selS
+secret/std	secret std/crypto/rsa.subMod
+secret/std	secret std/crypto/rsa.toMont
+secret/std	secret std/crypto/sha256.Sum
+secret/std	secret std/crypto/sha256.Sum256
+secret/std	secret std/crypto/sha256.Write
+secret/std	secret std/crypto/sha256.cat
+secret/std	secret std/crypto/sha256.compress
+secret/std	secret std/crypto/sha256.load
+secret/std	secret std/crypto/sha256.rotr
+secret/std	secret std/crypto/sha256.writeHw
+secret/std	secret std/crypto/sha256.writeS
+secret/std	secret std/crypto/x25519.Base
+secret/std	secret std/crypto/x25519.Shared
+secret/std	secret std/crypto/x25519.carry
+secret/std	secret std/crypto/x25519.carryTop
+secret/std	secret std/crypto/x25519.cswap
+secret/std	secret std/crypto/x25519.fadd
+secret/std	secret std/crypto/x25519.fmul
+secret/std	secret std/crypto/x25519.fmulS
+secret/std	secret std/crypto/x25519.fsqrn
+secret/std	secret std/crypto/x25519.fsub
+secret/std	secret std/crypto/x25519.invert
+secret/std	secret std/crypto/x25519.ladderStep
+secret/std	secret std/crypto/x25519.pack
+secret/std	secret std/crypto/x25519.unpack
+secret/std	secret std/http/client.putConn
+secret/std	secret std/internal/aead.ChaChaOpenAt
+secret/std	secret std/internal/aead.ChaChaOpenAtInto
+secret/std	secret std/internal/aead.ChaChaPrepare
+secret/std	secret std/internal/aead.ChaChaSealInto
+secret/std	secret std/internal/aead.ChaChaSealTo
+secret/std	secret std/internal/aead.GcmOpenAt
+secret/std	secret std/internal/aead.GcmOpenAtInto
+secret/std	secret std/internal/aead.GcmPrepare
+secret/std	secret std/internal/aead.GcmSealInto
+secret/std	secret std/internal/aead.GcmSealTo
+secret/std	secret std/internal/aead.ctTail
+secret/std	secret std/internal/aead.newState
+secret/std	secret std/internal/aead.polyKey
+secret/std	secret std/internal/aead.putEdge
+secret/std	secret std/internal/cbcrec.New
+secret/std	secret std/internal/cbcrec.Open
+secret/std	secret std/internal/cbcrec.OpenEtm
+secret/std	secret std/internal/cbcrec.Seal
+secret/std	secret std/internal/cbcrec.SealEtm
+secret/std	secret std/internal/cbcrec.blockOf
+secret/std	secret std/internal/cbcrec.bytesOf
+secret/std	secret std/internal/cbcrec.cat
+secret/std	secret std/internal/cbcrec.eqMask
+secret/std	secret std/internal/cbcrec.hmacPub
+secret/std	secret std/internal/cbcrec.leMask
+secret/std	secret std/internal/cbcrec.ltMask
+secret/std	secret std/internal/cbcrec.macCt
+secret/std	secret std/internal/cbcrec.pads
+secret/std	secret std/internal/cbcrec.rotr
+secret/std	secret std/internal/cbcrec.sha256Block
+secret/std	secret std/internal/cbcrec.sha256Bytes
+secret/std	secret std/internal/cbcrec.sum3
+secret/std	secret std/internal/hs.Feed
+secret/std	secret std/internal/hs.Secrets
+secret/std	secret std/internal/hs.cat
+secret/std	secret std/internal/hs.certificateVerify
+secret/std	secret std/internal/hs.deriveSecret
+secret/std	secret std/internal/hs.feedIn
+secret/std	secret std/internal/hs.feedPlain
+secret/std	secret std/internal/hs.feedPlain12
+secret/std	secret std/internal/hs.feedSealed
+secret/std	secret std/internal/hs.msg
+secret/std	secret std/internal/hs.onClientHello
+secret/std	secret std/internal/hs.onFinished12
+secret/std	secret std/internal/hs.onKeyExchange
+secret/std	secret std/internal/hs.onSealedMsg
+secret/std	secret std/internal/hs.put24
+secret/std	secret std/internal/hs.put8
+secret/std	secret std/internal/hs.putBytes
+secret/std	secret std/internal/hs.sliceOf
+secret/std	secret std/internal/hsc.PackConn
+secret/std	secret std/internal/hsc.deriveSecret
+secret/std	secret std/internal/hsc.flight12
+secret/std	secret std/internal/hsc.msg
+secret/std	secret std/internal/hsc.on12
+secret/std	secret std/internal/hsc.onClientSealed
+secret/std	secret std/internal/hsc.onServerHello
+secret/std	secret std/internal/hsc.open12
+secret/std	secret std/internal/hsc.put24
+secret/std	secret std/internal/hsc.put8
+secret/std	secret std/internal/hsc.putBytes
+secret/std	secret std/internal/hsc.putDir
+secret/std	secret std/internal/hsc.putWords
+secret/std	secret std/internal/hsc.seal12
+secret/std	secret std/internal/hsc.skx12
+secret/std	secret std/internal/hsc.sliceOf
+secret/std	secret std/internal/p256.ParsePKCS8
+secret/std	secret std/internal/p256.PublicKey
+secret/std	secret std/internal/p256.Shared
+secret/std	secret std/internal/p256.Sign
+secret/std	secret std/internal/p256.add4
+secret/std	secret std/internal/p256.affine
+secret/std	secret std/internal/p256.affineX
+secret/std	secret std/internal/p256.bw
+secret/std	secret std/internal/p256.cat
+secret/std	secret std/internal/p256.cy
+secret/std	secret std/internal/p256.decodePoint
+secret/std	secret std/internal/p256.fadd
+secret/std	secret std/internal/p256.feIsZero
+secret/std	secret std/internal/p256.feOf
+secret/std	secret std/internal/p256.fmul
+secret/std	secret std/internal/p256.fsub
+secret/std	secret std/internal/p256.inRange
+secret/std	secret std/internal/p256.infinite
+secret/std	secret std/internal/p256.isZeroW
+secret/std	secret std/internal/p256.ltP
+secret/std	secret std/internal/p256.mac
+secret/std	secret std/internal/p256.nadd
+secret/std	secret std/internal/p256.newField
+secret/std	secret std/internal/p256.newScalarField
+secret/std	secret std/internal/p256.nmul
+secret/std	secret std/internal/p256.nreduce
+secret/std	secret std/internal/p256.psel
+secret/std	secret std/internal/p256.putFe
+secret/std	secret std/internal/p256.putWord
+secret/std	secret std/internal/p256.reduce
+secret/std	secret std/internal/p256.sel
+secret/std	secret std/internal/p256.signRS
+secret/std	secret std/internal/p256.smul
+secret/std	secret std/internal/p256.sub4
+secret/std	secret std/internal/p256.top
+secret/std	secret std/internal/p256.word
+secret/std	secret std/internal/pbkdf2.Key
+secret/std	secret std/internal/pbkdf2.mac
+secret/std	secret std/internal/pbkdf2.macPad
+secret/std	secret std/internal/pgwire.ScramContinue
+secret/std	secret std/internal/pgwire.ScramStart
+secret/std	secret std/internal/pgwire.xorBytes
+secret/std	secret std/internal/rec12.Open
+secret/std	secret std/internal/rec12.Prf
+secret/std	secret std/internal/rec12.Seal
+secret/std	secret std/internal/rec12.cat
+secret/std	secret std/internal/rec12.nonce
+secret/std	secret std/internal/record.CbcIv
+secret/std	secret std/internal/record.ExpandLabel
+secret/std	secret std/internal/record.NewDir
+secret/std	secret std/internal/record.NewDir12
+secret/std	secret std/internal/record.Open
+secret/std	secret std/internal/record.OpenInto
+secret/std	secret std/internal/record.Pack
+secret/std	secret std/internal/record.Seal
+secret/std	secret std/internal/record.SealInto
+secret/std	secret std/internal/record.Update
+secret/std	secret std/internal/record.cat2
+secret/std	secret std/internal/record.nonceOf
+secret/std	secret std/internal/record.open12Into
+secret/std	secret std/internal/record.packBytes
+secret/std	secret std/internal/record.room
+secret/std	secret std/internal/record.seal12
+secret/std	secret std/internal/record.sealInto12
+secret/std	secret std/internal/record.sealOne
+secret/std	secret std/internal/record.strip
+secret/std	secret std/internal/record.stripTail
+secret/std	secret std/internal/sha1.Block
+secret/std	secret std/internal/sha1.Bytes
+secret/std	secret std/internal/sha1.Sum
+secret/std	secret std/internal/sha1.Write
+secret/std	secret std/internal/sha1.cat
+secret/std	secret std/internal/sha1.compress
+secret/std	secret std/internal/sha1.rotl
+secret/std	secret std/pg.SplitUrl
+secret/std	secret std/pg.putConn
+secret/std	secret std/pg.startup
+secret/std	secret std/session.KeyFrom
+secret/std	secret std/session.Mint
+secret/std	secret std/session.Open
+secret/std	secret std/tls.bview
+secret/std	secret std/tls.carryTo
+secret/std	secret std/tls.flags
+secret/std	secret std/tls.hbufOf
+secret/std	secret std/tls.newBlk
+secret/std	secret std/tls.openConn
+secret/std	secret std/tls.pendAt
+secret/std	secret std/tls.pendCopy
+secret/std	secret std/tls.pendShift
+secret/std	secret std/tls.putAt
+secret/std	secret std/tls.putDir
+secret/std	secret std/tls.putHbuf
+secret/std	secret std/tls.putNet
+secret/std	secret std/tls.recvNet
+secret/std	secret std/tls.seatUp
+secret/std	secret std/tls.sendNow
+secret/std	secret std/tls.setFlags
+secret/std	secret std/tls.setSeq
+secret/std	secret std/tls.stateOf
+secret/std	secret std/tls.view
+secret/std	secret std/tls.writeBytes
+secret/std	secret std/tls.writeDir
+secret/std	summary atoms=99 secret-fns=282 secret-fields=38 violations=0

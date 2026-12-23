@@ -48,8 +48,9 @@
 #         — 鳴らす編集none（温のビルドのSOBER_SUM_CHECK=1が `cache: summary depends on the cache state` — incrbuildの warm=SUMDEP）
 #   m30 = 束の仮定から置く関数ごとの上からのビット（番地を取られるか・入口か・強連結成分の中か・cutInsertのフラグ・B2の呼び先の番地取り）を落とす
 #         — 鳴らす編集fnval（strings.HasPrefixの番地取り — std/stringsのK0と仮定が同じまま中身が変わり、漏れの見張りが `FAIL k0leak std/strings`）
-#   m35 = 束の仮定から間接呼び出しの相手の事実と展開したrtの関数の鍵を落とす — 例題の組 http_delayed_cut → http_wait（展開したrtの本体が違う —
-#         std/io の束が古いまま当たり、検証モードが `cache: stale bundle of package std/io`）
+#   （m35 = 束の仮定から間接呼び出しの相手の事実と展開したrtの関数の鍵〔ic〕を落とす・m74 = rfFreshOf で積んだだけの呼び先を輪と同じに扱う、は外した:
+#   ic や輪の扱いだけが違って K0 と ra が同じ組が、いまの鍵では起きない〔K0 に環境の表・届く関数の事実・package のソース、ra にプログラム全体の設定が入る〕。
+#   K0 か ra から成分を外す・絞るときは、この2つを戻す — 台帳 F-incrmut35b）
 #   m36 = 束の仮定からプログラム全体の値（cfgの正準形・番地を取られるrtの関数・deadline: の有無）を落とす — 例題の組 task_print_indirect →
 #         task_sleep_deadline（deadline: の有無で時計の読み方が変わる — 検証モードが `cache: stale bundle of package std/os`）
 #   m31 = K0からpが届く関数の事実（境の要約の根の関数ごとのハッシュ）を落とす — 鳴らす編集fact-add → fact-flip（elfの再帰の葉が印字する。elfの宣言の要約とlowerへ写る
@@ -134,8 +135,8 @@
 #   m72 = 投機の package の変わった関数を求めない（bxCSrcChanged が何もしない）— 鳴らす編集listat-sem（ast の上の package が投機の外れで
 #         2周目に入る — FAIL use の ROUNDS）
 #   m73 = 番地取りの変化を見積もらない（bxCAddrNew を呼ばない）— 鳴らす編集fnval（std/strings の上からの事実が外れて2周目に入る — FAIL use の ROUNDS）
-#   m74 = regionFlow の「確保を返しうるか」（rfFreshOf）で、積んだだけでまだ計算していない呼び先を計算の途中（輪）と同じに扱う — 鳴らす題材は
-#         http_client_session → web_server_hello（照合のビルドで BX_RFLOW の食い違い — FAIL examples/web_server_hello.sober const）
+#   m92 = 模擬用の列の置き場（package の列）を鍵の順に並べない — 例題の組 json_merged → json_slice_root（std/builder の実体を置く2つの package の番号の順が
+#         入れ替わり、同じ中身の束が違うバイトになる — FAIL examples/json_slice_root.sober verify）
 #   m71 = 展開の組の判定（ilFirst）が、捨てた関数の「処理の前の本体に戻らない利用者の呼び出しがあるか」を要約の展開の事実（ビット3）から読まず、
 #         無い本体から求める — 鳴らす題材は testdata/incrm71 の2本の列（std の deflate の写しの package だけが外れて下ろされ、当たった
 #         std/binary の MatchLen は捨てる。写しの greedy が longest を展開しなくなり、ELF が変わる — FAIL testdata/incrm71/viacopy cold）
@@ -176,7 +177,7 @@ unset SOBER_SELF_KEY SOBER_VERIFY
 MS=("$@")
 selftest=0
 [ "${1:-}" = --memo-selftest ] && { selftest=1; MS=(); }
-[ "${#MS[@]}" = 0 ] && MS=(m1 m2 m3 m4 m5 m6 m27 m24 m25 m26 m7 m8 m10 m11 m12 m13 m14 m15 m17 m18 m19 m20 m21 m23 m28 m29 m30 m31 m32 m33 m35 m36 m37 m38 m39 m40 m41 m42 m43 m44 m45 m46 m47 m48 m49 m50 m51 m52 m53 m54 m55 m56 m57 m59 m60 m61 m62 m63 m64 m65 m66 m67 m68 m69 m70 m71 m72 m73 m74 m75 m76 m77 m78 m79 m80 m81 m82 m83 m84 m85 m86 m87 m88 m89 m90 m91)
+[ "${#MS[@]}" = 0 ] && MS=(m1 m2 m3 m4 m5 m6 m27 m24 m25 m26 m7 m8 m10 m11 m12 m13 m14 m15 m17 m18 m19 m20 m21 m23 m28 m29 m30 m31 m32 m33 m36 m37 m38 m39 m40 m41 m42 m43 m44 m45 m46 m47 m48 m49 m50 m51 m52 m53 m54 m55 m56 m57 m59 m60 m61 m62 m63 m64 m65 m66 m67 m68 m69 m70 m71 m72 m73 m75 m76 m77 m78 m79 m80 m81 m82 m83 m84 m85 m86 m87 m88 m89 m90 m91 m92)
 fail=0
 # ミュータントを当てる（$1 = ミュータント・$2 = 木のcompiler/）。当たらなければ1
 mutate() {
@@ -194,7 +195,6 @@ mutate() {
         m28) f=$T/lower/bundle.sober; sed -i 's|ky\[2\]), ky\[3\]), xs\[2 \* q\])|0), 0), xs[2 * q])|' "$f" ;;
         m29) f=$T/lower/bundle.sober; sed -i 's|^            cs := if st.bcCl\[fr\[i\]\] != nil { cs0 } else { bxCallsIr(mut st, f) }$|            cs := bxCallsIr(mut st, f)|' "$f" ;;
         m30) f=$T/lower/bundle.sober; sed -i 's|^        ws := \[\]int{sh\[2 \* i\], sh\[2 \* i + 1\], st.xAddr\[i\], tp.td\[i\], cb, |        ws := []int{sh[2 * i], sh[2 * i + 1], 0, 0, 0, |; /^func bxTop(/,/^}$/s|^                bit := st.xAddr\[xIndex(fr, table.Get(mut st.ckk, j))\]$|                bit := 0|' "$f" ;;
-        m35) f=$T/lower/bundle.sober; sed -i 's|, cb, tp.ic\[2 \* i\], tp.ic\[2 \* i + 1\]}$|, cb, 0, 0}|' "$f" ;;
         m36) f=$T/lower/bundle.sober; sed -i 's|^    mut h1 := ckM1(ckM1(CK_S1, BX_TOPTAG), tp.ra\[0\])$|    mut h1 := ckM1(ckM1(CK_S1, BX_TOPTAG), 0)|; s|^    mut h2 := ckM2(ckM2(CK_S2, BX_TOPTAG), tp.ra\[1\])$|    mut h2 := ckM2(ckM2(CK_S2, BX_TOPTAG), 0)|' "$f" ;;
         m31) f=$T/lower/bundle.sober; sed -i 's|xs\[2 \* q + 1\]), r1), d1)|xs[2 * q + 1]), 0), d1)|; s|xs\[2 \* q + 1\]), r2), d2)|xs[2 * q + 1]), 0), d2)|' "$f" ;;
         m34) f=$T/lower/bundle.sober; sed -i 's|^                            if walk {$|                            if false {|' "$f" ;;
@@ -245,7 +245,7 @@ mutate() {
         m88) f=$T/lower/declsrc.sober; sed -i '/^func dfsWrite(/,/^}$/s|^    if st.bcv.vfy {$|    if true {|' "$f" ;;
         m89) f=$T/lower/declsrc.sober; sed -i 's|^                    if hs\[3 \* k + 2\] == 1 \&\& sch\[hs\[3 \* k\]\] != nil {$|                    if false {|' "$f" ;;
         m90) f=$T/lower/declsrc.sober; sed -i 's|^                    if hs\[3 \* k + 2\] == 1 \&\& sch\[hs\[3 \* k\]\] != nil {$|                    if sch[hs[3 * k]] != nil {|' "$f" ;;
-        m74) f=$T/lower/rflow.sober; sed -i 's|^                        if cj != nil \&\& !isRtF\[cj\] \&\& (frs\[cj\] == -9 \|\| frs\[cj\] == -2) {$|                        if cj != nil \&\& !isRtF[cj] \&\& frs[cj] == -9 {|' "$f" ;;
+        m92) f=$T/lower/bundle.sober; sed -i '/^                bxPairDown(mut out, h0)$/d' "$f" ;;
         m71) f=$T/lower/irinl.sober; sed -i 's|^        v := if len(sv\[i\]) > 0 \&\& irFnBHead(mut st, FnRef(fr\[i\])) == -1 { (sv\[i\]\[2\] >> 3) \& 1 } else if|        v := if false { 0 } else if|' "$f" ;;
         m57) f=$T/lower/bundle.sober; sed -i '/^func bxSelfAll(/,/^}$/{/^                        if code == BX_RFE {$/{n;s|^                            sec = append(sec, table.Get(mut st.bx.ev, at + 4))$|                            sec = append(sec, 0)|}}' "$f" ;;
         m53) f=$T/lower/cancel.sober; sed -i 's|^                us\[cs\[at\]\] = 1 + v\[1\]$|                us[cs[at]] = 2 - v[1]|' "$f" ;;
@@ -459,7 +459,6 @@ one() {
                 m28) ed="tokshift"; vf="tokshift" ;;
                 m29) ed="none"; vf="" ;;
                 m30) ed="fnval"; vf="" ;;
-                m35) ed=""; vf=""; fs="examples/http_delayed_cut.sober examples/http_wait.sober" ;;
                 m36) ed=""; vf=""; fs="examples/task_print_indirect.sober examples/task_sleep_deadline.sober" ;;
                 m31) ed="fact-add fact-flip"; vf="" ;;
                 m32) ed="fnval"; vf="" ;;
@@ -478,7 +477,7 @@ one() {
                 m68) ed="none"; vf="none" ;;
                 m72) ed="listat-sem"; vf="" ;;
                 m73) ed="fnval"; vf="" ;;
-                m74) ed=""; vf=""; fs="examples/http_client_session.sober examples/web_server_hello.sober" ;;
+                m92) ed=""; vf=""; fs="examples/json_merged.sober examples/json_slice_root.sober" ;;
                 m71) ed=""; vf=""; fs="testdata/incrm71/viastd testdata/incrm71/viacopy" ;;
                 m75) ed="listat-sem"; vf="listat-sem" ;;
                 m76) ed="alias-def alias-flip"; vf="alias-flip" ;;
@@ -526,8 +525,9 @@ MTO=${INCR_MUT_TO:-2700}
 killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -9 "$1" 2> /dev/null; return 0; }
 # 空いた幅を借りる（柱3 R2）: gates.sh の中（GATES_WIDTH_FILE がある回）では、ほかのゲートが空けた幅（CPU のスレッドの数）を1本 MUT_W ずつ借りて
 # 並びを PAR より増やす。上限 = 空きメモリ（1本 約 2 GB — 床 8 GB を残す）と PAR_MAX。借りた幅は $GATES_WIDTH_FILE.incrmut に書き、gates.sh は
-# ほかのゲートを始める判定に足す。並びの数は判定に効かない（ミュータントごとに独立）
-MUT_W=2
+# ほかのゲートを始める判定に足す。並びの数は判定に効かない（ミュータントごとに独立）。1本の幅 MUT_W = 4: 1本はミュータントのコンパイラを W8 で建て、
+# チェーンも W1 と W8 を巡回する。記録の幅（CPU 秒 ÷ wall）は基の並び5本で約20 = 1本あたり約4（2と数えると借りが実際の半分以下になる）
+MUT_W=4
 PAR_MAX=${INCR_PAR_MAX:-16}
 par_now() {
     local f a x=0 m
@@ -556,12 +556,15 @@ for m in "${MS[@]}"; do
     n=$(( $(jobs -rp | wc -l) + 1 )); borrow $(( n > PAR ? (n - PAR) * MUT_W : 0 )); [ "$n" -gt "$maxpar" ] && maxpar=$n
     {
         # 1つのミュータントの時間の上限（INCR_MUT_TO 秒）: 変異がコンパイラを止まらない形にしても列全体が止まらないように、道具の側で切る
+        t0=$(date +%s)
         ( one "$m" ) > "$W/$m.out" 2>&1 &
         op=$!
         ( sleep "$MTO"; [ -e "/proc/$op" ] && { touch "$W/$m.to"; killtree "$op"; } ) &
         wp=$!
         wait "$op"; ec=$?
         killtree "$wp"
+        # ミュータントごとの wall（記録から読んだ回は数秒）。並び方と尾の読みに使う
+        echo "incrmut-time: $m $(( $(date +%s) - t0 ))s" >> "$W/$m.out"
         if [ -e "$W/$m.to" ]; then
             echo "incrmut: FAIL $m: timed out after ${MTO}s (the mutated compiler may not terminate — make the mutation terminate)" >> "$W/$m.out"
             touch "$W/$m.fail"
@@ -582,6 +585,7 @@ for m in "${MS[@]}"; do
     cat "$W/$m.out"
     [ -e "$W/$m.fail" ] && fail=1
 done
+echo "incrmut: longest — $(grep -h "^incrmut-time: " "$W"/*.out | sort -k3 -nr | head -n 5 | cut -d" " -f2,3 | tr "\n" " ")"
 nhit=$(ls "$W"/*.hit 2> /dev/null | wc -l)
 echo "incrmut: ${#MS[@]} mutants, fail=$fail$([ -n "$MEMO" ] && echo " (run $(( ${#MS[@]} - nhit )), from records $nhit)")$([ "$maxpar" -gt "$PAR" ] && echo " (up to $maxpar in parallel with borrowed width)")"
 exit $fail

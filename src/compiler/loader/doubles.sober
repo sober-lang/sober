@@ -76,7 +76,7 @@ func loadDouble(dir string, sm map[string]string, inf []string) (Program, error?
     }
     src := "package main\n\nimport tp \"${tgt}\"\n\nfunc main() {\n}\n"
     mut sink := PcSink{}
-    return load(Manifest{TestMainPath(), "", []string{}, "", src, false, []string{}, 0, []string{tgt}, []string{dir}, NoMod(), inf}, true, sm, PcOff(), mut sink)
+    return load(Manifest{TestMainPath(), "", []string{}, "", src, false, []string{}, 0, []string{tgt}, []string{dir}, NoMod(), inf}, true, sm, PcOff(), mut sink, false)
 }
 
 // テストの package（m.test）の `_test.sober` の @doubles から差し替えの表を組む（trees = 読んだ木 — テストの package は読み終わっている）
@@ -131,7 +131,7 @@ func targetOf(m Manifest, fsm bool, sm map[string]string, d string) (string, boo
     fs := pkgFiles(m, fsm, sm, d)
     mut tgt := ""
     for i <- iter.Range(0, len(fs)) {
-        t, err := parseFileRaw(m, fsm, sm, fs[i], false, 0)
+        t, _, err := parseFileRaw(m, fsm, sm, fs[i], false, 0)
         if err != nil {
             return "", false
         }
@@ -225,7 +225,7 @@ func contractFiles(m Manifest, fsm bool, sm map[string]string, w Wiring) []strin
 }
 
 @errors(diag.Double, diag.ReadFail, diag.LeadingZero, diag.LitRange, diag.Escape, diag.GrammarMismatch)
-func dblCheck(m Manifest, fsm bool, sm map[string]string, w Wiring, trees []ast.Tree, fpkg []string, fpath []string, dblFile []int, dblRef []string) ([]ast.Tree, error?) {
+func dblCheck(m Manifest, fsm bool, sm map[string]string, w Wiring, trees []ast.Tree, fpkg []string, fpath []string, dblFile []int, dblRef []string, ss mut SrcSink) ([]ast.Tree, error?) {
     mut out := mut []ast.Tree{}
     for i <- iter.Range(0, len(trees)) {
         t := trees[i]
@@ -271,7 +271,7 @@ func dblCheck(m Manifest, fsm bool, sm map[string]string, w Wiring, trees []ast.
                 }
             }
         }
-        rts, rerr := realTrees(m, fsm, sm, w.t[k], len(ts))
+        rts, rerr := realTrees(m, fsm, sm, w.t[k], len(ts), mut ss)
         if rerr != nil {
             return ts, rerr
         }
@@ -366,14 +366,17 @@ func declIndex(ds Decls, n string) int {
 
 // 本物の package tgt（相手）のファイルの木（テストと double を除く — 本体は検査しない・宣言だけを読む）
 @errors(diag.ReadFail, diag.LeadingZero, diag.LitRange, diag.Escape, diag.GrammarMismatch)
-func realTrees(m Manifest, fsm bool, sm map[string]string, tgt string, base int) ([]ast.Tree, error?) {
+func realTrees(m Manifest, fsm bool, sm map[string]string, tgt string, base int, ss mut SrcSink) ([]ast.Tree, error?) {
     mut m0 := m
     m0.dbl_t = []string{}
     m0.dbl_d = []string{}
-    fs := dirFiles(m0, fsm, sm, tgt)
+    dl := dirFilesL(m0, fsm, sm, tgt)
+    srcPut(mut ss, dl.dir, false, dl.key)
+    fs := dl.files
     mut out := mut []ast.Tree{}
     for i <- iter.Range(0, len(fs)) {
-        t, err := parseFileRaw(m0, fsm, sm, fs[i], false, base + i)
+        t, src, err := parseFileRaw(m0, fsm, sm, fs[i], false, base + i)
+        srcPut(mut ss, fs[i], false, src)
         if err != nil {
             return []ast.Tree{}, err
         }

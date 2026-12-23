@@ -1,0 +1,9 @@
+@@full	74306b6d862dd86a	725	22471
+@head	b6212ab2caaedf6c	0	208
+func call	208a56d3a002fa1c	8	381
+func main	554bbf45dc3e950b	65	2318
+func mk	6347fa3d7bcbda48	16	647
+type Box	8ca8b6a54a2177ef	3	157
+type C	e6acc88f79fdd7f2	2	108
+type Nap	dc5787bb988a3224	3	146
+type Step	aa0b73a5908c46fe	3	147

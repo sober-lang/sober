@@ -47,7 +47,7 @@ func h2laRoute(r Request) Response {
 
 func h2laServe(l net.Listener) (int, error?) {
     for c <- net.Accept(l)? {
-        ServeConn(c, h2laRoute, proto: Both)?
+        ServeConn(c, NewTable(handler: h2laRoute), proto: Both)?
         break
     }
     return 0, nil

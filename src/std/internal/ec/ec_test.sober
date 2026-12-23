@@ -44,8 +44,7 @@ func run(name string, c Curve, fixed bool) int {
     if v == nil {
         return -1
     }
-    d, err := json.Parse(bytes(v))
-    if err != nil {
+    d := json.Parse(bytes(v)) catch {
         return -1
     }
     f, derr := json.Decode[WFile](d, json.Root(d))

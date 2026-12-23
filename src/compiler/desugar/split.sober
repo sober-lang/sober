@@ -327,7 +327,7 @@ func placeAt(st mut S, root StrRef, names ListRef, from int, eb int, depth int) 
         return Place{refs: -1, dr: -1, b: b, ok: false}
     }
     mut refs := cVar(mut st, depth - 1 - bnd(mut st, b).level)
-    mut dr := bnd(mut st, b).decl
+    mut dr := bindDecl(mut st, b)
     for i <- iter.Range(from, lenL(mut st, names)) {
         if dr < 0 {
             return Place{refs: -1, dr: -1, b: b, ok: false}

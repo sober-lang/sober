@@ -1,0 +1,2 @@
+sober: load error at examples/sealed_neg_field.sober:13:10: this literal leaves a field at its zero value that holds a sealed type (a type with a field of a non-public type of its package): outside that package the type has no zero value, because its functions rely on values they made themselves — set the field with the package's constructor, or declare it `T?`
+exit=1

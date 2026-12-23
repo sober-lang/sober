@@ -106,3 +106,31 @@ func TestClocks() {
     }
     assert(time.Since(a) >= 0 && x > 0)
 }
+
+func tlab(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case time.Malformed{pos}: "Malformed ${pos}"
+    case time.FieldOutOfRange{}: "FieldOutOfRange"
+    }
+}
+
+// 綴りの誤り（pos つき）と値の範囲の外を分ける
+func TestParseLabels() {
+    _, e1 := time.ParseRFC3339("2024-02-30T00:00:00Z")
+    assert(tlab(e1) == "FieldOutOfRange")
+    _, e2 := time.ParseRFC3339("2024/02/01T00:00:00Z")
+    assert(tlab(e2) == "Malformed 4")
+    _, e3 := time.ParseRFC3339("2024-0x-01T00:00:00Z")
+    assert(tlab(e3) == "Malformed 5")
+    _, e4 := time.ParseRFC3339("2024-02-01")
+    assert(tlab(e4) == "Malformed 10")
+    _, e5 := time.ParseRFC3339("2024-02-01T25:00:00Z")
+    assert(tlab(e5) == "FieldOutOfRange")
+    _, e6 := time.ParseHTTP("Sun, 06 Xyz 1994 08:49:37 GMT")
+    assert(tlab(e6) == "Malformed 8")
+    _, e7 := time.ParseHTTP("Sun, 31 Nov 1994 08:49:37 GMT")
+    assert(tlab(e7) == "FieldOutOfRange")
+    _, e8 := time.ParseHTTP("yesterday")
+    assert(tlab(e8) == "Malformed 0")
+}

@@ -1,4 +1,4 @@
-@@full	1c90ca8110fd459a	2488	67610
+@@full	3bf1acd734f21551	2488	67616
 @head	7e8ca409bd63a7b4	0	215
 func check	54a636cb8ca110ac	21	758
 func firstLine	48757ce4af16e3a8	49	1670
@@ -9,4 +9,4 @@ func runDir	25a59a75464b1e89	37	1321
 func showAs	2cef5d2403207e98	32	1154
 func showText	63b857a756e88165	6	292
 func sum	5933e5edf4c7e26b	25	900
-func why	4aa50053ba53fb35	32	1660
+func why	256dc7a2e942c9eb	32	1666

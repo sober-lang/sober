@@ -1,7 +1,7 @@
 package loader
 
 // 節の規則群: namedargs・panicの変換の後の木の節ごとの規則6本 — catchの左辺・値1つの束縛に多値 / 多値の既存の名前への代入（catchx.sober）・
-// 失敗しうる生成元のマーク（forfallible.sober）・封の型のフィールドつきリテラル（sealx.sober）・同一性のゼロ値（identityx.sober）・mut実引数の排他（mutalias.sober）—
+// 失敗しうる生成元のマーク（forfallible.sober）・封の型の値を外で作る形（sealx.sober）・同一性のゼロ値（identityx.sober）・mut実引数の排他（mutalias.sober）—
 // を全部の木の全節の 1 回の走査で検査する（規則ごとに全節をなめると 1 本 0.02 G 前後 — 関数の表も 1 回だけ作る）。
 // 規則ごとの最初の位置（ファイル順 × 節の順）を覚えて、上の規則の順で最初のものを返す（規則ごとに走査した形と同じ答え）
 
@@ -30,9 +30,10 @@ func nodeRules(cx Cx, ft FnTab) error? {
         }
     }
     idHolds(cx, es, nm, mut hold)
+    sh := sealHolds(cx, sl, es, nm)
     // ワーカー2以上はファイルごとの子で（finpar.sober）。子の死は下の直接のパスで検査し直す
     if finParOn(len(cx.trees)) {
-        pe, ok := rulesPar(cx, ft, sl, es, nm, clone(hold))
+        pe, ok := rulesPar(cx, ft, sl, es, nm, clone(hold), sh)
         if ok {
             return pe
         }
@@ -43,8 +44,9 @@ func nodeRules(cx Cx, ft FnTab) error? {
     for r <- iter.Range(0, 15) {
         hit = append(hit, 0)
     }
+    mut sw := clone(sh)
     for f <- iter.Range(0, len(cx.trees)) {
-        c := nodeRulesIn(cx, ft, sl, es, nm, mut hold, f, mut hit)
+        c := nodeRulesIn(cx, ft, sl, es, nm, mut hold, mut sw, f, mut hit)
         if c >= 0 {
             return diag.CatchLhs{at: diag.Pos{file: f, tok: c}}
         }
@@ -61,11 +63,12 @@ func nrPick(hit []int) error? {
     if hit[3] > 0 {
         return diag.ForFallible{at: diag.Pos{file: hit[3] - 1, tok: hit[4]}, kind: hit[5]}
     }
-    if hit[6] > 0 {
-        return diag.Sealed{at: diag.Pos{file: hit[6] - 1, tok: hit[7]}}
-    }
+    // 同一性の型は封の型でもある。作る関数の名前を言う同一性の文を先に出す
     if hit[9] > 0 {
         return diag.Identity{at: diag.Pos{file: hit[9] - 1, tok: hit[10]}, kind: hit[11]}
+    }
+    if hit[6] > 0 {
+        return diag.Sealed{at: diag.Pos{file: hit[6] - 1, tok: hit[7]}, kind: hit[8]}
     }
     if hit[12] > 0 {
         return diag.MutAlias{at: diag.Pos{file: hit[12] - 1, tok: hit[13]}}
@@ -82,7 +85,7 @@ func noteHit(hit mut []int, r int, f int, tok int, kind int) {
 
 // ファイル f の全節の 1 回の走査: catch の左辺の拒否はその字句を返す（以降は見ない）。他の規則は hit にまだ無いものだけ書く（無ければ -1。
 // finpar.sober の子は空の hit で同じ関数を呼ぶ — 規則ごとの最初の位置はファイルの中の節の順なので、ファイルの順に畳めば逐次と同じ）
-func nodeRulesIn(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold mut []int, f int, hit mut []int) int {
+func nodeRulesIn(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold mut []int, sh mut []int, f int, hit mut []int) int {
     t := cx.trees[f]
     std := strings.HasPrefix(cx.pkg_path[cx.file_pkg[f]], "std/")
     for i <- iter.Range(0, len(t.nodes)) {
@@ -107,8 +110,11 @@ func nodeRulesIn(cx Cx, ft FnTab, sl []int, es []int, nm []string, hold mut []in
                 }
             }
         } else if x.kind == ast.EComposite {
-            if hit[6] == 0 && len(sl) > 0 && sealedLit(cx, sl, f, x) {
-                noteHit(mut hit, 2, f, x.tok, 0)
+            if hit[6] == 0 && len(sl) > 0 {
+                s := sealedLit(cx, sl, es, nm, mut sh, f, x)
+                if s > 0 {
+                    noteHit(mut hit, 2, f, x.tok, s - 1)
+                }
             }
             if hit[9] == 0 && !std {
                 k := idComposite(cx, es, nm, mut hold, f, x)

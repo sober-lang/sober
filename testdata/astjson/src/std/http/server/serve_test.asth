@@ -1,0 +1,20 @@
+@@full	ee095652fbe8c1bd	6725	238497
+@head	6610da893c7052eb	0	479
+func TestServeAcceptFails	2caa246847780055	34	1131
+func TestServeAlpn	acab88bb375edbec	72	2182
+func TestServeDeadline	88c47d48a6051fb4	34	1108
+func TestServeOpenFails	c7af4a4c0f1ad034	180	6175
+func TestServeOutOfRange	be1a939ad338b42b	25	953
+func TestServeStop	2a9454954f57cb9c	43	1355
+func TestServeStopDies	3ef710923a19635d	84	3033
+func svBreak	a66b043abd203ec6	49	1716
+func svEcho	ba5b7f762857ed45	8	388
+func svGet	5580687be2f5cda0	77	2621
+func svLab	0c12f20d91b7699e	35	1856
+func svOutOfRange	c30f82c53abb4f46	134	5113
+func svPorts	0671bea2a6953191	43	1570
+func svRun	17f1d30c0280b248	174	6008
+func svServe	f58b6583c2809d1e	64	2449
+func svStop	57f5ac995efd1100	22	901
+type svBoom	f837dab47cc590ce	1	67
+type svSeen	366faf5d674fb873	5	259

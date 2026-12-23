@@ -1,0 +1,28 @@
+package main
+
+// for の slice の生成元の変数（文字列を持つ struct）を、子の task のラムダが捕捉する形。要素は slice と同じ region に居るので、
+// check も build も受ける（反復ごとに新しい値を作る呼び出し形の生成元の変数は、子の task が反復より長く生きうるので、どちらも断る）
+
+import "std/task"
+
+type L struct {
+    name string
+    port int
+}
+
+func main() int {
+    ls := []L{L{name: "a", port: 1}, L{name: "b", port: 2}, L{name: "c", port: 3}}
+    r, _ := task.Run((s task.Scope) => {
+        mut hs := mut []task.Handle[string]{}
+        for l <- ls {
+            hs = append(hs, task.Spawn(s, () => "${l.name}:${l.port}"))
+        }
+        mut acc := ""
+        for v <- task.Gather(hs) {
+            acc = acc + v + " "
+        }
+        acc
+    })
+    println(r)
+    return 0
+}

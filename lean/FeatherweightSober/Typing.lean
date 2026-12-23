@@ -140,7 +140,7 @@ inductive HasType (Δ : Defs) : ChanTy → StoreTy → Nat → Nat → Nat → C
   chan は持たない（写すのは region のデータ — chan は写せない） -/
   | copyTo {Ξ Ψ f b d Γ Λ} {k : Nat} {e : Expr} {tE t : Ty} :
       HasType Δ Ξ Ψ f b d Γ Λ e tE → k < d → Ty.jumpRel b k tE t = true → t.regionsBelow (k + 1) = true →
-      t.chanFree = true → HasType Δ Ξ Ψ f b d Γ Λ (.copyTo k t e) t
+      t.argFree = true → HasType Δ Ξ Ψ f b d Γ Λ (.copyTo k t e) t
   /-- 脱出先のラベル（V4）。本体はラベル環境を 1 つ伸ばして型付け、正常完了も t。
   結果型はラベルを置いた深さ d の region までしか言及しない — 深い region から jump で
   抜けるとき、値を value_strengthen で降ろす床（block の escape 検査と同じ形） -/
@@ -166,10 +166,10 @@ inductive HasType (Δ : Defs) : ChanTy → StoreTy → Nat → Nat → Nat → C
       (m = false → t.mutFree) →
       HasType Δ Ξ Ψ f b (d + 1) Γ Λ (.alloc m e) (.ref m d t)
   /-- region r へのセルの割り当て（alloc の region 指定版 — mksliceAt と同じ床 `b ≤ r`・`r < d`）。
-  格納型は region ≤ r だけを指し、chan を持たない（renTy の写像が region の上界を保つため — mksliceAt と同じ） -/
+  格納型は region ≤ r だけを指し、端点を持たない（domain は持ってよい。renTy の写像が region の上界を保つため — mksliceAt と同じ） -/
   | allocAt {Ξ Ψ f b d Γ Λ} {m : Bool} {r : Nat} {e : Expr} {t : Ty} :
       HasType Δ Ξ Ψ f b d Γ Λ e t → t.regionsBelow (r + 1) → b ≤ r → r < d →
-      (m = false → t.mutFree) → t.chanFree = true →
+      (m = false → t.mutFree) → t.argFree = true →
       HasType Δ Ξ Ψ f b d Γ Λ (.allocAt m r e) (.ref m r t)
   | deref {Ξ Ψ f b d Γ Λ} {e : Expr} {m : Bool} {r : Nat} {t : Ty} :
       HasType Δ Ξ Ψ f b d Γ Λ e (.ref m r t) → HasType Δ Ξ Ψ f b d Γ Λ (.deref e) t
@@ -197,14 +197,14 @@ inductive HasType (Δ : Defs) : ChanTy → StoreTy → Nat → Nat → Nat → C
       b ≤ r → r < d →
       HasType Δ Ξ Ψ f b d Γ Λ (.strlit bs r) (.slice false r .byte)
   /-- 空 slice を region r に作る（M3b — mkslice の region 指定版）: 床は mkslice と同じ形を region r で書く（`b ≤ r`・`r < d`）。
-  chan を持たない要素型だけ（renTy の写像が region の上界を保つため — copyTo と同じ） -/
+  端点を持たない要素型だけ（domain は持ってよい。renTy の写像が region の上界を保つため — copyTo と同じ） -/
   | mksliceAt {Ξ Ψ f b d Γ Λ} {m : Bool} {t : Ty} {r : Nat} :
-      t.regionsBelow (r + 1) → b ≤ r → r < d → (m = false → t.mutFree) → t.chanFree = true →
+      t.regionsBelow (r + 1) → b ≤ r → r < d → (m = false → t.mutFree) → t.argFree = true →
       HasType Δ Ξ Ψ f b d Γ Λ (.mksliceAt m t r) (.slice m r t)
   /-- 空 map を region r に作る（mkmap の region 指定版） -/
   | mkmapAt {Ξ Ψ f b d Γ Λ} {m : Bool} {k t : Ty} {r : Nat} :
       k.keyOk → (Ty.prod k (.opt t)).regionsBelow (r + 1) → b ≤ r → r < d →
-      (m = false → (Ty.prod k (.opt t)).mutFree) → (Ty.prod k (.opt t)).chanFree = true →
+      (m = false → (Ty.prod k (.opt t)).mutFree) → (Ty.prod k (.opt t)).argFree = true →
       HasType Δ Ξ Ψ f b d Γ Λ (.mkmapAt m (.prod k (.opt t)) r) (.map m r (.prod k (.opt t)))
   /-- `xs[i]`。範囲は実行時検査（範囲外 panic — language.md 21 節） -/
   | index {Ξ Ψ f b d Γ Λ} {e i : Expr} {ot : Option Ty} {m : Bool} {r : Nat} {t' t : Ty} :
@@ -433,15 +433,15 @@ inductive HasType (Δ : Defs) : ChanTy → StoreTy → Nat → Nat → Nat → C
   /-- 端点のチャネルを作る（段 6 P1）: 家の region r はこの世界のもの（b ≤ r < d — mut の loc と同じ）・容量は 1 以上・
   ペイロードは imm で chan なし（P3b-4b — 旧 P1 は loc-free。region を持つ値は送りで梱包・受けで受け手の最内へ写す）。送り端と受け端の組を返す -/
   | newch {Ξ Ψ f b d Γ Λ} {r cap : Nat} {t : Ty} :
-      b ≤ r → r < d → 1 ≤ cap → t.mutFree = true → t.chanFree = true → t.regionsBelow d = true →
+      b ≤ r → r < d → 1 ≤ cap → t.mutFree = true → t.payFree = true → t.regionsBelow d = true → t.homesBelow (r + 1) = true →
       HasType Δ Ξ Ψ f b d Γ Λ (.newch r cap t) (.prod (.own .tx r t) (.own .rx r t))
   /-- 実行時の送り端: 家の region はこの世界のもの（子の世界では型が付かない — 捕獲も実行時の代入も構造で閉じる）・ペイロード型は共有の表 Ξ.ep
   （region を全部 0 へ締めた形 — 端点の型のペイロードの region は意味を持たない。P3b-4b） -/
   | epTx {Ξ Ψ f b d Γ Λ} {p : List Nat} {k r : Nat} {t : Ty} :
-      b ≤ r → r < d → Ξ.ep.lookup (p, k) = some (t.relocR 0) → HasType Δ Ξ Ψ f b d Γ Λ (.epV p k true r) (.own .tx r t)
+      b ≤ r → r < d → Ξ.ep.lookup (p, k) = some (t.relocR 0) → t.homesBelow (r + 1) = true → HasType Δ Ξ Ψ f b d Γ Λ (.epV p k true r) (.own .tx r t)
   /-- 実行時の受け端（epTx と同型） -/
   | epRx {Ξ Ψ f b d Γ Λ} {p : List Nat} {k r : Nat} {t : Ty} :
-      b ≤ r → r < d → Ξ.ep.lookup (p, k) = some (t.relocR 0) → HasType Δ Ξ Ψ f b d Γ Λ (.epV p k false r) (.own .rx r t)
+      b ≤ r → r < d → Ξ.ep.lookup (p, k) = some (t.relocR 0) → t.homesBelow (r + 1) = true → HasType Δ Ξ Ψ f b d Γ Λ (.epV p k false r) (.own .rx r t)
   /-- 送り端への送信（有界 — 満杯なら待つ・持ち主でなければ定義された panic）: 送る値の型はペイロード型と region を除いて一致（payOk —
   値は送りで梱包されるので region はどこでもよい。P3b-4b） -/
   | sendE {Ξ Ψ f b d Γ Λ} {c e : Expr} {r : Nat} {t te : Ty} :
@@ -450,26 +450,26 @@ inductive HasType (Δ : Defs) : ChanTy → StoreTy → Nat → Nat → Nat → C
   /-- 受け端からの受信（空なら待つ・持ち主でなければ定義された panic）: 受けた値は今の最内の region（d - 1）へ写る（P3b-4b）。
   型は `T?` — 閉じて空なら nil（P3b-4 ③） -/
   | recvE {Ξ Ψ f b d Γ Λ} {c : Expr} {r : Nat} {t : Ty} :
-      HasType Δ Ξ Ψ f b d Γ Λ c (.own .rx r t) → t.mutFree = true → t.chanFree = true →
-      HasType Δ Ξ Ψ f b d Γ Λ (.recv c) (.opt (t.relocR (d - 1)))
+      HasType Δ Ξ Ψ f b d Γ Λ c (.own .rx r t) → t.mutFree = true → t.payFree = true →
+      HasType Δ Ξ Ψ f b d Γ Λ (.recv c) (.opt (t.relocD (d - 1)))
   /-- 送り端を閉じる（P3b-4 ③ — 持ち主でなければ・閉じた後なら定義された panic） -/
   | closeE {Ξ Ψ f b d Γ Λ} {c : Expr} {r : Nat} {t : Ty} :
       HasType Δ Ξ Ψ f b d Γ Λ c (.own .tx r t) → HasType Δ Ξ Ψ f b d Γ Λ (.close c) .unit
   /-- domain を作る: 家の region r はこの世界のもの（b ≤ r < d — 端点と同じ）・状態は初期値を梱包して持つ（送りと同じ — 初期値の型は状態の型と
   region を除いて一致） -/
   | dnewE {Ξ Ψ f b d Γ Λ} {i : Expr} {r : Nat} {t te : Ty} :
-      b ≤ r → r < d → HasType Δ Ξ Ψ f b d Γ Λ i te → Ty.payOk te t = true →
+      b ≤ r → r < d → HasType Δ Ξ Ψ f b d Γ Λ i te → Ty.payOk te t = true → t.homesBelow (r + 1) = true →
       HasType Δ Ξ Ψ f b d Γ Λ (.dnew r i t) (.dom r t)
   /-- 実行時の domain: 状態の型は共有の表 Ξ.dom が与える（region を全部 0 へ締めた形）。持ち主の札は無い — 家の region が生きている世界なら
   どこでも型が付く（子の task が捕獲して使う）。家の region は imm の参照（loc）と同じく上界（r ≤ rt — 内側の region に住むと読んでよい）:
   関数の実引数に渡すとき呼び手空間の region へ合わせる（Ty.sub の dom の腕 — 2026-11-10） -/
   | domVT {Ξ Ψ f b d Γ Λ} {p : List Nat} {k r rt : Nat} {t : Ty} :
-      r < d → r ≤ rt → Ξ.dom.lookup (p, k) = some (t.relocR 0) →
+      r < d → r ≤ rt → Ξ.dom.lookup (p, k) = some (t.relocR 0) → t.homesBelow (r + 1) = true →
       HasType Δ Ξ Ψ f b d Γ Λ (.domV p k r) (.dom rt t)
   /-- domain に入る（脱糖の中だけに現れる）: 状態は今の最内の region（d - 1）へ写る（受信と同じ — 最内はこの世界のもの: b < d） -/
   | denterE {Ξ Ψ f b d Γ Λ} {e : Expr} {rc : Nat} {t : Ty} :
-      HasType Δ Ξ Ψ f b d Γ Λ e (.dom rc t) → b < d → t.mutFree = true → t.chanFree = true →
-      HasType Δ Ξ Ψ f b d Γ Λ (.denter t e) (t.relocR (d - 1))
+      HasType Δ Ξ Ψ f b d Γ Λ e (.dom rc t) → b < d → t.mutFree = true → t.payFree = true →
+      HasType Δ Ξ Ψ f b d Γ Λ (.denter t e) (t.relocD (d - 1))
   /-- domain から出る: 新しい状態の型は状態の型と region を除いて一致（送りと同じく梱包する） -/
   | dexitE {Ξ Ψ f b d Γ Λ} {e v : Expr} {rc : Nat} {t te : Ty} :
       HasType Δ Ξ Ψ f b d Γ Λ e (.dom rc t) → HasType Δ Ξ Ψ f b d Γ Λ v te → Ty.payOk te t = true →

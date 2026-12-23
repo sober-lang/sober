@@ -1,0 +1,29 @@
+package main
+
+// domainの本体から呼ぶ関数が、時計を待つ（os.Sleep）: buildでも拒否
+
+import "std/os"
+import "std/task"
+
+type C struct {
+    n int
+}
+
+func nap() int {
+    os.Sleep(1)
+    return 1
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n += nap()
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

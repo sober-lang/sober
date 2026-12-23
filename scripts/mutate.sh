@@ -25,9 +25,21 @@ bad() { echo "FAIL: $*"; fail=$((fail + 1)); }
 # stage2を先にビルドする（以降は直に叩く — 並列のbuildがビルドし直しを取り合わない）
 "$SOBER" build examples/hello.sober -o "$W/h" > /dev/null 2>&1 || { echo "FAIL: build"; exit 1; }
 S2=out/stage2/sober2
-# 例題全数（落ちた例題だけミューテーションなしでもビルドして比べる）
-ls examples/*.sober | xargs -P 8 -I{} sh -c 'n=$(basename {} .sober); '"$S2"' build --mutate --emit=elf -o '"$W"'/x.$n {} > '"$W"'/x.$n.log 2>&1 || { '"$S2"' build --emit=elf -o '"$W"'/p.$n {} > /dev/null 2>&1 && echo "$n"; }' > "$W/exfail"
-while read -r n; do bad "examples/$n.sober builds but not with --mutate: $(head -1 "$W/x.$n.log")"; done < "$W/exfail"
+# 例題全数（拒否された例題だけミューテーションなしでもビルドして比べる。コンパイラが落ちた例題〔終了コードが0でも1でもない〕は赤）
+ls examples/*.sober | xargs -P 8 -I{} sh -c '
+    n=$(basename {} .sober)
+    "$1" build --mutate --emit=elf -o "$2/x.$n" {} > "$2/x.$n.log" 2>&1; ec=$?
+    [ $ec = 0 ] && exit 0
+    [ $ec = 1 ] || { echo "$n died $ec --mutate"; exit 0; }
+    "$1" build --emit=elf -o "$2/p.$n" {} > /dev/null 2>&1; ec=$?
+    [ $ec = 0 ] && echo "$n builds 1 plain"
+    [ $ec = 0 ] || [ $ec = 1 ] || echo "$n died $ec plain"
+    exit 0
+' _ "$S2" "$W" > "$W/exfail"
+while read -r n what ec how; do
+    if [ "$what" = died ]; then bad "examples/$n.sober: build ($how) did not finish (exit $ec): $(grep -m1 . "$W/x.$n.log" | head -c 200)"
+    else bad "examples/$n.sober builds but not with --mutate: $(head -1 "$W/x.$n.log")"; fi
+done < "$W/exfail"
 nex=$(ls examples/*.sober | wc -l)
 "$W/x.mutate_basic" > "$W/mb.out" 2>&1 < /dev/null; cmp -s "$W/mb.out" examples/mutate_basic.out || bad "examples/mutate_basic: the baseline of the schemata differs from examples/mutate_basic.out"
 # 題材（結果の再生を通さない — 走らせた結果を見る。再生は下で別に）

@@ -1,0 +1,35 @@
+package main
+
+// A lambda that captures a domain and a local string still cannot leave the scope that made the domain, also when a function puts it in a slice
+
+import "std/task"
+
+@scoped
+type H func(x int) string
+
+type S struct {
+    h H
+}
+
+type St struct {
+    n int
+}
+
+func keep(h H) []S {
+    return []S{S{h: h}}
+}
+
+func main() {
+    _ = task.Run((s) => {
+        tx, rx := task.NewChannel[S](cap: 1)
+        _ = task.Run((t) => {
+            d := task.NewDomain(t, St{n: 5})
+            p := "a${len(bytes("bc"))}"
+            ss := keep((x) => "${p}${task.Read(d, (st St) => st.n)}")
+            task.Send(tx, ss[0])
+            0
+        }) catch 0
+        v := task.Recv(rx)
+        if v == nil { 0 } else { len(bytes(v.h(1))) }
+    }) catch 0
+}

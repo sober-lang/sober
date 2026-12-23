@@ -302,56 +302,49 @@ func TestH2Take() {
     cs.sfa[2] = 1 | 2 << 32
     cs.sfa[3] = 0 - h2Malformed
     assert(h2SlotBytes(mut cs, 1) == 6 && h2SlotBytes(mut cs, 2) == 7)
-    b1, big1, hl1, w1 := h2Take(mut cs, 1)
-    assert(!big1 && hl1 == 3 && w1 == 7 | 9 << 32 && h2SameBytes(b1, h2Blob(bytes("aaF"), bytes("ccc"))))
+    b1, hl1, w1 := h2Take(mut cs, 1)
+    assert(hl1 == 3 && w1 == 7 | 9 << 32 && h2SameBytes(b1, h2Blob(bytes("aaF"), bytes("ccc"))))
     assert(h2SlotBytes(mut cs, 1) == 0)
-    b3, _, hl3, w3 := h2Take(mut cs, 3)
+    b3, hl3, w3 := h2Take(mut cs, 3)
     assert(hl3 == 2 && w3 == 0 - h2Malformed && h2SameBytes(b3, h2Blob(bytes("DD"), []byte{})))
     assert(cs.live == 2 && cs.segn > 0)
-    cs.blen[2] = -1
-    b2, big2, hl2, w2 := h2Take(mut cs, 2)
-    assert(big2 && hl2 == 3 && w2 == 1 | 2 << 32 && h2SameBytes(b2, h2Blob(bytes("BBB"), bytes("eeee"))))
+    b2, hl2, w2 := h2Take(mut cs, 2)
+    assert(hl2 == 3 && w2 == 1 | 2 << 32 && h2SameBytes(b2, h2Blob(bytes("BBB"), bytes("eeee"))))
     assert(cs.live == 0 && cs.segn == 0 && cs.abn == 0)
     // 空に戻った後の再利用
     h2AddSeg(mut cs, 2, 0, src, 0, 1)
     cs.sfa[2] = 5 | 6 << 32
-    b4, _, hl4, w4 := h2Take(mut cs, 2)
+    b4, hl4, w4 := h2Take(mut cs, 2)
     assert(hl4 == 1 && w4 == 5 | 6 << 32 && h2SameBytes(b4, h2Blob(bytes("a"), []byte{})))
 }
 
-// 要求を溜めの塊にする2つの道（頭の区間1つを置き場から直に積む・h2Takeでまとめてから積む）が、同じ塊と頭の長さ・印を返す。
-// 本文が上限を越えた枠は積まない
+// 要求を溜めの塊にする2つの道（頭の区間1つを置き場から直に積む・h2Takeでまとめてから積む）が、同じ塊と頭の長さ・印を返す
 func TestH2PutReq() {
     mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
     h2Init(mut cs, 0, 0, 0)
     src := bytes("aaBBBcccDDeeeeF")
-    // 1 = 頭の区間1つ（直の道）・2 = 頭と本文・3 = 頭の区間2つ（CONTINUATIONの形）・4 = 本文が上限を越えた・5 = 区間なし（形の誤り）・
+    // 1 = 頭の区間1つ（直の道）・2 = 頭と本文・3 = 頭の区間2つ（CONTINUATIONの形）・5 = 区間なし（形の誤り）・
     // 6 = 本文の区間1つだけ（形の誤りのHEADERSの後のDATA — 頭の長さは0）
     h2AddSeg(mut cs, 1, 0, src, 0, 2)
     h2AddSeg(mut cs, 2, 0, src, 2, 3)
     h2AddSeg(mut cs, 3, 0, src, 5, 3)
     h2AddSeg(mut cs, 2, 1, src, 8, 2)
     h2AddSeg(mut cs, 3, 0, src, 10, 4)
-    h2AddSeg(mut cs, 4, 0, src, 14, 1)
     h2AddSeg(mut cs, 6, 1, src, 0, 2)
     cs.sfa[1] = 1 | 2 << 32
     cs.sfa[2] = 3 | 4 << 32
     cs.sfa[3] = 5 | 6 << 32
-    cs.sfa[4] = 7 | 8 << 32
     cs.sfa[5] = 0 - h2Malformed
     cs.sfa[6] = 0 - h2Malformed
-    cs.blen[4] = -1
-    h1, big1, hl1, w1, _ := h2PutReq(mut cs, 1)
-    assert(h1 != 0 && !big1 && hl1 == 2 && w1 == 1 | 2 << 32 && h2SameBytes(internal.mux.TakeBlob(h1), bytes("aa")))
-    h2, big2, hl2, w2, _ := h2PutReq(mut cs, 2)
-    assert(h2 != 0 && !big2 && hl2 == 3 && w2 == 3 | 4 << 32 && h2SameBytes(internal.mux.TakeBlob(h2), bytes("BBBDD")))
-    h3, _, hl3, w3, _ := h2PutReq(mut cs, 3)
+    h1, hl1, w1, _ := h2PutReq(mut cs, 1)
+    assert(h1 != 0 && hl1 == 2 && w1 == 1 | 2 << 32 && h2SameBytes(internal.mux.TakeBlob(h1), bytes("aa")))
+    h2, hl2, w2, _ := h2PutReq(mut cs, 2)
+    assert(h2 != 0 && hl2 == 3 && w2 == 3 | 4 << 32 && h2SameBytes(internal.mux.TakeBlob(h2), bytes("BBBDD")))
+    h3, hl3, w3, _ := h2PutReq(mut cs, 3)
     assert(h3 != 0 && hl3 == 7 && w3 == 5 | 6 << 32 && h2SameBytes(internal.mux.TakeBlob(h3), bytes("ccceeee")))
-    h4, big4, _, _, _ := h2PutReq(mut cs, 4)
-    assert(h4 == 0 && big4)
-    h5, _, hl5, w5, _ := h2PutReq(mut cs, 5)
+    h5, hl5, w5, _ := h2PutReq(mut cs, 5)
     assert(h5 != 0 && hl5 == 0 && w5 == 0 - h2Malformed && len(internal.mux.TakeBlob(h5)) == 0)
-    h6, _, hl6, w6, _ := h2PutReq(mut cs, 6)
+    h6, hl6, w6, _ := h2PutReq(mut cs, 6)
     assert(h6 != 0 && hl6 == 0 && w6 == 0 - h2Malformed && h2SameBytes(internal.mux.TakeBlob(h6), bytes("aa")))
     assert(cs.live == 0 && internal.mux.PoolUse() == 0)
 }
@@ -373,6 +366,88 @@ func TestH2Alloc() {
     assert(h2Alloc(mut cs, sid) < 0)
     h2Release(mut cs, 100)
     assert(h2Alloc(mut cs, sid) == 100 && h2Alloc(mut cs, sid + 2) < 0)
+}
+
+// 枠の列は少なく始まり、足りなくなった割り当てで全部の枠まで伸びる。伸ばす前の枠ごとの状態と、輪の端を回った待ちの列の順は変わらない
+func TestH2SlotsTo() {
+    mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, bcl: mut []int{}, wq: mut []int{}, wb: mut []int{}, ovn: mut []int{}, gone: -1}
+    h2Init(mut cs, 0, 0, 0)
+    assert(len(cs.sst) == h2SlotsMin && len(cs.q) == h2SlotsMin * 8 && len(cs.wq) == h2SlotsMin && len(cs.gf) == 0)
+    for i <- iter.Range(0, h2SlotsMin) {
+        assert(h2Alloc(mut cs, i * 2 + 1) == i)
+        v := (i + 1) * 100
+        cs.sst[i] = h2Half
+        cs.swin[i] = v
+        cs.rwin[i] = v + 1
+        cs.blen[i] = v + 2
+        cs.bcl[i] = v + 3
+        cs.sfa[i] = v + 4
+        cs.shd[i] = v + 5
+        cs.stl[i] = v + 6
+        cs.sby[i] = v + 7
+        cs.qn[i] = v + 8
+        cs.rdy[i] = v + 9
+        cs.wb[i] = v + 10
+        cs.ovn[i] = v + 11
+        for k <- iter.Range(0, 8) {
+            cs.q[i * 8 + k] = v * 10 + k
+        }
+    }
+    cs.rdyn = h2SlotsMin
+    // 待ちの列を、輪の途中（5）から満たす
+    cs.wqh = 5
+    cs.wqn = h2SlotsMin
+    for i <- iter.Range(0, h2SlotsMin) {
+        cs.wq[(5 + i) % h2SlotsMin] = i | (i * 2 + 1) << 8
+    }
+    assert(h2Alloc(mut cs, 99) == h2SlotsMin)
+    assert(len(cs.sst) == h2Slots && len(cs.q) == h2Slots * 8 && len(cs.wq) == h2Slots)
+    for i <- iter.Range(0, h2SlotsMin) {
+        v := (i + 1) * 100
+        assert(cs.sid[i] == i * 2 + 1 && cs.sst[i] == h2Half)
+        assert(cs.swin[i] == v && cs.rwin[i] == v + 1 && cs.blen[i] == v + 2 && cs.bcl[i] == v + 3)
+        assert(cs.sfa[i] == v + 4 && cs.shd[i] == v + 5 && cs.stl[i] == v + 6 && cs.sby[i] == v + 7 && cs.bcl[i] == v + 3)
+        assert(cs.qn[i] == v + 8 && cs.rdy[i] == v + 9 && cs.wb[i] == v + 10 && cs.ovn[i] == v + 11)
+        for k <- iter.Range(0, 8) {
+            assert(cs.q[i * 8 + k] == v * 10 + k)
+        }
+    }
+    for i <- iter.Range(h2SlotsMin + 1, h2Slots) {
+        assert(cs.sst[i] == h2Free && cs.shd[i] == -1 && cs.stl[i] == -1 && cs.qn[i] == 0 && cs.ovn[i] == 0)
+    }
+    for i <- iter.Range(0, h2SlotsMin) {
+        assert(h2Dequeue(mut cs) == i | (i * 2 + 1) << 8)
+    }
+    assert(cs.wqn == 0)
+}
+
+// 待つ間に取り消されたストリームの要素が待ちの列を満たしても、生きた要素を上書きしない
+func TestH2WaitCompact() {
+    mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, bcl: mut []int{}, wq: mut []int{}, wb: mut []int{}, ovn: mut []int{}, gone: -1}
+    h2Init(mut cs, 0, 0, 0)
+    mut out := mut []byte{}
+    // 枠0のストリームは待ち続け、枠1のストリームは開いて待っては取り消される
+    assert(h2Alloc(mut cs, 1) == 0)
+    cs.sst[0] = h2Half
+    assert(h2Enqueue(mut cs, 0, 1, mut out))
+    mut sid := 3
+    for _ <- iter.Range(0, h2Slots * 2) {
+        assert(h2Alloc(mut cs, sid) == 1)
+        cs.sst[1] = h2Half
+        assert(h2Enqueue(mut cs, 1, sid, mut out))
+        h2Release(mut cs, 1)
+        sid += 2
+    }
+    assert(h2Alloc(mut cs, sid) == 1)
+    cs.sst[1] = h2Half
+    assert(h2Enqueue(mut cs, 1, sid, mut out))
+    assert(cs.wqn <= len(cs.wq))
+    assert(h2Dequeue(mut cs) == 0 | 1 << 8)
+    mut last := 0
+    while cs.wqn > 0 {
+        last = h2Dequeue(mut cs)
+    }
+    assert(last == 1 | sid << 8)
 }
 
 func h2SameBytes(a []byte, b []byte) bool {
@@ -528,8 +603,7 @@ func h2RequestRef(out []byte, fs []int, body []byte) (Request, int) {
     if !h2LengthOk(head, tab, len(body)) {
         return h2Empty(), h2Malformed
     }
-    v, ue := utf8.Check(head)
-    if ue != nil {
+    v := utf8.Check(head) catch {
         return h2Empty(), 400
     }
     hb := utf8.Bytes(v)
@@ -1401,7 +1475,7 @@ func TestH2OwnerOverflow() {
     r, e := task.Run((s task.Scope) => {
         mut cs := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
         h2Init(mut cs, 0, 0, 0)
-        sl := h2Slots - 1
+        sl := h2SlotsMin - 1
         cs.sst[sl] = h2Run
         cs.sid[sl] = 5
         cs.kids = 1
@@ -1481,7 +1555,8 @@ func TestFuseMemo() {
     assert(hits == 3)
     // 当たりの道はメモを写す: 当たるエントリのヘッダのテキストを書き換えると、次の同じブロックはその中身になる
     assert(h2MemoHit(mut cm, dm, ref) == 1)
-    cm.hx[h2Ld(mut cm.hm, h2MemoCur) + h2MemoEText] = 'X'
+    mut x := cm.hx[h2Ld(mut cm.hm, h2MemoCur)]
+    x[h2MemoEText] = 'X'
     cm.ab = mut []byte{}
     w, _ := h2Fuse(mut cm, mut dm, ref, 0)
     assert(w > 0 && cm.ab[0] == 'X')
@@ -1988,9 +2063,12 @@ func TestMemoRef() {
     fl := []int{0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
     mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
     h2Init(mut cm, 0, 0, 0)
+    // 割り当て（h2Alloc）を通らずに枠を使うので、先に全部の枠まで伸ばす
+    h2SlotsTo(mut cm, h2Slots)
     cm.mh = 1 << 20
     mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
     h2Init(mut cp, 0, 0, 0)
+    h2SlotsTo(mut cp, h2Slots)
     cp.hm = mut []byte{}
     cp.mh = 1 << 20
     mut dm := internal.hpack.Dec{}
@@ -2018,8 +2096,8 @@ func TestMemoRef() {
         if fl[n] == 1 {
             mut s := 0
             while s < held {
-                h, _, hl, w, tl := h2PutReq(mut cm, s)
-                hq, _, hlq, wq, tlq := h2PutReq(mut cp, s)
+                h, hl, w, tl := h2PutReq(mut cm, s)
+                hq, hlq, wq, tlq := h2PutReq(mut cp, s)
                 assert(tlq == 0 && h != 0 && hq != 0)
                 viaRef += if tl > 0 { 1 } else { 0 }
                 rm, km := h2FromBlob(internal.mux.ViewBlob(h), hl, w, tl)
@@ -2057,6 +2135,17 @@ func h2MemoBlkOf(i int, tail []byte) []byte {
     return h2Cat2(head, tail)
 }
 
+// メモの枠の長さの和
+func h2MemoBytes(cm mut h2C) int {
+    mut t := 0
+    mut i := 0
+    while i < len(cm.hx) {
+        t += len(cm.hx[i])
+        i += 1
+    }
+    return t
+}
+
 // cmとcpで同じブロックbを解き、ヘッダのテキストとフラグ（h2Checkedの他）が同じことを確かめる → (cmのメモが当たったか, cmのフラグ, 書いた長さ)
 func h2MemoSame(cm mut h2C, dm mut internal.hpack.Dec, cp mut h2C, dp mut internal.hpack.Dec, b []byte) (bool, int, int) {
     hit := h2MemoHit(mut cm, dm, b) == 1
@@ -2087,13 +2176,13 @@ func TestMemoMultiCycle() {
             hits += if hit { 1 } else { 0 }
         }
     }
-    assert(hits == 60 && h2Ld(mut cm.hm, h2MemoN) == 20 && len(cm.hx) <= h2MemoLim)
+    assert(hits == 60 && h2Ld(mut cm.hm, h2MemoN) == 20 && h2MemoBytes(mut cm) <= h2MemoLim)
     for i <- iter.Range(20, 60) {
         x1, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
         x2, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
         assert(!x1 && !x2)
     }
-    assert(h2Ld(mut cm.hm, h2MemoN) == h2MemoCap && len(cm.hx) <= h2MemoLim)
+    assert(h2Ld(mut cm.hm, h2MemoN) == h2MemoCap && h2MemoBytes(mut cm) <= h2MemoLim)
     // 残るのは最後に足した h2MemoCap 個
     for i <- iter.Range(0, 60) {
         hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
@@ -2116,13 +2205,13 @@ func TestMemoMultiDistinct() {
         hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(0, []byte{}))
         assert(hit == (k == 2))
     }
-    assert(h2Ld(mut cm.hm, h2MemoN) == 1 && len(cm.hm) == h2MemoEnd && len(cm.hx) == h2Ld(mut cm.hm, h2MemoUsed))
+    assert(h2Ld(mut cm.hm, h2MemoN) == 1 && len(cm.hm) == h2MemoEnd && h2MemoBytes(mut cm) == h2Ld(mut cm.hm, h2MemoUsed))
     used := h2Ld(mut cm.hm, h2MemoUsed)
     for i <- iter.Range(1, 100) {
         hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
         assert(!hit)
     }
-    assert(h2Ld(mut cm.hm, h2MemoN) == 1 && len(cm.hm) == h2MemoEnd && len(cm.hx) == used && h2Ld(mut cm.hm, h2MemoUsed) == used)
+    assert(h2Ld(mut cm.hm, h2MemoN) == 1 && len(cm.hm) == h2MemoEnd && h2MemoBytes(mut cm) == used && h2Ld(mut cm.hm, h2MemoUsed) == used)
     hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(0, []byte{}))
     assert(hit)
 }
@@ -2212,9 +2301,12 @@ func TestMemoMultiChecked() {
 func TestMemoMultiRef() {
     mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
     h2Init(mut cm, 0, 0, 0)
+    // 割り当て（h2Alloc）を通らずに枠を使うので、先に全部の枠まで伸ばす
+    h2SlotsTo(mut cm, h2Slots)
     cm.mh = 1 << 20
     mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
     h2Init(mut cp, 0, 0, 0)
+    h2SlotsTo(mut cp, h2Slots)
     cp.hm = mut []byte{}
     cp.mh = 1 << 20
     mut dm := internal.hpack.Dec{}
@@ -2254,8 +2346,8 @@ func TestMemoMultiRef() {
         if n == 9 || n == len(seq) - 1 || (n > 9 && n % 8 == 0) {
             mut s := 0
             while s < held {
-                h, _, hl, w, tl := h2PutReq(mut cm, s)
-                hq, _, hlq, wq, tlq := h2PutReq(mut cp, s)
+                h, hl, w, tl := h2PutReq(mut cm, s)
+                hq, hlq, wq, tlq := h2PutReq(mut cp, s)
                 assert(tlq == 0 && h != 0 && hq != 0)
                 viaRef += if tl > 0 { 1 } else { 0 }
                 rm, km := h2FromBlob(internal.mux.ViewBlob(h), hl, w, tl)
@@ -2274,7 +2366,7 @@ func TestMemoMultiRef() {
         n += 1
     }
     // 参照になるのはAとBの3回目と4回目（4本 — 次の外れで写される）と、最後のAの3回目（1本 — 参照のまま塊へ）
-    assert(maxRef == 4 && cm.mref == 0 && viaRef == 1 && h2Ld(mut cm.hm, h2MemoArea) == 1 && len(cm.hx) <= h2MemoLim)
+    assert(maxRef == 4 && cm.mref == 0 && viaRef == 1 && h2Ld(mut cm.hm, h2MemoUnit) > 0 && h2MemoBytes(mut cm) <= h2MemoLim)
 }
 
 // h2loadの形のヘッダ（:method GET・:scheme https・:authority 127.0.0.1:9543・:path /static/fileNN.txt・accept-encoding・user-agent。
@@ -2307,8 +2399,8 @@ func h2LoadBlk(i int) []byte {
     return freeze(o)
 }
 
-// メモの大きさ: h2loadの形の20個のURLを巡回する接続で、エントリは304バイト（8語64 + テキスト117 + 位置の表48 + ブロック73、8の倍数に切り上げ）。
-// hxを取るのは1つ目（304バイト）と2つ目（h2MemoCap × 304 = 9728バイト）の2回だけで、hmの長さは変わらない
+// メモの大きさ: h2loadの形の20個のURLを巡回する接続で、エントリは296バイト（7語56 + テキスト117 + 位置の表48 + ブロック73、8の倍数に切り上げ）。
+// 枠の見出しの列を伸ばすのは1つ目（1個）と2つ目（h2MemoCap個）の2回だけで、枠の長さの和は使うエントリの分（20 × 296）。hmの長さは変わらない
 func TestMemoMultiSize() {
     mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
     h2Init(mut cm, 0, 0, 0)
@@ -2328,10 +2420,98 @@ func TestMemoMultiSize() {
             hit, _, w := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2LoadBlk(i))
             assert(hit == (c == 2))
             if h2Ld(mut cm.hm, h2MemoUsed) != u0 {
-                assert(w == 117 && h2Ld(mut cm.hm, h2MemoUsed) - u0 == 304 && h2Ld(mut cm.hx, u0 + h2MemoETl) == 48)
+                mut x := cm.hx[h2Ld(mut cm.hm, h2MemoN) - 1]
+                assert(w == 117 && h2Ld(mut cm.hm, h2MemoUsed) - u0 == 296 && h2Ld(mut x, h2MemoETl) == 48)
             }
             grows += if len(cm.hx) != l0 { 1 } else { 0 }
         }
     }
-    assert(grows == 2 && len(cm.hx) == h2MemoCap * 304 && h2Ld(mut cm.hm, h2MemoUsed) == 20 * 304 && len(cm.hm) == h2MemoEnd)
+    assert(grows == 2 && len(cm.hx) == h2MemoCap && h2MemoBytes(mut cm) == 20 * 296 && h2Ld(mut cm.hm, h2MemoUsed) == 20 * 296 && len(cm.hm) == h2MemoEnd)
+}
+
+// 名前x-bigjの値がk文字のヘッダを1つ足したブロック（大きさの違うエントリを作る）
+func h2MemoBigBlk(j int, k int) []byte {
+    mut t := mut []byte{0x00, 6, 'x', '-', 'b', 'i', 'g', byte(48 + j % 10), byte(k)}
+    while len(t) < 9 + k {
+        t = append(t, byte(97 + (len(t) + j) % 26))
+    }
+    return h2MemoBlkOf(60 + j, freeze(t))
+}
+
+// 大きさの違うブロックが混ざる接続: 小さいブロック32種類で枠を埋めた後に、大きいブロック4種類を巡回する。大きいエントリは、古い順の枠を
+// 取り直して置くので当たる。小さいブロックへ戻ると、大きいエントリが置き換えた4つの枠の小さいブロックを足し直すたびに、古い順の次の枠の
+// 小さいエントリが外れる（巡回の順と置き換えの順が同じFIFO）ので、外れが続いてから戻る
+func TestMemoMixedSizes() {
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    mut small := 0
+    for c <- iter.Range(0, 3) {
+        for i <- iter.Range(0, 32) {
+            hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
+            small += if hit { 1 } else { 0 }
+        }
+    }
+    mut big := 0
+    for c <- iter.Range(0, 10) {
+        for j <- iter.Range(0, 4) {
+            hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBigBlk(j, 120))
+            big += if hit { 1 } else { 0 }
+        }
+    }
+    mut back := 0
+    for c <- iter.Range(0, 3) {
+        for i <- iter.Range(0, 32) {
+            hit, _, _ := h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
+            back += if hit { 1 } else { 0 }
+        }
+    }
+    assert(small == 32 && big == 32 && back == 76, "small ${small} big ${big} back ${back}")
+}
+
+// 大きさの違うブロックを入れ替え続ける接続: 枠を取り直した長さの和は、枠の大きさの単位 × h2MemoCap の2倍で止まる（接続あたりの上界）。
+// 止まった後は、入る枠が無い大きいブロックを置かずに毎回解く（解いた結果は h2MemoSame が照合する）
+func TestMemoRegrowBound() {
+    mut cm := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    h2Init(mut cm, 0, 0, 0)
+    cm.mh = 1 << 20
+    mut cp := h2C{buf: mut []byte{}, ab: mut []byte{}, pv: mut []byte{}, seg: mut []int{}, sid: mut []int{}, sst: mut []int{}, swin: mut []int{}, rwin: mut []int{}, blen: mut []int{}, sfa: mut []int{}, shd: mut []int{}, stl: mut []int{}, sby: mut []int{}, q: mut []int{}, qn: mut []int{}, rdy: mut []int{}, gone: -1}
+    cp.mh = 1 << 20
+    mut dm := internal.hpack.Dec{}
+    internal.hpack.Init(mut dm)
+    mut dp := internal.hpack.Dec{}
+    internal.hpack.Init(mut dp)
+    // 小さいブロック32種類で枠を埋める
+    for c <- iter.Range(0, 3) {
+        for i <- iter.Range(0, 32) {
+            _, _, _ = h2MemoSame(mut cm, mut dm, mut cp, mut dp, h2MemoBlkOf(i, []byte{}))
+        }
+    }
+    lim := 2 * h2Ld(mut cm.hm, h2MemoUnit) * h2MemoCap
+    // 値の長さを少しずつ大きくしながら、毎回違う大きさのブロックを2回ずつ送る（2回目でエントリを足す）
+    mut peak := 0
+    mut at := 0
+    mut k := 20
+    mut r := 0
+    while r < 200 {
+        b := h2MemoBigBlk(r, k)
+        _, _, _ = h2MemoSame(mut cm, mut dm, mut cp, mut dp, b)
+        _, _, _ = h2MemoSame(mut cm, mut dm, mut cp, mut dp, b)
+        u := h2Ld(mut cm.hm, h2MemoUsed)
+        assert(u <= lim, "used ${u} over ${lim}")
+        if u > peak {
+            peak = u
+            at = r
+        }
+        k = if k >= 120 { 20 } else { k + 1 }
+        r += 1
+    }
+    // 上界に近づいてから先は伸びない
+    assert(peak + 640 > lim && at < 150 && h2MemoBytes(mut cm) <= peak, "peak ${peak} at ${at} of ${lim}")
 }

@@ -102,7 +102,8 @@ func ckPlan(st mut S, self []byte, trust bool) DefCk {
     for i <- iter.Range(0, nfn) {
         dx := fnDef(mut st, i)
         if dx >= 0 && int(fnBody(mut st, i)) >= 0 && !(trust && IsStdPkg(mut st, fnPkg(mut st, i))) {
-            k, _, _ := dkKey(g, nfn, i, base, mut mark, mut stk)
+            k0, _, _ := dkKey(g, nfn, i, base, mut mark, mut stk)
+            k := dkDom(mut st, i, k0)
             has = append(has, true)
             k1 = append(k1, k.a)
             k2 = append(k2, k.b)

@@ -25,7 +25,7 @@ const YMap = 9     // a = キー, b = 値, c = mut
 const YOpt = 10    // a = 中身
 const YDecl = 11   // 型宣言（struct / union / named scalar / 名前付き関数型）: a = 型宣言の節, b = package, c = 型引数の列（-1 = 無し）
 const YFn = 12     // 関数値: a = 仮引数の型の列, b = 結果の型の列, c = 名前付き関数型の型宣言の節 + 1（名前なしは0 - mut仮引数のビット）
-const YTuple = 13  // 多値（2 個以上の結果）: a = 型の列
+const YTuple = 13  // 多値（2 個以上の結果）: a = 型の列, b = 失敗の側の値を読めなくするため `T?` で受けた成分のビットの列（sealbind.sober）
 const YVar = 14    // 型パラメータ: a = 添字（関数か型宣言の型パラメータの列の中）, b = 名前（文字列）
 const YLabel = 15  // error ラベルのリテラルの値（error へは受け手で包む — lower のラベルの union）
 const YFloat = 17  // float（language.md 37 節 — 記録は TypeAll が YByte の直後に積む = 添字 yFloat()）
@@ -1000,7 +1000,7 @@ func yRetMut(st mut S, fi int, ps ListRef, ex bool) {
     rs := fnResults(mut st, fi)
     for i <- iter.Range(0, lenL(mut st, rs)) {
         rt := yTe(mut st, st.ypk, st.ytps, latN(mut st, rs, i))
-        if yHasMut(mut st, rt, 8) {
+        if yHasMut(mut st, rt) {
             yFieldNote(mut st, 2, fnNode(mut st, fi), StrRef(-1), rt)
         }
     }
@@ -1133,7 +1133,7 @@ func yBindStmt(st mut S, s NodeRef) {
     vals := lC(nodeOf(mut st, s))
     nn := lenL(mut st, names)
     if nn > 1 && lenL(mut st, vals) == 1 {
-        t := yExpr(mut st, latN(mut st, vals, 0))
+        t := sealNote(mut st, s, yExpr(mut st, latN(mut st, vals, 0)), st.ypk)
         tl := if yk(mut st, t) == YTuple { yLa(YAt(mut st, t)) } else { -1 }
         for j <- iter.Range(0, nn) {
             yBindName(mut st, latS(mut st, names, j), if tl != -1 && j < lenL(mut st, tl) { latI(mut st, tl, j) } else { -1 })
@@ -1389,7 +1389,13 @@ func yArgTys(st mut S, args ListRef) ListRef {
 }
 
 // パイプ `lhs |> callee(args)` の結果の型: 左辺（多値なら成分ごと）を穴へ、穴が無ければ先頭へ
-func yPipe(st mut S, callee NodeRef, args ListRef, lt int, lhs NodeRef) int {
+func yPipe(st mut S, callee NodeRef, args ListRef, lt0 int, lhs NodeRef) int {
+    lw := sealTuple(mut st, lt0, st.ypk)
+    if lw >= 0 {
+        // 左辺の型の記録を、穴へ渡す形に置き換える（脱糖器とlowerはここから読む）
+        yPut(mut st, int(lhs), lw)
+    }
+    lt := if lw < 0 { lt0 } else { lw }
     // for 式の左辺は節のまま穴（か先頭）へ（yNamedCall が yield の型から Iter[T] を組む）
     ln := if kindN(mut st, lhs) == ast.EFor { lhs } else { -1 }
     comps := if yk(mut st, lt) == YTuple { yLa(YAt(mut st, lt)) } else { ListRef(list1(mut st, lt)) }
@@ -1562,12 +1568,14 @@ func yCallee(st mut S, callee0 NodeRef, an ListRef, at ListRef) int {
     mut ex := ListRef(-1)
     if kindN(mut st, callee0) == ast.EIndex {
         ix := nB(nodeOf(mut st, callee0))
-        t := if kindN(mut st, ix) == ast.EIdent { yTName(mut st, st.ypk, st.ytps, sA(nodeOf(mut st, ix))) } else { -1 }
-        if t < 0 {
-            // 型引数でない添字 = 値の添字の読み（`ops[k](…)`・`fs[i](…)`）: 関数値の呼び出し。mapの読みと `[]F?` の要素はF?で、絞らずには呼べない
+        if kindN(mut st, ix) != ast.ETypeList {
+            // 値の添字の読み（`ops[k](…)`・`fs[i](…)`）: 関数値の呼び出し。mapの読みと `[]F?` の要素はF?で、絞らずには呼べない
             return yValueCall(mut st, callee0, an, at, -1)
         }
-        ex = ListRef(list1(mut st, t))
+        ex = yTeList(mut st, st.ypk, st.ytps, lA(nodeOf(mut st, ix)))
+        if ex == -1 {
+            return -1
+        }
         callee = nA(nodeOf(mut st, callee0))
     }
     k := kindN(mut st, callee)
@@ -1926,7 +1934,7 @@ func yRetHasLam(st mut S, l ListRef) bool {
     return false
 }
 
-// 値eの末尾の式（ブロックの末尾の式・elseのあるif式の分岐の末尾。nil判定のifは辿らない）にラムダがあるか
+// 値eの末尾の式（ブロックの末尾の式・elseのあるif式の分岐の末尾）にラムダがあるか
 func yHasLamTail(st mut S, e NodeRef) bool {
     k := kindN(mut st, e)
     if k == ast.ELambda {
@@ -1937,8 +1945,7 @@ func yHasLamTail(st mut S, e NodeRef) bool {
         return t != -1 && yHasLamTail(mut st, t)
     }
     if k == ast.EIf && nC(nodeOf(mut st, e)) != -1 {
-        nn, _, _ := yNilTest(mut st, nA(nodeOf(mut st, e)))
-        return nn == -1 && (yHasLamTail(mut st, nB(nodeOf(mut st, e))) || yHasLamTail(mut st, nC(nodeOf(mut st, e))))
+        return yHasLamTail(mut st, nB(nodeOf(mut st, e))) || yHasLamTail(mut st, nC(nodeOf(mut st, e)))
     }
     return false
 }
@@ -1972,17 +1979,28 @@ func yValRes(st mut S, e NodeRef, rt int) int {
         }
     }
     if k == ast.EIf && nC(nodeOf(mut st, e)) != -1 {
-        nn, _, _ := yNilTest(mut st, nA(nodeOf(mut st, e)))
-        if nn == -1 {
-            yExpr(mut st, nA(nodeOf(mut st, e)))
-            saved := st.yenv
-            _ = yValRes(mut st, nB(nodeOf(mut st, e)), rt)
-            st.yenv = saved
-            _ = yValRes(mut st, nC(nodeOf(mut st, e)), rt)
-            st.yenv = saved
-            yPut(mut st, int(e), rt)
-            return rt
+        // nil判定の条件は、絞った名前の束縛でyIfと同じく分岐を読む
+        yExpr(mut st, nA(nodeOf(mut st, e)))
+        nn, inner, someThen := yNilTest(mut st, nA(nodeOf(mut st, e)))
+        saved := st.yenv
+        nmark := len(st.yNrw)
+        if nn != -1 && IfWrites(mut st, e, nn) {
+            st.yNrw = append(st.yNrw, int(nn))
+            st.yNrw = append(st.yNrw, yLookup(mut st, nn))
         }
+        if nn != -1 && someThen {
+            yBindName(mut st, nn, inner)
+        }
+        _ = yValRes(mut st, nB(nodeOf(mut st, e)), rt)
+        st.yenv = saved
+        if nn != -1 && !someThen {
+            yBindName(mut st, nn, inner)
+        }
+        _ = yValRes(mut st, nC(nodeOf(mut st, e)), rt)
+        st.yNrw = st.yNrw[0:nmark]
+        st.yenv = saved
+        yPut(mut st, int(e), rt)
+        return rt
     }
     return yExpr(mut st, e)
 }
@@ -2744,6 +2762,13 @@ func yCompareTArgs(st mut S, cn NodeRef, ts ListRef, ok bool, args ListRef, eb i
         st.ydtsame += 1
         return
     }
+    // 実引数の名前が、外の環境では T? で表では絞った T（`if g == nil { … } else { f(g) }` の腕）の読みは比べない。脱糖の下見（computeTy）は
+    // if の分岐の型を外の環境で読み、絞りを見ない（本番の呼び出しは絞った束縛の環境で推論する）。数は環境に無い名前の読みと一緒に数える
+    if yArgNarrowed(mut st, args, eb, ef) {
+        st.ydskip += 1
+        st.ydtunb += 1
+        return
+    }
     st.ydtdiff += 1
     if table.Len(mut st.ydlog) < 400 {
         table.Push(mut st.ydlog, fileOf(mut st, cn))
@@ -2763,6 +2788,21 @@ func yArgUnbound(st mut S, args ListRef, eb int, ef int) bool {
         if kindN(mut st, a) == ast.EIdent {
             name := sA(nodeOf(mut st, a))
             if lookup(mut st, eb, name) < 0 && lookupF(mut st, ef, name) < 0 && lookupConst(mut st, st.curPkg, name, 0) < 0 && findFn(mut st, a, eb) < 0 {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// 実引数に、外の環境では T? で、表（絞った束縛）では T? でない名前があるか
+func yArgNarrowed(st mut S, args ListRef, eb int, ef int) bool {
+    for i <- iter.Range(0, lenL(mut st, args)) {
+        a := latN(mut st, args, i)
+        if kindN(mut st, a) == ast.EIdent {
+            t := computeTy(mut st, a, eb, ef)
+            y := YTypeOf(mut st, a)
+            if t != -1 && tg(mut st, t) == TOpt && y >= 0 && yk(mut st, y) != YOpt && yk(mut st, y) != YNil {
                 return true
             }
         }

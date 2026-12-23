@@ -24,6 +24,19 @@ type R struct {
     ss []string
     ys []S
     o S?
+    m [][]int
+    w W
+}
+
+// 入れ子の呼び出しで区間が分かれ、文字列・int・boolが前後に並ぶstruct
+type W struct {
+    p string
+    u bool
+    i int
+    js []int
+    q string
+    r Rating
+    v bool
 }
 
 type Rating struct {
@@ -126,7 +139,14 @@ func mkR(x0 int) R {
     x = next(x)
     f := float(num(x) % 100000) * 0.125
     x = next(x)
-    return R{a: num(x), s: str(next(x)), f: f, b: pick(x, 2) == 1, xs: freeze(xs), ss: freeze(ss), ys: freeze(ys), o: o}
+    mut m := mut [][]int{}
+    for i <- iter.Range(0, pick(next(x), 4)) {
+        m = append(m, if i == 1 { []int{} } else { []int{num(next(x + i)), num(x)} })
+    }
+    x = next(x)
+    w := W{p: str(x), u: pick(x, 2) == 0, i: num(next(x)), js: []int{num(x)}, q: str(next(x + 1)), r: Rating{score: num(x), count: num(next(x))}, v: pick(x, 3) == 0}
+    x = next(x)
+    return R{m: freeze(m), w: w, a: num(x), s: str(next(x)), f: f, b: pick(x, 2) == 1, xs: freeze(xs), ss: freeze(ss), ys: freeze(ys), o: o}
 }
 
 func load() []Item {
@@ -140,12 +160,33 @@ func load() []Item {
     return freeze(xs)
 }
 
+// 根がsliceの形（要素がstruct・string・入れ子のslice。空の列を含む）
+func roots(x0 int) {
+    mut x := x0
+    for _ <- iter.Range(0, 500) {
+        mut rs := mut []R{}
+        mut ss := mut []string{}
+        mut ns := mut [][]int{}
+        x = next(x)
+        for _ <- iter.Range(0, pick(x, 4)) {
+            x = next(x)
+            rs = append(rs, mkR(x))
+            ss = append(ss, str(next(x)))
+            ns = append(ns, []int{num(x), num(next(x))})
+        }
+        println(json.Encode[[]R](freeze(rs)))
+        println(json.Encode[[]string](freeze(ss)))
+        println(json.Encode[[][]int](freeze(ns)))
+    }
+}
+
 func main() {
     mut x := 88172645463325252
     for _ <- iter.Range(0, 3000) {
         x = next(x)
         println(json.Encode[R](mkR(x)))
     }
+    roots(x)
     ds := load()
     println(convert.FormatInt(len(ds)))
     for n <- iter.Range(0, if len(ds) < 51 { len(ds) + 1 } else { 51 }) {

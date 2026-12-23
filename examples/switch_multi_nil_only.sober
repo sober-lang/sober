@@ -1,0 +1,17 @@
+package main
+
+type Bad error
+
+func call(n int) (int, error?) {
+    if n < 0 {
+        return 0, Bad{}
+    }
+    return n, nil
+}
+
+// 負例: nilの分岐が無い形でも、エラーの分岐の値のパターンは `_`（docs/spec/07-errors E-13）
+func main() {
+    println(switch call(0 - 1) {
+    case v, e: if e == nil { v } else { 0 - 1 }
+    })
+}

@@ -68,24 +68,33 @@ if (process.argv[3] === "flood") {
     // :method GET・:scheme http・:path /big/f64（名前の索引4の名前つきの直値）・:authority x（索引1）
     frame(1, 5, 1, Buffer.concat([Buffer.from([0x82, 0x86, 0x04, 8]), Buffer.from("/big/f64"), Buffer.from([0x01, 1]), Buffer.from("x")])),
   ]);
-  // 台帳を読む接続を攻撃の前に張っておく（攻撃の間は天井が埋まり、新しい接続は断られる — 張った接続は入場済みなので答える）
+  // 台帳を読む接続を攻撃の前に張り、数えを書き続ける応答（GET /watch）を始めておく。攻撃の間は天井が埋まり、新しい接続は断られる。
+  // 張っただけで何も頼んでいない接続は、入場の空きを待つ接続やストリームがあると、枠を取り戻すためにサーバーが切る。処理中の要求を持つ接続は切られない
+  let heldLine = "", onHeld: (() => void) | null = null;
   const hc = await new Promise<net.Socket | null>((r) => {
     const c = net.connect({ port, host: "127.0.0.1", localAddress: "127.0.0.12" });
-    c.once("connect", () => r(c));
-    c.once("error", () => r(null));
-  });
-  const askHeld = () => new Promise<string>((res) => {
-    if (!hc) { res("-"); return; }
     let buf = "";
-    const t = setTimeout(() => { hc.off("data", on); res("-"); }, 8000);
-    const on = (b: Buffer) => {
+    c.once("connect", () => c.write("GET /watch HTTP/1.1\r\nHost: x\r\n\r\n"));
+    c.on("data", (b) => {
       buf += b;
-      const h = buf.indexOf("\r\n\r\n"), m = /content-length: *(\d+)/i.exec(buf);
-      if (h >= 0 && m && buf.length >= h + 4 + Number(m[1])) { clearTimeout(t); hc.off("data", on); res(buf.startsWith("HTTP/1.1 200") ? buf.slice(h + 4, h + 4 + Number(m[1])) : "-"); }
-    };
-    hc.on("data", on);
-    hc.write("GET /held HTTP/1.1\r\nHost: x\r\n\r\n");
+      const ls = [...buf.matchAll(/(?:^|\n)(\d+\/\d+)\n/g)];
+      if (ls.length === 0) return;
+      heldLine = ls[ls.length - 1][1];
+      buf = buf.slice(-32);
+      r(c); onHeld?.();
+    });
+    c.on("error", () => r(null));
+    c.on("close", () => r(null));
   });
+  // 頼んだ後に届いた最初の行（サーバーが読んだ値）。8秒はハングの保険
+  const askHeld = () => new Promise<string>((res) => {
+    if (!hc || hc.destroyed) { res("-"); return; }
+    const t = setTimeout(() => { onHeld = null; res("-"); }, 8000);
+    onHeld = () => { clearTimeout(t); onHeld = null; res(heldLine); };
+  });
+  // 送り続ける段の1接続の送る量の上限: 全部の接続で 1.5 GiB。書けるだけ書くと、クライアントの送信バッファ（1接続で最大 tcp_wmem の上限 = 4 MiB）が
+  // 機械全体のTCPのメモリの上限を使い切り、並走のゲートの接続の受信データをカーネルが捨てる。8,000本でも1接続 196 KiB で、サーバーの受信の上界（136 KiB）を越える
+  const pumpMax = Math.floor((1536 * 1048576) / max);
   const per = pumps || big || mode === "stream" ? 200 : 2500;
   let lastUp = 0;
   const one = () => {
@@ -105,7 +114,8 @@ if (process.argv[3] === "flood") {
       } else if (big) { s.write(`GET /big/${big} HTTP/1.1\r\nHost: x\r\n\r\n`); s.pause(); }
       if (pumps) {
         s.write(`GET /${mode === "nap" ? "nap" : "sleep"} HTTP/1.1\r\nHost: x\r\n\r\n`);
-        const pump = () => { while (s.writable && s.write(junk)) {} };
+        let left = pumpMax;
+        const pump = () => { while (left > 0 && s.writable) { left -= junk.length; if (!s.write(junk)) break; } };
         s.on("drain", pump); pump();
       }
     });
@@ -157,7 +167,13 @@ if (process.argv[3] === "flood") {
   } else {
     await new Promise((r) => setTimeout(r, Math.max(0, tEnd - Date.now())));
     const until = Number(process.env.MAPCAP_UNTIL_MS || 0);
-    while (until > 0 && live > 0 && Date.now() < tOpen + until) await new Promise((r) => setTimeout(r, 100));
+    // サーバーが殺されても、攻撃の接続の数え（live）はすぐには0にならない（12-19 の実測: 殺された回も live 400 のまま60秒を待ち切っていた）。
+    // 1秒ごとに新しい接続を試し、断られたら（ECONNREFUSED — 待ち受けが無い = サーバーが居ない）待つのをやめる。判定は呼び手が memory.events で決める
+    const gone = () => new Promise<boolean>((r) => { const c = net.connect(port, "127.0.0.1"); c.on("connect", () => { c.destroy(); r(false); }); c.on("error", (e: any) => r(e.code === "ECONNREFUSED")); });
+    for (let k = 1; until > 0 && live > 0 && Date.now() < tOpen + until; k++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (k % 10 === 0 && (await gone())) break;
+    }
   }
   console.log(`live ${live} lost ${lost} probe ${probe} back ${back} ledger ${ledger}`);
   console.log(`held ${held}`);

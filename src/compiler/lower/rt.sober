@@ -1383,26 +1383,32 @@ func buildClose(st mut St) {
     begin(mut st, st.rtClose)
     fd := 0
     if st.taskUse {
-        reg := globaladdr(mut st, st.fdregG)
-        me := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
-        key := bin(mut st, BAdd, fd, iconst(mut st, 1))
-        loop := newBlock(mut st)
-        p := param(mut st, loop, TyI64)
-        done := newBlock(mut st)
-        br(mut st, loop, list1(mut st, ptoi(mut st, gepWord(mut st, me, iconst(mut st, TC_FDS)))))
-        setCur(mut st, loop)
-        v := load(mut st, itop(mut st, p), 0)
-        more := branchIf(mut st, cmp(mut st, CEq, v, iconst(mut st, 0)))
-        br(mut st, done, -1)
-        setCur(mut st, more)
-        miss := branchIf(mut st, cmp(mut st, CEq, v, key))
-        store(mut st, itop(mut st, p), 0, load(mut st, gepWord(mut st, reg, fd), 0))
-        br(mut st, done, -1)
-        setCur(mut st, miss)
-        br(mut st, loop, list1(mut st, ptoi(mut st, gepWord(mut st, reg, bin(mut st, BSub, v, iconst(mut st, 1))))))
-        setCur(mut st, done)
+        fdUnlink(mut st, fd)
     }
     retErrno(mut st, syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_CLOSE")), fd)))
+}
+
+// fd を今の task の登録簿のチェーンから外す（無ければ何もしない）。閉じる口（rt.close と net の閉じ — rt.netop 2）が閉じる前に呼ぶ:
+// 外さずに閉じると、task の出口の rt.fd_drain が同じ番号をもう一度閉じ、その間に作られた別の fd（番号の使い直し）を閉じる
+func fdUnlink(st mut St, fd int) {
+    reg := globaladdr(mut st, st.fdregG)
+    me := itop(mut st, load(mut st, globaladdr(mut st, st.taskG), TK_CUR))
+    key := bin(mut st, BAdd, fd, iconst(mut st, 1))
+    loop := newBlock(mut st)
+    p := param(mut st, loop, TyI64)
+    done := newBlock(mut st)
+    br(mut st, loop, list1(mut st, ptoi(mut st, gepWord(mut st, me, iconst(mut st, TC_FDS)))))
+    setCur(mut st, loop)
+    v := load(mut st, itop(mut st, p), 0)
+    more := branchIf(mut st, cmp(mut st, CEq, v, iconst(mut st, 0)))
+    br(mut st, done, -1)
+    setCur(mut st, more)
+    miss := branchIf(mut st, cmp(mut st, CEq, v, key))
+    store(mut st, itop(mut st, p), 0, load(mut st, gepWord(mut st, reg, fd), 0))
+    br(mut st, done, -1)
+    setCur(mut st, miss)
+    br(mut st, loop, list1(mut st, ptoi(mut st, gepWord(mut st, reg, bin(mut st, BSub, v, iconst(mut st, 1))))))
+    setCur(mut st, done)
 }
 
 // fd_drain(tcb, stop, exit): taskのチェーンの頭がstopになるまでfdを閉じて外す（exit = 1はtaskの出口 — netのringのcloseをringへ積める）（子の入口の出口 — 死・切られた子はstop = 0で全部。
@@ -1918,11 +1924,14 @@ func buildRunBody(st mut St, fn FnRef, fd0 int) {
     sp := itop(mut st, load(mut st, globaladdr(mut st, st.meta), W_ARGV))
     envp0 := gepWord(mut st, sp, bin(mut st, BAdd, load(mut st, sp, 0), iconst(mut st, 2)))
     envp := if fd0 == 2 { envList(mut st, buf, kd) } else { envp0 }
+    stopFork(mut st, 0)
     pid := syscall(mut st, list1(mut st, iconst(mut st, sysNr(mut st, "SYS_FORK"))))
     forked := branchIf(mut st, cmp(mut st, CLt, pid, iconst(mut st, 0)))
+    stopFork(mut st, 1)
     ret(mut st, pid)
     setCur(mut st, forked)
     parent := branchIf(mut st, cmp(mut st, CEq, pid, iconst(mut st, 0)))
+    stopFork(mut st, 2)
     if fd0 > 0 {
         dupFd(mut st, fd0, 1)
         dupFd(mut st, fd0 + 1, 2)
@@ -1936,6 +1945,7 @@ func buildRunBody(st mut St, fn FnRef, fd0 int) {
     syscall(mut st, list2(mut st, iconst(mut st, sysNr(mut st, "SYS_EXIT_GROUP")), iconst(mut st, 127)))
     ret(mut st, iconst(mut st, 127))
     setCur(mut st, parent)
+    stopFork(mut st, 1)
     // 子の状態は buf[0] へ（argv の列は親ではもう要らない）
     store(mut st, buf, 0, iconst(mut st, 0))
     wargs := listN(mut st, 5)

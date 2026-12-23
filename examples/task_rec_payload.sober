@@ -1,0 +1,40 @@
+package main
+
+// 再帰する型の値を、チャネルで送り、子のtaskが捕捉する。mutの中身を持つ値は、domainの状態に入れられる（写しが入る）
+
+import "std/task"
+
+type Tree struct {
+    v int
+    kids []Tree
+}
+
+type Box struct {
+    v mut []int
+}
+
+func sum(t Tree) int {
+    mut n := t.v
+    for k <- t.kids {
+        n += sum(k)
+    }
+    return n
+}
+
+func main() {
+    t := Tree{v: 1, kids: []Tree{Tree{v: 2, kids: []Tree{}}, Tree{v: 3, kids: []Tree{}}}}
+    r, _ := task.Run((s) => {
+        tx, rx := task.NewChannel[Tree](1)
+        task.Send(tx, t)
+        h := task.Spawn(s, () => sum(t))
+        x := task.Recv(rx)
+        m := mut []int{1}
+        d := task.NewDomain(s, Box{v: m})
+        m[0] = 2
+        a := task.Join(h)
+        c := if x != nil { sum(x) } else { 0 }
+        e := task.Read(d, (b) => len(b.v))
+        a * 100 + c * 10 + e
+    })
+    println(r)
+}

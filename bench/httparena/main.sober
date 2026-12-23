@@ -3,7 +3,7 @@ package main
 // HttpArena entry for Sober, on std/http/server + std/json + std/tls alone.
 // Plain HTTP/1.1 on 0.0.0.0:8080, HTTP/2 with prior knowledge (h2c) on 0.0.0.0:8082 and, when /certs/server.{crt,key}
 // (or TLS_CERT / TLS_KEY) can be read, the same routes over TLS 1.3 on 0.0.0.0:8081 (ports overridable by argv).
-// Prints "ready <port>" / "h2c-ready <port>" / "tls-ready <port>" once listening.
+// Prints "ready <port>", "h2c-ready <port>", "tls-ready <port>" and "h2-tls-ready <port>" once every port is listening.
 // Dataset for /json/{count}?m= comes from DATASET_PATH (default /data/dataset.json).
 // /async-db reads Postgres through std/pg (a pool of DATABASE_MAX_CONN connections at DATABASE_URL, plaintext on the
 // benchmark host's loopback sidecar); without DATABASE_URL, or while the database is unreachable, it answers {"items":[],"count":0}.
@@ -11,6 +11,7 @@ package main
 import "std/builder"
 import "std/compress/flate"
 import "std/compress/gzip"
+import "std/compress/zlib"
 import "std/convert"
 import "std/http"
 import "std/http/server"
@@ -24,14 +25,6 @@ import "std/strings"
 import "std/task"
 import "std/tls"
 import "std/url"
-
-func num(s string?) int {
-    if s == nil {
-        return 0
-    }
-    v, e := convert.ParseInt(s)
-    return if e != nil { 0 } else { v }
-}
 
 type Rating struct {
     score int
@@ -49,20 +42,12 @@ type Item struct {
     rating Rating
 }
 
-type Processed struct {
-    id int
-    name string
-    category string
-    price int
-    quantity int
-    active bool
-    tags []string
-    rating Rating
+type Total struct {
     total int
 }
 
 type Body struct {
-    items []Processed
+    items []json.Merged[Item, Total]
     count int
 }
 
@@ -70,45 +55,43 @@ func load() []Item {
     p := os.Getenv("DATASET_PATH") catch nil
     b := io.ReadFile(if p != nil { p } else { "/data/dataset.json" }) catch return []Item{}
     d := json.Parse(b) catch return []Item{}
-    ns := json.Items(d, json.Root(d)) catch return []Item{}
-    mut xs := mut []Item{}
-    for i <- iter.Range(0, len(ns)) {
-        xs = append(xs, json.Decode[Item](d, ns[i]) catch return []Item{})
-    }
-    return freeze(xs)
+    return json.Decode[[]Item](d, json.Root(d)) catch []Item{}
 }
 
 func items(ds []Item, r http.server.Request) http.server.Response {
-    c := num(http.server.Param(r, "count"))
+    c := numOr(http.server.Param(r, "count"), 0)
     n := if c < 0 { 0 } else if c > len(ds) { len(ds) } else { c }
-    m0 := num(http.server.Query(r, "m"))
+    m0 := numOr(http.server.Query(r, "m"), 0)
     m := if m0 == 0 { 1 } else { m0 }
-    mut out := mut []Processed{}
+    mut out := mut []json.Merged[Item, Total]{}
     for i <- iter.Range(0, n) {
         d := ds[i]
-        out = append(out, Processed{id: d.id, name: d.name, category: d.category, price: d.price, quantity: d.quantity, active: d.active, tags: d.tags, rating: d.rating, total: d.price * d.quantity * m})
+        out = append(out, json.Merged[Item, Total]{a: d, b: Total{total: d.price * d.quantity * m}})
     }
     return http.server.Json(json.Encode[Body](Body{items: freeze(out), count: n}))
 }
 
 func baseline(r http.server.Request) http.server.Response {
-    body := if r.method == "POST" { num(string(r.body) catch "") } else { 0 }
-    return http.server.Text(convert.FormatInt(num(http.server.Query(r, "a")) + num(http.server.Query(r, "b")) + body))
+    body := if r.method == "POST" { numOr(string(r.body) catch "", 0) } else { 0 }
+    return http.server.Text(convert.FormatInt(numOr(http.server.Query(r, "a"), 0) + numOr(http.server.Query(r, "b"), 0) + body))
 }
 
 func echo(r http.server.Request) http.server.Response {
     return http.server.Response{status: 200, contentType: "application/octet-stream", body: r.body}
 }
 
-// 本文の上限は、解析の前に断る大きさ。上げると、解析器向けの攻撃（フォームのキーの多い本文・深い入れ子のJSON）の本文が上限の内に入り、/parseで最後まで解析される。
-// FIXME(F-bodylim1): 経路ごとの本文の上限が書けるようになったら、POST /jsonだけ1 MiBに上げる（本家のjsonの検証が1 MiBちょうどの本文を送る）
+// The body limit of every route but POST /json: the size refused before parsing. The bodies of the parser attacks (a form
+// body with many keys, a deeply nested JSON) are over it, so /parse never parses them to the end.
 const maxBody = 131072
+
+// The json profile's validation sends a body of exactly 1 MiB to POST /json
+const jsonBody = 1048576
 
 // POST /json?k=: the body is parsed whole into a value tree, every array at every depth is reversed and then rotated right by
 // k mod n (its last k mod n items move to the front), and the tree is written back. 400 when the body is not JSON
 func reorder(r http.server.Request) http.server.Response {
     d := json.Parse(r.body) catch return http.server.Status(http.BadRequest)
-    k := num(http.server.Query(r, "k"))
+    k := numOr(http.server.Query(r, "k"), 0)
     return http.server.Json(json.Encode[json.Value](turn(json.Tree(d, json.Root(d)), if k < 0 { 0 } else { k })))
 }
 
@@ -119,6 +102,8 @@ func turn(v json.Value, k int) json.Value {
         if n == 0 {
             return v
         }
+        // reversed, then rotated right by r: item i of the result is item (i - r) mod n of the reversed array, which is
+        // item n - 1 - (i - r) mod n of xs. One pass, without building the reversed array first
         r := k % n
         mut out := mut []json.Value{}
         for i <- iter.Range(0, n) {
@@ -138,22 +123,22 @@ func turn(v json.Value, k int) json.Value {
 }
 
 func delay(r http.server.Request) http.server.Response {
-    ms := num(http.server.Param(r, "ms"))
+    ms := numOr(http.server.Param(r, "ms"), 0)
     return http.server.Delayed(ms, http.server.Text(convert.FormatInt(ms)))
 }
 
-// /spec, the compliance route: GET answers a fixed body; HEAD needs no route of its own (Dispatch falls back from HEAD to
-// the GET row and ServeConn drops the body); POST is the same echo as /echo; OPTIONS answers 200 with Allow
+// /spec, the compliance route: GET answers a fixed body; HEAD needs no route of its own (the table falls back from HEAD to
+// the GET row and the server drops the body); POST is the same echo as /echo; OPTIONS answers 200 with Allow
 func specText(r http.server.Request) http.server.Response {
     return http.server.Text("spec ok")
 }
 
 func specOptions(r http.server.Request) http.server.Response {
-    return http.server.Response{status: 200, contentType: "", body: []byte{}, headers: http.server.Headers{list: []http.Field{http.Field{name: "Allow", value: "GET, HEAD, POST, OPTIONS"}}}}
+    return http.server.WithHeader(http.server.Status(http.OK), "Allow", "GET, HEAD, POST, OPTIONS")
 }
 
 // /spec/headers: every request header, one "name: value" line each (names in lower case; the credential headers are
-// left out, as http.server.HeaderList leaves them out). A body, if one is sent, is already read by ServeConn
+// left out, as http.server.HeaderList leaves them out). A body, if one is sent, is already read by the server
 func specHeaders(r http.server.Request) http.server.Response {
     mut lines := mut []string{}
     for f <- http.server.HeaderList(r) {
@@ -164,7 +149,7 @@ func specHeaders(r http.server.Request) http.server.Response {
 
 // /parse, the resilience suite's parser endpoint: the body goes through the standard parser its Content-Type names
 // (JSON → json.Parse, a form → url.ParseQuery, multipart → http.server.Multipart). A body in a Content-Encoding (gzip /
-// deflate) is decoded first, its output capped at maxBody like a plain body (the zlib checksum of deflate is not checked). 200 when it parses, 400 when it does not, 413
+// deflate) is decoded first, its output capped at maxBody like a plain body. 200 when it parses, 400 when it does not, 413
 // when the decoded body is over the cap, 415 for an encoding the server does not decode
 func parse(r http.server.Request) http.server.Response {
     enc := field(r, "content-encoding")
@@ -172,13 +157,9 @@ func parse(r http.server.Request) http.server.Response {
         if enc != "gzip" && enc != "x-gzip" && enc != "deflate" {
             return http.server.Status(http.StatusCode(415))
         }
+        // the deflate coding is the zlib format (RFC 9110 8.4.1.2)
         if enc == "deflate" {
-            // the deflate coding is the zlib format (RFC 9110 8.4.1.2): a 2-byte header, the DEFLATE data, a 4-byte Adler-32
-            z := r.body
-            if len(z) < 6 || int(z[0]) % 16 != 8 || (int(z[0]) * 256 + int(z[1])) % 31 != 0 || int(z[1]) / 32 % 2 != 0 {
-                return http.server.Status(http.BadRequest)
-            }
-            b, e := compress.flate.Decode(z[2:len(z) - 4], maxSize: maxBody)
+            b, e := compress.zlib.Decode(r.body, maxSize: maxBody)
             return decoded(mediaType(r), b, e)
         }
         b, e := compress.gzip.Decode(r.body, maxSize: maxBody)
@@ -226,24 +207,24 @@ func parsed(mt string, b []byte) http.server.Response {
     return http.server.Text("ok")
 }
 
-func routes(ds []Item) []http.server.Route {
-    none := []http.server.Middleware{}
+// p = the connection pool when DATABASE_URL is set; without it /async-db answers the empty body
+func routes(ds []Item, p pg.Pool?) []http.server.Route {
     return []http.server.Route{
-        http.server.Route{method: "GET", path: "/pipeline", handler: (r) => http.server.Text("ok"), middleware: none},
-        http.server.Route{method: "GET", path: "/baseline11", handler: baseline, middleware: none},
-        http.server.Route{method: "POST", path: "/baseline11", handler: baseline, middleware: none},
-        http.server.Route{method: "GET", path: "/baseline2", handler: baseline, middleware: none, cache: http.server.Unstated{}},
-        http.server.Route{method: "GET", path: "/delay/:ms", handler: delay, middleware: none},
-        http.server.Route{method: "GET", path: "/json/:count", handler: (r) => items(ds, r), middleware: none, cache: http.server.Unstated{}},
-        http.server.Route{method: "POST", path: "/json", handler: reorder, middleware: none},
-        http.server.Route{method: "POST", path: "/echo", handler: echo, middleware: none},
-        http.server.Route{method: "POST", path: "/parse", handler: parse, middleware: none},
-        http.server.Route{method: "GET", path: "/spec", handler: specText, middleware: none},
-        http.server.Route{method: "OPTIONS", path: "/spec", handler: specOptions, middleware: none},
-        http.server.Route{method: "POST", path: "/spec", handler: echo, middleware: none},
-        http.server.Route{method: "GET", path: "/spec/headers", handler: specHeaders, middleware: none},
-        http.server.Route{method: "POST", path: "/spec/headers", handler: specHeaders, middleware: none},
-        http.server.Route{method: "GET", path: "/async-db", handler: (r) => http.server.Json(noRows), middleware: none},
+        {method: "GET", path: "/pipeline", handler: (r) => http.server.Text("ok")},
+        {method: "GET", path: "/baseline11", handler: baseline},
+        {method: "POST", path: "/baseline11", handler: baseline},
+        {method: "GET", path: "/baseline2", handler: baseline, cache: http.server.Unstated{}},
+        {method: "GET", path: "/delay/:ms", handler: delay},
+        {method: "GET", path: "/json/:count", handler: (r) => items(ds, r), cache: http.server.Unstated{}},
+        {method: "POST", path: "/json", handler: reorder, maxBody: jsonBody},
+        {method: "POST", path: "/echo", handler: echo},
+        {method: "POST", path: "/parse", handler: parse},
+        {method: "GET", path: "/spec", handler: specText},
+        {method: "OPTIONS", path: "/spec", handler: specOptions},
+        {method: "POST", path: "/spec", handler: echo},
+        {method: "GET", path: "/spec/headers", handler: specHeaders},
+        {method: "POST", path: "/spec/headers", handler: specHeaders},
+        {method: "GET", path: "/async-db", handler: if p != nil { (r) => asyncDb(p, r) } else { (r) => http.server.Json(noRows) }},
     }
 }
 
@@ -255,16 +236,6 @@ func certs() tls.Config? {
         return nil
     }
     return cfg
-}
-
-func serveTls(ds []Item, cfg tls.Config, tport string) int {
-    _ = io.WriteStdout(bytes("tls-ready ${tport}\n"))
-    // ServeConn is written straight in the lambda: k is expanded into the connection task's body, so a connection
-    // waiting for its next request holds no stack. The route table is built once for the listener (not per connection:
-    // a table built per connection would stay in the connection task's region while it waits)
-    rs := http.server.NewTable(routes(ds))
-    e := tls.Serve("0.0.0.0:${tport}", cfg, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody))
-    return endRc(e)
 }
 
 const noRows = "{\"items\":[],\"count\":0}"
@@ -324,20 +295,6 @@ func itemsJson(c pg.Conn, lo int, hi int, lim int) (string, error?) {
     return json.Done(mut o), nil
 }
 
-// DATABASE_URL carries the password (postgres://user:pass@host:port/db); std/pg takes it apart: the URL without it, and the password
-func splitUrl(u string) (string, string) {
-    scheme, rest, ok := strings.Cut(u, "://")
-    auth, hostpath, hasAt := strings.CutLast(rest, "@")
-    if !ok || !hasAt {
-        return u, ""
-    }
-    user, pw, hasPw := strings.Cut(auth, ":")
-    if !hasPw {
-        return u, ""
-    }
-    return "${scheme}://${user}@${hostpath}", url.Unescape(pw) catch pw
-}
-
 // pool size = DATABASE_MAX_CONN less a few for the harness's own psql / pg_isready (default 256)
 func poolSize() int {
     m := numOr(os.Getenv("DATABASE_MAX_CONN") catch nil, 256)
@@ -350,192 +307,57 @@ func run(port string, tport string, h2port string, h2tls string) int {
     cfg := certs()
     u := os.Getenv("DATABASE_URL") catch nil
     if u != nil {
-        at, pw := splitUrl(u)
+        // DATABASE_URL carries the password (postgres://user:pass@host:port/db)
+        at, pol, ue := pg.SplitUrl(u, policy: pg.Policy{dangerouslyPlaintext: true})
         mut rc := -1
-        oe := pg.OpenPool(at, (p) => {
-            rc = serveDb(ds, gzw, cfg, port, tport, h2port, h2tls, p)
-        }, size: poolSize(), policy: pg.Policy{password: pw, dangerouslyPlaintext: true})
-        if oe == nil && rc >= 0 {
-            return rc
-        }
-    }
-    lm := numOr(os.Getenv("LEDGER_MS") catch nil, 0)
-    _, se := task.Run((s task.Scope) => {
-        // every port that ends (a failed bind, or a serve that stops) is reported to d; the body waits on d and stops the server
-        d := task.NewDomain(s, Down{port: 0})
-        if cfg != nil {
-            _ = task.Spawn(s, () => down(d, serveTls(ds, cfg, tport), 1))
-            _ = task.Spawn(s, () => down(d, h2Tls(ds, cfg, h2tls), 2))
-        }
-        if lm > 0 {
-            _ = task.Spawn(s, () => if ledgerLoop(lm) == nil { 0 } else { 1 })
-        }
-        // the h2c port binds in its own task and reports to the body, which stops the server when the bind fails
-        tx, rx := task.NewChannel[int](cap: 1)
-        _ = task.Spawn(s, (up) => {
-            le := net.Listen("0.0.0.0:${h2port}", (l) => {
-                task.Send(up, 0)
-                _ = h2c(http.server.NewTable(routes(ds)), gzw, l)
-            })
-            if le != nil {
-                task.Send(up, 1)
+        if ue == nil {
+            oe := pg.OpenPool(at, (p) => {
+                rc = serveAll(ds, gzw, cfg, port, tport, h2port, h2tls, p)
+            }, size: poolSize(), policy: pol)
+            if oe == nil && rc >= 0 {
+                return rc
             }
-            0
-        }, give: tx)
-        h2up := task.Recv(rx)
-        if !(h2up != nil && h2up == 0) {
-            stop("cannot listen on the h2c port ${h2port}")
         }
-        _ = task.Spawn(s, () => down(d, endRc(plain(http.server.NewTable(routes(ds)), gzw, port)), 3))
-        w := waitDown(d, if cfg != nil { 3 } else { 1 })
-        if w != 0 {
-            stop(downMsg(w, port, tport, h2tls))
-        }
-        0
-    })
-    return if se != nil { 1 } else { 0 }
-}
-
-// LEDGER_MS (a measuring aid, off by default): every ms milliseconds, one stderr line with the run queue's longest wait (ns)
-// and the number of waits from task.Ledger. Both are window values that reset on each read, so the run's maximum is the
-// maximum over the lines. It is a separate task, so the route table and the request path are the same with and without it
-func ledgerLoop(ms int) error? {
-    while true {
-        os.Sleep(ms)
-        l := task.Ledger()
-        io.WriteStderr(bytes("ledger maxWait=${l.maxWait} waits=${l.waits} shallow=${l.parkShallow} deep=${l.parkDeep} deepWin=${l.parkDeepWin} swap=${l.parkSwap}\n"))?
     }
-    return nil
+    return serveAll(ds, gzw, cfg, port, tport, h2port, h2tls, nil)
 }
 
-// HTTP/2 with prior knowledge (h2c) on the third port: the same routes, ServeConn with proto: H2 (the baseline-h2c and json-h2c profiles)
-func h2c(rs http.server.Table, gzw task.Local, l net.Listener) error? {
-    io.WriteStdout(bytes("h2c-ready ${net.Port(l)}\n"))?
-    net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, compression: http.server.Gzip{}, work: gzw, proto: http.server.H2), conns: 1100000)?
-    return nil
-}
-
-// A port that cannot be served stops the whole server: one stderr line, then a panic (exit 101). Returning an error
-// from the scope body is not enough, because the scope keeps waiting for the other ports' tasks, which serve forever
-type ServerStopped panic {}
-
-func stop(msg string) {
-    _ = io.WriteStderr(bytes("httparena: ${msg}\n"))
-    panic(ServerStopped{})
-}
-
-// 0 when a server returned without a failure: nil, or io.Expired (the enclosing deadline ended it). 1 otherwise
-func endRc(e error?) int {
-    return switch e {
+// serves every port from one table until a port fails (Serve then stops the others and returns the failure) or SIGTERM ends them
+func serveAll(ds []Item, gzw task.Local, cfg tls.Config?, port string, tport string, h2port string, h2tls string, p pg.Pool?) int {
+    t := http.server.NewTable(http.server.Merge(http.server.Static("/static", "/data/static", precompressed: true), routes(ds, p)))
+    mut ls := mut []http.server.Listen{
+        {addr: "0.0.0.0:${port}", maxBody: maxBody, compression: http.server.Gzip{}, work: gzw, conns: 1100000},
+        {addr: "0.0.0.0:${h2port}", proto: http.server.H2, maxBody: maxBody, compression: http.server.Gzip{}, work: gzw, conns: 1100000},
+    }
+    if cfg != nil {
+        ls = append(ls, http.server.Listen{addr: "0.0.0.0:${tport}", tls: cfg, maxBody: maxBody})
+        ls = append(ls, http.server.Listen{addr: "0.0.0.0:${h2tls}", tls: cfg, proto: http.server.Both, maxBody: maxBody})
+    }
+    return switch http.server.Serve(freeze(ls), t, ready: printReady) {
     case nil: 0
     case io.Expired{}: 0
-    default: 1
+    case net.MalformedAddr{addr}: failed("malformed address ${addr}")
+    case net.AddrInUse{addr}: failed("${addr} is already in use")
+    case http.server.ListenDenied{addr}: failed("no permission to listen on ${addr}")
+    case http.server.ListenFailed{addr, errno}: failed("cannot listen on ${addr} (errno ${errno})")
+    case http.server.AcceptFailed{addr, errno}: failed("stopped accepting on ${addr} (errno ${errno})")
     }
 }
 
-// port = the first port whose server failed: 1 = TLS, 2 = h2 over TLS, 3 = plain (0 = none). ended = the ports whose server returned
-type Down struct {
-    port int
-    ended int
+func failed(msg string) int {
+    _ = io.WriteStderr(bytes("httparena: ${msg}\n"))
+    return 1
 }
 
-// reports to d that the server of the port which returned rc (a failure when rc != 0), and returns rc
-func down(d task.Domain[Down], rc int, which int) int {
-    _ = task.Update(d, (st mut Down) => {
-        st.ended += 1
-        if rc != 0 && st.port == 0 {
-            st.port = which
-        }
-        0
-    })
-    return rc
-}
-
-// waits until a port's server failed (returns which one) or all n servers returned without a failure (returns 0 — the
-// enclosing deadline ended them). An Await past its wait limit just waits again
-func waitDown(d task.Domain[Down], n int) int {
-    mut w := -1
-    while w < 0 {
-        v, e := task.Await(d, (st mut Down) => st.port, when: (st Down) => st.port != 0 || st.ended == n)
-        if e == nil {
-            w = v
-        }
+// one line for each open port, named by what it speaks
+func printReady(open []http.server.Bound) {
+    mut out := mut []string{}
+    for b <- open {
+        h2 := b.listen.proto != nil
+        name := if b.listen.tls != nil { if h2 { "h2-tls-ready" } else { "tls-ready" } } else { if h2 { "h2c-ready" } else { "ready" } }
+        out = append(out, "${name} ${b.port}\n")
     }
-    return w
-}
-
-func downMsg(w int, port string, tport string, h2tls string) string {
-    return if w == 1 { "cannot listen or serve on the TLS port ${tport}" } else if w == 2 { "cannot listen or serve on the h2 TLS port ${h2tls}" } else { "cannot listen or serve on the port ${port}" }
-}
-
-func plain(rs http.server.Table, gzw task.Local, port string) error? {
-    for l <- net.Listen("0.0.0.0:${port}")? {
-        io.WriteStdout(bytes("ready ${net.Port(l)}\n"))?
-        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, compression: http.server.Gzip{}, work: gzw), conns: 1100000)?
-    }
-    return nil
-}
-
-// With DATABASE_URL: the plain port answers /async-db from the pool p (a handler kept in the route table or behind
-// tls.Serve cannot capture the pool, so those answer the empty body). Without it the server is run / plain above, unchanged
-func serveDb(ds []Item, gzw task.Local, cfg tls.Config?, port string, tport string, h2port string, h2tls string, p pg.Pool) int {
-    _, se := task.Run((s task.Scope) => {
-        // every port that ends (a failed bind, or a serve that stops) is reported to d; the body waits on d and stops the server
-        d := task.NewDomain(s, Down{port: 0})
-        if cfg != nil {
-            _ = task.Spawn(s, () => down(d, serveTls(ds, cfg, tport), 1))
-            _ = task.Spawn(s, () => down(d, h2Tls(ds, cfg, h2tls), 2))
-        }
-        // the h2c port binds in its own task and reports to the body, which stops the server when the bind fails
-        tx, rx := task.NewChannel[int](cap: 1)
-        _ = task.Spawn(s, (up) => {
-            le := net.Listen("0.0.0.0:${h2port}", (l) => {
-                task.Send(up, 0)
-                _ = h2c(http.server.NewTable(routes(ds)), gzw, l)
-            })
-            if le != nil {
-                task.Send(up, 1)
-            }
-            0
-        }, give: tx)
-        h2up := task.Recv(rx)
-        if !(h2up != nil && h2up == 0) {
-            stop("cannot listen on the h2c port ${h2port}")
-        }
-        _ = task.Spawn(s, () => down(d, endRc(plainDb(http.server.NewTable(routes(ds)), gzw, port, p)), 3))
-        w := waitDown(d, if cfg != nil { 3 } else { 1 })
-        if w != 0 {
-            stop(downMsg(w, port, tport, h2tls))
-        }
-        0
-    })
-    return if se != nil { 1 } else { 0 }
-}
-
-func plainDb(rs http.server.Table, gzw task.Local, port string, p pg.Pool) error? {
-    for l <- net.Listen("0.0.0.0:${port}")? {
-        io.WriteStdout(bytes("ready ${net.Port(l)}\n"))?
-        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => if r.path == "/async-db" && r.method == "GET" { asyncDb(p, r) } else { http.server.Dispatch(rs, r) }, maxBody: maxBody, compression: http.server.Gzip{}, work: gzw), conns: 1100000)?
-    }
-    return nil
-}
-
-// HTTP/2 over TLS with ALPN on the fourth port (8443 in the harness): the same routes plus /static
-// served by http.server.Static (the baseline-h2 and static-h2 profiles). The route table is built once
-// for the listener: built per request, Merge and Static cost about as much as the rest of a baseline-h2 response
-func h2Tls(ds []Item, cfg tls.Config, port string) int {
-    _ = io.WriteStdout(bytes("h2-tls-ready ${port}\n"))
-    rs := http.server.NewTable(h2Routes(ds))
-    e := tls.Serve("0.0.0.0:${port}", tls.Alpn(cfg, []string{"h2", "http/1.1"}), (c net.Conn) => serveH2TlsConn(rs, c))
-    return endRc(e)
-}
-
-func serveH2TlsConn(rs http.server.Table, c net.Conn) error? {
-    return http.server.ServeConn(c, (r http.server.Request) => http.server.Dispatch(rs, r), maxBody: maxBody, proto: http.server.Both)
-}
-
-func h2Routes(ds []Item) []http.server.Route {
-    return http.server.Merge(http.server.Static("/static", "/data/static", precompressed: true), routes(ds))
+    _ = io.WriteStdout(bytes(strings.Join(freeze(out), "")))
 }
 
 func main() int {

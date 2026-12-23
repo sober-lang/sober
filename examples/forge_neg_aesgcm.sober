@@ -1,0 +1,12 @@
+package main
+
+// crypto.aesgcm.Key は封の型: 外では欄つきのリテラルを書けない（鍵の表が 512 バイトより短い偽物は、専用命令が表の外を読む）。
+// 鍵の表の長さは Prepare が作った値であることで保証し、SealTo / OpenAt は鍵の長さを見ない
+
+import "std/crypto/aesgcm"
+
+func main() {
+    k := crypto.aesgcm.Key{ctx: []byte{1, 2}}
+    s, _ := crypto.aesgcm.SealTo(k, []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, []byte{}, []byte{}, []byte{}, []byte{})
+    println(len(s))
+}

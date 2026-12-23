@@ -1,10 +1,10 @@
-@@full	86e069ae080a3548	5334	179586
+@@full	d47775a5c969714e	5343	179926
 @head	bf2d89489f2ff290	0	356
 func answered0	e586539e2bfec58a	21	792
 func askBoth	c92816c9f7dcdc96	113	3983
 func cat2	947f0421fa072455	33	1215
 func prefixOf	7a8c73c59d8f6653	29	1083
-func resolveIn	d63ea3ae75d5b73d	199	6912
+func resolveIn	b39b49d3e2a9a6a7	200	6976
 func resolveSys	d1b0d0080c71670c	35	1301
 func serverAddr	9ae933599dc245c4	19	766
 func tcpAsk	f3f8bd2fb56c270c	126	4154

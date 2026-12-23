@@ -794,6 +794,7 @@
           "callees": [
             "bytes",
             "fastFloat",
+            "floatMalformedAt",
             "internal.floatfmt.ParseBits",
             "sysFFromBits"
           ]
@@ -862,6 +863,15 @@
           "mut_def": false,
           "has_try": false,
           "callees": []
+        },
+        {
+          "name": "floatMalformedAt",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "len"
+          ]
         }
       ],
       "consts": []
@@ -871,6 +881,15 @@
       "name": "sys",
       "imports": [],
       "funcs": [
+        {
+          "name": "EventFd",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "sysCall"
+          ]
+        },
         {
           "name": "Close",
           "expands": false,
@@ -1418,6 +1437,21 @@
         {
           "name": "SYS_CHMOD",
           "value": 90,
+          "dict": false
+        },
+        {
+          "name": "SYS_RT_SIGTIMEDWAIT",
+          "value": 128,
+          "dict": false
+        },
+        {
+          "name": "SYS_TIMER_CREATE",
+          "value": 222,
+          "dict": false
+        },
+        {
+          "name": "SYS_TIMER_SETTIME",
+          "value": 223,
           "dict": false
         },
         {
@@ -2513,6 +2547,33 @@
           ]
         },
         {
+          "name": "ServeBegin",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "poolNetOp"
+          ]
+        },
+        {
+          "name": "ServeEnd",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "poolNetOp"
+          ]
+        },
+        {
+          "name": "ServeHalt",
+          "expands": false,
+          "mut_def": false,
+          "has_try": false,
+          "callees": [
+            "poolNetOp"
+          ]
+        },
+        {
           "name": "NewPool",
           "expands": false,
           "mut_def": false,
@@ -2647,6 +2708,7 @@
             "domView",
             "domWait",
             "f",
+            "sysDeadline",
             "when"
           ]
         },
@@ -3219,7 +3281,11 @@
       "pkg": "std/io"
     },
     {
-      "name": "BadFloat",
+      "name": "NotCharBoundary",
+      "pkg": "std/utf8"
+    },
+    {
+      "name": "MalformedFloat",
       "pkg": "std/convert"
     },
     {
@@ -3227,7 +3293,7 @@
       "pkg": "std/convert"
     },
     {
-      "name": "BadInt",
+      "name": "MalformedInt",
       "pkg": "std/convert"
     },
     {
@@ -3235,11 +3301,11 @@
       "pkg": "std/convert"
     },
     {
-      "name": "BadBool",
+      "name": "MalformedBool",
       "pkg": "std/convert"
     },
     {
-      "name": "BadUtf8",
+      "name": "MalformedUtf8",
       "pkg": "std/strings"
     },
     {

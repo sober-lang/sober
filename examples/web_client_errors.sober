@@ -1,6 +1,6 @@
 package main
 
-// Web クライアントのガイド 2 節: 失敗はラベルで分ける。誰も待っていない port は Closed・形の誤った URL は BadUrl・
+// Web クライアントのガイド 2 節: 失敗はラベルで分ける。誰も待っていない port は Closed・形の誤った URL は MalformedUrl・
 // 受けるだけでレスポンスを返さない相手は期限（Policy の timeout）で Timeout
 
 import "std/http/client"
@@ -11,10 +11,11 @@ func label(e error?) string {
     return switch e {
     case nil: "ok"
     case http.client.Closed{}: "Closed"
-    case http.client.BadUrl{}: "BadUrl"
+    case http.client.MalformedUrl{}: "MalformedUrl"
+    case http.client.MalformedRedirect{}: "MalformedRedirect"
     case http.client.Timeout{}: "Timeout"
-    case http.client.Dns{}: "Dns"
-    case http.client.Tls{}: "Tls"
+    case http.client.NoHost{}: "NoHost"
+    case http.client.HandshakeFailed{}: "HandshakeFailed"
     default: "other"
     }
 }

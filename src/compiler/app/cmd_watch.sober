@@ -11,6 +11,7 @@ import "std/hash"
 import "std/hex"
 import "std/builder"
 import "std/json"
+import "loader"
 
 // `sober watch <entry>`: 見張っているファイルの更新時刻（os.ModTime）をポーリングし、変わったら一括の check（checkFrontR — 関数単位キャッシュは温・
 // SOBER_CHECK_CACHE=0 で切れる）+ analyzer を
@@ -19,10 +20,13 @@ import "std/json"
 // プロセスは起動したバイナリのまま走り続ける（固定参照 — compiler/ を編集しても watch の検査器は変わらない。正式の判定は gates）。
 // ポーリングの間隔は SOBER_WATCH_MS（既定 200）。終わり方は割り込み（Ctrl-C）だけ
 
-// 1 回の検査の結果: diags = 診断の行（判定 JSON の拒否は `check: <JSON>`）・files = 次に見張るパス
+// 1 回の検査の結果: diags = 診断の行（判定 JSON の拒否は `check: <JSON>`）・files = 次に見張るパス・
+// read = 判定が読んだファイル（rfiles）の中身の鍵（loader.SrcKeys — 回の後にいまの中身と比べる）
 type WatchRound struct {
     diags []string
     files []string
+    rfiles []string
+    read []string
 }
 
 func cmdWatch(cl cli.Parsed) int {
@@ -33,6 +37,8 @@ func cmdWatch(cl cli.Parsed) int {
     mut extra := []string{}
     mut first := true
     mut ws := WatchStatus{round: 0, phase: "checking", verdict: "none", diags: []string{}, warm: WarmState{build: "off", test: "off"}}
+    // 続けて回し直した数（判定の後にファイルが変わった回 — loader.RedoRound）
+    mut redo := 0
     while true {
         // 時刻は回の前に採る（検査の最中に入った編集を次の回で拾う — 後で採るとその編集の時刻に吸い込まれて見逃す）
         pre := watchStamps(paths)
@@ -43,6 +49,13 @@ func cmdWatch(cl cli.Parsed) int {
         ws.warm = warmStopped(ws.warm)
         writeStatus(entry, ws)
         r := watchRound(entry)
+        // 編集の途中（書いて置き換える保存の、置き換えの前）に始まった回は、古い中身を判定している。結果を出さずに静まるのを待って回し直す
+        if loader.RedoRound(r.read, nowKeys(r.rfiles), redo) {
+            redo += 1
+            watchQuiet(r.files, quietMs())
+            continue
+        }
+        redo = 0
         if watchReport(prev, r.diags, first) != 0 {
             return 1
         }
@@ -257,7 +270,17 @@ func watchRound(entry string) WatchRound {
     if r.code != 0 && len(r.out) > 0 {
         ds = append(ds, "check: ${trimNl(r.out)}")
     }
-    return WatchRound{freeze(ds), watchPaths(entry, r.files)}
+    return WatchRound{freeze(ds), watchPaths(entry, r.files), r.files, r.fkeys}
+}
+
+// パスの列のいまの中身の鍵（読めなければ "!" — 消えたファイルも変化に数える）
+func nowKeys(files []string) []string {
+    mut out := mut []string{}
+    for path <- files {
+        b, err := io.ReadFile(path)
+        out = append(out, if err == nil { loader.SrcKey(b) } else { "!" })
+    }
+    return freeze(out)
 }
 
 // 見張るパス: entry・読んだファイル・その親ディレクトリ（重複なし）

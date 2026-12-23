@@ -28,7 +28,7 @@ func ImplicitFreeze(st mut S, e NodeRef, want int) bool {
 // slice の要素・map の鍵 / 値が札・handle を含むか
 func yElemHasPar(st mut S, y int) bool {
     x := YAt(mut st, y)
-    return if x.k == YSlice { pcHasPar(mut st, x.a, 8) } else { pcHasPar(mut st, x.a, 8) || pcHasPar(mut st, x.b, 8) }
+    return if x.k == YSlice { pcHas(mut st, x.a, TF_OWN) } else { pcHas(mut st, x.a, TF_OWN) || pcHas(mut st, x.b, TF_OWN) }
 }
 
 // e が `clone(x)` の呼び出しか（括弧は透過）。clone の結果は新しい値（別名が無い）なので、imm の位置に置けばその場で凍らせてよい —

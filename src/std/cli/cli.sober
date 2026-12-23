@@ -166,7 +166,7 @@ type MissingValue error {
 }
 
 // 値が受けられない（want = 受ける値の説明 — `an integer`・`one of elf, ll, ir`・`an integer in 1..32` 等）
-type BadValue error {
+type InvalidValue error {
     arg int
     flag string
     word string
@@ -230,7 +230,7 @@ func Main(app App) int {
 func Run(app App, args []string) int {
     r, e := Parse(app, args)
     if e != nil {
-        msg := Format(app, r, e)
+        msg := Format(app, args, e)
         req := switch e {
         case Request{word}: true
         case _: false

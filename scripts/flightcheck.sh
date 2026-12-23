@@ -19,6 +19,7 @@ for m in 31 32; do
     runs=0; fails=0; named=0; conns=0; connok=0
     for i in $(seq "$N"); do
         rm -rf "$W/static" "$W/fl" && mkdir -p "$W/static/www"
+        : > "$W/srv.out"
         env SOBER_WORKERS=1 SOBER_CHAOS_SEED=$((i * 7919)) SOBER_FLIGHT="$W/fl" DATASET_PATH=testdata/httpcheck/dataset.json STATIC_ROOT="$W/static/www" "$W/srv$m" 0 > "$W/srv.out" 2> "$W/srv.err" &
         SP=$!
         port=

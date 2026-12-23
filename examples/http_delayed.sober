@@ -23,7 +23,8 @@ func show(b []byte) error? {
 
 func main() {
     reqs := "GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /slow HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
-    e := net.Pair((c) => http.server.ServeConn(c, route), (c) => {
+    t := http.server.NewTable(handler: route)
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         // 受けた切片ごとに印字する（待ちの前に送ったレスポンスと、待ちの後のレスポンスは別の切片で届く）
         _ = net.Recv(c, (b) => {

@@ -46,7 +46,7 @@ func verdict(app App, args []string) string {
     case UnknownFlag{arg, word, near}: "UnknownFlag ${arg} " + word + " " + optS(near)
     case UnknownCommand{arg, word, near}: "UnknownCommand ${arg} " + word + " " + optS(near)
     case MissingValue{arg, flag}: "MissingValue ${arg} " + flag
-    case BadValue{arg, flag, word, want}: "BadValue ${arg} " + flag + " " + word + " / " + want
+    case InvalidValue{arg, flag, word, want}: "InvalidValue ${arg} " + flag + " " + word + " / " + want
     case Missing{flag}: "Missing " + flag
     case Extra{arg, word}: "Extra ${arg} " + word
     case Duplicate{arg, flag, first}: "Duplicate ${arg} " + flag + " ${first}"
@@ -83,12 +83,12 @@ func TestParseTable() {
         pcase{args: argv("cache gx"), want: "UnknownCommand 2 gx gc"},
         pcase{args: argv("--frob"), want: "UnknownFlag 1 --frob -"},
         pcase{args: argv("build x -o"), want: "MissingValue 3 -o"},
-        pcase{args: argv("build x --jobs=9"), want: "BadValue 3 --jobs 9 / an integer in 1..8"},
-        pcase{args: argv("build x -j two"), want: "BadValue 3 -j two / an integer in 1..8"},
-        pcase{args: argv("build x --mutant=4"), want: "BadValue 3 --mutant 4 / one of 1..3, 5, 7, 8"},
-        pcase{args: argv("build x --emit=wasm"), want: "BadValue 3 --emit wasm / one of elf, ll"},
-        pcase{args: argv("build x --backend=llvm"), want: "BadValue 3 --backend llvm / one of copy"},
-        pcase{args: argv("build x -v=1"), want: "BadValue 3 -v 1 / no value"},
+        pcase{args: argv("build x --jobs=9"), want: "InvalidValue 3 --jobs 9 / an integer in 1..8"},
+        pcase{args: argv("build x -j two"), want: "InvalidValue 3 -j two / an integer in 1..8"},
+        pcase{args: argv("build x --mutant=4"), want: "InvalidValue 3 --mutant 4 / one of 1..3, 5, 7, 8"},
+        pcase{args: argv("build x --emit=wasm"), want: "InvalidValue 3 --emit wasm / one of elf, ll"},
+        pcase{args: argv("build x --backend=llvm"), want: "InvalidValue 3 --backend llvm / one of copy"},
+        pcase{args: argv("build x -v=1"), want: "InvalidValue 3 -v 1 / no value"},
         pcase{args: argv("build"), want: "Missing <entry>"},
         pcase{args: argv("needy"), want: "Missing --need"},
         pcase{args: argv(""), want: "Missing <command>"},
@@ -204,11 +204,11 @@ func TestUsage() {
 
 // args の誤りの文面（受理なら ""）
 func formatOf(s string) string {
-    r, e := Parse(tApp, argv(s))
+    _, e := Parse(tApp, argv(s))
     if e == nil {
         return ""
     }
-    return Format(tApp, r, e)
+    return Format(tApp, argv(s), e)
 }
 
 func TestFormat() {

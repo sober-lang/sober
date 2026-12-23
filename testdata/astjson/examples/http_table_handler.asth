@@ -1,0 +1,9 @@
+@@full	c8472c253fd8bd60	1248	35518
+@head	e3f171731daead7f	0	225
+func handle	6abde35046fb35d1	12	561
+func hello	09af7290948ee9e9	8	408
+func main	af920027152dd601	60	2502
+func notFound	3101c90f16b69576	13	708
+func readAll	f5c560cbc949d739	28	1057
+func serve	4e5b8bf327db50dd	36	1326
+func show	f66bc9dd2115b404	31	1124

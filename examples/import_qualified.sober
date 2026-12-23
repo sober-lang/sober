@@ -32,7 +32,7 @@ func main() {
     println(pack(mut b.w, bytes("hello hello hello")) > 0)
 }
 
-@errors(crypto.pem.Bad)
+@errors(crypto.pem.MissingEnd, crypto.pem.MalformedBase64)
 func parse(s string) (int, error?) {
     bs := crypto.pem.Parse(s)?
     return len(bs), nil
@@ -42,6 +42,7 @@ func kind(s string) int {
     n, err := parse(s)
     return switch err {
     case nil: n
-    case crypto.pem.Bad{}: -1
+    case crypto.pem.MissingEnd{}: -1
+    case crypto.pem.MalformedBase64{}: -2
     }
 }

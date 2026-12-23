@@ -3,7 +3,7 @@ package pg
 // トランザクション。k が普通に終われば COMMIT（入れ子なら RELEASE SAVEPOINT）。k を ? / return で抜けたら Tx の defer で ROLLBACK
 // （入れ子なら ROLLBACK TO SAVEPOINT + RELEASE）。k の中の panic は task の死 — サーバは接続の切断でトランザクションを巻き戻す。
 // 入れ子は一様にSAVEPOINT（深さは接続の格納場所のワードlTxDepth）。分離の水準と読みだけの指定は一番外のTxだけが効き、入れ子は外を受け継ぐ
-// （SAVEPOINT は水準を変えられない）。自動の再試行はしない（直列化の失敗 40001 は Server で返る）
+// （SAVEPOINT は水準を変えられない）。自動の再試行はしない（直列化の失敗 40001 は ErrorResponse で返る）
 
 import "std/io"
 
@@ -28,7 +28,7 @@ type Aborted error
 //         _ = pg.Exec(tc, "update account set v = v - $1 where id = $2", args: …)?   // ? で抜けると ROLLBACK してから呼び手の関数を抜ける
 //         _ = pg.Exec(tc, "update account set v = v + $1 where id = $2", args: …)?
 //     }, isolation: pg.Serializable)?
-@errors(Server, Protocol, Closed, Aborted, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, Aborted, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Tx(c Conn, k func(c Conn), isolation Isolation?, readOnly bool?) error? {
     depth := getW(c.blk, lTxDepth)
@@ -41,7 +41,7 @@ func Tx(c Conn, k func(c Conn), isolation Isolation?, readOnly bool?) error? {
 }
 
 // BEGIN（一番外）か SAVEPOINT（入れ子）
-@errors(Server, Protocol, Closed, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func txOpen(c Conn, depth int, iso Isolation?, ro bool?) error? {
     sql := if depth == 0 { beginText(iso, ro) } else { "SAVEPOINT tx${depth}" }
@@ -66,7 +66,7 @@ func beginText(iso Isolation?, ro bool?) string {
 }
 
 // 普通の終わり: 失敗の状態（ReadyForQuery の 'E'）なら巻き戻して Aborted・でなければ COMMIT / RELEASE
-@errors(Server, Protocol, Closed, Aborted, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, Aborted, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func txCommit(c Conn, depth int) error? {
     setW(c.blk, lTxDepth, depth)

@@ -52,15 +52,41 @@ cp -r src/compiler "$A"
 cp -r src/std "$A/std"
 cp -r "$A" "$B"
 bad=0
-# 例題 + bench の題材の列（既定は例題 4 本に 1 本 — --every で全数）
+# 例題 + bench の題材の列（既定は例題 4 本に 1 本 — --every で全数）。同じ題材は最初の1回だけにする:
+# 基準のELF（$W/pre/x0-<題材>.elf）は題材の名前で1つなので、2回目の exone は1回目が mv した後のファイルを探し、前の題材の ELF と比べてしまう
 exlist() {
+    exlist0 | awk '!seen[$0]++'
+}
+exlist0() {
     local f j=0
     # 下ろす呼び手 × 捨てた呼び先の列（testdata/incrm71 — std の deflate の写しの package だけが外れ、std/binary が当たって MatchLen を捨てる）
     echo testdata/incrm71/viastd
     echo testdata/incrm71/viacopy
+    # domOnがpackageとimportの閉包で決まり、Defの外だけがプログラム全体の値のとき、domainを使うプログラムと使わないプログラムが同じpackageの束を共有できること（両方の向き）
+    echo testdata/incrdom/a
+    echo testdata/incrdom/b
+    echo testdata/incrdom/b2
+    echo testdata/incrdom/a2
     # 前の例題が置いた束の要約の事実が、関数を回る順に依らないこと（regionFlow の「確保を返しうるか」— 呼び手の並びがプログラムで変わる組）
     echo examples/http_client_session.sober
     echo examples/web_server_hello.sober
+    # 束のバイトが package の番号の順に依らないこと（総称の実体を置く package が2つあり、番号の順が入口のプログラムで入れ替わる組）
+    echo examples/json_merged.sober
+    echo examples/json_slice_root.sober
+    # 名前付き関数型の値のenvのunion（プログラム全体のラムダの捕捉の形で決まる）が、Fを受けるpackageの束の鍵に入っていること（両方の向き）
+    echo testdata/incrfnu/a
+    echo testdata/incrfnu/b
+    echo testdata/incrfnu/b2
+    echo testdata/incrfnu/a2
+    # std/http/server（名前付き関数型 Handler・Before・Stream）の束: http_h2c が置いた束を http_hello が使う組
+    echo examples/http_h2c.sober
+    echo examples/http_hello.sober
+    # ハンドラがmainのstructを値で捕捉する組（testdata/incrval）: mainに関数を足すだけ（a → e — 束が当たる側）と、欄を足す・型を変える・順を入れ替える（e → b → c → d）
+    echo testdata/incrval/a
+    echo testdata/incrval/e
+    echo testdata/incrval/b
+    echo testdata/incrval/c
+    echo testdata/incrval/d
     for f in examples/*.sober bench/*/main.sober; do
         case "$f" in
             examples/*) if [ "$every" = 0 ] && [ $((j % 4)) != 0 ]; then j=$((j + 1)); continue; fi; j=$((j + 1)) ;;
@@ -166,6 +192,7 @@ reject() {
 read -r -a EDITS <<< "${INCR_EDITS-shift dead listat-sem xfixadd-sem panic-add lambda-add pure-flip addr-add fnval cconst-add cconst-edit dep-decl optfn-def optfn-site alias-def alias-flip err-add nfn-add import-add import-del fact-add fact-flip tokshift dep-e0 dep-e2 dep-e5 dep-e3 dep-e4 chain-add chain-edit inst-def inst-one1 none}"
 read -r -a REJECTS <<< "${INCR_REJECTS-rej-par rej-freeze}"
 VFY=" ${INCR_VFY-listat-sem lambda-add fnval optfn-site alias-flip nfn-add import-del tokshift dep-e3 inst-one1} "
+T_CHAIN=${EPOCHREALTIME%.*}
 # base（冷）: 配置先は空から
 k=0
 combo() { # ステージ $1の温の組 → "w seed path"
@@ -182,11 +209,22 @@ warm() { # $1 = ステージの名前・$2 = コンパイラ・$3 = ステージ
     # use のビルドは照合のビルドの前の格納場所の写しで回す（照合のビルドが外れの束を書き直すと、use では全部が当たり、要約の値を読む
     # 外れの呼び手が残らない — 本番の形〔照合なしで1回だけ走るビルド〕と同じ順にする）
     rm -rf "$W/cu"
+    tm0=${EPOCHREALTIME/./}
     cp -r "$W/c" "$W/cu"
+    tmec=$?; echo "cp $w $(( (${EPOCHREALTIME/./} - tm0) / 1000 ))" >> "$W/pre/tm"; (exit $tmec)
+    # use の build は照合の build の前の写し（$W/cu）だけを読み、照合の build の結果を読まないので、並べて走らせてよい（INCR_USEPAR=1 — 判定は同じ）
+    if [ "$USEPAR" = 1 ]; then
+        ( tm0=${EPOCHREALTIME/./}
+              ( cd "$dir" && SOBER_CACHE=$W/cu SOBER_BUILD_CACHE=1 SOBER_CACHE_STAT=1 SOBER_K0_LOG=1 SOBER_WORKERS=$w SOBER_HASH_SEED=$s "$2" build "$src" --emit=elf --passes -o "$W/use.elf" > /dev/null 2> "$W/use.err" )
+          echo $? > "$W/use.ec"; echo "use $w $(( (${EPOCHREALTIME/./} - tm0) / 1000 ))" >> "$W/pre/tm" ) &
+        usepid=$!
+    fi
     # SOBER_SUM_CHECK=1: 当たった束の境の要約も作り直して格納場所の要約と比べる（要約が格納場所の当たり方に依らないこと — 食い違いは SUMDEP）。
     # SOBER_SUM_CONST=check: 各パスが要約の事実から組んだ値と、本体から求めた値を比べる（事実の定数化の読む道 — 食い違いと事前の K0 の違いは落とす）。
     # 束を使うビルドは、事前の引きを下ろす前に回し、全部の後の照合で外れた package を外れに指定して lower をやり直す（周の数を表示）
+    tm0=${EPOCHREALTIME/./}
     ( cd "$dir" && SOBER_CACHE=$W/c SOBER_BUILD_CACHE=1 SOBER_CACHE_STAT=1 SOBER_SUM_CHECK=1 SOBER_SUM_CONST=check SOBER_K0_LOG=1 SOBER_WORKERS=$w SOBER_HASH_SEED=$s "$2" build "$src" --emit=elf --passes -o "$W/warm.elf" > /dev/null 2> "$W/warm.err" )
+    tmec=$?; echo "chk $w $(( (${EPOCHREALTIME/./} - tm0) / 1000 ))" >> "$W/pre/tm"; (exit $tmec)
     local ec=$? r=same
     cmp -s "$W/off.elf" "$W/warm.elf" || r=DIFF
     grep -q 'cache: summary depends on the cache state' "$W/warm.err" && r=SUMDEP
@@ -213,8 +251,13 @@ warm() { # $1 = ステージの名前・$2 = コンパイラ・$3 = ステージ
     if grep -q '^cache: drop ' "$W/warm.err"; then bad=1; echo "  FAIL drop (the check build dropped bodies — it must lower every function and compare)"; fi
     if [ "$ec" != 0 ] || [ "$r" != same ]; then bad=1; grep -m3 . "$W/warm.err" | sed 's/^/  /'; fi
     # 要約の値を使うモード（束を使うビルドの既定 — 照合しない。各パスが、当たった package の関数について呼び手が読む値を要約から取る）: ELF が基準と同じこと
-    ( cd "$dir" && SOBER_CACHE=$W/cu SOBER_BUILD_CACHE=1 SOBER_CACHE_STAT=1 SOBER_K0_LOG=1 SOBER_WORKERS=$w SOBER_HASH_SEED=$s "$2" build "$src" --emit=elf --passes -o "$W/use.elf" > /dev/null 2> "$W/use.err" )
-    ec=$?
+    if [ "$USEPAR" = 1 ]; then
+        wait "$usepid"; ec=$(cat "$W/use.ec")
+    else
+        tm0=${EPOCHREALTIME/./}
+        ( cd "$dir" && SOBER_CACHE=$W/cu SOBER_BUILD_CACHE=1 SOBER_CACHE_STAT=1 SOBER_K0_LOG=1 SOBER_WORKERS=$w SOBER_HASH_SEED=$s "$2" build "$src" --emit=elf --passes -o "$W/use.elf" > /dev/null 2> "$W/use.err" )
+        tmec=$?; echo "use $w $(( (${EPOCHREALTIME/./} - tm0) / 1000 ))" >> "$W/pre/tm"; ec=$tmec
+    fi
     rm -rf "$W/cu"
     local ru=same
     cmp -s "$W/off.elf" "$W/use.elf" || ru=DIFF
@@ -248,7 +291,9 @@ warm() { # $1 = ステージの名前・$2 = コンパイラ・$3 = ステージ
     if [ "$ru" != same ]; then bad=1; echo "  FAIL use (the build that reads facts from the summaries differs, hit fewer packages, or redid packages the check build did not)"; grep -m3 . "$W/use.err" | sed 's/^/  /'; fi
     if [ "$4" = 1 ]; then
         # 検証モードは、要約の値を使う既定のビルドでも捨てずに全部を下ろして格納場所と比べる（cache: drop の行が出たら落とす）
+    tm0=${EPOCHREALTIME/./}
         ( cd "$dir" && SOBER_CACHE=$W/c SOBER_BUILD_CACHE=1 SOBER_CACHE_STAT=1 SOBER_CACHE_VERIFY=1 SOBER_WORKERS=$w SOBER_HASH_SEED=$s "$2" build "$src" --emit=elf --passes -o "$W/vfy.elf" > /dev/null 2> "$W/vfy.err" )
+    tmec=$?; echo "vfy $w $(( (${EPOCHREALTIME/./} - tm0) / 1000 ))" >> "$W/pre/tm"; (exit $tmec)
         ec=$?
         local st r2=same
         st=$(grep -c 'stale entry' "$W/vfy.err")
@@ -353,6 +398,8 @@ fi
 # 編集を同じ順に積み、基準をINCR_PREJ本ずつ背景で先にビルドする（温のbuildは配置先を共有するので従来どおり直列）。チェーンのステージはコピーの木 ≡ $Aを
 # diffで確認してから先取りのELFを使う。INCR_PREJの既定 = 2（ミューテーションの検査incrmut — INCR_COMPILERあり — は5本並列で回すので0 = 先取りしない）
 PREJ=${INCR_PREJ:-$([ -n "${INCR_COMPILER:-}" ] && echo 0 || echo 2)}
+# use の build を照合の build と並べるか（既定 = 並べる。ミューテーションの検査 incrmut — INCR_COMPILER あり — は5本並列で回すので並べない）
+USEPAR=${INCR_USEPAR:-$([ -n "${INCR_COMPILER:-}" ] && echo 0 || echo 1)}
 prebuild() { # $1 = 名前（off-<ステージ>・x0-<題材>）・$2 = 木（cwd）・$3 = entry・$4 = 時間の上限（秒・0 = なし）・残り = 環境
     local nm=$1 dir=$2 src=$3 to=$4; shift 4
     ( cd "$dir" && env "$@" timeout "$to" "$C" build "$src" --emit=elf --passes -o "$W/pre/$nm.elf" > /dev/null 2> "$W/pre/$nm.err" )
@@ -366,8 +413,17 @@ prefetch() { # 背景のまとめ役: 仕事の列（$W/pre/jobs — 1行 = preb
     done < "$W/pre/jobs"
     wait
 }
-prewait() { # $1 = 名前: 先取りの終わりを待つ（.ec が出るまで）
+prewait() { # $1 = 名前: 先取りの終わりを待つ（.ec が出るまで）。待った時間（ミリ秒）を $W/pre/waited に1行ずつ足す（記録だけ — 判定に使わない）
+    local t0=${EPOCHREALTIME/./}
     while [ ! -f "$W/pre/$1.ec" ]; do sleep 0.2; done
+    echo $(( (${EPOCHREALTIME/./} - t0) / 1000 )) >> "$W/pre/waited"
+}
+# 時間の内訳の1行（記録だけ — 判定に使わない）: チェーンの wall と、そのうち基準の先取りを待った時間。待ちが大きければ、先取りの本数（INCR_PREJ）が臨界
+timing() {
+    local wt n
+    wt=$(awk '{ s += $1 } END { printf "%.0f", s / 1000 }' "$W/pre/waited" 2> /dev/null); n=$(wc -l < "$W/pre/waited" 2> /dev/null || echo 0)
+    echo "incrbuild: time — chain wall $(( ${EPOCHREALTIME%.*} - T_CHAIN ))s, waited for the prefetched off builds ${wt:-0}s at $n stages (INCR_PREJ=$PREJ)"
+    [ -f "$W/pre/tm" ] && awk '{ k = $1 " W" $2; t[k] += $3; n[k]++ } END { for (k in t) printf "incrbuild: time — %s %d builds %.0fs\n", k, n[k], t[k] / 1000 }' "$W/pre/tm" | sort
 }
 mkdir -p "$W/pre"
 : > "$W/pre/jobs"
@@ -465,6 +521,7 @@ warm compiler-swap "$W/cswap" "$k" 1
 fi
 fi
 if [ "${INCR_SELF_ONLY:-0}" = 1 ]; then
+    timing
     echo "incrbuild: self chain ${#EDITS[@]} edits, fail=$bad"
     exit $bad
 fi

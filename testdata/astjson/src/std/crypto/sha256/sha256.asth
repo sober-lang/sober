@@ -1,9 +1,9 @@
-@@full	d1d1e5e92c269501	7358	214857
+@@full	fe525e2378fec45c	7389	215581
 @head	626092b8543688de	12	890
 const BlockSize	3f4eeb0664136a82	1	50
 const Size	ad98670567289818	1	45
 const mask32	e242771aea0b4720	1	66
-func New	7f45b54389bb5236	16	771
+func New	36d80c822189cc22	17	862
 func Sum	abe5e09e09ad3a3e	153	5000
 func Sum256	06fbc14676b64f22	16	611
 func Write	7bcca164b898194d	54	1837
@@ -16,4 +16,5 @@ func sha256K	760f986f6e7b92d0	69	2924
 func sumS	a5f0882a35b9ce98	151	4917
 func writeHw	4b9a197e2494b299	126	4244
 func writeS	b7ac9df8da9bd6e4	153	4962
-type State	dba5949c4f086cd3	6	280
+type State	2f4ea68f6d1eb7f7	7	335
+type stateSeal	e32bf3164f6580aa	1	71

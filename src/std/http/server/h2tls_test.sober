@@ -244,7 +244,7 @@ func h2lWide(paths []string) []byte {
 
 // TLSの接続をHTTP/2で受ける（ServeConnのproto: H2）
 func h2lConn(c net.Conn) error? {
-    return ServeConn(c, h2lRoute, headWait: 5000 * task.MS, proto: H2)
+    return ServeConn(c, NewTable(handler: h2lRoute), headWait: 5000 * task.MS, proto: H2)
 }
 
 // 空いているポート（Listenして閉じる）
@@ -275,8 +275,7 @@ func h2lRun(req []byte, want int, big bool) int {
 // tls.Serveの上にserveH2のTLSの形を立て、相手の役peer（ポートを受けて結果の数を返す）が終わったら畳む
 func h2lServe(big bool, peer func(port int) int) int {
     port := h2lPort() catch 0
-    cfg0, ce := tls.Parse(h2lFile("testdata/crypto/httparena-server.crt"), h2lFile("testdata/crypto/httparena-server.key"))
-    assert(ce == nil)
+    cfg0 := tls.Parse(h2lFile("testdata/crypto/httparena-server.crt"), h2lFile("testdata/crypto/httparena-server.key")) catch panic(InvariantBroken{})
     cfg := tls.Alpn(cfg0, []string{"h2", "http/1.1"})
     v, e := task.Run((s task.Scope) => {
         d := task.NewDomain(s, h2lGot{v: 0 - 1})

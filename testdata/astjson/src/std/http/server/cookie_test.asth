@@ -1,7 +1,7 @@
-@@full	015b34d90c91ff82	3242	100976
+@@full	0334627d8113126f	3258	101638
 @head	d8777c18d9933016	0	382
 const GzSent	04f7fbbb001da652	2	128
-func TestSetCookieCompressed	4f90c54156729504	75	2711
+func TestSetCookieCompressed	38908597f7959874	78	2817
 func TestSetCookieDefaults	2957c5d3f99db275	20	1022
 func TestSetCookieFields	d3747c9962fe50f2	58	2881
 func TestSetCookieHead	df69bdc55933b41b	63	2756

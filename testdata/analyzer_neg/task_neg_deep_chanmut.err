@@ -1,0 +1,1 @@
+sober: load error at testdata/analyzer_neg/task_neg_deep_chanmut.sober:45:38: a channel payload cannot hold a mut slice or mut map (also inside struct fields, union variants, T? or slices) — sending does not copy it, so the sender and the receiver could write the same value at the same time. Freeze it before sending, and write the payload type without mut

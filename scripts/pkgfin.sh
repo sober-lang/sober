@@ -16,6 +16,9 @@ ulimit -s unlimited
 entries=(examples/http_hello.sober examples/web_server_hello.sober examples/task_budget.sober examples/lambda_region.sober examples/json_decode.sober
     examples/layout_widths.sober examples/lease_alias.sober examples/optfn.sober examples/logs_stdout.sober examples/alias_pkg.sober
     testdata/alias/app testdata/jsonpkg/app testdata/fnpkg/app testdata/pkgdemo/app)
+# 検証モード1の不一致を許す package（台帳 F-pkgfinopt1）: 関数型の省略できる引数を持つ関数の写し（`F$z<有無>`）は、下流の呼び方で要る組が決まり、呼び先の package の木に足される。
+# モード1はその分を除かずに比べる。モード2は要る組を下流から渡して組み立てるので、この例でも一致する（下で必ず見る）。ここに書いた不一致が無くなったら FAIL で知らせる
+declare -A optz=([examples/http_hello.sober]="std/internal/conn std/tls" [examples/web_server_hello.sober]="std/internal/conn std/tls")
 fail=0
 n=0
 for e in "${entries[@]}"; do
@@ -28,7 +31,13 @@ for e in "${entries[@]}"; do
         echo "FAIL $e: ${asm:-no #pkgasm}"
         fail=$((fail + 1))
     fi
-    if [ -z "$sum" ] || ! grep -q ' bad=0$' <<< "$sum"; then
+    bad=$(sed -n 's/^#pkgfin \(.*\) mismatch .*/\1/p' "$W/err" | sort | tr '\n' ' ' | sed 's/ $//')
+    if [ -n "$sum" ] && [ -n "${optz[$e]:-}" ] && [ "$bad" = "${optz[$e]}" ]; then
+        echo "ok $e: $sum (known: F-pkgfinopt1)"
+    elif [ -n "${optz[$e]:-}" ]; then
+        echo "FAIL $e: mismatches [$bad], the known list says [${optz[$e]}] (F-pkgfinopt1 — update the list in scripts/pkgfin.sh)"
+        fail=$((fail + 1))
+    elif [ -z "$sum" ] || ! grep -q ' bad=0$' <<< "$sum"; then
         echo "FAIL $e: ${sum:-no summary}"
         grep '^#pkgfin .* mismatch' "$W/err" | head -5
         fail=$((fail + 1))

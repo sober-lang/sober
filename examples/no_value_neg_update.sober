@@ -1,0 +1,21 @@
+package main
+
+// The body of task.Update gives the value of the call, so a body that ends with an assignment is rejected: the type of the value is not known.
+// End it with a value (docs/spec/05-functions F-17)
+
+import "std/task"
+
+type St struct {
+    n int
+}
+
+func main() {
+    x := task.Run((s) => {
+        d := task.NewDomain(s, St{n: 1})
+        task.Update(d, (st mut St) => {
+            st.n = 5
+        })
+        task.Read(d, (st St) => st.n)
+    }) catch -1
+    println(x)
+}

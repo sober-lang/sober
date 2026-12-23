@@ -741,8 +741,13 @@ func lsnOp(st mut St, op int, fd int, a int) {
     setCur(mut st, b29)
     b30 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 30)))
     if st.poolOn {
-        // 節は作った task だけが置く（ServePool の作った直後 — 入場の前）
+        // 節は作った task だけが置く（ServePool の作った直後 — 入場の前）: a > 0 なら taskの数の天井・b = 入場の余白（PL_AMARG）
+        // ミュータント tcap-invert（検査の自己検査 — std/net TestServeNoConnsParallel）: 向きを逆にする（conns: の無いServeで本数の天井が1になる）
+        bTc := branchIf(mut st, cmp(mut st, if mutIs(st.rtMut, "tcap-invert") { CLe } else { CGt }, a, zero))
         poolTcapSet(mut st, fd, a)
+        br(mut st, bTc, -1)
+        setCur(mut st, bTc)
+        store(mut st, itop(mut st, fd), PL_AMARG, 3)
     }
     ret(mut st, zero)
     setCur(mut st, b30)
@@ -756,7 +761,7 @@ func lsnOp(st mut St, op int, fd int, a int) {
     ret(mut st, zero)
     setCur(mut st, b28)
     b26 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 26)))
-    atomicXadd(mut st, mn, MN_LSNH, fd)
+    rdlKickIf(mut st, atomicXadd(mut st, mn, MN_LSNH, fd))
     ret(mut st, zero)
     setCur(mut st, b26)
     b27 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 27)))
@@ -798,7 +803,11 @@ func lsnOp(st mut St, op int, fd int, a int) {
     setCur(mut st, b24)
     spinLock(mut st, mn, MN_LSNL)
     n := load(mut st, mn, MN_LSNN)
-    fp := gepWord(mut st, mn, iconst(mut st, MN_LSNF))
+    bLs := branchIf(mut st, cmp(mut st, CEq, load(mut st, mn, MN_LSNF), zero))
+    store(mut st, mn, MN_LSNF, sysMmap(mut st, iconst(mut st, NT_CAP * 8)))
+    br(mut st, bLs, -1)
+    setCur(mut st, bLs)
+    fp := itop(mut st, load(mut st, mn, MN_LSNF))
     b21 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 21)))
     // a > 0: 送信バッファの上界（std が読んだ tcp_wmem の上限 + 64 KiB）
     bUb := branchIf(mut st, cmp(mut st, CGt, a, zero))
@@ -810,16 +819,21 @@ func lsnOp(st mut St, op int, fd int, a int) {
     store(mut st, mn, MN_NTAB, sysMmap(mut st, iconst(mut st, NT_CAP * NR_W * 8)))
     br(mut st, bTb, -1)
     setCur(mut st, bTb)
-    bFull := branchIf(mut st, cmp(mut st, CLt, n, iconst(mut st, LSN_CAP)))
+    // ミュータント lsn-cap = 登録簿を256本で満ちさせる（越えたlistenerは、停止のリクエストとnet.Waitingから漏れる）
+    bFull := branchIf(mut st, cmp(mut st, CLt, n, iconst(mut st, if mutIs(st.rtMut, "lsn-cap") { 256 } else { NT_CAP })))
     store(mut st, gepWord(mut st, fp, n), 0, fd)
     store(mut st, mn, MN_LSNN, urAdd(mut st, n, 1))
     br(mut st, bFull, -1)
     setCur(mut st, bFull)
+    // ミュータント lsn-count-each = そろうのを待たずに、1本ごとに数へ足す（途中の数が見える）
+    cnt := if mutIs(st.rtMut, "lsn-count-each") { one } else { 3 }
+    store(mut st, mn, MN_LSNC, bin(mut st, BAdd, load(mut st, mn, MN_LSNC), cnt))
     lockGive(mut st, mn, MN_LSNL)
     ret(mut st, zero)
     setCur(mut st, b21)
     b22 := branchIf(mut st, cmp(mut st, CEq, op, iconst(mut st, 22)))
     // 外す: fd の位置に末尾を移す
+    store(mut st, mn, MN_LSNC, urAdd(mut st, load(mut st, mn, MN_LSNC), -1))
     fl := newBlock(mut st)
     fi := param(mut st, fl, TyI64)
     fb := newBlock(mut st)
@@ -2096,17 +2110,18 @@ func gatherSend(st mut St, fd int) {
 // op 10 = エリアのフラグ（→ 0。今のtaskの次のspawn 1回を接続のtaskのスタックの形にする。rt.task_new_inが消費する。area.sober）・
 // op 12・13 = 送信バッファのチャンクの予約へ積む・予約のSENDを積む（std/tlsのPut・Flush。sendResv・sendCommit）・
 // op 20 = 次の SpawnIn 1回の入場のフラグ（fd = 1 待つ・2 shed に数えない → 0 — admit.sober の poolWait）・
-// op 21 / 22 = listener fd を net.Serve の登録簿に足す / 外す（→ 0 — rt.mn の MN_LSN*）・op 23 = 登録簿の fd 番目の fd（範囲の外は -1）・
+// op 21 / 22 = listener fd を net.Serve の登録簿に足し、ループの本数に b を足す / 登録簿から外し、本数を1減らす（→ 0 — rt.mn の MN_LSN*）・op 23 = 登録簿の fd 番目の fd（範囲の外は -1）・
 // op 24 = listener fd のランタイムの列（受けて accept が取っていない fd）の本数（Serve の listener でなければ 0）・
 // op 25 = listener fd の TCP_INFO の a = 0: tcpi_unacked（listener では待ち行列の長さ）・1: tcpi_sacked（その大きさ）。読めなければ 0・
 // op 26 = 待つ入場で手に持つ接続の数に fd を足す（→ 0）・op 27 = その数。23〜25・27 は net_peek（nondet）から・
 // op 28 = listener fd のランタイムの列の上限を a にする（→ 0 — Serve の listener だけ。列が上限を越えたら頭を閉じる — lsnPush）・
 // op 29 = net.Serve の全部の親の節（taskの数の天井 fd〔0 = 置かない〕 — 無ければ作り、fd > 0 なら天井を置き直す → 節の番地 / -1）・
-// op 30 = プールの節 fd の taskの数の天井を a にする（→ 0 — std/task の ServePool: Serve の節の入場を本数で判定する）・
+// op 30 = プールの節 fd の taskの数の天井を a にし（a > 0 のとき）、入場の余白を b にする（→ 0 — std/task の ServePool: Serve の節の入場を本数と、余白を除いたバイトで判定する）・
 // op 31 = 署名の列で順番を待つ（→ 0 / -110。sign.sober。定数のopとして呼び出し点で組む）・
 // op 32 = net.Serve の受け付けのループの accept の失敗の扱い（fd = Serve のプールの節・a = 正の errno・b = 続いた一時的な失敗の数 → acceptRetryOp）・
 // op 33 = fd の送りを閉じる（shutdown SHUT_WR — 未完の送りを待ってから → 0 / 負の errno — shutWriteOp）・
-// op 34・35・36 = 集める送りのバイトを積む・範囲の項を積む・SENDMSGで送って完了を待つ（gatherPut・gatherRef・gatherSend）
+// op 34・35・36 = 集める送りのバイトを積む・範囲の項を積む・SENDMSGで送って完了を待つ（gatherPut・gatherRef・gatherSend）・
+// op 37〜45 = 停止のリクエスト（stopsig.sober。定数のopとして呼び出し点で組む）
 func buildNetOp(st mut St) {
     begin(mut st, chF(mut st, NETF_OP))
     op := 0
@@ -2496,6 +2511,16 @@ func buildNetOp(st mut St) {
             setCur(mut st, bTnw)
         }
     }
+    if st.taskUse && st.orphOn && !mutIs(st.rtMut, "orph-send") {
+        // 孤児は送らない: この送りは待たずに済むと待ちの入口の関門を通らないので、ここで見る（世代が0の間は読み1回と分岐1つ）
+        bGen := branchIf(mut st, cmp(mut st, CNe, load(mut st, globaladdr(mut st, st.orphGenG), 0), zero))
+        og := call(mut st, st.rtOrphGate, list1(mut st, waitSelf(mut st)))
+        bOrp := branchIf(mut st, cmp(mut st, CNe, og, zero))
+        ret(mut st, og)
+        setCur(mut st, bOrp)
+        br(mut st, bGen, -1)
+        setCur(mut st, bGen)
+    }
     mut sn := if mutIs(st.rtMut, "30") && st.taskUse { chIo(mut st, 3) } else { 3 }
     mut lie := -1
     if mutIs(st.rtMut, "32") && st.taskUse {
@@ -2514,6 +2539,11 @@ func buildNetOp(st mut St) {
     }
     setCur(mut st, bClose)
     frRec(mut st, FK_CLOSE, fd, 2)
+    // 今の task の登録簿から外してから閉じる（fd_own で積んだ fd を std が閉じる口 — net.Pair の server の側。fd_drain から来たときは
+    // drain がチェーンを歩いている最中で、外しても drain の次の値は先に読んである）
+    if st.fdregG != -1 && !mutIs(st.rtMut, "pairfd") {
+        fdUnlink(mut st, fd)
+    }
     if st.taskUse {
         rg, nr := nrRing(mut st, fd)
         bR := branchIf(mut st, cmp(mut st, CNe, nr, zero))

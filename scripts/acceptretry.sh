@@ -20,6 +20,7 @@ fail=0
 run() {
     local bin=$1 port="" out
     shift
+    : > "$W/srv.out"
     (ulimit -Sn 64; exec env SOBER_WORKERS=2 "$@" "$bin" > "$W/srv.out" 2> "$W/srv.err") &
     SP=$!
     for _ in $(seq 600); do port=$(sed -n 's/^ready //p' "$W/srv.out"); [ -n "$port" ] && break; sleep 0.1; done

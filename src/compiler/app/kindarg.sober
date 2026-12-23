@@ -28,6 +28,9 @@ func kindArgLines(p loader.Program, std map[string]string, at diag.Pos, ka []int
             b := desugar.UnpackPos(ka[3 + f])
             src := if b.file >= 0 { " (required at ${where(p, std, b)})" } else { "" }
             out = append(out, "  ${tpn} must ${kaWords(f)}: the body of ${name} relies on it${src}")
+            if f == 3 {
+                out = append(out, "    a @scoped function type such as http.server.Handler counts as holding a domain, even when the value captures none")
+            }
             if len(ka) >= 23 && ka[10 + 3 * f] > 0 {
                 out = append(out, kaCapLine(p, std, ka[8 + 3 * f], ka[9 + 3 * f], ka[10 + 3 * f] - 1, f))
             }

@@ -1,6 +1,6 @@
 package main
 
-// Web サーバのガイド 2 節: ルートの表（[]http.server.Route — ただのデータ）を Mount / Merge で合成し、Dispatch で引く。
+// Web サーバのガイド 2 節: ルートの表（[]http.server.Route — ただのデータ）を Mount / Merge で合成し、NewTable で表にして ServeConn に渡す。
 // /users の下には X-Token を見る middleware（before がレスポンスを返すとハンドラは走らない）。:id は Param で読む。
 // 一致しない path は 404・path は合うが method が違えば 405（Allow つき）
 
@@ -68,7 +68,7 @@ func serve(l net.Listener, n int) error? {
     t := http.server.NewTable(rs)
     mut k := 0
     for c <- net.Accept(l)? {
-        http.server.ServeConn(c, (r) => http.server.Dispatch(t, r))?
+        http.server.ServeConn(c, t)?
         k = k + 1
         if k == n {
             break

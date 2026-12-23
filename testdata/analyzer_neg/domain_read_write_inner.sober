@@ -1,0 +1,23 @@
+package main
+
+// 負例: 外側が書けない列の、内側のmutの列にReadの本体から書く
+
+import "std/task"
+
+type Buf struct {
+    grid []mut []string
+    n int
+}
+
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Buf{grid: []mut []string{mut []string{"a", "b"}}, n: 1})
+        task.Read(d, (st Buf) => {
+            row := st.grid[0]
+            row[0] = "n=${st.n}"
+            len(row)
+        })
+    })
+    println(r, e == nil)
+}

@@ -51,7 +51,8 @@ F-9. 値の位置に置いたラムダはクロージャになる。値の位置
 拒否: [`examples/fnval_slice_neg_anon.sober`](../../examples/fnval_slice_neg_anon.sober)・[`examples/fnval_slice_neg_generic.sober`](../../examples/fnval_slice_neg_generic.sober)
 決定: [language.md 25節](../language.md)
 
-F-10. 値の位置のラムダはmutの束縛と同一性の型（taskのScope・Handle・端点、net.Connなど）を捕捉できず、本体に `return` を書けない（定義した関数より長く生きうる）。
+F-10. 値の位置のラムダはmutの束縛と同一性の型（taskのScope・Handle・端点、net.Connなど）を捕捉できず、本体に `return` を書けない（定義した関数より長く生きうる）。domain（とdomainを持つ値）は、宣言に `@scoped` を付けた名前つきの関数型（12章A-24）の値だけが捕捉できる。
+例: [`examples/lambda_capture_result.sober`](../../examples/lambda_capture_result.sober)
 拒否: [`examples/closure_field_cap_mut.sober`](../../examples/closure_field_cap_mut.sober)・[`examples/closure_field_cap_identity.sober`](../../examples/closure_field_cap_identity.sober)・[`examples/closure_field_return.sober`](../../examples/closure_field_return.sober)
 決定: [language.md 8節・25節](../language.md)
 
@@ -103,12 +104,12 @@ F-23. ラムダは局所の名前に束縛できる（`f := (n int) => n + k`）
 
 ## 5.4 ジェネリクス
 
-F-17. 関数と型は型パラメータを持てる — `func f[T](…)`・`type Ord[T] struct {…}`・`type Opt[T] union {…}`。型パラメータに制約は書かない（振る舞いは辞書で渡す — F-1）。関数の型引数は値の実引数の型と、ラムダの実引数の結果の型から推論し、決まらなければ拒否する。明示するときは `f[int](x)`（1個まで）。ジェネリックunionのvariantのリテラルは型引数を明示し（`Some[int]{v: 3}`）、個数は宣言どおり。
-例: [`examples/generic.sober`](../../examples/generic.sober)・[`examples/generic_field.sober`](../../examples/generic_field.sober)・[`examples/generic_infer.sober`](../../examples/generic_infer.sober)・[`examples/generic_infer_lambda.sober`](../../examples/generic_infer_lambda.sober)・[`examples/generic_union.sober`](../../examples/generic_union.sober)
-拒否: [`examples/generic_union_arity.sober`](../../examples/generic_union_arity.sober)・[`examples/generic_union_noargs.sober`](../../examples/generic_union_noargs.sober)
+F-17. 関数と型は型パラメータを持てる — `func f[T](…)`・`type Ord[T] struct {…}`・`type Opt[T] union {…}`。型パラメータに制約は書かない（振る舞いは辞書で渡す — F-1）。関数の型引数は値の実引数の型と、ラムダの実引数の結果の型から推論し、決まらなければ拒否する。明示するときは `f[int](x)`・`f[[]Item](x)`・`f[A, B](a, b)` と書き、型の位置で書ける型を全部書ける。個数は型パラメータの数と等しい。角括弧の前が関数の名前なら角括弧の中は型、値なら添字で、値の添字に型を書いた形は拒否する。ジェネリックunionのvariantのリテラルは型引数を明示し（`Some[int]{v: 3}`）、個数は宣言どおり。
+例: [`examples/generic.sober`](../../examples/generic.sober)・[`examples/generic_field.sober`](../../examples/generic_field.sober)・[`examples/generic_infer.sober`](../../examples/generic_infer.sober)・[`examples/generic_infer_lambda.sober`](../../examples/generic_infer_lambda.sober)・[`examples/generic_union.sober`](../../examples/generic_union.sober)・[`examples/generic_type_args.sober`](../../examples/generic_type_args.sober)
+拒否: [`examples/no_value_neg_generic.sober`](../../examples/no_value_neg_generic.sober)・[`examples/no_value_neg_spawn.sober`](../../examples/no_value_neg_spawn.sober)・[`examples/no_value_neg_update.sober`](../../examples/no_value_neg_update.sober)・[`examples/generic_type_args_neg_count.sober`](../../examples/generic_type_args_neg_count.sober)・[`examples/generic_type_args_neg_index.sober`](../../examples/generic_type_args_neg_index.sober)・[`examples/generic_union_arity.sober`](../../examples/generic_union_arity.sober)・[`examples/generic_union_noargs.sober`](../../examples/generic_union_noargs.sober)
 決定: [language.md 3節・25節](../language.md)
 
-F-25. 型引数には、チャネルと端点を持たず匿名の関数型でない、どの型も置ける（string・slice・map・struct、mutのコンテナを持つ型、名前つき関数型も）。関数の本体が型パラメータの値について次の性質を使うと、その性質を持たない型引数は拒否する。性質は本体から決まり、書かない。展開される関数とそうでない関数で、置ける型引数は同じ。性質と、それを求める本体の書き方は次の4つ。(1) mapのキーにできる（int・string・named int。2章T-27）: Tをmapのキーの型に置く。(2) mutのコンテナを持たない: Tの値をimmのslice・map・structに入れる、Tを要素に持つコンテナをfreezeする、Tの値を子のtaskに渡す・チャネルで送る・domainの状態に入れる、Tを返す。(3) domainを持たない: Tの値を子のtaskに渡す・チャネルで送る・domainの状態に入れる、Tを返す、Tの値を外側のregionへ写す、Tを再帰型に置く。(4) regionを上げて読める: 仮引数のTを戻り値のTとして返す。
+F-25. 型引数には、チャネルと端点を持たず匿名の関数型でない、どの型も置ける（string・slice・map・struct、mutのコンテナを持つ型、名前つき関数型も）。関数の本体が型パラメータの値について次の性質を使うと、その性質を持たない型引数は拒否する。性質は本体から決まり、書かない。展開される関数とそうでない関数で、置ける型引数は同じ。性質と、それを求める本体の書き方は次の4つ。(1) mapのキーにできる（int・string・named int。2章T-27）: Tをmapのキーの型に置く。(2) mutのコンテナを持たない: Tの値をimmのslice・map・structに入れる、Tを要素に持つコンテナをfreezeする、Tの値を子のtaskに渡す・チャネルで送る・domainの状態に入れる、Tを返す。(3) domainを持たない: Tの値を子のtaskに渡す・チャネルで送る・domainの状態に入れる。`@scoped` の型（12章A-24）と、その値を持つ型は、捕捉の有無によらずdomainを持つと数える。Tを返すこととTを再帰型に置くことは、この性質を求めない（返した値と再帰型の値は、呼び手の側でdomainを持つ値の規則〔10章C-21〕に従う）。(4) regionを上げて読める: 仮引数のTを戻り値のTとして返す。
 mapのキーにできる型は、mutのコンテナとdomainを持たず、regionを上げて読める。regionを上げて読める型は、mutのコンテナとdomainを持たない。判定は本体の書き方に依らない。同じ意味の本体は、同じ性質を使う。公開の総称関数の性質は.sobiの `@kind` に記録する（12章A-1）。
 名前の関数・ラムダ・匿名の関数型の仮引数だけから型引数を推論すると匿名の関数型になるので、拒否する。値として渡す関数は名前つき関数型で書く（`id[H](incr)`・`id(H(incr))`）。
 例: [`examples/generic_region_arg.sober`](../../examples/generic_region_arg.sober)・[`examples/generic_mut_arg.sober`](../../examples/generic_mut_arg.sober)・[`examples/generic_map_key.sober`](../../examples/generic_map_key.sober)

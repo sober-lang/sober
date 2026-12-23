@@ -1,0 +1,122 @@
+package main
+
+// フィールドが1ワードのスカラー1つのerrorラベル（Pos{at}）は、列が空のときフィールドを値に直に置く（セルを確保しない）。
+// 直の形（len = 0）とセルの形（包み替えた連鎖・causeのビュー）の両方を、作る・返す・包む・辿る・switchで束縛する・regionをまたぐ・taskをまたぐの各形で照合する
+
+import "std/iter"
+import "std/task"
+
+type Pos error {
+    at int
+}
+
+type Flag error {
+    on bool
+}
+
+type Step error {
+    n int
+}
+
+type Name error {
+    s string
+}
+
+type Res struct {
+    v int
+    e error?
+}
+
+func bad(i int) (int, error?) {
+    if i % 3 == 0 {
+        return 0, Pos{at: i}
+    }
+    if i % 3 == 1 {
+        return 0, Flag{on: i > 5}
+    }
+    return i, nil
+}
+
+// 包み替え: 内側が直の形でも、連鎖のセルへ写す
+func wrap(i int) (int, error?) {
+    v := bad(i)? Step{n: i * 10}
+    return v, nil
+}
+
+func wrap2(i int) (int, error?) {
+    v := wrap(i)? Step{n: i * 100}
+    return v, nil
+}
+
+// union の値から作る
+func fromUnion(i int) error? {
+    l := if i > 0 { Pos{at: i} } else { Name{s: "neg"} }
+    return l
+}
+
+// regionをまたぐ: 深い呼び出しで作り、確保の多いループの後で読む
+func deep(i int, d int) (int, error?) {
+    if d == 0 {
+        return bad(i)
+    }
+    mut xs := []string{}
+    for k <- iter.Range(0, 50) {
+        xs = append(xs, "x${k}")
+    }
+    v := deep(i, d - 1)?
+    return v + len(xs), nil
+}
+
+func show(e error?) string {
+    if e == nil {
+        return "nil"
+    }
+    return switch e {
+        case Pos{at}: "Pos(${at})"
+        case Flag{on}: "Flag(${on})"
+        case Step{n, cause}: "Step(${n}) <- ${show(cause)}"
+        case Name{s}: "Name(${s})"
+        default: "other"
+    }
+}
+
+func main() {
+    for i <- iter.Range(0, 4) {
+        _, e := bad(i)
+        println("bad ${i}: ${show(e)}")
+    }
+    for i <- iter.Range(0, 4) {
+        _, e := wrap2(i)
+        println("wrap2 ${i}: ${show(e)}")
+    }
+    println("union: ${show(fromUnion(7))} ${show(fromUnion(-1))}")
+    _, de := deep(9, 5)
+    println("deep: ${show(de)}")
+    mut keep := []Res{}
+    for i <- iter.Range(0, 3) {
+        v, e := bad(i + 3)
+        keep = append(keep, Res{v: v, e: e})
+    }
+    for r <- keep {
+        println("keep: ${r.v} ${show(r.e)}")
+    }
+    r, te := task.Run((s task.Scope) => {
+        tx, rx := task.NewChannel[Res](cap: 2)
+        h := task.Spawn(s, (out) => {
+            for i <- iter.Range(0, 2) {
+                v, e := bad(i * 3 + 6)
+                task.Send(out, Res{v: v, e: e})
+            }
+            "sent"
+        }, give: tx)
+        mut got := ""
+        for k <- iter.Range(0, 2) {
+            x := task.Recv(rx)
+            if x != nil {
+                got = got + " " + show(x.e)
+            }
+        }
+        got + " " + task.Join(h)
+    })
+    println("task: ${r} ${te == nil}")
+}

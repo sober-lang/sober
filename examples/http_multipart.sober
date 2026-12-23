@@ -1,7 +1,8 @@
 package main
 
 // multipart/form-dataの受け（http.server.Multipart — RFC 7578）: ブラウザのファイルのアップロードの形（Chromeの境界の綴り・テキストのフィールド・ファイルのフィールド・
-// 選ばなかったファイルのフィールド〔filename=""〕）を部分ごとに印字し、閉じの境界の無い本文は400を返す。
+// 選ばなかったファイルのフィールド〔filename=""〕）を部分ごとに印字し、Content-Type が multipart/form-data でない本文は 415・閉じの境界の無い本文は 400 を返す
+// （部分の数か部分のヘッダが上限を越えれば 413）。
 // ネットの代わりにrecvが決まったリクエストの列を1切片で渡し、sendがレスポンスを印字する（examples/http_reqrespの形 — 行末のCRは外して印字）
 
 import "std/http"
@@ -10,7 +11,15 @@ import "std/iter"
 import "std/net"
 
 func upload(r http.server.Request) http.server.Response {
-    parts := http.server.Multipart(r) catch return http.server.Status(http.BadRequest)
+    parts, e := http.server.Multipart(r)
+    if e != nil {
+        return http.server.Status(switch e {
+        case http.server.NotMultipart{}: http.UnsupportedMediaType
+        case http.server.TooManyParts{}: http.ContentTooLarge
+        case http.server.PartHeaderTooLarge{}: http.ContentTooLarge
+        case http.server.MalformedMultipart{}: http.BadRequest
+        })
+    }
     mut out := ""
     for i <- iter.Range(0, len(parts)) {
         p := parts[i]
@@ -41,8 +50,10 @@ func main() {
     broken := "--${bd}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nholiday\r\n"
     ct := "multipart/form-data; boundary=${bd}"
     reqs := "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: ${ct}\r\nContent-Length: ${len(bytes(body))}\r\n\r\n${body}" +
+        "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello" +
         "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: ${ct}\r\nContent-Length: ${len(bytes(broken))}\r\nConnection: close\r\n\r\n${broken}"
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => upload(r)), (c) => {
+    t := http.server.NewTable(handler: (r) => upload(r))
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })

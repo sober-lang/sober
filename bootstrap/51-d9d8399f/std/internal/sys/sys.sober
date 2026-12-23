@@ -1,0 +1,352 @@
+package sys
+
+// OSの操作の層（Linux）。syscallの番号・引数の並び・構造体の形・errnoの値を持つのはこのpackageだけで、生のsyscallの組み込みを宣言できるのもここだけ。
+// 関数の結果は syscall の結果そのまま（0以上 = 結果・負 = −errno）。EINTR・EAGAIN の読み直しや待ち、errno を型へ写すことは呼び手が決める。
+// バイトの列は []byte で受け、番地はこの中で取る。番地で渡す形（…Addr）は、sliceでない記憶（mmapの領域・リースの領域）を指す呼び手のため。
+//
+// 下の定数は、コンパイラがランタイムを組むときにもこのファイルから名前で読む。値は整数の字面で書く（式や他の定数の参照はコンパイラが読めない）。
+
+@intrinsic("syscall")
+func sysCall(nr int, a int, b int, c int, d int, e int, f int) int
+
+@intrinsic("addr")
+func sysAddr(b []byte) int
+
+@intrinsic("addrn")
+func sysAddrN(b []int) int
+
+// syscallの番号（x86_64 — arch/x86/entry/syscalls/syscall_64.tbl）
+const SYS_READ = 0
+const SYS_WRITE = 1
+const SYS_OPEN = 2
+const SYS_CLOSE = 3
+const SYS_STAT = 4
+const SYS_FSTAT = 5
+const SYS_POLL = 7
+const SYS_LSEEK = 8
+const SYS_MMAP = 9
+const SYS_MPROTECT = 10
+const SYS_MUNMAP = 11
+const SYS_RT_SIGACTION = 13
+const SYS_RT_SIGPROCMASK = 14
+const SYS_IOCTL = 16
+const SYS_PREAD64 = 17
+const SYS_SCHED_YIELD = 24
+const SYS_MINCORE = 27
+const SYS_MADVISE = 28
+const SYS_DUP2 = 33
+const SYS_NANOSLEEP = 35
+const SYS_SETITIMER = 38
+const SYS_GETPID = 39
+const SYS_SOCKET = 41
+const SYS_CONNECT = 42
+const SYS_SENDTO = 44
+const SYS_RECVFROM = 45
+const SYS_SHUTDOWN = 48
+const SYS_BIND = 49
+const SYS_LISTEN = 50
+const SYS_GETSOCKNAME = 51
+const SYS_GETPEERNAME = 52
+const SYS_SOCKETPAIR = 53
+const SYS_SETSOCKOPT = 54
+const SYS_GETSOCKOPT = 55
+const SYS_FORK = 57
+const SYS_EXECVE = 59
+const SYS_WAIT4 = 61
+const SYS_KILL = 62
+const SYS_FCNTL = 72
+const SYS_FTRUNCATE = 77
+const SYS_RENAME = 82
+const SYS_MKDIR = 83
+const SYS_RMDIR = 84
+const SYS_UNLINK = 87
+const SYS_CHMOD = 90
+const SYS_SIGALTSTACK = 131
+const SYS_PRCTL = 157
+const SYS_ARCH_PRCTL = 158
+const SYS_GETTID = 186
+const SYS_FUTEX = 202
+const SYS_SCHED_SETAFFINITY = 203
+const SYS_SCHED_GETAFFINITY = 204
+const SYS_GETDENTS64 = 217
+const SYS_CLOCK_GETTIME = 228
+const SYS_EXIT_GROUP = 231
+const SYS_EPOLL_WAIT = 232
+const SYS_EPOLL_CTL = 233
+const SYS_TGKILL = 234
+const SYS_OPENAT = 257
+const SYS_UNLINKAT = 263
+const SYS_TIMERFD_CREATE = 283
+const SYS_TIMERFD_SETTIME = 286
+const SYS_ACCEPT4 = 288
+const SYS_EVENTFD2 = 290
+const SYS_EPOLL_CREATE1 = 291
+const SYS_PRLIMIT64 = 302
+const SYS_SCHED_SETATTR = 314
+const SYS_GETRANDOM = 318
+const SYS_PWRITEV2 = 328
+const SYS_STATX = 332
+const SYS_IO_URING_SETUP = 425
+const SYS_IO_URING_ENTER = 426
+const SYS_IO_URING_REGISTER = 427
+const SYS_OPENAT2 = 437
+
+// errno
+const EINTR = 4
+const EAGAIN = 11
+const ENOENT = 2
+const EINVAL = 22
+const ENOSYS = 38
+const EINPROGRESS = 115
+const ECONNRESET = 104
+
+// openの旗とモード
+const O_RDONLY = 0
+const O_WRONLY = 1
+const O_CREAT = 64
+const O_TRUNC = 512
+const O_APPEND = 1024
+const O_NONBLOCK = 2048
+const O_DIRECTORY = 65536
+const O_CLOEXEC = 524288
+const O_PATH = 2097152
+
+// *at の旗
+const AT_FDCWD = -100
+const AT_REMOVEDIR = 512
+const AT_EMPTY_PATH = 4096
+
+// statx の mask（STATX_BASIC_STATS）と、結果の記録の大きさ（バイト）
+const STATX_BASIC_STATS = 2047
+const STATX_SIZE = 256
+
+// mmap
+const PROT_READ = 1
+const PROT_WRITE = 2
+const MAP_PRIVATE = 2
+const MAP_ANONYMOUS = 32
+const MAP_NORESERVE = 16384
+
+// ソケット
+const AF_UNIX = 1
+const AF_INET = 2
+const AF_INET6 = 10
+const SOCK_STREAM = 1
+const SOCK_DGRAM = 2
+const SOCK_NONBLOCK = 2048
+const SOCK_CLOEXEC = 524288
+const SOL_SOCKET = 1
+const SO_REUSEADDR = 2
+const SO_ERROR = 4
+const SO_REUSEPORT = 15
+const IPPROTO_TCP = 6
+const IPPROTO_IPV6 = 41
+const TCP_NODELAY = 1
+const IPV6_V6ONLY = 26
+const MSG_PEEK = 2
+const MSG_DONTWAIT = 64
+const MSG_NOSIGNAL = 16384
+const SHUT_RD = 0
+const SHUT_WR = 1
+const SHUT_RDWR = 2
+const SIOCGIFINDEX = 35123
+
+// fcntl
+const F_DUPFD_CLOEXEC = 1030
+
+// 時計とタイマー
+const CLOCK_REALTIME = 0
+const CLOCK_MONOTONIC = 1
+const ITIMER_REAL = 0
+const ITIMER_PROF = 2
+
+// getrandom
+const GRND_NONBLOCK = 1
+const GRND_RANDOM = 2
+const GRND_INSECURE = 4
+
+// ファイル
+
+@effects(io)
+func Close(fd int) int {
+    return sysCall(SYS_CLOSE, fd, 0, 0, 0, 0, 0)
+}
+
+@effects(io)
+func Write(fd int, b []byte) int {
+    return sysCall(SYS_WRITE, fd, sysAddr(b), len(b), 0, 0, 0)
+}
+
+// fdのoffバイト目から b[at:] へ読む（fdの位置を動かさない）。atは読み直しで続きを埋めるため（mutの実引数は部分のsliceにできない）
+@effects(io)
+func PRead(fd int, b mut []byte, at int, off int) int {
+    return sysCall(SYS_PREAD64, fd, sysAddr(b) + at, len(b) - at, off, 0, 0)
+}
+
+// 番地addrからnバイトの記憶へ読む PRead
+@effects(io)
+func PReadAddr(fd int, addr int, n int, off int) int {
+    return sysCall(SYS_PREAD64, fd, addr, n, off, 0, 0)
+}
+
+// pathは終端のNULを含む。作業ディレクトリからの openat
+@effects(io)
+func Open(path []byte, flags int, mode int) int {
+    return sysCall(SYS_OPENAT, AT_FDCWD, sysAddr(path), flags, mode, 0, 0)
+}
+
+@effects(io)
+func OpenAt(dir int, path []byte, flags int, mode int) int {
+    return sysCall(SYS_OPENAT, dir, sysAddr(path), flags, mode, 0, 0)
+}
+
+// howは struct open_how の24バイト
+@effects(io)
+func OpenAt2(dir int, path []byte, how []byte) int {
+    return sysCall(SYS_OPENAT2, dir, sysAddr(path), sysAddr(how), len(how), 0, 0)
+}
+
+// fd自身の statx（STATX_BASIC_STATS）。bufは STATX_SIZE バイト以上で、struct statx の形で埋まる
+@effects(io)
+func Stat(fd int, buf mut []byte) int {
+    empty := []byte{0}
+    return sysCall(SYS_STATX, fd, sysAddr(empty), AT_EMPTY_PATH, STATX_BASIC_STATS, sysAddr(buf), 0)
+}
+
+// 番地pathのNUL終端のパスの statx。bufは STATX_SIZE / 8 語以上
+@effects(io)
+func StatxAddr(dir int, path int, flags int, mask int, buf mut []int) int {
+    return sysCall(SYS_STATX, dir, path, flags, mask, sysAddrN(buf), 0)
+}
+
+@effects(io)
+func Unlink(path []byte) int {
+    return sysCall(SYS_UNLINKAT, AT_FDCWD, sysAddr(path), 0, 0, 0, 0)
+}
+
+@effects(io)
+func Rmdir(path []byte) int {
+    return sysCall(SYS_UNLINKAT, AT_FDCWD, sysAddr(path), AT_REMOVEDIR, 0, 0, 0)
+}
+
+// 名前のない記憶の割り当て（結果は番地）
+@effects(io)
+func Mmap(size int, prot int, flags int) int {
+    return sysCall(SYS_MMAP, 0, size, prot, flags, -1, 0)
+}
+
+@effects(io)
+func Munmap(addr int, size int) int {
+    return sysCall(SYS_MUNMAP, addr, size, 0, 0, 0, 0)
+}
+
+// ソケット
+
+@effects(io)
+func Socket(domain int, typ int, proto int) int {
+    return sysCall(SYS_SOCKET, domain, typ, proto, 0, 0, 0)
+}
+
+// vは値の4バイト
+@effects(io)
+func SetSockOpt(fd int, level int, name int, v []byte) int {
+    return sysCall(SYS_SETSOCKOPT, fd, level, name, sysAddr(v), len(v), 0)
+}
+
+// lnは長さの4バイト（入るときはvの大きさ・出るときは書いた大きさ）
+@effects(io)
+func GetSockOpt(fd int, level int, name int, v mut []byte, ln mut []byte) int {
+    return sysCall(SYS_GETSOCKOPT, fd, level, name, sysAddr(v), sysAddr(ln), 0)
+}
+
+// saは sockaddr
+@effects(io)
+func Bind(fd int, sa []byte) int {
+    return sysCall(SYS_BIND, fd, sysAddr(sa), len(sa), 0, 0, 0)
+}
+
+@effects(io)
+func Listen(fd int, backlog int) int {
+    return sysCall(SYS_LISTEN, fd, backlog, 0, 0, 0, 0)
+}
+
+@effects(io)
+func GetSockName(fd int, sa mut []byte, ln mut []byte) int {
+    return sysCall(SYS_GETSOCKNAME, fd, sysAddr(sa), sysAddr(ln), 0, 0, 0)
+}
+
+@effects(io)
+func Connect(fd int, sa []byte) int {
+    return sysCall(SYS_CONNECT, fd, sysAddr(sa), len(sa), 0, 0, 0)
+}
+
+// 宛先なしの sendto
+@effects(io)
+func Send(fd int, b []byte, flags int) int {
+    return sysCall(SYS_SENDTO, fd, sysAddr(b), len(b), flags, 0, 0)
+}
+
+// 送り元を受けない recvfrom
+@effects(io)
+func Recv(fd int, b mut []byte, flags int) int {
+    return sysCall(SYS_RECVFROM, fd, sysAddr(b), len(b), flags, 0, 0)
+}
+
+// 宛先toへの sendto
+@effects(io)
+func SendTo(fd int, b []byte, flags int, to []byte) int {
+    return sysCall(SYS_SENDTO, fd, sysAddr(b), len(b), flags, sysAddr(to), len(to))
+}
+
+// 送り元をfromへ受ける recvfrom（lnは長さの4バイト — 入るときはfromの大きさ・出るときは書いた大きさ）
+@effects(io)
+func RecvFrom(fd int, b mut []byte, flags int, from mut []byte, ln mut []byte) int {
+    return sysCall(SYS_RECVFROM, fd, sysAddr(b), len(b), flags, sysAddr(from), sysAddr(ln))
+}
+
+@effects(io)
+func Shutdown(fd int, how int) int {
+    return sysCall(SYS_SHUTDOWN, fd, how, 0, 0, 0, 0)
+}
+
+// svは2つのfd（4バイトずつ）の8バイト
+@effects(io)
+func SocketPair(domain int, typ int, proto int, sv mut []byte) int {
+    return sysCall(SYS_SOCKETPAIR, domain, typ, proto, sysAddr(sv), 0, 0)
+}
+
+@effects(io)
+func Ioctl(fd int, req int, arg mut []byte) int {
+    return sysCall(SYS_IOCTL, fd, req, sysAddr(arg), 0, 0, 0)
+}
+
+// 整数を引数に取る fcntl
+@effects(io)
+func Fcntl(fd int, cmd int, arg int) int {
+    return sysCall(SYS_FCNTL, fd, cmd, arg, 0, 0, 0)
+}
+
+// 時計・乱数・プロセス
+
+// tvは struct itimerval の32バイト（前の値は受けない）
+@effects(io)
+func SetITimer(which int, tv []byte) int {
+    return sysCall(SYS_SETITIMER, which, sysAddr(tv), 0, 0, 0, 0)
+}
+
+// tsは struct timespec の16バイト
+@effects(io)
+func ClockGetTime(clk int, ts mut []byte) int {
+    return sysCall(SYS_CLOCK_GETTIME, clk, sysAddr(ts), 0, 0, 0, 0)
+}
+
+// b[at:] を乱数で埋める
+@effects(io)
+func GetRandom(b mut []byte, at int, flags int) int {
+    return sysCall(SYS_GETRANDOM, sysAddr(b) + at, len(b) - at, flags, 0, 0, 0)
+}
+
+@effects(io)
+func ExitGroup(code int) {
+    _ = sysCall(SYS_EXIT_GROUP, code, 0, 0, 0, 0, 0)
+}

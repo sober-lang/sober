@@ -1,0 +1,28 @@
+@@full	ec87e2df4e88668f	14530	552070
+@head	3ff37e1673991a86	0	441
+const h2dqDirS	942681265ccf77a8	1	66
+const h2dqDirT	f47afe58cb9a0876	1	66
+func TestH2DirectMidWait	d0dff045f597b9e0	119	3827
+func TestH2DirectPanic	5fd01a2ca364ee79	203	6505
+func TestH2DirectSameStatic	6b10b265e0c54b61	74	2442
+func TestH2DirectSameStream	75fd9a1b6540c2d9	117	3685
+func TestH2DirectSmallWindow	90182f39c3ff4304	77	2474
+func h2dqAt	14fe970cdf1acc4d	49	1647
+func h2dqBytes	554dfb67d9492524	72	2457
+func h2dqClient	ec4a8d260d523f14	520	17288
+func h2dqConn	4a16973a803da121	13	527
+func h2dqCopy	f9d5108cf5c4062a	25	1014
+func h2dqEnd	cb920268886af63a	64	2077
+func h2dqEndAt	c748ab62022a1ce1	48	1581
+func h2dqKinds	7c72a22183138645	74	2490
+func h2dqNoDiff	573006857a10bd29	8	357
+func h2dqPat	cf300e107b4c9e4f	32	1114
+func h2dqReq	02bb0149bbf9dce3	121	4184
+func h2dqRoute	69084f78f40ad21b	418	14199
+func h2dqRun	25174e77b94fb67d	160	5398
+func h2dqSame	867f581f54643415	204	6664
+func h2dqSameInts	e70049472d48e70a	40	1363
+func h2dqServe	087852341dfcb1f2	27	957
+func h2dqSetup	8e005cd18f245c69	66	2189
+func h2dqWait	0b13f839f869f55d	10	459
+type h2dqLog	f2694db47d04c0c5	3	150

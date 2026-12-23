@@ -151,7 +151,7 @@ def typecheck (Δ : Defs) (Ξ : ChanTy) (Ψ : StoreTy) (f : Nat) : Nat → Nat �
       | none => none
   | b, d, Γ, Λ, .copyTo k t e =>
       match typecheck Δ Ξ Ψ f b d Γ Λ e with
-      | some tE => if decide (k < d) && Ty.jumpRel b k tE t && t.regionsBelow (k + 1) && t.chanFree then some t else none
+      | some tE => if decide (k < d) && Ty.jumpRel b k tE t && t.regionsBelow (k + 1) && t.argFree then some t else none
       | none => none
   | _, 0, _, _, .alloc _ _ => none
   | b, d + 1, Γ, Λ, .alloc m e =>
@@ -164,7 +164,7 @@ def typecheck (Δ : Defs) (Ξ : ChanTy) (Ψ : StoreTy) (f : Nat) : Nat → Nat �
   | b, d, Γ, Λ, .allocAt m r e =>
       match typecheck Δ Ξ Ψ f b d Γ Λ e with
       | some t =>
-          if t.regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) && (m || t.mutFree) && t.chanFree then
+          if t.regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) && (m || t.mutFree) && t.argFree then
             some (.ref m r t)
           else none
       | none => none
@@ -194,12 +194,12 @@ def typecheck (Δ : Defs) (Ξ : ChanTy) (Ψ : StoreTy) (f : Nat) : Nat → Nat �
   | b, d, _, _, .strlit _ r =>
       if decide (b ≤ r) && decide (r < d) then some (.slice false r .byte) else none
   | b, d, _, _, .mksliceAt m t r =>
-      if t.regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) && (m || t.mutFree) && t.chanFree then
+      if t.regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) && (m || t.mutFree) && t.argFree then
         some (.slice m r t)
       else none
   | b, d, _, _, .mkmapAt m (.prod k (.opt t)) r =>
       if k.keyOk && (Ty.prod k (.opt t)).regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) &&
-          (m || (Ty.prod k (.opt t)).mutFree) && (Ty.prod k (.opt t)).chanFree then
+          (m || (Ty.prod k (.opt t)).mutFree) && (Ty.prod k (.opt t)).argFree then
         some (.map m r (.prod k (.opt t)))
       else none
   | _, _, _, _, .mkmapAt _ _ _ => none
@@ -340,7 +340,7 @@ def typecheck (Δ : Defs) (Ξ : ChanTy) (Ψ : StoreTy) (f : Nat) : Nat → Nat �
   | b, d, Γ, Λ, .recv c =>
       match typecheck Δ Ξ Ψ f b d Γ Λ c with
       | some (.chan _ t) => some t
-      | some (.own .rx _ t) => if t.mutFree && t.chanFree then some (.opt (t.relocR (d - 1))) else none
+      | some (.own .rx _ t) => if t.mutFree && t.payFree then some (.opt (t.relocD (d - 1))) else none
       | _ => none
   | b, d, Γ, Λ, .close c =>
       match typecheck Δ Ξ Ψ f b d Γ Λ c with
@@ -377,7 +377,7 @@ def typecheck (Δ : Defs) (Ξ : ChanTy) (Ψ : StoreTy) (f : Nat) : Nat → Nat �
           | _ => none
       | _, _ => none
   | b, d, _, _, .newch r cap t =>
-      if decide (b ≤ r) && decide (r < d) && decide (1 ≤ cap) && t.mutFree && t.chanFree && t.regionsBelow d then
+      if decide (b ≤ r) && decide (r < d) && decide (1 ≤ cap) && t.mutFree && t.payFree && t.regionsBelow d && t.homesBelow (r + 1) then
         some (.prod (.own .tx r t) (.own .rx r t))
       else none
   | _, _, _, _, .epV _ _ _ _ => none
@@ -395,12 +395,12 @@ def typecheck (Δ : Defs) (Ξ : ChanTy) (Ψ : StoreTy) (f : Nat) : Nat → Nat �
   | b, d, Γ, Λ, .dnew r i t =>
       match typecheck Δ Ξ Ψ f b d Γ Λ i with
       | some te =>
-          if decide (b ≤ r) && decide (r < d) && Ty.payOk te t then some (.dom r t) else none
+          if decide (b ≤ r) && decide (r < d) && Ty.payOk te t && t.homesBelow (r + 1) then some (.dom r t) else none
       | none => none
   | _, _, _, _, .domV _ _ _ => none
   | b, d, Γ, Λ, .denter t e =>
       match typecheck Δ Ξ Ψ f b d Γ Λ e with
-      | some (.dom _ t') => if decide (t' = t) && decide (b < d) && t.mutFree && t.chanFree then some (t.relocR (d - 1)) else none
+      | some (.dom _ t') => if decide (t' = t) && decide (b < d) && t.mutFree && t.payFree then some (t.relocD (d - 1)) else none
       | _ => none
   | b, d, Γ, Λ, .dexit e v =>
       match typecheck Δ Ξ Ψ f b d Γ Λ e, typecheck Δ Ξ Ψ f b d Γ Λ v with
@@ -926,7 +926,7 @@ theorem typecheck_sound {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f : Nat} :
     split at h <;> try cases h
     rename_i hcond
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-    exact .dnewE hcond.1.1 hcond.1.2 (ih ‹_›) hcond.2
+    exact .dnewE hcond.1.1.1 hcond.1.1.2 (ih ‹_›) hcond.1.2 hcond.2
   | domV _ _ _ => intro _ _ _ _ _ h; simp [typecheck] at h
   | denter t e ih =>
     intro b d Γ Λ τ h
@@ -968,7 +968,7 @@ theorem typecheck_sound {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f : Nat} :
     split at h <;> try cases h
     rename_i hcond
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-    exact .newch hcond.1.1.1.1.1 hcond.1.1.1.1.2 hcond.1.1.1.2 hcond.1.1.2 hcond.1.2 hcond.2
+    exact .newch hcond.1.1.1.1.1.1 hcond.1.1.1.1.1.2 hcond.1.1.1.1.2 hcond.1.1.1.2 hcond.1.1.2 hcond.1.2 hcond.2
   | epV p k b r => intro _ _ _ _ _ h; simp [typecheck] at h
   | join t₀ h ih =>
     intro b d Γ Λ t hh
@@ -1327,16 +1327,16 @@ theorem typecheck_complete {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f : Nat} :
     intro hs
     simp only [Expr.src] at hs
     simp [typecheck, ih hs, Ty.foldOk, hok]
-  | newch h1 h2 h3 h4 h5 h6 =>
+  | newch h1 h2 h3 h4 h5 h6 h7 =>
     intro _
-    simp only [typecheck, h1, h2, h3, h4, h5, h6, decide_true, Bool.and_self, if_true]
-  | epTx _ _ _ => intro hs; simp [Expr.src] at hs
-  | epRx _ _ _ => intro hs; simp [Expr.src] at hs
-  | dnewE h1 h2 h3 hp ih =>
+    simp only [typecheck, h1, h2, h3, h4, h5, h6, h7, decide_true, Bool.and_self, if_true]
+  | epTx _ _ _ _ => intro hs; simp [Expr.src] at hs
+  | epRx _ _ _ _ => intro hs; simp [Expr.src] at hs
+  | dnewE h1 h2 h3 hp hh ih =>
     intro hs
     simp only [Expr.src] at hs
-    simp [typecheck, ih hs, h1, h2, hp]
-  | domVT _ _ _ => intro hs; simp [Expr.src] at hs
+    simp [typecheck, ih hs, h1, h2, hp, hh]
+  | domVT _ _ _ _ => intro hs; simp [Expr.src] at hs
   | denterE h hbd hm hc ih =>
     intro hs
     simp only [Expr.src] at hs

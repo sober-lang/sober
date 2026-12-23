@@ -1,0 +1,6 @@
+dvm3 @main.leafN b0 %14 dest sz=64 512 0 0 8
+dvm3 @main.swap b0 %10 anchor sz=8 8 8 0 1
+dvm3 @main.swap b0 %17 anchor sz=16 16 0 0 1
+dvm3 fn @main.leafN 512 0 0 8
+dvm3 fn @main.swap 24 8 0 2
+dvm3-total 536 10 8 1 0 0 0 0 528 9 0

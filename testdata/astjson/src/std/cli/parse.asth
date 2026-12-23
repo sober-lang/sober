@@ -1,11 +1,11 @@
-@@full	4fc049c753ad1be8	16154	552734
+@@full	8b62b46b804a5f7e	16367	551740
 @head	0a80483524dbd94f	0	201
 const kBool	a3fb40508228a057	1	45
 const kChoice	0be1f1e8b290d725	1	47
 const kInt	a747688c4ec3be8e	1	44
 const kList	c1faf960bb0d7f9d	1	45
 const kStr	5cae8ddb1a21c639	1	44
-func Parse	a60e56e7fb10c62b	188	6230
+func Parse	978bc172e6738226	34	1170
 func addSpell	228895551981d29d	25	999
 func bare	44e5954467574034	6	413
 func boolNames	8923ea2b7d02054e	22	864
@@ -25,7 +25,7 @@ func flagLike	61b0163b441b7c7a	12	494
 func has	2b647f7034f06c89	17	675
 func hasGroup	5890037487a43a1f	33	1220
 func hasInt	94ccfa6e55e02d96	17	672
-func helpCmd	4e546a37f97b0d77	66	2338
+func helpCmd	ee9115f0797f8f81	62	2220
 func hit	3319d63c5b3f4bb0	40	1433
 func intNames	41745743577c9bd9	22	862
 func intOf	3005cafc2f4b4f7d	68	2222
@@ -34,9 +34,10 @@ func join2	8795a9549183f547	17	653
 func listNames	bff983de275ffead	22	864
 func manyIndex	953bf41537c6342d	26	910
 func nextWords	87310539bf74e930	67	2379
-func parseCmd	da2b82ea4c3b2323	1008	34219
+func parseCmd	ff958e40395f4040	1008	34235
 func posNames	3b99bcd356ea80ae	22	865
 func reserved	739f87097f06f3fd	36	1251
 func spell	ff98894f16c3174f	20	708
 func spellings	2cb29cf75acf5f14	110	3639
 func strNames	66af6f8a60bd740f	22	862
+func walk	416e58e5b9126281	195	6347

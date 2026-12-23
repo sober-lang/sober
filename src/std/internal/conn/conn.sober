@@ -32,7 +32,7 @@ func sysErrno() int
 @intrinsic("net_peek")
 func sysNetPeek(op int, fd int, a int, b int) int
 
-// 台帳の1ワード（std/taskのledgerWordと同じ組み込み。Serveが読むのはワード22 = ワーカーごとの作業の分）
+// 台帳の1ワード（std/taskのledgerWordと同じ組み込み。番号の意味はlower/admit.soberのbuildLedger）
 @intrinsic("par_ledger")
 func ledgerWord(k int) int
 
@@ -51,6 +51,9 @@ func Again(r int, fd int, ev int) int {
     w := sysWaitFd(fd, ev)
     return if w < 0 { w } else { 0 }
 }
+
+// 受けの待ちと読みの結果のうち、Serveが止まり始めた知らせ（rtの STOP_CODE — lower/stopsig.sober）。印を付けた接続（net_op 43）が要求を待つ間に1回だけ届く
+const Halted = -133
 
 // 接続（公開の名前はstd/netの別名net.Conn。同一性の型 — net.Listener と同じ規則。net.Accept / net.Dial / net.Serve・tls.Serve の k の仮引数としてだけ生まれる）。
 // 組めるのはこのpackageだけ（Serveと、Give）（封connSealはこのpackageの非公開の型 — 利用者はstd/internalをimportできない）。
@@ -156,18 +159,26 @@ func BoundAddr(fd int) []byte {
 
 // net.Serveの本体（lfd = net.Listenのlistener。意味と既定はnet.Serveの注記）。ServeSecと同じ形（片方を直したらもう片方も）
 @errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
-func Serve(lfd int, h func(Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?) error? {
+func Serve(lfd int, h func(Conn) error?, budget int?, conns int?, reject string?, region int?, backlog int?, stop (func())?, drain int?) error? {
     b := if budget != nil { budget } else { 64 * task.KB }
     rj := if reject != nil { bytes(reject) } else { []byte{} }
     rg := slotBytes(regionArg(region))
     bl := backlogArg(backlog)
     pl := servePlan(lfd, b, conns)
-    pool := task.ServePool(pl.cap, pl.n, pl.parent)
+    pool := task.ServePool(pl.cap, pl.n, pl.parent, pl.margin)
+    dr := drainArg(drain)
+    if task.ServeBegin(pool, dr) != 0 {
+        return servedNone(pl.all)
+    }
+    mut ended := 0
+    // stop の関数が死んだか（1）
+    mut sd := 0
     // 終わりの理由（負のerrno）は外のmutで運ぶ — ループのtaskの死は無い（接続の死はループのscopeが吸収する）
     mut code := 0
     _, _ = task.Run((s task.Scope) => {
         // ループは全部spawn（wait: true — 縮退してその場で回ると後のループが生まれず、足したlistenerに振られた接続が残る。serveOnの呼び出し点を1つに — 2つにするとhごと接続のtaskの本体が呼び出し点ごとに特殊化されて2本になる）
         mut hs := mut []task.Handle[int]{}
+        mut hp := mut []task.Handle[int]{}
         mut i := 0
         while i < len(pl.all) {
             fd := pl.all[i]
@@ -177,6 +188,9 @@ func Serve(lfd int, h func(Conn) error?, budget int?, conns int?, reject string?
             hs = append(hs, task.Spawn(s, () => serveOn(fd, own, pl.all, h, pool, b, rj, rg, pl.bk), budget: loopBudget))
             i += 1
         }
+        if stop != nil {
+            hp = append(hp, task.Spawn(s, () => stopTask(stop, pool, pl.all, dr), budget: loopBudget))
+        }
         // JoinでなくTry（ループは死なない — Join の死の文面の枝を rt.panic に足さない）
         mut j := 0
         while j < len(hs) {
@@ -188,26 +202,44 @@ func Serve(lfd int, h func(Conn) error?, budget int?, conns int?, reject string?
             code = loopCode(code, c)
             j += 1
         }
+        // 接続は全部終わった。既定の段階の最後のServeならここでプロセスが終わる。listenerの失敗か期限で終わったなら、stopの待ちを切る
+        ended = task.ServeEnd(pool)
+        if stop != nil {
+            _ = sysNetOp(42, 0, 0, 0)
+            sd = switch task.Try(hp[0]) {
+            case task.Ok{v}: v
+            case task.Failed{}: 0
+            case task.Died{}: 0
+            }
+        }
         0
     }, wait: true, backlog: bl)
-    return WaitErr(code)
+    return served(ended, sd, code)
 }
 
 // tls.Serveの本体: 接続ごとに open（握手。nilなら失敗 — hを呼ばずに閉じ、Ledgerのfailに数える）→ TLSの状態を持つConnでh → hが返ったらshut（close_notify）。
 // hが死んだらshutは呼ばない。open・shutは値の呼び出しの1つだけを本体に置く形で渡す（握手の局所を接続の本体の枠に載せない）。Serveと同じ形（片方を直したらもう片方も）
 @errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
-func ServeSec(lfd int, h func(Conn) error?, open func(c Conn) internal.sec.State?, shut func(fd int, s internal.sec.State), budget int?, conns int?, reject string?, region int?, backlog int?) error? {
+func ServeSec(lfd int, h func(Conn) error?, open func(c Conn) internal.sec.State?, shut func(fd int, s internal.sec.State), budget int?, conns int?, reject string?, region int?, backlog int?, stop (func())?, drain int?) error? {
     b := if budget != nil { budget } else { 64 * task.KB }
     rj := if reject != nil { bytes(reject) } else { []byte{} }
     rg := slotBytes(regionArg(region))
     bl := backlogArg(backlog)
     pl := servePlan(lfd, b, conns)
-    pool := task.ServePool(pl.cap, pl.n, pl.parent)
+    pool := task.ServePool(pl.cap, pl.n, pl.parent, pl.margin)
+    dr := drainArg(drain)
+    if task.ServeBegin(pool, dr) != 0 {
+        return servedNone(pl.all)
+    }
+    mut ended := 0
+    // stop の関数が死んだか（1）
+    mut sd := 0
     // 終わりの理由（負のerrno）は外のmutで運ぶ — ループのtaskの死は無い（接続の死はループのscopeが吸収する）
     mut code := 0
     _, _ = task.Run((s task.Scope) => {
         // ループは全部spawn（wait: true — 縮退してその場で回ると後のループが生まれず、足したlistenerに振られた接続が残る。serveOnSecの呼び出し点を1つに — 2つにするとhごと接続のtaskの本体が呼び出し点ごとに特殊化されて2本になる）
         mut hs := mut []task.Handle[int]{}
+        mut hp := mut []task.Handle[int]{}
         mut i := 0
         while i < len(pl.all) {
             fd := pl.all[i]
@@ -217,6 +249,9 @@ func ServeSec(lfd int, h func(Conn) error?, open func(c Conn) internal.sec.State
             hs = append(hs, task.Spawn(s, () => serveOnSec(fd, own, pl.all, h, pool, b, rj, rg, pl.bk, open, shut), budget: loopBudget))
             i += 1
         }
+        if stop != nil {
+            hp = append(hp, task.Spawn(s, () => stopTask(stop, pool, pl.all, dr), budget: loopBudget))
+        }
         // JoinでなくTry（ループは死なない — Join の死の文面の枝を rt.panic に足さない）
         mut j := 0
         while j < len(hs) {
@@ -228,9 +263,19 @@ func ServeSec(lfd int, h func(Conn) error?, open func(c Conn) internal.sec.State
             code = loopCode(code, c)
             j += 1
         }
+        // 接続は全部終わった。既定の段階の最後のServeならここでプロセスが終わる。listenerの失敗か期限で終わったなら、stopの待ちを切る
+        ended = task.ServeEnd(pool)
+        if stop != nil {
+            _ = sysNetOp(42, 0, 0, 0)
+            sd = switch task.Try(hp[0]) {
+            case task.Ok{v}: v
+            case task.Failed{}: 0
+            case task.Died{}: 0
+            }
+        }
         0
     }, wait: true, backlog: bl)
-    return WaitErr(code)
+    return served(ended, sd, code)
 }
 
 // ServeとServeSecの共通の準備: ワーカーごとのlistenerを足し、待ち行列とランタイムの列の大きさを置き直し、入場のプールの天井を計算する。
@@ -255,40 +300,65 @@ func servePlan(lfd int, b int, conns int?) servePlanOf {
     }
     all := freeze(fs)
     // net.Waiting の登録簿へ（外すのは serveOn / serveOnSec の終わり）
-    for f <- all {
-        _ = sysNetOp(21, f, sb, 0)
-    }
+    lsnAdd(all, sb)
     loopsCheck()
     // listener ごとの待ち行列とランタイムの列の大きさ B を箱から導き（boxSplit — L はこのプロセスの Serve の全部の listener）、
     // 全部の listener の backlog とランタイムの列の上限を B に置き直す（Linux は listen の呼び直しで backlog を変える）。
     // 入場は本数でなくバイトの天井で決まる: conns: があれば (budget + 固定費) × conns・無ければ箱の使える量から待ち行列とランタイムの列の分を引いた量
     // （本数の天井は conns: を書いたときだけ）
-    ab := boxSplit(boxAvail(), kernelConn(), b + task.Fixed(), lsnCount(), somaxconn())
-    mut li := 0
-    mut lf := sysNetPeek(23, 0, 0, 0)
-    while lf >= 0 {
-        _ = internal.sys.Listen(lf, ab[1])
-        // ランタイムの列の上限 = B（列と待ち行列を合わせて listener ごとに 2·B + 1 — multishot ACCEPT が一斉の到着を全部列へ移さない）
-        _ = sysNetOp(28, lf, ab[1], 0)
-        li += 1
-        lf = sysNetPeek(23, li, 0, 0)
-    }
+    sm := somaxconn()
+    lc, bk := backlogPlace((n) => boxSplit(boxAvail(), kernelConn(), b + task.Fixed(), n, sm)[1])
     // Serve の全部の親の節（本数の天井なし — Serve が複数でも根の天井を1つの箱として見る）
     pw := sysNetOp(29, 0, 0, 0)
-    lc := lsnCount()
-    qb := (3 * lc * (ab[1] + 1) + lc) * kernelConn()
+    qb := (3 * lc * (bk + 1) + lc) * kernelConn()
     room := boxAvail() - qb
     // conns: があれば、接続の分と、接続ごとに子1本分（進行の保証 — 上の注記）
     pb := if conns != nil { (b + task.Fixed()) * conns * 2 } else if room > b + task.Fixed() { room } else { b + task.Fixed() }
-    // 天井の余白（ワーカー数 × ワーカーごとの作業の分）: ワーカーで走っているtaskが予約を越えて借りる分。入場は本数かバイトの天井（pb）で決まり、余白は借りだけに使われる
-    return servePlanOf{all: all, bk: ab[1], cap: pb + nw * ledgerWord(22), n: if conns != nil { conns } else { 0 }, parent: if pw < 0 { 0 } else { pw }}
+    // 天井の余白（ワーカー数 × ワーカーごとの作業の分）: ワーカーで走っているtaskが予約を越えて借りる分。入場は本数かバイトの天井（pb）で決まり、
+    // 余白は借りだけに使われる（入場は pb まで — ServePool の margin）
+    mg := nw * ledgerWord(22)
+    return servePlanOf{all: all, bk: bk, cap: pb + mg, margin: mg, n: if conns != nil { conns } else { 0 }, parent: if pw < 0 { 0 } else { pw }}
 }
 
-// servePlanの結果（all = ワーカーごとのlistener・bk = listenerのbacklog・cap / n / parent = 入場のプールの天井・本数の天井・親の節）
+// 全部のlistenerの待ち行列とランタイムの列の大きさを size(listenerの数) に置き直し、(数えた本数, 置いた大きさ) を返す。
+// 置いている間に別のServeが登録を終えたら、新しい本数で置き直す（並んで始まるServeが、古い本数の大きさを後から書いて終わらないように）
+func backlogPlace(size func(n int) int) (int, int) {
+    mut n := lsnCount()
+    mut bk := 0
+    mut settled := false
+    while !settled {
+        bk = size(n)
+        mut i := 0
+        mut fd := sysNetPeek(23, 0, 0, 0)
+        while fd >= 0 {
+            _ = internal.sys.Listen(fd, bk)
+            // ランタイムの列の上限 = B（列と待ち行列を合わせて listener ごとに 2·B + 1 — multishot ACCEPT が一斉の到着を全部列へ移さない）
+            _ = sysNetOp(28, fd, bk, 0)
+            i += 1
+            fd = sysNetPeek(23, i, 0, 0)
+        }
+        now := lsnCount()
+        settled = now == n
+        n = now
+    }
+    return n, bk
+}
+
+// 1つのServeのlistenerを全部登録する。ループの本数（lsnCount）には、最後の1本でまとめて足す（並んで始まる別のServeに、途中の本数を見せない）
+func lsnAdd(all []int, sb int) {
+    mut i := 0
+    while i < len(all) {
+        _ = sysNetOp(21, all[i], sb, if i == len(all) - 1 { len(all) } else { 0 })
+        i += 1
+    }
+}
+
+// servePlanの結果（all = ワーカーごとのlistener・bk = listenerのbacklog・cap / n / parent = 入場のプールの天井・本数の天井・親の節・margin = 天井のうち追加の確保だけに残す量）
 type servePlanOf struct {
     all []int
     bk int
     cap int
+    margin int
     n int
     parent int
 }
@@ -314,7 +384,7 @@ const diagGap = 10 * 1000 * 1000 * 1000
 const loopBudget = 16 * task.KB
 
 // 待ち受けのループの計上の和（このプロセスの全部のServeのlistener 1本につきループ1本）が、台帳の許す量（ワード-14 = 全体の上限の1/8）を越えたら、
-// 必要な最小のメモリ制限を1行出して、終了コード102で終える。和は登録簿のlistenerの数から数えるので、複数のServeをまたぐ
+// 必要な最小のメモリ制限を1行出して、終了コード102で終える。和はlsnCountから数えるので、複数のServeをまたぐ
 // （各Serveは自分のlistenerを登録した後に数えるので、最後に登録したServeが全体を見る）
 func loopsCheck() {
     n := lsnCount()
@@ -710,13 +780,110 @@ func somaxconn() int {
     return if v < 1 { 4096 } else { v }
 }
 
-// このプロセスの Serve の全部の listener の数（net.Waiting の登録簿）
+// このプロセスの Serve の全部の listener の数（= 待ち受けのループの本数。台帳のワード-17）
 func lsnCount() int {
-    mut k := 0
-    while sysNetPeek(23, k, 0, 0) >= 0 {
-        k += 1
-    }
+    k := ledgerWord(0 - 17)
     return if k < 1 { 1 } else { k }
+}
+
+// stop: の関数がpanicで死んだ（Serveは止め始めて処理中を待ち、その後に呼び手をこのpanicで終わらせる）
+type StopDied panic{}
+
+// stop の関数が死んだ Serve を同じラベルで終える（http.server.Serve が使う）
+func DieStop() {
+    _ = panic(StopDied{})
+}
+
+// stop: の関数のtask: 返ったら（死んでも）止め始め、drの間だけ処理中を待ってから、残りの接続の待ちを切る。処理中が先に終われば、Serveがここの待ちを切る。
+// 結果 = stopが死んだか（1）
+func stopTask(stop func(), pool task.Pool, all []int, dr int) int {
+    _, e := task.Run((s task.Scope) => {
+        _ = task.Spawn(s, () => {
+            stop()
+            0
+        })
+        0
+    })
+    // 包むscopeの期限で戻ったのなら、Serveも期限で終わる（止め始めない）
+    if sysDeadline() == 0 && task.ServeHalt(pool) == 0 {
+        for f <- all {
+            _ = internal.sys.Shutdown(f, internal.sys.SHUT_RD)
+        }
+        if dr > 0 {
+            drainWait(dr)
+        }
+        _ = sysNetOp(42, 1, 0, 0)
+    }
+    return if e != nil { 1 } else { 0 }
+}
+
+// nsの間待つ（Serveが待ちを切れば早く戻る — os.Sleepの待ちは切れないので、読めるようにならないfdの待ちに期限を付ける）
+func drainWait(ns int) {
+    fd := internal.sys.EventFd()
+    if fd < 0 {
+        return
+    }
+    _, _ = task.Run((s task.Scope) => {
+        _ = sysWaitFd(fd, evIn)
+        0
+    }, deadline: ns)
+    _ = internal.sys.Close(fd)
+}
+
+// Serveの結果（ended = task.ServeEndの値・sd = stopが死んだ・code = 受け付けのループの終わりの理由）。シグナルの既定の段階では返らない
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func served(ended int, sd int, code int) error? {
+    if ended & 1 != 0 {
+        dying()
+    }
+    if ended & 2 != 0 {
+        if sd != 0 {
+            return panic(StopDied{})
+        }
+        return nil
+    }
+    return WaitErr(code)
+}
+
+// 既定の段階に入った後に始まったServe: 受け付けず、プロセスが終わるのを待つ
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other)
+func servedNone(all []int) error? {
+    mut i := 0
+    while i < len(all) {
+        _ = sysNetOp(22, all[i], 0, 0)
+        if i > 0 {
+            CloseFd(all[i])
+        }
+        i += 1
+    }
+    dying()
+    return io.Expired{}
+}
+
+// プロセスが終わるのを待つ（残りのServeが終わるか、その期限が来るまで）。囲むscopeの期限が来たら戻る
+func dying() {
+    while sysDeadline() == 0 {
+        _ = netSleep(1000)
+    }
+}
+
+// 受け付けを始める前に、範囲の外の region・backlog・drain を呼び手の panic にする（http.server.Serve が、待ち受けを開く前に使う。
+// 受け付けのループを子の task で走らせる呼び手では、ループの中の検査の panic が子の死になり、呼び手に届かない）
+func CheckArgs(region int?, backlog int?, drain int?) {
+    _ = regionArg(region)
+    _ = backlogArg(backlog)
+    _ = drainArg(drain)
+}
+
+// drain: の値（省略 = 8秒）。負は panic(arg.OutOfRange)
+func drainArg(drain int?) int {
+    if drain == nil {
+        return 8000 * task.MS
+    }
+    if drain < 0 {
+        return panic(arg.OutOfRange{name: "drain", value: drain, lo: 0, hi: 9223372036854775807})
+    }
+    return drain
 }
 
 // region: の値（省略 = 128 MiB）。1 MiB〜512 MiB（子の task の既定のスロット）の外は panic(arg.OutOfRange)

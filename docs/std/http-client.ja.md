@@ -52,18 +52,18 @@ type Response struct {
 
 レスポンス（headersの名前は小文字・url = redirectを辿った後のURL）
 
-## Dns
+## NoHost
 
 ```sober
-type Dns error
+type NoHost error
 ```
 
 名前の解決の失敗（cause = net.NoHost / net.NonASCIIHost）
 
-## Tls
+## HandshakeFailed
 
 ```sober
-type Tls error
+type HandshakeFailed error
 ```
 
 TLSの失敗（証明書のチェーンの検証・相手のalert・recordの形の誤り — causeに内側の誤り）
@@ -108,21 +108,45 @@ type Closed error
 
 相手が接続を拒んだ・レスポンスの途中で閉じた
 
-## BadUrl
+## MalformedUrl
 
 ```sober
-type BadUrl error
+type MalformedUrl error
 ```
 
-URL の形の誤り（scheme が http / https でない・userinfo・角括弧の中が IPv6 の番地でない・IPv6 の zone〔RFC 6874〕・空白や制御文字）
+渡した URL の形の誤り（scheme が http / https でない・userinfo・角括弧の中が IPv6 の番地でない・IPv6 の zone〔RFC 6874〕・空白や制御文字・ホスト名が DNS の名前の綴りでない）
 
-## BadResponse
+## MalformedRedirect
 
 ```sober
-type BadResponse error
+type MalformedRedirect error
 ```
 
-レスポンスの形の誤り（状態行・頭・chunkedの形・頭の上限64 KiB超え）
+redirect のレスポンスの Location が URL の形でない（相手のサーバの誤りで、呼び手は直せない）
+
+## CrossOrigin
+
+```sober
+type CrossOrigin error
+```
+
+Session の Send に、Session と別の origin の URL を渡した
+
+## MalformedResponse
+
+```sober
+type MalformedResponse error
+```
+
+レスポンスの形の誤り（状態行・ヘッダ・chunked の形・ヘッダの上限 64 KiB 超え）
+
+## MalformedProxyResponse
+
+```sober
+type MalformedProxyResponse error
+```
+
+proxy の CONNECT への応答の形の誤り（応答のヘッダの後ろに余分なバイトがあるときも）
 
 ## Header
 
@@ -136,14 +160,14 @@ func Header(r Response, name string) string?
 ## Request
 
 ```sober
-@errors(Dns, Tls, Timeout, TooManyRedirects, InsecureRedirect, BodyTooLarge, Closed, BadUrl, BadResponse, ProxyRefused, io.Expired)
+@errors(NoHost, HandshakeFailed, Timeout, TooManyRedirects, InsecureRedirect, BodyTooLarge, Closed, MalformedUrl, MalformedRedirect, MalformedResponse, MalformedProxyResponse, ProxyRefused, io.Expired)
 @effects(block, io, panic, nondet)
 func Request(url string, method string?, headers ([]http.Field)?, body ([]byte)?, cookies ([]Cookie)?, policy Policy?) (Response, error?)
 ```
 
 urlへリクエストを送ってレスポンスを返す（methodの既定 = GET・headersはHost / Content-Length / Transfer-Encoding / Connectionを書けない〔stdが書く — 書くと panic(http.BadHeader)〕・body があれば Content-Length をつけて送る・cookies は Cookie の頭に載せる・policy の既定 = Policy{}）。redirect を追う — 301 / 302 / 303 は POST を GET に変えて本文を落とす・307 / 308 は保つ・origin が変われば Authorization と Cookie の頭と cookies を落とす。接続はリクエストごとに張って閉じる
 
-失敗のラベル: [`Dns`](#dns)・[`Tls`](#tls)・[`Timeout`](#timeout)・[`TooManyRedirects`](#toomanyredirects)・[`InsecureRedirect`](#insecureredirect)・[`BodyTooLarge`](#bodytoolarge)・[`Closed`](#closed)・[`BadUrl`](#badurl)・[`BadResponse`](#badresponse)・[`ProxyRefused`](#proxyrefused)・`io.Expired`
+失敗のラベル: [`NoHost`](#nohost)・[`HandshakeFailed`](#handshakefailed)・[`Timeout`](#timeout)・[`TooManyRedirects`](#toomanyredirects)・[`InsecureRedirect`](#insecureredirect)・[`BodyTooLarge`](#bodytoolarge)・[`Closed`](#closed)・[`MalformedUrl`](#malformedurl)・[`MalformedRedirect`](#malformedredirect)・[`MalformedResponse`](#malformedresponse)・[`MalformedProxyResponse`](#malformedproxyresponse)・[`ProxyRefused`](#proxyrefused)・`io.Expired`
 
 ## CookieValue
 
@@ -164,10 +188,10 @@ type ProxyRefused error {
 
 proxyがCONNECTを断った（status = proxyのレスポンスの状態 — 407は認証の要求）
 
-## BadProxy
+## MalformedProxy
 
 ```sober
-type BadProxy error
+type MalformedProxy error
 ```
 
 ParseProxy の文字列が http / https の URL（path なし・userinfo なし）でない
@@ -186,14 +210,14 @@ type Proxy struct {
 ## ParseProxy
 
 ```sober
-@errors(BadProxy)
+@errors(MalformedProxy)
 @effects()
 func ParseProxy(s string) (Proxy, error?)
 ```
 
-proxy の URL s（"http://host:port" か "https://host:port" — https なら proxy へも TLS）の Proxy。形が違えば BadProxy
+proxy の URL s（"http://host:port" か "https://host:port" — https なら proxy へも TLS）の Proxy。形が違えば MalformedProxy
 
-失敗のラベル: [`BadProxy`](#badproxy)
+失敗のラベル: [`MalformedProxy`](#malformedproxy)
 
 ## Session
 
@@ -214,26 +238,26 @@ type Session struct {
 ## Open
 
 ```sober
-@errors(Dns, Tls, Timeout, Closed, BadUrl, BadResponse, ProxyRefused, io.Expired)
+@errors(NoHost, HandshakeFailed, Timeout, Closed, MalformedUrl, MalformedProxyResponse, ProxyRefused, io.Expired)
 @effects(block, io, panic, nondet)
 func Open(at string, k func(s Session), policy Policy?) error?
 ```
 
 at の origin（"https://host[:port]" — path は見ない）へ接続を張り（proxy があれば proxy を通す）、Session を k に渡す（k が返ったら TLS なら close\_notify を送って閉じる）。policy（既定 = Policy{}）はまとめの全往復に掛かる。policyのtimeoutの期限は経路の層を重ねるまで（proxyへのTLS・CONNECT・行き先へのTLSの握手）— TCPの接続そのものの不達はOSのconnectの期限に任せる。k の中の誤りは k の中で受ける（Open が返すのは接続と経路の失敗だけ）
 
-失敗のラベル: [`Dns`](#dns)・[`Tls`](#tls)・[`Timeout`](#timeout)・[`Closed`](#closed)・[`BadUrl`](#badurl)・[`BadResponse`](#badresponse)・[`ProxyRefused`](#proxyrefused)・`io.Expired`
+失敗のラベル: [`NoHost`](#nohost)・[`HandshakeFailed`](#handshakefailed)・[`Timeout`](#timeout)・[`Closed`](#closed)・[`MalformedUrl`](#malformedurl)・[`MalformedProxyResponse`](#malformedproxyresponse)・[`ProxyRefused`](#proxyrefused)・`io.Expired`
 
 ## Send
 
 ```sober
-@errors(Tls, Timeout, BodyTooLarge, Closed, BadUrl, BadResponse, io.Expired)
+@errors(HandshakeFailed, Timeout, BodyTooLarge, Closed, CrossOrigin, MalformedResponse, io.Expired)
 @effects(block, io, panic, nondet)
 func Send(s Session, url string, method string?, headers ([]http.Field)?, body ([]byte)?, cookies ([]Cookie)?) (Response, error?)
 ```
 
-sの接続の上でリクエストを1往復（urlは "/path" かsと同じoriginの絶対URL — 別のoriginはBadUrl・method / headers / body / cookiesはRequestと同じ）。redirectは追わない（3xxをそのまま返す — まとめは1本の接続の往復）。期限・本文の上限はOpenのpolicy。相手が閉じた後・閉じで区切るレスポンスの後・Connection: closeのレスポンスの後・途中の失敗の後のSendはClosed（張り直すのは呼び手 — 新しいOpenで）
+sの接続の上でリクエストを1往復（urlは "/path" かsと同じoriginの絶対URL — 別のoriginはCrossOrigin・method / headers / body / cookiesはRequestと同じ）。redirectは追わない（3xxをそのまま返す — まとめは1本の接続の往復）。期限・本文の上限はOpenのpolicy。相手が閉じた後・閉じで区切るレスポンスの後・Connection: closeのレスポンスの後・途中の失敗の後のSendはClosed（張り直すのは呼び手 — 新しいOpenで）
 
-失敗のラベル: [`Tls`](#tls)・[`Timeout`](#timeout)・[`BodyTooLarge`](#bodytoolarge)・[`Closed`](#closed)・[`BadUrl`](#badurl)・[`BadResponse`](#badresponse)・`io.Expired`
+失敗のラベル: [`HandshakeFailed`](#handshakefailed)・[`Timeout`](#timeout)・[`BodyTooLarge`](#bodytoolarge)・[`Closed`](#closed)・[`CrossOrigin`](#crossorigin)・[`MalformedResponse`](#malformedresponse)・`io.Expired`
 
 ## Part
 
@@ -249,7 +273,7 @@ Streamの生成元の要素（head = レスポンスの頭〔bodyは空 — 要�
 ## Stream
 
 ```sober
-@errors(Dns, Tls, Timeout, TooManyRedirects, InsecureRedirect, BodyTooLarge, Closed, BadUrl, BadResponse, ProxyRefused, io.Expired)
+@errors(NoHost, HandshakeFailed, Timeout, TooManyRedirects, InsecureRedirect, BodyTooLarge, Closed, MalformedUrl, MalformedRedirect, MalformedResponse, MalformedProxyResponse, ProxyRefused, io.Expired)
 @effects(block, io, panic, nondet)
 func Stream(url string, k func(p Part), method string?, headers ([]http.Field)?, body ([]byte)?, cookies ([]Cookie)?, policy Policy?) error?
 ```
@@ -263,4 +287,4 @@ for part <- http.client.Stream(u)? {
 }
 ```
 
-失敗のラベル: [`Dns`](#dns)・[`Tls`](#tls)・[`Timeout`](#timeout)・[`TooManyRedirects`](#toomanyredirects)・[`InsecureRedirect`](#insecureredirect)・[`BodyTooLarge`](#bodytoolarge)・[`Closed`](#closed)・[`BadUrl`](#badurl)・[`BadResponse`](#badresponse)・[`ProxyRefused`](#proxyrefused)・`io.Expired`
+失敗のラベル: [`NoHost`](#nohost)・[`HandshakeFailed`](#handshakefailed)・[`Timeout`](#timeout)・[`TooManyRedirects`](#toomanyredirects)・[`InsecureRedirect`](#insecureredirect)・[`BodyTooLarge`](#bodytoolarge)・[`Closed`](#closed)・[`MalformedUrl`](#malformedurl)・[`MalformedRedirect`](#malformedredirect)・[`MalformedResponse`](#malformedresponse)・[`MalformedProxyResponse`](#malformedproxyresponse)・[`ProxyRefused`](#proxyrefused)・`io.Expired`

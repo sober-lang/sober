@@ -58,18 +58,34 @@ func EncodeWithHistory(w mut compress.flate.Work, h mut History, data []byte, le
 
 EncodeHistory を作業域 w で行う（EncodeWith と同じ作業域 — 結果は w に依らない）
 
-## Bad
+## MalformedHeader
 
 ```sober
-type Bad error
+type MalformedHeader error
 ```
 
-Decodeの入力のgzipの包みが違う（IDが1f 8bでない・CMが8でない・FLGの予約ビット・頭のフィールドの途中で尽きた・FHCRCの不一致・末尾の CRC-32 / 長さ〔ISIZE〕が中身と合わない・メンバの後に余りのバイト）。中身の DEFLATE の誤りは compress.flate.Bad
+Decodeの入力のgzipヘッダの形が違う（IDが1f 8bでない・CMが8でない・FLGの予約ビット・ヘッダのフィールドの途中で尽きた・FHCRCの不一致・メンバの後に余りのバイト）。中身の DEFLATE の誤りは compress.flate のラベル
+
+## Truncated
+
+```sober
+type Truncated error
+```
+
+メンバの末尾の 8 バイト（CRC-32 と ISIZE）が足りない（切り詰め）
+
+## ChecksumMismatch
+
+```sober
+type ChecksumMismatch error
+```
+
+末尾の CRC-32 か長さ（ISIZE）が、復号した中身と合わない（転送や保存の途中で壊れた）
 
 ## Decode
 
 ```sober
-@errors(Bad, compress.flate.Bad, compress.flate.TooLarge)
+@errors(MalformedHeader, Truncated, ChecksumMismatch, compress.flate.Malformed, compress.flate.Truncated, compress.flate.TooLarge)
 @effects(!io, !block, !nondet)
 func Decode(data []byte, maxSize int?) ([]byte, error?)
 ```
@@ -80,4 +96,4 @@ gzip（RFC 1952）の data を復号したバイト列（Encode の対）。メ�
 body := compress.gzip.Decode(r.body, maxSize: 1 << 20)?   // Content-Encoding: gzipのリクエストの本文
 ```
 
-失敗のラベル: [`Bad`](#bad)・`compress.flate.Bad`・`compress.flate.TooLarge`
+失敗のラベル: [`MalformedHeader`](#malformedheader)・[`Truncated`](#truncated)・[`ChecksumMismatch`](#checksummismatch)・`compress.flate.Malformed`・`compress.flate.Truncated`・`compress.flate.TooLarge`

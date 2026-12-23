@@ -1,6 +1,6 @@
-@@full	8195cbb2d0497bc9	1370	41057
+@@full	dbbdedc55fd267cf	1564	48627
 @head	610d8cb96a3bd364	0	291
-func main	c25dc0c5cef32724	76	3412
+func main	c25adfe41ed5c085	85	3833
 func readAll	f5c560cbc949d739	28	1057
 func show	62bd2a266e93f744	35	1205
-func upload	bf2f35ed9f0b223f	66	2390
+func upload	d9653f2552999fc2	86	3354

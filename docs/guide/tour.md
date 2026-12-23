@@ -106,6 +106,7 @@ Output:
 
 - Multiple results work as in Go: a function returns several results. They are received only by destructuring (`q, r := …`) or as the arguments after a pipe (`|> add(_, _)`); they are never stored in a variable as a tuple.
 - `x |> f(a)` is `f(x, a)`. To put the value in a different position, write the hole `_`.
+- A pipe stage also takes `?` and explicit type arguments: `x |> f(a)?` is `f(x, a)?`, and `x |> f[T](a)` is `f[T](x, a)`.
 - The lambda `(v) => v * 3` is a function value. The function type is `func(int) int`.
 
 Differences from Go: there are no methods. Instead of `x.f(a)`, write `x |> f(a)`.
@@ -217,6 +218,7 @@ Output:
 
 - A union (sum type) is a collection of named variants. You take it apart with `switch`, and a missing variant is a compile error.
 - The type argument of a generic like `min[T](…)` is normally inferred from the arguments.
+- An explicit type argument can be any type that a type position accepts: `json.Decode[[]Item](d, n)`, `f[A, B](a, b)`.
 - A type parameter has no written constraint. The compiler infers from the body the properties that the body uses of a T value (returning it, using it as a map key, and so on), and rejects a call whose type argument lacks one of them. Strings, slices, maps and structs can be type arguments too.
 - Instead of interfaces, you explicitly pass a struct whose fields are function values (a dictionary). There is no implicit resolution of implementations — which implementation is used is written at the call site.
 
@@ -286,6 +288,7 @@ empty input
 
 - Errors are labels (`type Empty error`, or with fields, `type BadDigit error { at int }`), and functions return them as `(T, error?)`.
 - `f()?` returns an error to the caller as is. `f() catch D` turns an error into the default value `D` (you can also leave, as in `catch return 1`).
+- With `v, e := f()`, a value of a sealed type of another package (a struct with a field of a non-public type, such as `utf8.View`) or of a type parameter becomes a `T?`, and it is `nil` when the call failed. Narrow it with `if v != nil { … }`, or receive it with `?`, `catch` or `case v, nil:` to use it as a `T` ([examples/sealed_bind.sober](../../examples/sealed_bind.sober)).
 - `switch err` handles each label. The analyzer derives which labels can be returned from the call graph, and unhandled labels are rejected (public functions declare the labels they can return).
 
 Differences from Go: most `if err != nil { return err }` become the single character `?`. Instead of `errors.Is` / `errors.As`, cover every case with `switch err`.

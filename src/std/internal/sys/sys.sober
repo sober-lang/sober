@@ -61,6 +61,9 @@ const SYS_MKDIR = 83
 const SYS_RMDIR = 84
 const SYS_UNLINK = 87
 const SYS_CHMOD = 90
+const SYS_RT_SIGTIMEDWAIT = 128
+const SYS_TIMER_CREATE = 222
+const SYS_TIMER_SETTIME = 223
 const SYS_SIGALTSTACK = 131
 const SYS_PRCTL = 157
 const SYS_ARCH_PRCTL = 158
@@ -166,6 +169,12 @@ const GRND_RANDOM = 2
 const GRND_INSECURE = 4
 
 // ファイル
+
+// 読めるようにならないeventfd（EFD_CLOEXEC | EFD_NONBLOCK）か負のerrno
+@effects(io)
+func EventFd() int {
+    return sysCall(SYS_EVENTFD2, 0, 526336, 0, 0, 0, 0)
+}
 
 @effects(io)
 func Close(fd int) int {

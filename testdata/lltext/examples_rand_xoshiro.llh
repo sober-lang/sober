@@ -1,5 +1,5 @@
-@@full	d7c88ce2aeb9cbcf	14637	451454
-@globals	ba28916aa30f2c1a	78	1898
+@@full	bffa7c9b9399857c	14655	452090
+@globals	f2123992daec4642	78	1898
 main.main	303223ff29e03e82	1152	38746
 rt.cat8	8e67ba05682822cf	32	783
 rt.copy	3de19df856ca0737	27	640
@@ -53,7 +53,7 @@ std/rand.Bool	c8861312f63f7b5f	27	870
 std/rand.Float	bd9285cf4ee3f910	32	1083
 std/rand.Int62	0516d4190792a48a	33	1090
 std/rand.Intn	d302ce59583017d1	556	19071
-std/rand.New	b89a1f536076baf0	139	4416
+std/rand.New	dcd569697dfc3d6b	157	5052
 std/rand.Next	a0ab30e6e24e5141	82	2823
 std/rand.Split	104e8eb6c5a16d7d	31	1065
 std/rand.fmix32	c1c32d092780fbf9	49	1640

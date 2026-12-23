@@ -1,4 +1,4 @@
-@@full	92099097ec9736f7	11250	320296
+@@full	966c44b01345b167	11257	320301
 @head	c545f00b1fbbd2f7	36	2695
 const Stderr	9b222277bf92bb82	3	223
 const Stdin	283fe88ffef4a3ec	3	222
@@ -42,7 +42,7 @@ func less	67769aee1662ddce	66	2137
 func owned	687422bcad17c963	31	1069
 func writerByteSlow	f0fc0dcd2b2591ce	17	695
 func writerRoom	096143e4642af5da	31	1094
-func writerSpill	771ecf66fbb3492d	98	3294
+func writerSpill	9bbd887d4c2ce407	98	3292
 type Bytes	8683a2ad67674631	4	204
 type Closed	08fa488287b6b357	1	67
 type Denied	323d5dc740feeac4	1	67
@@ -56,7 +56,7 @@ type Other	ecf2a3f4d3277e4a	2	115
 type Root	961fb473f2e2b220	3	166
 type Stream	10c4911ec5baf7ee	3	170
 type Timeout	034b90453440269d	1	68
-type Writer	fa486c8ddce14db6	6	295
+type Writer	2fc99027a0c7477f	7	314
 type bytesSeal	fcc1600339988f59	1	71
 type fileSeal	1465511b7046cdcd	1	70
 type rootSeal	695e52bca0335022	1	70

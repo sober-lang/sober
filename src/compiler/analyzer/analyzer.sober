@@ -30,6 +30,7 @@ type Az struct {
     // error のラベル集合の導出（errors.sober）
     nfn int
     nerr int
+    lt LsTab                 // 集合の共有の表（flow.sober — 集合 LSet はこの表の番号）
     er Eng                   // 解き手（スロット・読み手・作業の列・局所 — flow.sober）
     pbase table.Table[int]   // 関数の仮引数のスロットの基底
     errfn table.Table[int]   // 関数の結果に error があるか（0 / 1）
@@ -75,15 +76,17 @@ func RunC(p loader.Program, c desugar.TyCache) []Finding {
     return runAz(p, false, c)
 }
 
-// Run の本体（only = freeze の規則〔健全性 — build でも走る〕だけ）。表層型の表（TypeAll）は暗黙の freeze の点を引くのに要る。
+// Run の本体（only = 健全性の規則〔freeze・domainの本体の待ち — build でも走る〕だけ）。表層型の表（TypeAll）は暗黙の freeze の点を引くのに要る。
 // freeze の規則の作業域（Fz）は Az の外の局所に置き、規則には d を別の引数で通す（build は lower の表の上で FreezeCount する）
 func runAz(p loader.Program, only bool, c desugar.TyCache) []Finding {
-    mut az := Az{d: desugar.S{}, pk: 0, out: table.Table[int]{}, ok: table.Table[int]{}, nfn: 0, nerr: 0, er: Eng{sets: table.Table[int]{}, rhead: table.Table[int]{}, rnode: table.Table[int]{}, work: table.Table[int]{}, inq: table.Table[int]{}, env: table.Table[int]{}, envN: 0, envChanged: false},
+    mut az := Az{d: desugar.S{}, lt: LsTab{w: table.Table[int]{}, next: table.Table[int]{}, head: table.Table[int]{}, mhead: table.Table[int]{}, mnext: table.Table[int]{}, mka: table.Table[int]{}, mkb: table.Table[int]{}, mval: table.Table[int]{}}, pk: 0, out: table.Table[int]{}, ok: table.Table[int]{}, nfn: 0, nerr: 0, er: Eng{sets: table.Table[int]{}, rhead: table.Table[int]{}, rnode: table.Table[int]{}, work: table.Table[int]{}, inq: table.Table[int]{}, env: table.Table[int]{}, envN: 0, envChanged: false},
         pbase: table.Table[int]{}, errfn: table.Table[int]{},
-        ffield: table.Table[int]{}, cur: 0, rec: false, sw: table.Table[int]{}, unknown: 0, walks: 0, declared: table.Table[int]{}, swpk: table.Table[int]{}, swarms: table.Table[int]{}, lit: table.Table[int]{}, wins: table.Table[int]{}, winN: 0, winBase: 0, flowBase: 0, cand: table.Table[int]{}, dflow: table.Table[int]{}, exsw: table.Table[int]{}, trySink: 0, cstDecl: desugar.NodeRef(-1), cstMask: 0, lamf: table.Table[int]{}, lamFN: 0, lamBase: 0, lamCand: 0, lamck: table.Table[int]{}, sv: Sv{on: false, rec: false, natom: 0, atoms: table.Table[int]{}, resBase: 0, sinkBase: 0, pbase: table.Table[int]{}, npar: 0, pinBase: 0, secp: table.Table[int]{}, rpos: table.Table[int]{}, nres: 0, mres: table.Table[int]{}, mresN: 0, sinkAt: table.Table[int]{}, sinkK: table.Table[int]{}, fl: table.Table[int]{}, flBase: 0, hk: table.Table[int]{}, cons: table.Table[int]{}, lamIn: LSet{lo: 0, hi: 0}, viol: table.Table[int]{}, walks: 0, touch: table.Table[int]{}, pe: table.Table[int]{}, peN: 0, al: table.Table[int]{}, alN: 0, fmh: table.Table[int]{}, fm: table.Table[int]{}, fbn: table.Table[int]{}, mal: table.Table[int]{}, malN: 0, nodump: false, bind: false, og: false, effBase: 0, effHit: false, catom: -1, shMask: 0, oMask: 0, mountFn: -1, shv: table.Table[int]{}, shf: table.Table[int]{}, ftn: table.Table[int]{}, ov: table.Table[int]{}, credf: table.Table[int]{}, stMask: 0, kMask: 0, pers: table.Table[int]{}, kwit: table.Table[int]{}}, ef: Ef{n: 0, nk: table.Table[int]{}, nref: table.Table[int]{}, bits: table.Table[int]{}, e: table.Table[int]{}, fnodes: table.Table[int]{}, fn: 0, cur: 0, lp: table.Table[int]{}, lpN: 0, lb: table.Table[int]{}, lbN: 0, addr: table.Table[int]{}, flam: table.Table[int]{}, viol: table.Table[int]{}, anyCalls: 0, ek: table.Table[int]{}, own: table.Table[int]{}, tm: table.Table[int]{}, tdecl: table.Table[int]{}, te: table.Table[int]{}, ekind: 0, tst: table.Table[int]{}, fcall: table.Table[int]{}, outs: table.Table[int]{}}}
+        ffield: table.Table[int]{}, cur: 0, rec: false, sw: table.Table[int]{}, unknown: 0, walks: 0, declared: table.Table[int]{}, swpk: table.Table[int]{}, swarms: table.Table[int]{}, lit: table.Table[int]{}, wins: table.Table[int]{}, winN: 0, winBase: 0, flowBase: 0, cand: table.Table[int]{}, dflow: table.Table[int]{}, exsw: table.Table[int]{}, trySink: 0, cstDecl: desugar.NodeRef(-1), cstMask: 0, lamf: table.Table[int]{}, lamFN: 0, lamBase: 0, lamCand: 0, lamck: table.Table[int]{}, sv: Sv{on: false, rec: false, natom: 0, atoms: table.Table[int]{}, resBase: 0, sinkBase: 0, pbase: table.Table[int]{}, npar: 0, pinBase: 0, secp: table.Table[int]{}, rpos: table.Table[int]{}, nres: 0, mres: table.Table[int]{}, mresN: 0, sinkAt: table.Table[int]{}, sinkK: table.Table[int]{}, fl: table.Table[int]{}, flBase: 0, hk: table.Table[int]{}, cons: table.Table[int]{}, lamIn: lsNone(), viol: table.Table[int]{}, walks: 0, touch: table.Table[int]{}, pe: table.Table[int]{}, peN: 0, al: table.Table[int]{}, alN: 0, fmh: table.Table[int]{}, fm: table.Table[int]{}, fbn: table.Table[int]{}, mal: table.Table[int]{}, malN: 0, nodump: false, bind: false, og: false, effBase: 0, effHit: false, catom: -1, shMask: 0, oMask: 0, mountFn: -1, shv: table.Table[int]{}, shf: table.Table[int]{}, ftn: table.Table[int]{}, ov: table.Table[int]{}, credf: table.Table[int]{}, stMask: 0, kMask: 0, pers: table.Table[int]{}, kwit: table.Table[int]{}}, ef: Ef{n: 0, nk: table.Table[int]{}, nref: table.Table[int]{}, bits: table.Table[int]{}, e: table.Table[int]{}, fnodes: table.Table[int]{}, fn: 0, cur: 0, lp: table.Table[int]{}, lpN: 0, lb: table.Table[int]{}, lbN: 0, addr: table.Table[int]{}, flam: table.Table[int]{}, viol: table.Table[int]{}, anyCalls: 0, ek: table.Table[int]{}, own: table.Table[int]{}, tm: table.Table[int]{}, tdecl: table.Table[int]{}, te: table.Table[int]{}, ekind: 0, tst: table.Table[int]{}, fcall: table.Table[int]{}, outs: table.Table[int]{}}}
+    lsTabInit(mut az.lt)
     desugar.TypedC(mut az.d, p, c)
     if !only {
-        efRun(mut az, p)
+        efRun(mut az.ef, mut az.d, p)
+        efDrain(mut az)
     }
     mut z := Fz{names: table.Table[int]{}, param: table.Table[int]{}, ptype: table.Table[int]{}, decl: table.Table[int]{}, hold: table.Table[int]{},
         esc: table.Table[int]{}, ev: table.Table[int]{}, loops: table.Table[int]{}, seq: 0, inRet: false, exempt: false, imp: table.Table[int]{}, nImp: 0, roots: table.Table[int]{},
@@ -91,6 +94,8 @@ func runAz(p loader.Program, only bool, c desugar.TyCache) []Finding {
         iset: table.Table[int]{}, imask: 0}
     if only {
         freezeRules(mut z, mut az.d, true)
+        holdRun(mut az.ef, mut az.d, p)
+        efDrain(mut az)
     }
     for f <- iter.Range(0, if only { 0 } else { desugar.Nfile(mut az.d) }) {
         az.pk = desugar.FilePkg(mut az.d, f)
@@ -116,11 +121,17 @@ func runAz(p loader.Program, only bool, c desugar.TyCache) []Finding {
         checkFnAnnots(mut az)
         errInit(mut az)
         errSolve(mut az)
-        checkErrors(mut az)
-        checkFnTypes(mut az)
-        checkSwitches(mut az)
-        checkExhaustive(mut az)
-        efCheck(mut az)
+        if az.nerr > NBITS {
+            // 上限を越えた番号のラベルは不明になるので、ラベルの集合に依る検査はどれも正しく判定できない。原因だけを1回言う
+            report(mut az, MErrLimit, errLimitAt(mut az), desugar.NodeRef(0))
+        } else {
+            checkErrors(mut az)
+            checkFnTypes(mut az)
+            checkSwitches(mut az)
+            checkExhaustive(mut az)
+        }
+        efCheck(mut az.ef, mut az.d)
+        efDrain(mut az)
         if p.logs_stdout {
             logsCheck(mut az)
         }
@@ -134,7 +145,7 @@ func runAz(p loader.Program, only bool, c desugar.TyCache) []Finding {
         pre = append(pre, if k == MSecSink || k == MSecNote { svMessage(mut az, table.Get(mut az.out, i * 3 + 2), k == MSecNote) } else { "" })
     }
     if !only {
-        az.sv = Sv{on: false, rec: false, natom: 0, atoms: table.Table[int]{}, resBase: 0, sinkBase: 0, pbase: table.Table[int]{}, npar: 0, pinBase: 0, secp: table.Table[int]{}, rpos: table.Table[int]{}, nres: 0, mres: table.Table[int]{}, mresN: 0, sinkAt: table.Table[int]{}, sinkK: table.Table[int]{}, fl: table.Table[int]{}, flBase: 0, hk: table.Table[int]{}, cons: table.Table[int]{}, lamIn: LSet{lo: 0, hi: 0}, viol: table.Table[int]{}, walks: 0, touch: table.Table[int]{}, pe: table.Table[int]{}, peN: 0, al: table.Table[int]{}, alN: 0, fmh: table.Table[int]{}, fm: table.Table[int]{}, fbn: table.Table[int]{}, mal: table.Table[int]{}, malN: 0, nodump: false, bind: false, og: true, effBase: 0, effHit: false, catom: -1, shMask: 0, oMask: 0, mountFn: -1, shv: table.Table[int]{}, shf: table.Table[int]{}, ftn: table.Table[int]{}, ov: table.Table[int]{}, credf: table.Table[int]{}, stMask: 0, kMask: 0, pers: table.Table[int]{}, kwit: table.Table[int]{}}
+        az.sv = Sv{on: false, rec: false, natom: 0, atoms: table.Table[int]{}, resBase: 0, sinkBase: 0, pbase: table.Table[int]{}, npar: 0, pinBase: 0, secp: table.Table[int]{}, rpos: table.Table[int]{}, nres: 0, mres: table.Table[int]{}, mresN: 0, sinkAt: table.Table[int]{}, sinkK: table.Table[int]{}, fl: table.Table[int]{}, flBase: 0, hk: table.Table[int]{}, cons: table.Table[int]{}, lamIn: lsNone(), viol: table.Table[int]{}, walks: 0, touch: table.Table[int]{}, pe: table.Table[int]{}, peN: 0, al: table.Table[int]{}, alN: 0, fmh: table.Table[int]{}, fm: table.Table[int]{}, fbn: table.Table[int]{}, mal: table.Table[int]{}, malN: 0, nodump: false, bind: false, og: true, effBase: 0, effHit: false, catom: -1, shMask: 0, oMask: 0, mountFn: -1, shv: table.Table[int]{}, shf: table.Table[int]{}, ftn: table.Table[int]{}, ov: table.Table[int]{}, credf: table.Table[int]{}, stMask: 0, kMask: 0, pers: table.Table[int]{}, kwit: table.Table[int]{}}
         svInit(mut az)
         svSolve(mut az)
         freezeRules(mut z, mut az.d, false)
@@ -168,7 +179,7 @@ func runAz(p loader.Program, only bool, c desugar.TyCache) []Finding {
             pos := desugar.PosOf(mut az.d, at)
             fs = append(fs, Finding{warn: false, at: diag.Pos{file: pos.file, tok: t}, what: constAnnMessage(mut az, at, int(x))})
         } else if k == MEffAnn || k == MEffLeak || k == MEffFnLeak || k == MEffMissing || k == MEffStale {
-            fs = append(fs, Finding{warn: false, at: efPos(mut az, k, at), what: efMessage(mut az, k, at, int(x))})
+            fs = append(fs, Finding{warn: false, at: efPos(mut az.ef, mut az.d, k, at), what: efMessage(mut az.ef, mut az.d, k, at, int(x))})
         } else if k == MLogsOut {
             fs = append(fs, Finding{warn: false, at: desugar.PosOf(mut az.d, at), what: logsMessage(mut az, int(x))})
         } else if k == MSwGap || k == MSwDeadDefault {
@@ -189,6 +200,8 @@ func runAz(p loader.Program, only bool, c desugar.TyCache) []Finding {
             l, t := desugar.FuncSecret(mut az.d, node(mut az, at))
             pos := desugar.PosOf(mut az.d, at)
             fs = append(fs, Finding{warn: false, at: diag.Pos{file: pos.file, tok: t}, what: svAnnMessage(mut az, at, int(x))})
+        } else if k == MErrLimit {
+            fs = append(fs, Finding{warn: false, at: if at == -1 { diag.None() } else { desugar.PosOf(mut az.d, at) }, what: "this program and the packages it imports declare ${az.nerr} error labels, and the compiler can track at most ${NBITS}: declare fewer error types (a label can carry fields) or import fewer packages"})
         } else if k == MSecBless {
             fs = append(fs, Finding{warn: false, at: desugar.PosOf(mut az.d, at), what: "@bless is for std only (it cuts the flow of secrets — a program's own code cannot declare its results public)"})
         } else if k == MFnAnn {
@@ -512,9 +525,10 @@ func entries(az mut Az, l desugar.ListRef) {
 // error のラベル集合の導出の結果（開発用 `check --errors-dump`）: error を返す関数ごとの集合・
 // error の switch ごとの S / 覆ったラベル / default の有無、最後に要約（位置の無い 1 行）
 func ErrorsDump(p loader.Program) []Finding {
-    mut az := Az{d: desugar.S{}, pk: 0, out: table.Table[int]{}, ok: table.Table[int]{}, nfn: 0, nerr: 0, er: Eng{sets: table.Table[int]{}, rhead: table.Table[int]{}, rnode: table.Table[int]{}, work: table.Table[int]{}, inq: table.Table[int]{}, env: table.Table[int]{}, envN: 0, envChanged: false},
+    mut az := Az{d: desugar.S{}, lt: LsTab{w: table.Table[int]{}, next: table.Table[int]{}, head: table.Table[int]{}, mhead: table.Table[int]{}, mnext: table.Table[int]{}, mka: table.Table[int]{}, mkb: table.Table[int]{}, mval: table.Table[int]{}}, pk: 0, out: table.Table[int]{}, ok: table.Table[int]{}, nfn: 0, nerr: 0, er: Eng{sets: table.Table[int]{}, rhead: table.Table[int]{}, rnode: table.Table[int]{}, work: table.Table[int]{}, inq: table.Table[int]{}, env: table.Table[int]{}, envN: 0, envChanged: false},
         pbase: table.Table[int]{}, errfn: table.Table[int]{},
-        ffield: table.Table[int]{}, cur: 0, rec: false, sw: table.Table[int]{}, unknown: 0, walks: 0, declared: table.Table[int]{}, swpk: table.Table[int]{}, swarms: table.Table[int]{}, lit: table.Table[int]{}, wins: table.Table[int]{}, winN: 0, winBase: 0, flowBase: 0, cand: table.Table[int]{}, dflow: table.Table[int]{}, trySink: 0, lamf: table.Table[int]{}, lamFN: 0, lamBase: 0, lamCand: 0, lamck: table.Table[int]{}, sv: Sv{on: false, rec: false, natom: 0, atoms: table.Table[int]{}, resBase: 0, sinkBase: 0, pbase: table.Table[int]{}, npar: 0, pinBase: 0, secp: table.Table[int]{}, rpos: table.Table[int]{}, nres: 0, mres: table.Table[int]{}, mresN: 0, sinkAt: table.Table[int]{}, sinkK: table.Table[int]{}, fl: table.Table[int]{}, flBase: 0, hk: table.Table[int]{}, cons: table.Table[int]{}, lamIn: LSet{lo: 0, hi: 0}, viol: table.Table[int]{}, walks: 0, touch: table.Table[int]{}, pe: table.Table[int]{}, peN: 0, al: table.Table[int]{}, alN: 0, fmh: table.Table[int]{}, fm: table.Table[int]{}, fbn: table.Table[int]{}, mal: table.Table[int]{}, malN: 0, nodump: false, bind: false, og: false, effBase: 0, effHit: false, catom: -1, shMask: 0, oMask: 0, mountFn: -1, shv: table.Table[int]{}, shf: table.Table[int]{}, ftn: table.Table[int]{}, ov: table.Table[int]{}, credf: table.Table[int]{}, stMask: 0, kMask: 0, pers: table.Table[int]{}, kwit: table.Table[int]{}}, ef: Ef{n: 0, nk: table.Table[int]{}, nref: table.Table[int]{}, bits: table.Table[int]{}, e: table.Table[int]{}, fnodes: table.Table[int]{}, fn: 0, cur: 0, lp: table.Table[int]{}, lpN: 0, lb: table.Table[int]{}, lbN: 0, addr: table.Table[int]{}, flam: table.Table[int]{}, viol: table.Table[int]{}, anyCalls: 0, ek: table.Table[int]{}, own: table.Table[int]{}, tm: table.Table[int]{}, tdecl: table.Table[int]{}, te: table.Table[int]{}, ekind: 0, tst: table.Table[int]{}, fcall: table.Table[int]{}, outs: table.Table[int]{}}}
+        ffield: table.Table[int]{}, cur: 0, rec: false, sw: table.Table[int]{}, unknown: 0, walks: 0, declared: table.Table[int]{}, swpk: table.Table[int]{}, swarms: table.Table[int]{}, lit: table.Table[int]{}, wins: table.Table[int]{}, winN: 0, winBase: 0, flowBase: 0, cand: table.Table[int]{}, dflow: table.Table[int]{}, trySink: 0, lamf: table.Table[int]{}, lamFN: 0, lamBase: 0, lamCand: 0, lamck: table.Table[int]{}, sv: Sv{on: false, rec: false, natom: 0, atoms: table.Table[int]{}, resBase: 0, sinkBase: 0, pbase: table.Table[int]{}, npar: 0, pinBase: 0, secp: table.Table[int]{}, rpos: table.Table[int]{}, nres: 0, mres: table.Table[int]{}, mresN: 0, sinkAt: table.Table[int]{}, sinkK: table.Table[int]{}, fl: table.Table[int]{}, flBase: 0, hk: table.Table[int]{}, cons: table.Table[int]{}, lamIn: lsNone(), viol: table.Table[int]{}, walks: 0, touch: table.Table[int]{}, pe: table.Table[int]{}, peN: 0, al: table.Table[int]{}, alN: 0, fmh: table.Table[int]{}, fm: table.Table[int]{}, fbn: table.Table[int]{}, mal: table.Table[int]{}, malN: 0, nodump: false, bind: false, og: false, effBase: 0, effHit: false, catom: -1, shMask: 0, oMask: 0, mountFn: -1, shv: table.Table[int]{}, shf: table.Table[int]{}, ftn: table.Table[int]{}, ov: table.Table[int]{}, credf: table.Table[int]{}, stMask: 0, kMask: 0, pers: table.Table[int]{}, kwit: table.Table[int]{}}, ef: Ef{n: 0, nk: table.Table[int]{}, nref: table.Table[int]{}, bits: table.Table[int]{}, e: table.Table[int]{}, fnodes: table.Table[int]{}, fn: 0, cur: 0, lp: table.Table[int]{}, lpN: 0, lb: table.Table[int]{}, lbN: 0, addr: table.Table[int]{}, flam: table.Table[int]{}, viol: table.Table[int]{}, anyCalls: 0, ek: table.Table[int]{}, own: table.Table[int]{}, tm: table.Table[int]{}, tdecl: table.Table[int]{}, te: table.Table[int]{}, ekind: 0, tst: table.Table[int]{}, fcall: table.Table[int]{}, outs: table.Table[int]{}}}
+    lsTabInit(mut az.lt)
     // 表層型検査器を通す（名前付き関数型の @errors — F の値の呼び出し・F の値のラムダの記録は Typed の表を読む: check と同じ導出）
     desugar.Typed(mut az.d, p)
     errInit(mut az)
@@ -525,10 +539,10 @@ func ErrorsDump(p loader.Program) []Finding {
     for fi <- iter.Range(0, az.nfn) {
         if table.Get(mut az.errfn, fi) != 0 && desugar.NodeRef(fnDecl(mut az, fi).e) != -1 {
             // Flow のある関数（展開される — 匿名の関数型の仮引数の失敗は呼び出し点ごとに実引数のラベル）は関数の集合として言えない: TOP（errtrace の観測 ⊆ 導出の側）
-            fl := if slotGet(mut az, az.flowBase + fi).lo != 0 { lsTop() } else { lsNone() }
-            m := lsOr(lsNoFlow(slotGet(mut az, fi)), fl)
+            fl := if lsLo(mut az, slotGet(mut az, az.flowBase + fi)) != 0 { lsTop() } else { lsNone() }
+            m := lsOr(mut az, lsNoFlow(mut az, slotGet(mut az, fi)), fl)
             nerrfn += 1
-            if lsIsTop(m) {
+            if lsIsTop(mut az, m) {
                 ntop += 1
             }
             fs = append(fs, Finding{warn: false, at: desugar.PosOf(mut az.d, desugar.FnAt(mut az.d, fi).node), what: "errors ${fnName(mut az, fi)} fi=${fi} tags=${tagList(mut az, m)} ${setStr(mut az, m)}"})
@@ -545,8 +559,8 @@ func ErrorsDump(p loader.Program) []Finding {
         }
         S := swS(mut az, i)
         cov := swCov(mut az, i)
-        def := table.Get(mut az.sw, i * SW_W + 5) != 0
-        byS := !lsIsTop(S) && lsSub(S, cov)
+        def := table.Get(mut az.sw, i * SW_W + SW_W - 1) != 0
+        byS := !lsIsTop(mut az, S) && lsSub(mut az, S, cov)
         nsw += 1
         if !byS {
             nnot += 1
@@ -554,13 +568,13 @@ func ErrorsDump(p loader.Program) []Finding {
         if byS && def {
             nunr += 1
         }
-        dead := lsMinus(cov, S)
-        if !lsIsTop(S) && !lsEmpty(dead) {
+        dead := lsMinus(mut az, cov, S)
+        if !lsIsTop(mut az, S) && !lsEmpty(dead) {
             ndead += 1
         }
         verdict := if byS { if def { "covered-by-S default-unreachable" } else { "covered-by-S" } } else { if def { "not-covered default-needed" } else { "not-covered" } }
         pos := desugar.PosOf(mut az.d, at)
-        fs = append(fs, Finding{warn: false, at: pos, what: "switch at=${pos.file}:${pos.tok} tags=${tagList(mut az, S)} S=${setStr(mut az, S)} covered=${setStr(mut az, cov)} default=${def} ${verdict}${if !lsIsTop(S) && !lsEmpty(dead) { " dead-arms=" + setStr(mut az, dead) } else { "" }}"})
+        fs = append(fs, Finding{warn: false, at: pos, what: "switch at=${pos.file}:${pos.tok} tags=${tagList(mut az, S)} S=${setStr(mut az, S)} covered=${setStr(mut az, cov)} default=${def} ${verdict}${if !lsIsTop(mut az, S) && !lsEmpty(dead) { " dead-arms=" + setStr(mut az, dead) } else { "" }}"})
     }
     fs = append(fs, Finding{warn: false, at: diag.None(), what: "summary labels=${az.nerr} errfns=${nerrfn} top=${ntop} switches=${nsw} not-covered=${nnot} default-unreachable=${nunr} dead-arms=${ndead} unknown-calls=${az.unknown} walks=${az.walks}"})
     return freeze(fs)
@@ -591,11 +605,11 @@ func fnName(az mut Az, fi int) string {
 func tagList(az mut Az, m LSet) string {
     mut s := ""
     for L <- iter.Range(0, az.nerr) {
-        if lsHas(m, L) {
+        if lsHas(mut az, m, L) {
             s = if s == "" { "${L}" } else { s + ",${L}" }
         }
     }
-    if lsIsTop(m) {
+    if lsIsTop(mut az, m) {
         s = if s == "" { "T" } else { s + ",T" }
     }
     return if s == "" { "-" } else { s }
@@ -606,14 +620,14 @@ func setStr(az mut Az, m LSet) string {
     mut s := "{"
     mut first := true
     for L <- iter.Range(0, az.nerr) {
-        if lsHas(m, L) {
+        if lsHas(mut az, m, L) {
             td := desugar.ErrNode(mut az.d, L)
             nm := "${str(mut az, desugar.PkgPath(mut az.d, desugar.ErrPkg(mut az.d, L)))}.${str(mut az, desugar.StrRef(node(mut az, td).a))}"
             s = if first { s + nm } else { s + ", " + nm }
             first = false
         }
     }
-    if lsIsTop(m) {
+    if lsIsTop(mut az, m) {
         s = if first { s + "TOP" } else { s + ", TOP" }
     }
     return s + "}"

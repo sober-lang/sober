@@ -1,0 +1,100 @@
+package main
+
+// 2つのstructのフィールドを1つのオブジェクトに書く・読む: json.Merged[A, B]（language.md 16節2）。元の型に欄を足した応答を、全部の欄を持つ型を
+// 宣言せずに書く。sliceの要素・単独の値・T?・3つ以上の入れ子・名前の対応つきの形と、往復
+
+import "std/json"
+
+type Rating struct {
+    score int
+    count int
+}
+
+type Item struct {
+    id int
+    name string
+    tags []string
+    rating Rating
+    note string?
+}
+
+type Total struct {
+    total int
+}
+
+type Flag struct {
+    ok bool
+    more []Total
+}
+
+type Empty struct {
+}
+
+type Body struct {
+    items []json.Merged[Item, Total]
+    best json.Merged[Item, Total]?
+    last json.Merged[Rating, Flag]
+    count int
+}
+
+type Tree struct {
+    raw json.Value?
+}
+
+func run() error? {
+    a := Item{id: 1, name: "a", tags: []string{"x", "y"}, rating: Rating{score: 4, count: 2}, note: nil}
+    b := Item{id: 2, name: "b\n", tags: []string{}, rating: Rating{score: -1, count: 0}, note: "n"}
+    // 単独の値（型引数は値から推論する）
+    one := json.Merged[Item, Total]{a: a, b: Total{total: 8}}
+    println(json.Encode(one))
+    // structの中: sliceの要素・T?・フィールド
+    mut xs := mut []json.Merged[Item, Total]{}
+    ds := []Item{a, b}
+    for x <- ds {
+        xs = append(xs, json.Merged[Item, Total]{a: x, b: Total{total: x.rating.score * 10}})
+    }
+    last := json.Merged[Rating, Flag]{a: Rating{score: 3, count: 1}, b: Flag{ok: true, more: []Total{Total{total: 5}}}}
+    body := Body{items: freeze(xs), best: nil, last: last, count: 2}
+    s := json.Encode(body)
+    println(s)
+    // 往復
+    d := json.Parse(bytes(s))?
+    r := json.Decode[Body](d, json.Root(d))?
+    println("${r.items[1].a.name} ${r.items[1].b.total} ${r.last.b.more[0].total} ${json.Encode(r) == s}")
+    // 根のslice
+    println(json.Encode[[]json.Merged[Rating, Total]]([]json.Merged[Rating, Total]{json.Merged[Rating, Total]{a: a.rating, b: Total{total: 1}}}))
+    // 型引数は、Mergedのsliceの値からも推論する
+    println(json.Encode(xs))
+    // 3つ以上は入れ子。フィールドの無いstructは何も足さない
+    n := json.Merged[json.Merged[Rating, Total], json.Merged[Empty, Flag]]{a: json.Merged[Rating, Total]{a: b.rating, b: Total{total: 7}}, b: json.Merged[Empty, Flag]{a: Empty{}, b: Flag{ok: false, more: []Total{}}}}
+    ns := json.Encode(n)
+    println(ns)
+    e := json.Parse(bytes(ns))?
+    m := json.Decode[json.Merged[json.Merged[Rating, Total], json.Merged[Empty, Flag]]](e, json.Root(e))?
+    println("${m.a.b.total} ${m.b.b.ok}")
+    // 名前の対応は両方のstructに掛かる
+    names := map[string]string{"id": "ID", "total": "sum"}
+    w := json.EncodeWith(one, names)
+    println(w)
+    g := json.Parse(bytes(w))?
+    v := json.DecodeWith[json.Merged[Item, Total]](g, json.Root(g), names)?
+    println("${v.a.id} ${v.b.total}")
+    // 値の木のフィールド（書きだけ）
+    println(json.Encode(json.Merged[Tree, Total]{a: Tree{raw: json.Tree(g, json.Root(g))}, b: Total{total: 0}}))
+    // 欠けたフィールドは、どちらのstructのものでも同じ誤り
+    h := json.Parse(bytes("{\"score\":1,\"count\":2}"))?
+    _, herr := json.Decode[json.Merged[Rating, Total]](h, json.Root(h))
+    println(switch herr {
+    case json.Missing{pos, field}: "missing ${field}"
+    case nil: "ok"
+    default: "other"
+    })
+    return nil
+}
+
+func main() {
+    e := run()
+    if e != nil {
+        println("error")
+    }
+}

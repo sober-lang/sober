@@ -1,0 +1,21 @@
+package main
+
+// 負例: mutのsliceを持つ構造体をチャネルで送る（送りは中身を写さないので、送った後の書き換えが受け手に見えてしまう）
+
+import "std/task"
+
+type Box struct {
+    v mut []int
+}
+
+func main() {
+    r, _ := task.Run((s) => {
+        tx, rx := task.NewChannel[Box](1)
+        m := mut []int{1}
+        task.Send(tx, Box{v: m})
+        m[0] = 2
+        x := task.Recv(rx)
+        if x != nil { x.v[0] } else { 0 }
+    })
+    println(r)
+}

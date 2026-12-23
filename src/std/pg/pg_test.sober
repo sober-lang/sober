@@ -1,20 +1,51 @@
 package pg
 
+import "std/internal/bless"
 import "std/iter"
 import "std/time"
 
 func TestParseUrl() {
-    t, ok := parseUrl("postgres://app@db.local/shop")
-    assert(ok && t.user == "app" && t.host == "db.local" && t.port == 5432 && t.db == "shop")
-    t2, ok2 := parseUrl("postgresql://u%40x@127.0.0.1:6543")
-    assert(ok2 && t2.user == "u@x" && t2.port == 6543 && t2.db == "u@x")
-    t3, ok3 := parseUrl("postgres://u@[::1]:5433/d")
+    t, e1 := parseUrl("postgres://app@db.local/shop")
+    assert(e1 == nil && t.user == "app" && t.host == "db.local" && t.port == 5432 && t.db == "shop")
+    t2, e2 := parseUrl("postgresql://u%40x@127.0.0.1:6543")
+    assert(e2 == nil && t2.user == "u@x" && t2.port == 6543 && t2.db == "u@x")
+    t3, e3 := parseUrl("postgres://u@[::1]:5433/d")
     assert(dialAddr(t3.host, t3.port) == "[::1]:5433" && dialAddr("127.0.0.1", 5432) == "127.0.0.1:5432")
-    assert(ok3 && t3.host == "::1" && t3.port == 5433)
+    assert(e3 == nil && t3.host == "::1" && t3.port == 5433)
     // password・クエリ・port の形・スキーム・ホスト無し・複数ホストは読まない
     for bad <- badUrls() {
-        _, okb := parseUrl(bad)
-        assert(!okb, bad)
+        _, eb := parseUrl(bad)
+        want := if bad == "postgres://u:pw@h/d" { "PasswordInUrl" } else { "MalformedUrl" }
+        got := switch eb {
+        case nil: "nil"
+        case MalformedUrl{}: "MalformedUrl"
+        case PasswordInUrl{}: "PasswordInUrl"
+        }
+        assert(got == want, bad)
+    }
+}
+
+func TestSplitUrl() {
+    at, pol, e := SplitUrl("postgres://app:p%40ss:w@db.local:6543/shop")
+    assert(e == nil && at == "postgres://app@db.local:6543/shop" && pw(pol) == "p@ss:w")
+    // password が無ければ URL はそのまま・password は空
+    at2, pol2, e2 := SplitUrl("postgresql://app@db.local/shop")
+    assert(e2 == nil && at2 == "postgresql://app@db.local/shop" && pw(pol2) == "")
+    // 分けた後の URL が読めなければ MalformedUrl（クエリ・スキーム・壊れた percent-encoding）
+    // 渡した policy は password だけを埋めて返す・URL に password が無ければ policy の password のまま
+    at3, pol3, e3 := SplitUrl("postgres://app:pw@h/d", policy: Policy{appName: "shop", dangerouslyPlaintext: true})
+    assert(e3 == nil && at3 == "postgres://app@h/d" && pw(pol3) == "pw" && pol3.dangerouslyPlaintext)
+    _, pol4, e4 := SplitUrl("postgres://app@h/d", policy: Policy{password: "given"})
+    assert(e4 == nil && pw(pol4) == "given")
+    // 両方に password があれば TwoPasswords（空の password の ':' も password ありと数える）
+    _, _, e5 := SplitUrl("postgres://app:pw@h/d", policy: Policy{password: "given"})
+    assert(twoPasswords(e5))
+    _, _, e6 := SplitUrl("postgres://app:@h/d", policy: Policy{password: "given"})
+    assert(twoPasswords(e6))
+    bads := []string{"postgres://u:pw@h/d?sslmode=disable", "mysql://u:pw@h/d", "postgres://u:%zz@h/d", "postgres://h/d"}
+    for bad <- bads {
+        _, _, eb := SplitUrl(bad)
+        assert(eb != nil, bad)
     }
 }
 
@@ -181,4 +212,17 @@ func TestRowJsonText() {
     assert(et == nil, "text row")
     _, wt := ColJsonText(t, 0)
     assert(wt != nil, "ColJsonText on a text column is WrongType")
+}
+
+func twoPasswords(e error?) bool {
+    return switch e {
+    case nil: false
+    case TwoPasswords{}: true
+    default: false
+    }
+}
+
+// p の password（テストの照合のために公開する）
+func pw(p Policy) string {
+    return string(internal.bless.Bytes(bytes(p.password))) catch "?"
 }

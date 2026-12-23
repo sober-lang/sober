@@ -1,0 +1,9 @@
+@@full	f0ee2f013d7d9ae6	1020	33288
+@head	e367fb1165769567	0	171
+const plain	5fd5b6b4a62ca081	6	315
+func add	6f8a1deeedb3f66c	19	774
+func find	38a6d55908a3f3d2	23	896
+func main	b727f1b140ee4a84	94	3370
+type Count	aab917c0b09d49df	2	112
+type Handler	e7fe719dde7828d3	3	164
+type Route	84e1016e81a921d7	3	168

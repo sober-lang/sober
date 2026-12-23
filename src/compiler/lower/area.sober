@@ -156,7 +156,8 @@ func areaPark(st mut St, from int) int {
     // エリアの予約ページの深度に中身があれば（AREA_FULL）浅くスリープしない: 予約ページはエリアと一緒にtaskが持ってスリープする。
     // ミュータント78 = エリアの予約ページを見ない（中身を残したまま浅くスリープして、ワーカーのエリアの予約ページを次のtaskが上書きする）
     shm := if mutIs(st.rtMut, "78") || !winArm(mut st) { sh } else { iconst(mut st, shv + AREA_FULL) }
-    condbr(mut st, cmp(mut st, CEq, bin(mut st, BAnd, w, shm), sh), bS, -1, bD, -1)
+    // ミュータント park-always-deep（検査の自己検査 — std/http/server TestTlsParkShallowRing）: 浅い待ちにできる点でも深い待ちにする
+    condbr(mut st, if mutIs(st.rtMut, "park-always-deep") { iconst(mut st, 0) } else { cmp(mut st, CEq, bin(mut st, BAnd, w, shm), sh) }, bS, -1, bD, -1)
     setCur(mut st, bS)
     condbr(mut st, cmp(mut st, CNe, bin(mut st, BAnd, w, iconst(mut st, 2)), iconst(mut st, 0)), bY, list1(mut st, w), bX, -1)
     setCur(mut st, bX)

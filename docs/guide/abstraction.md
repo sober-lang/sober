@@ -19,6 +19,7 @@ Before this page: sections 2 (lambdas) and 4 (structs, unions, dictionaries) of 
 A std/http/server handler is not an interface but a named function type:
 
 ```sober
+@scoped
 type Handler func(r Request) Response
 ```
 
@@ -59,7 +60,7 @@ func main() {
         "GET /hello/eve HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
     rs := routes()
     t := http.server.NewTable(rs)
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes(reqs))
         _ = show(readAll(c))
     })
@@ -119,7 +120,7 @@ true
 
 - `greeter` is a function that returns an `http.server.Handler`. The closure it returns captures `word`, and the `return` line shows what it captured. `greeter("hello")` and `greeter("see you")` are two handlers of the same shape.
 - `Auth` is the shape of section 2 (a struct with function fields): it gives `before` only and leaves `after` out.
-- To print the responses, the requests come from a string instead of the network (`feed` / `show`). A real server passes the same `Dispatch` to `http.server.ServeConn` in the handler of `net.Serve` (section 1 of [Web server](web-server.md)).
+- To print the responses, the requests come from a string instead of the network (`feed` / `show`). A real server passes the same `Table` to `http.server.ServeConn` in the handler of `net.Serve` (section 1 of [Web server](web-server.md)).
 
 ## 2. A group of functions — a struct with function fields (a dictionary)
 
@@ -285,7 +286,7 @@ What you gain:
 
 | Language | What you wrote there | Sober |
 | --- | --- | --- |
-| Go | a one-method interface (`http.server.Handler`) | a named function type (`http.server.Handler` is a function type) |
+| Go | a one-method interface (`http.Handler`) | a named function type (`http.server.Handler` is a function type) |
 | Go | an interface with several methods (`sort.Interface`) | pass a struct with function fields (`Ord[T]{less: …}`) |
 | Rust | a trait with `impl Trait for T`, `dyn Trait` | pass a struct with function fields (a dictionary) as a value |
 | Rust | `enum` and `match` | a union and a switch |

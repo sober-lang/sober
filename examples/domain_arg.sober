@@ -1,7 +1,7 @@
 package main
 
 // A domain can be passed to a function (also inside a struct): the handlers are named functions that take the shared state.
-// It cannot be returned from a function, put in a task result or sent on a channel — it stays inside the scope that made it
+// It stays inside the scope that made it: it cannot be the value of that scope or a task result, and only a channel made in that scope or an inner one can carry it
 
 import "std/task"
 

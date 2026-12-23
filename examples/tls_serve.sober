@@ -60,8 +60,14 @@ func recvShow(e error?) string {
 func show(e error?) string {
     return switch e {
         case nil: "ok"
-        case crypto.pem.Bad{}: "bad pem"
-        case crypto.rsa.BadKey{}: "bad key"
+        case crypto.pem.MissingEnd{label}: "pem: no END line for ${label}"
+        case crypto.pem.MalformedBase64{}: "pem: body is not base64"
+        case tls.MissingCertificate{}: "no CERTIFICATE block"
+        case tls.MissingKey{}: "no key block"
+        case crypto.rsa.MalformedKey{}: "key: malformed PKCS#8"
+        case crypto.rsa.NotRsaKey{}: "key: not an RSA key"
+        case crypto.rsa.KeyTooSmall{}: "key: too small"
+        case crypto.rsa.InvalidKey{}: "key: invalid values"
     }
 }
 
@@ -76,6 +82,9 @@ func main() int {
     println("cert as key: ${show(e3)}")
     _, e4 := tls.Parse("no pem here", key)
     println("no certificate: ${show(e4)}")
+    if cfg == nil {
+        return 1
+    }
     args, _ := os.Args()
     if len(args) >= 3 && args[1] == "live" {
         e5 := tls.Serve("127.0.0.1:${args[2]}", tls.Alpn(cfg, []string{"http/1.1"}), echo)

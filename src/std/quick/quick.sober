@@ -48,6 +48,11 @@ type Src struct {
     logTo string
     // 再生の列が尽きたら乱数で続ける（fuzz の誘導のミューテーションの列 — 頭だけ読む）
     tail bool
+    seal srcSeal
+}
+
+// Srcの封（Named / Seedだけが作る）
+type srcSeal struct {
 }
 
 // プロパティが偽になった（反例は panic の前に標準エラーへ印字済み）
@@ -117,7 +122,7 @@ func Named(name string) Src {
 // シード seed そのままの源（環境変数を読まない）
 @effects()
 func Seed(seed int) Src {
-    return Src{r: rand.New(seed), seed: seed, pre: []int{}, replay: false, at: 0, log: []int{}, show: false, rejected: false, depth: 0, nth: 0, logTo: "", tail: false}
+    return Src{r: rand.New(seed), seed: seed, pre: []int{}, replay: false, at: 0, log: []int{}, show: false, rejected: false, depth: 0, nth: 0, logTo: "", tail: false, seal: srcSeal{}}
 }
 
 // prop を trials 回（既定 100・SOBER_QUICK_TRIALS で上書き）試す。試行 k の選択はシードと k から決まる。

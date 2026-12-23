@@ -1,0 +1,15 @@
+package main
+
+// A generic function takes a value of a @scoped function type as its type argument and returns it (a generic function always
+// passes: the rules for a value that holds a domain apply where the caller puts the result)
+
+@scoped
+type Handler func(k int) int
+
+func id[T](x T) T {
+    return x
+}
+
+func main() {
+    println(id(Handler((k) => k))(1))
+}

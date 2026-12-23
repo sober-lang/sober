@@ -1,0 +1,10 @@
+@@full	fc4a3af7f1b41442	1182	32309
+@head	f8802cba5eefdec2	0	31
+func apply	9236b93d0343e749	7	344
+func main	3fb58fd1effb025b	109	3183
+func pick	390f090c147a46f8	19	670
+func row	f7041897c3457e1b	22	808
+func sign	dd391ee964229dbd	29	977
+func some	b7af358d6955ab4a	5	246
+type H	c1de6fc843331749	3	144
+type Row	b2eef2f4ea847420	2	108

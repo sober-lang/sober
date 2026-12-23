@@ -25,7 +25,7 @@ func main() {
         http.server.Static("/assets", "/nonexistent", cache: http.server.Fresh{maxAge: 31536000, immutable: true}),
         http.server.Mount("", app, []http.server.Middleware{http.server.Middleware{after: refresh}}))
     t := http.server.NewTable(rs)
-    e := net.Pair((c) => http.server.ServeConn(c, (r) => http.server.Dispatch(t, r)), (c) => {
+    e := net.Pair((c) => http.server.ServeConn(c, t), (c) => {
         _ = net.Send(c, bytes("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
         _ = show(readAll(c))
     })

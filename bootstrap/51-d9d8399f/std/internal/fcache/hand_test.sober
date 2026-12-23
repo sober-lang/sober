@@ -1,0 +1,130 @@
+package fcache
+
+// 席の渡し（HandOff）: 錨のある受け手へ渡した席は、渡したtaskが終わった後も記録の半分の回収を止め、受け手だけが返す。
+// 受け手が死ぬか錨を返したら、回収の走査が渡し中の席を空きへ戻す。二重の返し・錨を返した後の返しは返さずに数える
+
+import "std/os"
+import "std/task"
+
+// 子のtaskが手札hdの席を取り、錨vへ渡して終わる（結果 = 渡した席・取れなければ−1）
+func handIn(hd int, v int) int {
+    r, e := task.Run((s task.Scope) => {
+        h := task.Spawn(s, () => {
+            a := []int{0}
+            seat := Hold(a, hd)
+            if seat >= 0 {
+                HandOff(a, seat, v)
+            }
+            seat
+        })
+        task.Join(h)
+    })
+    return if e != nil { -1 } else { r }
+}
+
+// 渡した席は、渡した子が終わった後も半分の回収を止める（本文が変わらない）。受け手が返した後は入れ替えが進む
+func TestHandOffKeepsHeld() {
+    root := tmpRoot("hand")
+    put(root, "big.bin", fillStr("h", 2097152))
+    anc := []int{0}
+    s0 := Seats(anc)
+    hd, k := get(anc, root, "big.bin")
+    assert(k == Hit, "hit")
+    v := Anchor(anc)
+    assert(v != 0 && Seats(anc)[2] == s0[2] + 1, "anchor taken")
+    seat := handIn(hd, v)
+    assert(seat >= 0 && Seats(anc)[1] == s0[1] + 1, "seat handed")
+    churnBig(root, 40)
+    assert(string(Data(anc, hd, 2097136, 2097152)) catch "" == fillStr("h", 16), "handed record kept")
+    assert(Give(anc, seat, v), "give")
+    Unanchor(anc, v)
+    s1 := Seats(anc)
+    assert(s1[0] == s0[0] && s1[1] == s0[1] && s1[2] == s0[2] && s1[4] == s0[4], "no seat left, no bad give")
+    churnBig(root, 40)
+    put(root, "big.bin", "z")
+    hd2, k2 := get(anc, root, "big.bin")
+    assert(k2 == Hit && content(hd2) == "z", "cache usable after the give")
+    _ = os.Remove(root + "/big.bin")
+    _ = os.RemoveDir(root)
+}
+
+// 2回目の返しと、錨を返した後の返しは返さずに数える。錨を返した後に残った渡し中の席は、回収の走査が空きへ戻す
+func TestGiveTwiceAndLate() {
+    root := tmpRoot("give")
+    put(root, "big.bin", fillStr("g", 2097152))
+    anc := []int{0}
+    s0 := Seats(anc)
+    hd, k := get(anc, root, "big.bin")
+    assert(k == Hit, "hit")
+    v := Anchor(anc)
+    a := handIn(hd, v)
+    b := handIn(hd, v)
+    assert(a >= 0 && b >= 0 && a != b, "two seats handed")
+    assert(Give(anc, a, v), "first give")
+    assert(!Give(anc, a, v) && Seats(anc)[4] == s0[4] + 1, "second give refused and counted")
+    Unanchor(anc, v)
+    assert(!Give(anc, b, v) && Seats(anc)[4] == s0[4] + 2, "give after unanchor refused and counted")
+    assert(Seats(anc)[1] == s0[1] + 1, "the late seat is still handed")
+    churnBig(root, 60)
+    s1 := Seats(anc)
+    assert(s1[1] == s0[1] && s1[2] == s0[2], "the scan freed the seat of the returned anchor")
+    put(root, "big.bin", "q")
+    hd2, k2 := get(anc, root, "big.bin")
+    assert(k2 == Hit && content(hd2) == "q", "cache usable")
+    _ = os.Remove(root + "/big.bin")
+    _ = os.RemoveDir(root)
+}
+
+// 錨を持ったまま受け手が死んだら、回収の走査が錨と渡し中の席を空きへ戻す（入れ替えが止まらない）
+func TestDeadAnchor() {
+    root := tmpRoot("danc")
+    put(root, "big.bin", fillStr("d", 2097152))
+    anc := []int{0}
+    s0 := Seats(anc)
+    _, e := task.Run((s task.Scope) => {
+        _ = task.Spawn(s, () => {
+            a := []int{0}
+            hd, k := get(a, root, "big.bin")
+            v := Anchor(a)
+            seat := Hold(a, hd)
+            assert(k == Hit && v != 0 && seat >= 0, "dying receiver anchors and takes a seat")
+            HandOff(a, seat, v)
+            if k == Hit {
+                panic(Boom{})
+            }
+            0
+        })
+        0
+    })
+    assert(e != nil, "receiver died")
+    assert(Seats(anc)[1] == s0[1] + 1 && Seats(anc)[2] == s0[2] + 1, "seats left by the dead receiver")
+    churnBig(root, 60)
+    s1 := Seats(anc)
+    assert(s1[1] == s0[1] && s1[2] == s0[2] && s1[7] == s0[7], "the scan freed the anchor and the handed seat")
+    put(root, "big.bin", "w")
+    hd, k := get(anc, root, "big.bin")
+    assert(k == Hit && content(hd) == "w", "cache usable after a dead receiver")
+    _ = os.Remove(root + "/big.bin")
+    _ = os.RemoveDir(root)
+}
+
+// 生きている錨の数が上限に届いたら、錨を取らずに取れなかった回数に数える。返した錨は数から引かれ、また取れる
+func TestAnchorCap() {
+    anc := []int{0}
+    s0 := Seats(anc)
+    SetAnchorCap(anc, s0[7] + 2)
+    a := Anchor(anc)
+    b := Anchor(anc)
+    c := Anchor(anc)
+    s1 := Seats(anc)
+    assert(a != 0 && b != 0 && c == 0, "two anchors under the cap, the third refused")
+    assert(s1[2] == s0[2] + 2 && s1[7] == s0[7] + 2 && s1[3] == s0[3] + 1, "the refusal is counted")
+    Unanchor(anc, b)
+    d := Anchor(anc)
+    assert(d != 0, "a returned anchor frees its place under the cap")
+    Unanchor(anc, d)
+    Unanchor(anc, a)
+    SetAnchorCap(anc, 0)
+    s2 := Seats(anc)
+    assert(s2[2] == s0[2] && s2[7] == s0[7], "no anchor left")
+}

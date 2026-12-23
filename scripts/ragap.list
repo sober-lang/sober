@@ -14,7 +14,7 @@ httparena @fn std/internal/deflate.symbols
 httparena @fn std/internal/deflate.pick
 httparena @fn std/internal/deflate.lazy
 httparena @fn std/http/server.frameAt
-httparena @fn std/http/server.Dispatch
+httparena @fn std/http/server.dispatch
 httparena @fn std/http/server.hostCheck
 httparena @fn std/http/server.request
 httparena @fn std/utf8.Check
@@ -29,8 +29,10 @@ knucleotide spill 41
 knucleotide copy 2
 knucleotide two 0
 knucleotide save 21
-1brc spill 629
-1brc copy 69
+# 2026-12-21 締め直し（train188・ナビ承認 10:14・実測 × 1.01）: 1brc spill 629 → 621（実測 614）
+1brc spill 621
+# 2026-12-21 締め直し（train187・ナビ承認 08:03・retake の候補 = 実測 52 × 1.01）: 1brc copy 69 → 53
+1brc copy 53
 1brc two 0
 1brc save 31
 nbody spill 211
@@ -40,7 +42,8 @@ nbody two 194
 nbody save 23
 mandelbrot spill 518
 # 2026-12-03 取り直し（scripts/ratchet.ts retake・実測 × 1.01・承認済み）: mandelbrot copy 146 → 263（実測 260・+78.08%）
-mandelbrot copy 263
+# 2026-12-21 締め直し（train188・ナビ承認 10:14・実測 × 1.01）: mandelbrot copy 263 → 259（実測 256）
+mandelbrot copy 259
 mandelbrot two 2659
 mandelbrot save 29
 revcomp spill 174
@@ -50,6 +53,9 @@ revcomp two 0
 revcomp save 11
 httparena spill 8436
 # 2026-12-01 取り直し（scripts/ratchet.ts retake・実測 × 1.01・事後承認）: httparena copy 2596 → 2631（実測 2604・+0.31%）
-httparena copy 1268
-httparena two 1130
-httparena save 87
+# 2026-12-21 締め直し（train188・ナビ承認 10:14・実測 × 1.01）: httparena copy 1268 → 1205（実測 1193）
+httparena copy 1205
+# 2026-12-21 締め直し（train188・ナビ承認 10:14・実測 × 1.01）: httparena two 1130 → 1114（実測 1102）
+httparena two 1114
+# 2026-12-21 締め直し（train188・ナビ承認 10:14・実測 × 1.01）: httparena save 87 → 81（実測 80）
+httparena save 81

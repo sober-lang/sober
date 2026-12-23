@@ -1,7 +1,8 @@
-@@full	46dc82051918b6da	2179	74292
+@@full	7d52c924af9a9501	2425	80035
 @head	6ea7ce332e2bac65	0	343
 func dir	326fc2949b08bef7	18	612
-func main	294ba223c9aec1f8	145	4898
-func route	535045c132996748	118	4275
-func serveTls	10d682bc6526b6d8	32	1320
+func main	1647b0bc44bffcec	139	4676
+func route	9431fd5dccc84bf8	133	4914
+func serveTls	6e20129fe93a66b5	28	1173
 func stream	8fa5d1551f5b9bb0	48	1672
+func watch	3552780a15f0f688	35	1272

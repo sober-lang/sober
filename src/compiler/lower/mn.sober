@@ -106,13 +106,12 @@ const MN_DPOIS = MN_LED + 27
 const MN_LDRAIN = MN_LED + 28
 const MN_LDOVERHW = MN_LED + 29     // 計上済みの上限の和の高水位で宣言を越えたtaskの数（task.sober wmRaiseTo）
 const MN_LBSUM = MN_LED + 30       // 根の下で今借りている量の和（バイト — 借りは節のチェーンに足さず、あふれの判定だけに使う。admit.sober ledBorrowAdd）
-// net.Serve の listener の登録簿（net.Waiting の読み — netring.sober の op 21〜23）: 鍵・本数・fd の列（LSN_CAP 本まで。越えた分は登録しない）
+// net.Serve の listener の登録簿（net.Waiting の読み — netring.sober の op 21〜23）: 鍵・本数・fd の列の番地（0 = まだ無い。最初の登録で、登録できるfdの数だけの語を予約する — 常駐は使ったページだけ）
 const MN_LSNL = MN_LED + 31
 const MN_LSNN = MN_LED + 32
 const MN_LSNF = MN_LED + 33
-const LSN_CAP = 256
 // TCP_INFO の作業域（op 25 — 32 ワード = 256 バイト）と、その長さの語
-const MN_LSNTI = MN_LSNF + LSN_CAP
+const MN_LSNTI = MN_LSNF + 1
 const MN_LSNTL = MN_LSNTI + 32
 // 待つ入場で受け付けのループが手に持っている接続の数（op 26 で足し引き・op 27 で読む）
 const MN_LSNH = MN_LSNTL + 1
@@ -144,7 +143,9 @@ const MN_LINLB = MN_SPAR + 16
 const MN_SEQ = MN_SPAR + 17
 // SOBER_MUX_POISON（開発用）: 0でなければ、返す溜めのチャンクを塗る（mux.soberのmuxPoison）
 const MN_POISON = MN_SPAR + 18
-const MN_WORDS = MN_SPAR + 19
+// 待ち受けのループの本数（台帳のワード-17）: Serveが自分のlistenerを全部登録した所で、その本数を1回で足す（op 21のb）
+const MN_LSNC = MN_SPAR + 19
+const MN_WORDS = MN_SPAR + 20
 // rt.mn_llc の作業域（経路 LLC_PATH・読んだ中身 LLC_DATA から LLC_CAP バイト）
 const LLC_PATH = 0
 const LLC_DATA = 128
@@ -222,7 +223,9 @@ const WK_PNODE = WK_MXN + MUX_NCLS
 const WK_PDEBT = WK_PNODE + 1
 // ioctl の結果を受ける1ワード（netring.sober sndCheckBody — 持ち主だけが使う）
 const WK_SCR = WK_PDEBT + 1
-const WK_WORDS = WK_SCR + 1
+// 粗い時刻を次に読み直すTSC（rdl.sober — 持ち主が書く。rt.rdl_kickだけが、ほかのワーカーの値を0にする = 次の取り込みで読み直させる）
+const WK_RTNX = WK_SCR + 1
+const WK_WORDS = WK_RTNX + 1
 // @rt.sdp = [数の和, 列 r の数 × 32, 列 r の基底 × SRES_CAP × 32]
 const SDP_S = 2 + DP_MASK
 // 計装のカウンタ（開発用 --rt-mutant=4 だけ。表をWK_KNワードだけ延ばす・通常のbuildのIRは不変）: ワーカーごと・鍵なしの16ワード

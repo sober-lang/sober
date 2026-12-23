@@ -1,0 +1,10 @@
+@@full	73b9ae9659a413cf	3239	83715
+@head	620b26981e9d650a	0	222
+const ChaChaKeySize	4fab4c509456fa3a	1	54
+func ChaChaOpenAt	10ddbae0a741c48b	103	3552
+func ChaChaOpenAtInto	aa5db78a60803717	69	2483
+func ChaChaPrepare	4076273e9c5eafd9	19	723
+func ChaChaSealInto	989b56671553e968	85	3002
+func ChaChaSealTo	cdc42e9916fcbae3	145	4941
+func ctTail	e6e24d22ee8910dc	84	2993
+func polyKey	3ace9d6db4147edb	37	1365

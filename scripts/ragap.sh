@@ -10,7 +10,7 @@
 # 置き場の段の数え口の照合: 題材を SOBER_RACHECK=1 でもビルドし、ra2l2 の行を scripts/ragap/r1.expect と比べる（下の節）。
 # httparenaはプロファイル（main.prof）つきでもビルドし、scripts/ragap/r1p.expect と比べる。
 # spillの下界と差の比（余分 ÷ ウィンドウの命令の重み × 1000）は重い（関数ごとに数秒〜数分）ので、照合とは別に --lb で出す（比べない）。
-# gates.shは夜の組とリリースの組（--level 3・4）でだけ --lb をつける。
+# gates.shは夜の組とリリースの組（--level 3・4）で、ゲートとは別に --lb を記録だけの実行として回す（合否に入れない・$LOGS/rec-ragaplb.log）。
 #   scripts/ragap.sh           # 照合
 #   scripts/ragap.sh --show    # 照合 + 関数ごとの内訳
 #   scripts/ragap.sh --lb      # 照合 + 関数ごとの下界と差の比

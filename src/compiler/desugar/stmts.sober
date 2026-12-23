@@ -169,12 +169,17 @@ func yieldCall(st mut S, v int, at NodeRef) NodeRef {
 // want = 末尾の値の期待型（-1 = 不明）
 // stmtsは文の列lの脱糖（出所の追跡のときは文ごとに今の出所を立て、出口で入口の出所へ戻す — 列の後で組むletのチェーンは最後の文の出所）
 func stmts(st mut S, l ListRef, eb0 int, ef int, depth0 int, ra bool, dis bool, want TyRef) (CoreRef, error?) {
-    if !st.track {
+    if !st.track && !st.domOn {
         return stmtsIn(mut st, l, eb0, ef, depth0, ra, dis, want)
     }
     saved := st.opos
+    dh := st.domHome
+    st.domHome = 0
     v := stmtsIn(mut st, l, eb0, ef, depth0, ra, dis, want)?
-    st.opos = saved
+    st.domHome = dh
+    if st.track {
+        st.opos = saved
+    }
     return v, nil
 }
 
@@ -222,7 +227,13 @@ func stmtsIn(st mut S, l ListRef, eb0 int, ef0 int, depth0 int, ra bool, dis boo
             if nn > 1 && lenL(mut st, vals) == 1 {
                 // 多値呼び出しの分解 `x, y := g(...)`: call を匿名束縛し、射影で名前を付ける
                 v0e := latN(mut st, vals, 0)
+                if mutable {
+                    st.domHome = DH_WIDE
+                }
                 v0 := expr(mut st, v0e, eb, ef, depth)?
+                if st.domOn {
+                    _ = domEnter(mut st, v0e, eb, ef)
+                }
                 // if・switchの式は、分岐の末尾の呼び出しで結果の型式を読み、型は式全体の組（分岐の合流）を成分に割る（infer の bindsOf と同じ）
                 rarm := multiArm(mut st, v0e)
                 cr := calleeRes(mut st, rarm, eb)
@@ -241,15 +252,10 @@ func stmtsIn(st mut S, l ListRef, eb0 int, ef0 int, depth0 int, ra bool, dis boo
                     has := rtys != -1 && j < lenL(mut st, rtys)
                     svv := if j == 0 && whole != -1 { scopeValue(mut st, v0e, ebv) } else { NodeRef(-1) }
                     d := if svv != -1 { declOfExpr(mut st, svv, ebv, ef) } else if has && rgen { genericResDecl(mut st, rarm, ebv, ef, j, at, false) } else if has { declOfTypeExpr(mut st, rpk, latN(mut st, rtys, j)) } else { -1 }
-                    split := mutable && has && !rgen && teSplits(mut st, rpk, -1, latN(mut st, rtys, j))
-                    if split {
-                        v = cLet(mut st, v, cellsOf(mut st, cVar(mut st, 0), d))
-                    } else if mutable {
-                        v = cAlloc(mut st, 1, v)
-                    }
-                    lets = append(lets, v)
+                    seal := SealAt(mut st, s, j)
+                    split := mutable && has && !rgen && !seal && teSplits(mut st, rpk, -1, latN(mut st, rtys, j))
                     el := if svv != -1 { elemDeclOfExpr(mut st, svv, ebv, ef) } else if has && rgen { genericResDecl(mut st, rarm, ebv, ef, j, at, true) } else if has { elemDeclOfTypeExpr(mut st, rpk, latN(mut st, rtys, j)) } else { -1 }
-                    ty := if rarm != v0e && whole != -1 && tg(mut st, whole) == TPr {
+                    mut ty := if rarm != v0e && whole != -1 && tg(mut st, whole) == TPr {
                         prodAt(mut st, whole, j, nn)
                     } else if has && !rgen {
                         rt := tyOf(mut st, rpk, latN(mut st, rtys, j), at, TYFUEL)?
@@ -261,10 +267,31 @@ func stmtsIn(st mut S, l ListRef, eb0 int, ef0 int, depth0 int, ra bool, dis boo
                     } else {
                         TyRef(-1)
                     }
+                    if seal {
+                        // 失敗の側の値は読めない（外の封の型・型パラメータ）: `T?` で受ける
+                        if ty == -1 {
+                            ty = sealCoreTy(mut st, s, j, ebv, ef, at)
+                        }
+                        if ty == -1 {
+                            return 0, diag.CoreFragment{at: posOf(mut st, at)}
+                        }
+                        v = sealCore(mut st, tuple, v, ty, nn)
+                        ty = tOpt(mut st, ty)
+                    }
+                    if split {
+                        v = cLet(mut st, v, cellsOf(mut st, cVar(mut st, 0), d))
+                    } else if mutable {
+                        v = cAlloc(mut st, 1, v)
+                    }
+                    lets = append(lets, v)
                     eb = bind(mut st, eb, latS(mut st, names, j), bd, mutable, d, ty, el, st.rdepth - 1, -1, split, if has && !rgen { SurfaceOf(mut st, rpk, latN(mut st, rtys, j)) } else { SUNK })
+                    if seal {
+                        setSeal(mut st, eb)
+                    }
                     bd += 1
                     j += 1
                 }
+                st.domHome = 0
                 depth = bd
                 i += 1
                 continue
@@ -297,6 +324,9 @@ func stmtsIn(st mut S, l ListRef, eb0 int, ef0 int, depth0 int, ra bool, dis boo
                 if cellR >= 0 && dr >= 0 && dr != cellR {
                     cellR = -1
                 }
+                if mutable {
+                    st.domHome = DH_WIDE
+                }
                 mut v := expr(mut st, ve, env0, ef, depth + j)?
                 st.mutDest = 0
                 d := declOfExpr(mut st, ve, env0, ef)
@@ -325,10 +355,12 @@ func stmtsIn(st mut S, l ListRef, eb0 int, ef0 int, depth0 int, ra bool, dis boo
                     ann := mutInitAnn(mut st, ve, v, env0, ef)
                     v = if cellR >= 0 { cAllocAt(mut st, 1, cellR, cellInit(mut st, ann, vt, ty, cellR)) } else { cAlloc(mut st, 1, ann) }
                 }
+                st.domHome = 0
                 lets = append(lets, v)
                 el := elemDeclOfExpr(mut st, ve, env0, ef)
                 reg := if cellR >= 0 { cellR } else if destR >= 0 { destR } else { aliasRegion(mut st, mutable, ve, ty, env0) }
                 eb = bind(mut st, eb, latS(mut st, names, j), depth + j, mutable, d, ty, el, reg, -1, split, bindSty(mut st, ve, env0, ef))
+                setBindTe(mut st, eb, teOfExpr(mut st, ve, env0))
                 if !mutable && isTag(mut st, ty, TFn) {
                     // imm の関数値は結果の型式の列を持ち回る（後置 `?` の形 — tryExpr）。mut は別の関数を代入できるので持たない
                     fr := fnResOf(mut st, ve, env0)
@@ -565,9 +597,12 @@ func calleeRes(st mut S, v0e NodeRef, eb int) CalleeRes {
         callee0 = if vk == ast.ECall { nA(nodeOf(mut st, v0e)) } else { nB(nodeOf(mut st, v0e)) }
     } else if vk == ast.ETry && kindN(mut st, nA(nodeOf(mut st, v0e))) == ast.ECall {
         callee0 = nA(nodeOf(mut st, nA(nodeOf(mut st, v0e))))
+    } else if vk == ast.ETry && kindN(mut st, nA(nodeOf(mut st, v0e))) == ast.EPipe {
+        callee0 = nB(nodeOf(mut st, nA(nodeOf(mut st, v0e))))
     }
     if callee0 != -1 {
-        fi := findFn(mut st, callee0, eb)
+        // 明示の型引数（`f[T](…)`）は外して引く（外さないと EIndex を引けず、束縛の型と宣言が -1 になる）
+        fi := findFn(mut st, explicitCallee(mut st, callee0, eb).callee, eb)
         if fi >= 0 {
             return CalleeRes{rtys: fnResults(mut st, fi), pk: fnPkg(mut st, fi), generic: lenL(mut st, fnTParams(mut st, fi)) > 0}
         }
@@ -589,7 +624,8 @@ func genericResTy(st mut S, v0e NodeRef, eb int, ef int, j int, at NodeRef) TyRe
     if fi < 0 || lenL(mut st, fnTParams(mut st, fi)) == 0 || ParKey(mut st, fi) != 0 || j >= lenL(mut st, fnResults(mut st, fi)) {
         return -1
     }
-    env := callEnv(mut st, fi, ec.callee, ec.explicit, args, eb, ef, at) catch return -1
+    // cn は呼び出しの callee の節のまま（明示の型引数なら EIndex — 表の型引数の YTArgsOf のキー）
+    env := callEnv(mut st, fi, callee0, ec.explicit, args, eb, ef, at) catch return -1
     saved := st.tenv
     st.tenv = env
     rt, err := tyOf(mut st, fnPkg(mut st, fi), latN(mut st, fnResults(mut st, fi), j), at, TYFUEL)
@@ -623,10 +659,17 @@ func genericResDecl(st mut S, v0e NodeRef, eb int, ef int, j int, at NodeRef, el
     args := if vk == ast.ECall { lB(nodeOf(mut st, v0e)) } else { pipeArgs(mut st, v0e) }
     ec := explicitCallee(mut st, callee0, eb)
     fi := findFn(mut st, ec.callee, eb)
-    if fi < 0 || lenL(mut st, fnTParams(mut st, fi)) == 0 || ParKey(mut st, fi) != 0 || j >= lenL(mut st, fnResults(mut st, fi)) {
+    // std/task の組み込み（ParKey ≠ 0）は宣言の結果の型が本当の結果と違うので読まない。NewChannel だけは宣言の (Sender[T], Receiver[T]) が本当の結果で、
+    // T は明示の型引数から決まる（多値の束縛 `tx, rx := task.NewChannel[L](…)` の宣言 — 読まないと rx の宣言が -1 で、後の欄の読みが CoreFragment）
+    if fi < 0 || lenL(mut st, fnTParams(mut st, fi)) == 0 || j >= lenL(mut st, fnResults(mut st, fi)) {
         return -1
     }
-    env := callEnv(mut st, fi, ec.callee, ec.explicit, args, eb, ef, at) catch return -1
+    pk := ParKey(mut st, fi)
+    if pk != 0 && pk != PAR_NEWCHAN {
+        return -1
+    }
+    // cn は呼び出しの callee の節のまま（明示の型引数なら EIndex — 表の型引数の YTArgsOf のキー）
+    env := callEnv(mut st, fi, callee0, ec.explicit, args, eb, ef, at) catch return -1
     saved := st.tenv
     st.tenv = env
     te := latN(mut st, fnResults(mut st, fi), j)
@@ -1150,7 +1193,7 @@ func assignExpr(st mut S, s NodeRef, eb int, ef int, depth int) (CoreRef, error?
             if sb >= 0 && bnd(mut st, sb).mutable {
                 ssaved := st.rdepth
                 st.rdepth = bnd(mut st, sb).region + 1
-                et := pointTy(mut st, tElem(mut st, bt))
+                et := domKeep(mut st, pointTy(mut st, tElem(mut st, bt)), tElem(mut st, bt))
                 st.rdepth = ssaved
                 vc := storeCopy(mut st, v0, computeTy(mut st, latN(mut st, vals, 0), eb, ef), et, bnd(mut st, sb).region)
                 if vc != -1 {
@@ -1186,6 +1229,7 @@ func assignExpr(st mut S, s NodeRef, eb int, ef int, depth int) (CoreRef, error?
             rb := lookup(mut st, ebT, sA(nodeOf(mut st, root)))
             if rb >= 0 && bnd(mut st, rb).mutable {
                 st.mutDest = bnd(mut st, rb).region + 1
+                st.loadDest = st.mutDest
             }
         }
         // 裸のnilは束縛の点座標の型で作る（`x = nil` — 宣言の型のままだとセルの型〔点座標〕と一致しない。catch nilのコピーもこれを踏む）
@@ -1193,6 +1237,7 @@ func assignExpr(st mut S, s NodeRef, eb int, ef int, depth int) (CoreRef, error?
         v0 := if wv != -1 { coerceExpr(mut st, latN(mut st, vals, 0), wv, eb, ef, depth, at)? } else { expr(mut st, latN(mut st, vals, 0), eb, ef, depth)? }
         st.mutDest = 0
         v := fieldValueAnn(mut st, target, latN(mut st, vals, 0), v0, eb, ef)
+        st.loadDest = 0
         if kindN(mut st, target) == ast.EIdent {
             // 名前への代入もフィールドへの代入と同じ読み（束縛点の点座標へ緩める — formal.md F-36）
             return assignTarget(mut st, target, v, ebT, depth, at)
@@ -1296,7 +1341,7 @@ func assignTarget(st mut S, target NodeRef, nv CoreRef, eb int, depth int, at No
         if isSplitB(mut st, b) {
             // 割った束縛への丸ごとの代入: 値を束縛してから葉ごとに書く
             refs := cVar(mut st, depth - bnd(mut st, b).level)
-            return cLet(mut st, nv, cLet(mut st, assignAll(mut st, refs, cVar(mut st, 0), bnd(mut st, b).decl), cTriv(mut st))), nil
+            return cLet(mut st, nv, cLet(mut st, assignAll(mut st, refs, cVar(mut st, 0), bindDecl(mut st, b)), cTriv(mut st))), nil
         }
         return c2(mut st, CAssign, cVar(mut st, depth - 1 - bnd(mut st, b).level), nv), nil
     }
@@ -1340,7 +1385,7 @@ func assignTarget(st mut S, target NodeRef, nv CoreRef, eb int, depth int, at No
         }
         lref := cVar(mut st, depth - 1 - bnd(mut st, b).level)
         whole := c1(mut st, CDeref, lref)
-        rebuilt := rebuildPath(mut st, whole, bnd(mut st, b).decl, path, 0, nv, at)?
+        rebuilt := rebuildPath(mut st, whole, bindDecl(mut st, b), path, 0, nv, at)?
         return c2(mut st, CAssign, lref, rebuilt), nil
     }
     return 0, diag.CoreFragment{at: posOf(mut st, at)}

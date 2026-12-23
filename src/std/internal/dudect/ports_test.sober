@@ -64,7 +64,7 @@ func TestAesgcmSealTo() {
     if n == 0 || !crypto.aesgcm.Available() {
         return
     }
-    k, _ := crypto.aesgcm.Prepare(pat(16, 2))
+    k := crypto.aesgcm.Prepare(pat(16, 2)) catch return
     nonce := pat(12, 3)
     ad := pat(13, 4)
     head := pat(5, 5)
@@ -80,7 +80,7 @@ func TestAesgcmOpenAt() {
     if n == 0 || !crypto.aesgcm.Available() {
         return
     }
-    k, _ := crypto.aesgcm.Prepare(pat(16, 2))
+    k := crypto.aesgcm.Prepare(pat(16, 2)) catch return
     nonce := pat(12, 3)
     ad := pat(13, 4)
     // 秘密 = 平文 64 バイト（どちらのクラスも正しい封 — tag の成否は公開の値なので両クラスとも通る形）
@@ -99,7 +99,7 @@ func TestAesgcmSealTo256() {
     if n == 0 || !crypto.aesgcm.Available() {
         return
     }
-    k, _ := crypto.aesgcm.Prepare(pat(16, 2))
+    k := crypto.aesgcm.Prepare(pat(16, 2)) catch return
     nonce := pat(12, 3)
     ad := pat(13, 4)
     Measure("aesgcm_sealto_256", n, 15, (c, i) => sec(c, i, 256), (x) => {
@@ -113,7 +113,7 @@ func TestAesgcmOpenAt256() {
     if n == 0 || !crypto.aesgcm.Available() {
         return
     }
-    k, _ := crypto.aesgcm.Prepare(pat(16, 2))
+    k := crypto.aesgcm.Prepare(pat(16, 2)) catch return
     nonce := pat(12, 3)
     ad := pat(13, 4)
     Measure("aesgcm_openat_256", n, 16, (c, i) => {
@@ -130,7 +130,7 @@ func TestChachaSealTo() {
     if n == 0 {
         return
     }
-    k, _ := crypto.chacha20poly1305.Prepare(pat(32, 6))
+    k := crypto.chacha20poly1305.Prepare(pat(32, 6)) catch return
     nonce := pat(12, 3)
     ad := pat(13, 4)
     head := pat(5, 5)
@@ -145,7 +145,7 @@ func TestChachaOpenAt() {
     if n == 0 {
         return
     }
-    k, _ := crypto.chacha20poly1305.Prepare(pat(32, 6))
+    k := crypto.chacha20poly1305.Prepare(pat(32, 6)) catch return
     nonce := pat(12, 3)
     ad := pat(13, 4)
     Measure("chacha_openat", n, 7, (c, i) => {
@@ -213,7 +213,7 @@ func TestRsaSignPSS() {
         return
     }
     bs, _ := crypto.pem.Parse(kt)
-    k, _ := crypto.rsa.ParsePKCS8(bs[0].der)
+    k := crypto.rsa.ParsePKCS8(bs[0].der) catch panic(InvariantBroken{})
     salt := pat(32, 10)
     // 鍵は1本（試験鍵）— 秘密の側の入力として平文64バイトを変える（鍵を変える検査は鍵の生成のAPIが要る — 積み）
     Measure("rsa_signpss", n, 11, (c, i) => sec(c, i, 64), (x) => {

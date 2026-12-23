@@ -791,7 +791,7 @@ func llIns(st mut St, out mut []byte, lc mut LlCur, ins InsRef, bi int, cs int, 
             obuf.Lit(mut out, "  fence seq_cst\n")
             return
         }
-        if k == AT_PAUSE {
+        if k == AT_PAUSE || k == AT_SIGRET {
             return
         }
         obuf.Lit(mut out, "  ")

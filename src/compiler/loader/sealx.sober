@@ -1,13 +1,16 @@
 package loader
 
-// 封の型の外でのフィールドつきリテラル（language.md 15 節「部分リテラル」）: フィールドの型に、宣言したpackageの非公開の型（小文字で始まる
-// 型宣言 — utf8.View・json.Doc・parの札の `seal`）を持つstructは「封の型」— そのpackageの検査の入口だけが作る証人。部分リテラル（省いたフィールドはゼロ値）を
-// 解禁したので、外で `utf8.View{b: …}` と書くと封のフィールドをゼロ値にした偽の証人が組めてしまう。外ではフィールドつきのリテラルを全部拒否する（ゼロ値 `T{}` は
-// 無害なので今どおり — 封のフィールドを持つ型をフィールドに持つ封の無いstructの部分リテラルも、封の型の値がゼロ値になるだけなので受理）。checkとbuildが同じ層
+// 封の型の値を外で作る形（language.md 15 節「部分リテラル」）: フィールドの型に、宣言したpackageの非公開の型（小文字で始まる型宣言）を持つstructは封の型で、
+// 値を作るのはそのpackageの関数だけ（utf8.View・json.Doc）。外ではゼロ値を持たない型として扱う。packageの関数は、自分が作った値の不変条件を前提にする。
+// 拒否する形（diag.Sealed）:
+//   ① 封の型のリテラル（`T{}`・部分・全部）
+//   ② 封の型を（フィールド・総称の型引数を通して推移的に）持つフィールドを省いたcomposite
+// 失敗の側の値（`v, e := f()` のv）は、受ける側が `T?` にする（desugar/sealbind.sober）。
+// `T?` のフィールド（ゼロ値 = nil）とslice / mapのフィールド（ゼロ値 = 空）は値を作らないので通す。持つかどうかは、使うpackageごとに決まる（持ち主のpackageの中では今どおり作れる）。
+// checkとbuildが同じ層
 
 import "std/builder"
 import "std/iter"
-import "std/strings"
 import "ast"
 
 // 封の型の表（[package, ファイル, 型宣言の節] の3ワードずつ — 無ければ空）
@@ -48,18 +51,149 @@ func sealedTab(cx Cx) []int {
     return builder.Build(mut sb)
 }
 
-// ファイルfの composite x が外での封の型（表st）のフィールドつきリテラルか（noderules.soberの走査から）
-func sealedLit(cx Cx, st []int, f int, x ast.Node) bool {
+// 型宣言の項（identityx.soberのes）ごとに、封の型をどれか持つか（列の形はholdと同じ: 先頭n個 = 項の答え・後ろ = 候補の項の番号）。
+// 持ち主のpackageは見ない。使うpackageからの答えはsealForが候補だけをたどって出す
+func sealHolds(cx Cx, sl []int, es []int, nm []string) []int {
+    n := len(es) / 7
+    mut sh := mut []int{}
+    for _ <- iter.Range(0, n) {
+        sh = append(sh, 0)
+    }
+    if len(sl) == 0 {
+        return freeze(sh)
+    }
+    for e <- iter.Range(0, n) {
+        if es[e * 7 + 5] == 1 {
+            sh = append(sh, e)
+        }
+    }
+    mut changed := true
+    while changed {
+        changed = false
+        for e <- iter.Range(0, n) {
+            if sh[e] == 0 {
+                f := es[e * 7 + 1]
+                t := cx.trees[f]
+                fs := es[e * 7 + 3]
+                for j <- iter.Range(0, ast.ListLen(t, fs)) {
+                    if sh[e] == 0 && sealAny(cx, sl, es, nm, mut sh, f, es[e * 7 + 4], t.nodes[ast.ListAt(t, fs, j)].b) {
+                        sh[e] = 1
+                        changed = true
+                        if es[e * 7 + 5] == 0 {
+                            sh = append(sh, e)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return freeze(sh)
+}
+
+// 型式tyが封の型か、持つと分かった項の型か（不動点の1段）
+func sealAny(cx Cx, sl []int, es []int, nm []string, sh mut []int, f int, tps int, ty int) bool {
     t := cx.trees[f]
-    if ast.ListLen(t, x.b) == 0 {
+    x := t.nodes[ty]
+    if x.kind != ast.TName && x.kind != ast.TGeneric || idTParam(t, tps, x) >= 0 {
         return false
     }
-    ref, base, dotted := strings.CutLast(Name(t, x.a), ".")
-    if !dotted {
+    pk, base := idResolve(cx, f, Name(t, x.a))
+    if pk < 0 {
         return false
     }
-    pk := fileImportOf(cx, f, ref)
-    return pk >= 0 && pk != cx.file_pkg[f] && sealedIn(cx, st, pk, base)
+    if sealedIn(cx, sl, pk, base) {
+        return true
+    }
+    e := idFind(es, nm, mut sh, pk, base)
+    if e >= 0 && sh[e] > 0 {
+        return true
+    }
+    if x.kind == ast.TGeneric {
+        for i <- iter.Range(0, ast.ListLen(t, x.b)) {
+            if sealAny(cx, sl, es, nm, mut sh, f, tps, ast.ListAt(t, x.b, i)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// ファイルfの型式tyの値が、package qの外の封の型を持つか。値で持つ欄だけをたどる（値で入れ子のstructに閉路は無いので止まる）
+func sealFor(cx Cx, sl []int, es []int, nm []string, sh mut []int, q int, f int, tps int, ty int) bool {
+    t := cx.trees[f]
+    x := t.nodes[ty]
+    if x.kind != ast.TName && x.kind != ast.TGeneric || idTParam(t, tps, x) >= 0 {
+        return false
+    }
+    pk, base := idResolve(cx, f, Name(t, x.a))
+    if pk < 0 {
+        return false
+    }
+    if pk != q && sealedIn(cx, sl, pk, base) {
+        return true
+    }
+    e := idFind(es, nm, mut sh, pk, base)
+    if e < 0 {
+        return false
+    }
+    fe := es[e * 7 + 1]
+    te := cx.trees[fe]
+    fs := es[e * 7 + 3]
+    etps := es[e * 7 + 4]
+    for j <- iter.Range(0, ast.ListLen(te, fs)) {
+        fty := te.nodes[ast.ListAt(te, fs, j)].b
+        ti := idTParam(te, etps, te.nodes[fty])
+        if ti >= 0 {
+            // 裸の型パラメータのフィールド: 書いた型引数が持つか
+            if x.kind == ast.TGeneric && ti < ast.ListLen(t, x.b) && sealFor(cx, sl, es, nm, mut sh, q, f, tps, ast.ListAt(t, x.b, ti)) {
+                return true
+            }
+        } else if sealFor(cx, sl, es, nm, mut sh, q, fe, etps, fty) {
+            return true
+        }
+    }
+    return false
+}
+
+// ファイルfの composite x が封の型の値を外で作るか（1 = 封の型のリテラル・2 = 封の型を持つフィールドを省いた・0 = 作らない。noderules.soberの走査から）
+func sealedLit(cx Cx, sl []int, es []int, nm []string, sh mut []int, f int, x ast.Node) int {
+    t := cx.trees[f]
+    q := cx.file_pkg[f]
+    pk, base := idResolve(cx, f, Name(t, x.a))
+    if pk < 0 {
+        return 0
+    }
+    if pk != q && sealedIn(cx, sl, pk, base) {
+        return 1
+    }
+    e := idFind(es, nm, mut sh, pk, base)
+    if e < 0 {
+        return 0
+    }
+    // 位置の並び（フィールドの名前なし）に、省いたフィールドは無い
+    for j <- iter.Range(0, ast.ListLen(t, x.b)) {
+        if t.nodes[ast.ListAt(t, x.b, j)].a < 0 {
+            return 0
+        }
+    }
+    fe := es[e * 7 + 1]
+    te := cx.trees[fe]
+    fs := es[e * 7 + 3]
+    tps := es[e * 7 + 4]
+    for j <- iter.Range(0, ast.ListLen(te, fs)) {
+        fd := te.nodes[ast.ListAt(te, fs, j)]
+        if !idGiven(t, x.b, Name(te, fd.a)) {
+            ti := idTParam(te, tps, te.nodes[fd.b])
+            if ti >= 0 {
+                if x.c >= 0 && ti < ast.ListLen(t, x.c) && sealFor(cx, sl, es, nm, mut sh, q, f, 0 - 1, ast.ListAt(t, x.c, ti)) {
+                    return 2
+                }
+            } else if sealFor(cx, sl, es, nm, mut sh, q, fe, tps, fd.b) {
+                return 2
+            }
+        }
+    }
+    return 0
 }
 
 // ファイルfの型宣言tdiが封の型か（structで、フィールドの型が同じpackageの非公開の型宣言の名前）

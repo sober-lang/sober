@@ -50,7 +50,7 @@ func delayServe(reqs string) string {
     testing.cell.Set(Log, "")
     testing.cell.Set(Ms, "")
     testing.cell.Set(T0, time.Mono().ns)
-    e := net.Pair((c) => ServeConn(c, delayRoute), (c) => {
+    e := net.Pair((c) => ServeConn(c, NewTable(handler: delayRoute)), (c) => {
         _ = net.Send(c, bytes(reqs + "GET /end HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
         _ = net.Recv(c, (b) => delayRecord(b))
     })

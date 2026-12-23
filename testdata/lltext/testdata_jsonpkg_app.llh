@@ -1,5 +1,5 @@
-@@full	3f7cfd56e15a4c8c	33701	1086361
-@globals	76e2e00ae836abb8	110	4592
+@@full	11878473d5b753f5	33667	1084993
+@globals	6fadcbc146d2390c	110	4593
 main.$jsonDecodeTop~4b32a3e6	39d119d8823ddb5f	92	3164
 main.$jsonDecode~4541dc92	63c543b2cc5f8771	388	12886
 main.$jsonDecode~6cd05be3	1ab6e64f6c1ee2cc	280	9201
@@ -7,7 +7,7 @@ main.$jsonDecode~c0ccc599	7082582abf7d5b5c	604	20403
 main.$jsonDecode~c9d749ea	59dc23e394098e19	565	19400
 main.$jsonDecode~f64d9da2	23100bb0259c812b	2010	73561
 main.$jsonField~f09a84a3	7dcc783b5e3e762e	175	5744
-main.main	e897b9a5c9d9ebde	527	18787
+main.main	7a90501220504010	663	23935
 main.showBoss	a4f31b87feccc988	73	2294
 rt.cat8	8e67ba05682822cf	32	783
 rt.copy	3de19df856ca0737	27	640
@@ -58,8 +58,8 @@ std/json.Items	190e3645447edb32	483	15819
 std/json.KeyOf	411d20ff58efeb45	264	8569
 std/json.NeedAt	54b7b25c3dc0da1a	300	10089
 std/json.NeedObject	c5e1d7c3b36d7c10	284	9286
-std/json.Parse	d37a7281565eae6c	7364	276657
-std/json.ParseInt	9fb4194dbc0066ba	1020	33048
+std/json.Parse	43b9b57d375a5588	7244	271999
+std/json.ParseInt	4d2bb9d7eba68cc6	1006	32510
 std/json.ParseString	6d6431b4783ae988	363	12031
 std/json.Root	ed16f35fb387f2e8	17	526
 std/json.bound	e0d06210944a192f	161	4596
@@ -78,7 +78,7 @@ std/json.node	6b0a39be4d9c4543	128	3951
 std/json.numEnd	48f60f06ed9c0778	797	23129
 std/json.put	c7390c0c4f14fcc0	149	4708
 std/json.putRune	f9943a4a27381ba0	298	8375
-std/json.readKey	cf19c4e1ffab8834	546	17917
+std/json.readKey	76366ef2889e3b61	510	16596
 std/json.skipWs	4a481132f389f12a	105	3263
 std/json.strNode	01513d581adeb702	80	2826
 std/json.strScan	f513d909c73685f1	667	18457

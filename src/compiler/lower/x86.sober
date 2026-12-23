@@ -704,10 +704,10 @@ func xgEst(g XGroup) int {
 
 // 子のStにコピーするフィールド（xFuncが読むStのフィールドの全部 — 上の注意）
 func xParCfg(st mut St) []int {
-    // 末尾の4ワード = 割り当ての検査器の旗（SOBER_RACHECK）・SOBER_RADUMPの値の長さ・SOBER_XDBGの値の長さ・プロファイルの印の表（profile.sober）の長さ。2つの値のバイト列と印の表はその後ろへこの順で
+    // 末尾の5ワード = 割り当ての検査器の旗（SOBER_RACHECK）・rt.jcopy・SOBER_RADUMPの値の長さ・SOBER_XDBGの値の長さ・プロファイルの印の表（profile.sober）の長さ。2つの値のバイト列と印の表はその後ろへこの順で
     // （xdbgCfg — 鍵にも入るので値を変えればキャッシュに当たらない）
     return xdbgCfg(xdbgCfg(xdbgCfg([]int{int(st.rtCopy), int(st.rtCopy8), int(st.rtGrow), int(st.rtGrow8), int(st.rtGrowTry), int(st.rtMapGrow), int(st.rtReloc), int(st.rtReloc8),
-        st.trapG, if st.trapUse { 1 } else { 0 }, if st.taskUse { 1 } else { 0 }, if st.xcopy { 1 } else { 0 }, st.xLay, int(st.rtPanic), int(st.rtPanicMem), if st.slotPoison { 1 } else { 0 }, st.frStat, int(st.rtMatchLen), mutIndex(st.rtMut), int(st.rtJClean), int(st.rtErrReloc), if st.memRep { 1 } else { 0 }, int(st.rtWinRalloc), st.taskG, st.wkG, st.pstatG, int(st.xNWait), int(st.rtWmAlloc), int(st.rtWmRaise), int(st.rtWmAllocS), int(st.rtWmRaiseS), st.keepG, int(st.rtLockWait), int(st.rtPstr), int(st.rtPqstr), int(st.rtStreq), int(st.rtAreaRaw), int(st.rtTaskStartMn), if st.raChk { 1 } else { 0 }, len(st.raDump), len(st.xdbgPat), len(st.xPf)}, st.raDump), st.xdbgPat), st.xPf)
+        st.trapG, if st.trapUse { 1 } else { 0 }, if st.taskUse { 1 } else { 0 }, if st.xcopy { 1 } else { 0 }, st.xLay, int(st.rtPanic), int(st.rtPanicMem), if st.slotPoison { 1 } else { 0 }, st.frStat, int(st.rtMatchLen), mutIndex(st.rtMut), int(st.rtJClean), int(st.rtErrReloc), if st.memRep { 1 } else { 0 }, int(st.rtWinRalloc), st.taskG, st.wkG, st.pstatG, int(st.xNWait), int(st.rtWmAlloc), int(st.rtWmRaise), int(st.rtWmAllocS), int(st.rtWmRaiseS), st.keepG, int(st.rtLockWait), int(st.rtPstr), int(st.rtPqstr), int(st.rtStreq), int(st.rtAreaRaw), int(st.rtTaskStartMn), if st.raChk { 1 } else { 0 }, int(st.rtJCopy), len(st.raDump), len(st.xdbgPat), len(st.xPf)}, st.raDump), st.xdbgPat), st.xPf)
 }
 
 // 整列（配置の土台）: 関数の先頭とループの頭を XA_* バイトの境界へ nop で詰める（最適化のバックエンドだけ — 写しのバックエンドは
@@ -1004,9 +1004,11 @@ func xParGroup(g XGroup, hf table.Frozen[int], cfg []int, addr []int, fr []int, 
     // 枠の大きさの印を先頭に置く入口（rt.task_new_inが帯を選ぶ前に読む — task.sober bandFits）
     st.rtTaskStartMn = FnRef(cfg[37])
     st.raChk = cfg[38] & 1 == 1
-    st.raDump = xdbgPatOf(cfg, 42, cfg[39])
-    st.xdbgPat = xdbgPatOf(cfg, 42 + cfg[39], cfg[40])
-    st.xPf = xdbgPatOf(cfg, 42 + cfg[39] + cfg[40], cfg[41])
+    // rt.jcopyの手書きの本体（xJCopyBody — ミュータント252は開発用 --rt-mutant）
+    st.rtJCopy = FnRef(cfg[39])
+    st.raDump = xdbgPatOf(cfg, 43, cfg[40])
+    st.xdbgPat = xdbgPatOf(cfg, 43 + cfg[40], cfg[41])
+    st.xPf = xdbgPatOf(cfg, 43 + cfg[40] + cfg[41], cfg[42])
     // 段階3の例外のマーク（xRegCc）
     st.xAddr = addr
     st.xXmm = 0
@@ -1784,6 +1786,158 @@ func xJCleanBody(c mut XCode, mut0 string) int {
     return entry
 }
 
+// 最適化のバックエンドの rt.jcopy の本体: rax = dst・rdx = src・rcx = n（呼び手 — xInst）→ src[0:n] を dst[0:n] へ写し、rax = src[0:n] の中で
+// 最初に JSON のエスケープが要るバイトの位置（無ければ n）。意味は IR の本体（rt8.sober の buildJCopy — 1 バイトずつ前から）と同じで、dst と src は重ならない
+// （呼び手の約束）。判定は xJCleanClass、読みの形は xJCleanBody と同じで区間の外を読まない・書かない: n ≥ 16 は 16 バイトずつ読んで同じレジスタから書く
+// （端数は区間の終わりに揃えた重ねた読みと書き — 重なった分は同じバイトを書き直す）。最初の当たりの後は判定をやめて写すだけのループへ移る。
+// 8 ≤ n < 16 は始めと終わりの 8 バイト・4 ≤ n < 8 は始めと終わりの 4 バイトを、並べる前のレジスタから書く。n < 4 は 1 バイトずつ。
+// レジスタ: rax = src の今の位置・rsi = src・rdi = src の終わり・r8 = dst − src（rsi / rdi / r8 は積んで戻す）。
+// 壊すのは rax / rcx / rdx / xmm0 / xmm1 / フラグだけ（docs/ir.md 7 節の約束）。
+// mut0 = 開発用 --rt-mutant（252 = '\\' の判定を省く）
+func xJCopyBody(c mut XCode, mut0 string) int {
+    cm := if mutIs(mut0, "252") { "25" } else { "" }
+    entry := mcHere(mut c)
+    mPushReg(mut c, x86.Rsi)
+    mPushReg(mut c, x86.Rdi)
+    mPushReg(mut c, x86.R8)
+    mMovRegReg(mut c, x86.R8, x86.Rax)
+    mSubRegReg(mut c, x86.R8, x86.Rdx)
+    mMovRegReg(mut c, x86.Rsi, x86.Rdx)
+    mLeaRegSib(mut c, x86.Rdi, x86.Rdx, x86.Rcx, 0)
+    mMovRegReg(mut c, x86.Rax, x86.Rdx)
+    mCmpRegImm(mut c, x86.Rcx, 16)
+    jSmall := mJccRel32(mut c, x86.CondB)
+    // 16 バイトずつ（rax = 今の位置）
+    lp := mcHere(mut c)
+    mMovdquXMem(mut c, 0, x86.Rax, 0)
+    mMovdquSibX(mut c, x86.Rax, x86.R8, 0, 0)
+    xJCleanClass(mut c, cm)
+    mCmpRegImm(mut c, x86.Rcx, 0)
+    jF1 := mJccRel32(mut c, x86.CondNe)
+    mAddRegImm(mut c, x86.Rax, 16)
+    mLeaRegMem(mut c, x86.Rcx, x86.Rax, 16)
+    mCmpRegReg(mut c, x86.Rcx, x86.Rdi)
+    mcPatchRel32(mut c, mJccRel32(mut c, x86.CondBe), lp)
+    // 端数（< 16）: 区間の終わりに揃えた重ねた読みと書き
+    mCmpRegReg(mut c, x86.Rax, x86.Rdi)
+    jC0 := mJccRel32(mut c, x86.CondE)
+    mLeaRegMem(mut c, x86.Rax, x86.Rdi, -16)
+    mMovdquXMem(mut c, 0, x86.Rax, 0)
+    mMovdquSibX(mut c, x86.Rax, x86.R8, 0, 0)
+    xJCleanClass(mut c, cm)
+    mCmpRegImm(mut c, x86.Rcx, 0)
+    jF2 := mJccRel32(mut c, x86.CondNe)
+    jC1 := mJmpRel32(mut c)
+    // 当たり: rdx = 最初の当たりの番地。残り（rax + 16 から終わりまで）は写すだけ
+    found := mcHere(mut c)
+    mcPatchRel32(mut c, jF1, found)
+    mcPatchRel32(mut c, jF2, found)
+    mBsfRR(mut c, x86.Rcx, x86.Rcx)
+    mLeaRegSib(mut c, x86.Rdx, x86.Rax, x86.Rcx, 0)
+    mAddRegImm(mut c, x86.Rax, 16)
+    rl := mcHere(mut c)
+    mLeaRegMem(mut c, x86.Rcx, x86.Rax, 16)
+    mCmpRegReg(mut c, x86.Rcx, x86.Rdi)
+    jRt := mJccRel32(mut c, x86.CondA)
+    mMovdquXMem(mut c, 0, x86.Rax, 0)
+    mMovdquSibX(mut c, x86.Rax, x86.R8, 0, 0)
+    mAddRegImm(mut c, x86.Rax, 16)
+    mcPatchRel32(mut c, mJmpRel32(mut c), rl)
+    mcPatchRel32(mut c, jRt, mcHere(mut c))
+    mCmpRegReg(mut c, x86.Rax, x86.Rdi)
+    jR1 := mJccRel32(mut c, x86.CondAe)
+    mLeaRegMem(mut c, x86.Rax, x86.Rdi, -16)
+    mMovdquXMem(mut c, 0, x86.Rax, 0)
+    mMovdquSibX(mut c, x86.Rax, x86.R8, 0, 0)
+    mcPatchRel32(mut c, jR1, mcHere(mut c))
+    mMovRegReg(mut c, x86.Rax, x86.Rdx)
+    jD1 := mJmpRel32(mut c)
+    // n < 16
+    mcPatchRel32(mut c, jSmall, mcHere(mut c))
+    mCmpRegImm(mut c, x86.Rcx, 4)
+    jBytes := mJccRel32(mut c, x86.CondB)
+    mCmpRegImm(mut c, x86.Rcx, 8)
+    jFour := mJccRel32(mut c, x86.CondB)
+    // 8 ≤ n < 16: 始めの 8 バイト（レーン 0〜7）と終わりの 8 バイト（レーン 8〜15）
+    mMovqXMem(mut c, 0, x86.Rax, 0)
+    mMovqXMem(mut c, 1, x86.Rdi, -8)
+    mMovqSibX(mut c, x86.Rax, x86.R8, 0, 0)
+    mMovqSibX(mut c, x86.Rdi, x86.R8, -8, 1)
+    mPunpcklqdqXX(mut c, 0, 1)
+    xJCleanClass(mut c, cm)
+    mCmpRegImm(mut c, x86.Rcx, 0)
+    jC2 := mJccRel32(mut c, x86.CondE)
+    mBsfRR(mut c, x86.Rcx, x86.Rcx)
+    mCmpRegImm(mut c, x86.Rcx, 8)
+    jL1 := mJccRel32(mut c, x86.CondB)
+    mLeaRegMem(mut c, x86.Rax, x86.Rdi, -16)
+    jL1b := mJmpRel32(mut c)
+    // 4 ≤ n < 8: 始めの 4 バイト（レーン 0〜3）と終わりの 4 バイト（レーン 4〜7）
+    mcPatchRel32(mut c, jFour, mcHere(mut c))
+    mMovdXMem(mut c, 0, x86.Rax, 0)
+    mMovdXMem(mut c, 1, x86.Rdi, -4)
+    mMovdSibX(mut c, x86.Rax, x86.R8, 0, 0)
+    mMovdSibX(mut c, x86.Rdi, x86.R8, -4, 1)
+    mPunpckldqXX(mut c, 0, 1)
+    xJCleanClass(mut c, cm)
+    mAndRegImm(mut c, x86.Rcx, 255)
+    jC3 := mJccRel32(mut c, x86.CondE)
+    mBsfRR(mut c, x86.Rcx, x86.Rcx)
+    mCmpRegImm(mut c, x86.Rcx, 4)
+    jL2 := mJccRel32(mut c, x86.CondB)
+    mLeaRegMem(mut c, x86.Rax, x86.Rdi, -8)
+    lo := mcHere(mut c)
+    mcPatchRel32(mut c, jL1, lo)
+    mcPatchRel32(mut c, jL1b, lo)
+    mcPatchRel32(mut c, jL2, lo)
+    mAddRegReg(mut c, x86.Rax, x86.Rcx)
+    jD2 := mJmpRel32(mut c)
+    clean := mcHere(mut c)
+    mcPatchRel32(mut c, jC0, clean)
+    mcPatchRel32(mut c, jC1, clean)
+    mcPatchRel32(mut c, jC2, clean)
+    mcPatchRel32(mut c, jC3, clean)
+    mMovRegReg(mut c, x86.Rax, x86.Rdi)
+    jD3 := mJmpRel32(mut c)
+    // n < 4: 1 バイトずつ（rcx = 最初の当たりの番地 — 無ければ終わり）
+    mcPatchRel32(mut c, jBytes, mcHere(mut c))
+    mMovRegReg(mut c, x86.Rcx, x86.Rdi)
+    bl := mcHere(mut c)
+    mCmpRegReg(mut c, x86.Rax, x86.Rdi)
+    jB0 := mJccRel32(mut c, x86.CondAe)
+    mMovzxRegMem8(mut c, x86.Rdx, x86.Rax, 0)
+    mMovMem8RegSib(mut c, x86.Rax, x86.R8, 0, 0, x86.Rdx)
+    mCmpRegReg(mut c, x86.Rcx, x86.Rdi)
+    jB1 := mJccRel32(mut c, x86.CondNe)
+    mCmpRegImm(mut c, x86.Rdx, 34)
+    jB2 := mJccRel32(mut c, x86.CondE)
+    mCmpRegImm(mut c, x86.Rdx, 92)
+    jB3 := mJccRel32(mut c, x86.CondE)
+    mCmpRegImm(mut c, x86.Rdx, 32)
+    jB4 := mJccRel32(mut c, x86.CondAe)
+    hit := mcHere(mut c)
+    mcPatchRel32(mut c, jB2, hit)
+    mcPatchRel32(mut c, jB3, hit)
+    mMovRegReg(mut c, x86.Rcx, x86.Rax)
+    nx := mcHere(mut c)
+    mcPatchRel32(mut c, jB1, nx)
+    mcPatchRel32(mut c, jB4, nx)
+    mAddRegImm(mut c, x86.Rax, 1)
+    mcPatchRel32(mut c, mJmpRel32(mut c), bl)
+    mcPatchRel32(mut c, jB0, mcHere(mut c))
+    mMovRegReg(mut c, x86.Rax, x86.Rcx)
+    done := mcHere(mut c)
+    mcPatchRel32(mut c, jD1, done)
+    mcPatchRel32(mut c, jD2, done)
+    mcPatchRel32(mut c, jD3, done)
+    mSubRegReg(mut c, x86.Rax, x86.Rsi)
+    mPopReg(mut c, x86.R8)
+    mPopReg(mut c, x86.Rdi)
+    mPopReg(mut c, x86.Rsi)
+    mRet(mut c)
+    return entry
+}
+
 // 関数 f を c / fx へ吐く（ab = c の位置 0 の絶対の番地 — 親は elf.CodeOffset・群の子は 0〔子の表は親の 64 B に整列した位置へ
 // 連結されるので、子の中の位置の mod 64 が絶対と同じ — xParMerge〕。線の跨ぎの詰め物と整列が読む）。返り値 = 関数の入口の位置（入口の手前に
 // 線の跨ぎの詰め物を置くことがあるので、呼び手は吐く前の位置でなくこれを関数の先頭にする）
@@ -1815,6 +1969,9 @@ func xFuncBody(st mut St, c mut XCode, fx mut table.Table[int], wb mut table.Tab
     }
     if !st.xcopy && f == st.rtJClean {
         return if draft { 0 } else { xBodyEnd(mut c, xJCleanBody(mut c, st.rtMut)) }
+    }
+    if !st.xcopy && f == st.rtJCopy {
+        return if draft { 0 } else { xBodyEnd(mut c, xJCopyBody(mut c, st.rtMut)) }
     }
     if !st.xcopy && xKeepAll(mut st, f) {
         g := if f == st.rtWmRaiseS { st.rtWmRaise } else { st.rtWmAlloc }
@@ -3436,7 +3593,7 @@ func xIsCallOp(st mut St, i InsRef) bool {
     op := xiOp(mut st, i)
     if op == OpCall {
         g := FnRef(xiA(mut st, i))
-        return g != st.rtCopy && g != st.rtCopy8 && g != st.rtMatchLen && g != st.rtJClean && g != st.rtPanic && g != st.rtPanicMem && !xKeepAll(mut st, g)
+        return g != st.rtCopy && g != st.rtCopy8 && g != st.rtMatchLen && g != st.rtJClean && g != st.rtJCopy && g != st.rtPanic && g != st.rtPanicMem && !xKeepAll(mut st, g)
     }
     return op == OpCallI || op == OpTrapI || op == OpTSwitch || op == OpTStart || op == OpClone
 }
@@ -3541,7 +3698,7 @@ func xNoCall(st mut St, e mut xF) bool {
             op := xiOp(mut st, i)
             if op == OpCall {
                 g := FnRef(xiA(mut st, i))
-                if g != st.rtCopy && g != st.rtCopy8 && g != st.rtMatchLen && g != st.rtJClean && g != st.rtPanic && g != st.rtPanicMem && !xKeepAll(mut st, g) {
+                if g != st.rtCopy && g != st.rtCopy8 && g != st.rtMatchLen && g != st.rtJClean && g != st.rtJCopy && g != st.rtPanic && g != st.rtPanicMem && !xKeepAll(mut st, g) {
                     return false
                 }
             } else if op == OpCallI || op == OpTrapI || op == OpTSwitch || op == OpTStart || op == OpClone {
@@ -6207,6 +6364,14 @@ func xInst(st mut St, e mut xF, c mut XCode, fx mut table.Table[int], i InsRef, 
         // rt.jclean も手で書いた本体（xJCleanBody — SSE2）への call。壊すのは rax / rcx / rdx / xmm0 / xmm1 / フラグだけ（rt.matchlen と同じ）
         xGetInto(mut e, mut c, xAt(mut st, b, 0), x86.Rax)
         xGetInto(mut e, mut c, xAt(mut st, b, 1), x86.Rcx)
+        xFixAdd(mut fx, mCallRel32(mut c), 0, xIndex(frecs, a))
+        xPut(mut e, mut c, res, x86.Rax)
+    } else if op == OpCall && e.opt && FnRef(a) == st.rtJCopy {
+        // rt.jcopy も手で書いた本体（xJCopyBody — SSE2）への call。実引数は rt.copy8 と同じ並び（rax = dst・rdx = src・rcx = n）。
+        // 壊すのは rax / rcx / rdx / xmm0 / xmm1 / フラグだけ（rt.jclean と同じ）
+        xGetInto(mut e, mut c, xAt(mut st, b, 0), x86.Rax)
+        xGetInto(mut e, mut c, xAt(mut st, b, 1), x86.Rdx)
+        xGetInto(mut e, mut c, xAt(mut st, b, 2), x86.Rcx)
         xFixAdd(mut fx, mCallRel32(mut c), 0, xIndex(frecs, a))
         xPut(mut e, mut c, res, x86.Rax)
     } else if op == OpCall && e.opt && FnRef(a) == st.rtCopy {
@@ -9662,7 +9827,10 @@ func xJcc(st mut St, e mut xF, c mut XCode, cc int, to BlkRef) {
 // 辺の並行コピーをして飛ぶ（fall なら行き先が次のブロックのとき jmp を省く）
 func xEdge(st mut St, e mut xF, c mut XCode, to BlkRef, args int, fall bool) {
     xEdgeMv(mut st, mut e, mut c, to, args)
-    if fall && xbId(mut st, to) == e.next {
+    // ミュータントpf-moved-fall: プロファイルで末尾へ寄せたブロック（e.etl）への飛びも、次へ落ちるとみなして省く（プロファイルつきのビルドだけで出力が化ける — profcov の実行の照合が捕まえる）
+    tb := xbId(mut st, to)
+    mf := mutIs(st.rtMut, "pf-moved-fall") && tb >= 0 && tb < len(e.etl) && e.etl[tb] == 1
+    if fall && (tb == e.next || mf) {
         e.fell = true
         return
     }
@@ -10150,6 +10318,14 @@ func xAtomic(st mut St, e mut xF, c mut XCode, res int, p int, vs int, kc int) {
         return
     }
     xGetInto(mut e, mut c, p, x86.Rcx)
+    if k == AT_SIGRET {
+        // カーネルの積んだ [戻り先 | ucontext] のucontext = rbp + 16
+        mMovRegReg(mut c, x86.Rsp, x86.Rbp)
+        mAddRegImm(mut c, x86.Rsp, 16)
+        mMovRegImm32(mut c, x86.Rax, 15)
+        mSyscall(mut c)
+        return
+    }
     if k == AT_CAS {
         xGetInto(mut e, mut c, xAt(mut st, vs, 1), x86.Rdx)
         xGetInto(mut e, mut c, xAt(mut st, vs, 0), x86.Rax)

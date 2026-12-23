@@ -394,6 +394,7 @@ JSON境界とバイナリ（同日 完了）: コアASTの形は最小案で決�
 Zig側の脱糖器と `sober check`（同日 完了）: `src/stage1/desugar.zig`（AST → コアAST → JSON）と
 CLIサブコマンド `sober check <file> [--core-json]`（脱糖 → sober-checkを子プロセスで起動 →
 判定をrelay。検査器は `$SOBER_CHECK` → PATH → `lean/.lake/build/bin/sober-check` の順で探索）。
+コアAST JSONの大きい型は、先頭の型の表への参照で書く（形 = `docs/golden.md` の「コアのJSONの型の表」）。Json.leanは入口で展開し、検査器の規則は参照を見ない。
 テストは `src/stage1/desugar.test.zig`（対応のJSON照合 + 断片外の拒否 + sober-checkがあれば統合）。
 決定と対応の決めごと:
 
@@ -1623,6 +1624,18 @@ K（ChanSt）にdomainの表（項目 = 状態の梱包・持ち手・入り終�
   照合 = corevec_parのpos_dom_arg（同じ深さ）/ pos_dom_arg_inner（1レベル深い呼び出し — subの上界の分岐）/ neg_dom_ret（retOk）/ neg_dom_arg_chanstate（argFree）
 - 棄てた案: 型のrcをchanと同じ「regionの数」で持つ（regionの写像rmapの0の境で家のregionの対応が崩れ、givableが写像で保てない）・
   オラクルを項目にコピーして先頭を消費する形（作る操作がオラクルの表を読むことになり、1鍵の小操作の可換性の場合分けが表をまたぐ — 入り終えた数で引く形にした）
+
+### domainを運ぶ値の戻りと捕捉（2026-12-17。決定はlanguage.md 25節「domainを捕捉できる関数型」・11節「domain」）
+
+domainを捕捉した関数値の型は、コアでは関数と環境の組で、環境のunionに `dom r S` が入る。新しい型の形は無い。家より外へ出せないことは、今の部分型（`dom` の家は上界）と `regionsBelow` が保証する。
+引数で受けたdomainを運ぶ値を、返す・外へ写す・子のtaskへ渡すために、次の4つの条件を緩めた。健全性の定理の言明は変わらない。sorryは無い。
+
+- `Ty.retOk`: `dom r S` を、家が呼び手の空間（r = 0）で、状態の型も呼び手の空間に収まるときに許す
+- `Ty.clampOk`: 写すimmのコンテナの要素の条件を、`chanFree` から `clampOk` の再帰にした（domainの値は場所を持たず、写しても変わらない）
+- `copyTo` の規則: `chanFree` を `argFree`（チャネルの端とhandleを持たない。domainは持ってよい）にした
+- `Ty.givable`（spawnで子へ渡せる型）: データの条件の `chanFree` を `argFree` にした。家がscopeのregion以下であることは `regionsBelow (rs + 1)` が言う
+
+要った補題: `Ty.clampOk_of_sub`（締めの条件は部分型の下へ移る）・`Ty.retOk_clampOk`（戻りの型は締めの条件を満たす）。
 
 ### 接続の受けに混ざる子の合図（2026-11-19。決定はlanguage.md 11節「std専用の例外」）
 

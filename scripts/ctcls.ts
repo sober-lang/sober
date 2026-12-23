@@ -1,11 +1,13 @@
 // ctcls: 定数時間の関数の条件分岐の比べを、オペランドの葉まで分類する（ctcheck.sh の --regen の前の確かめ・負例の自己検査）。
-//   node --experimental-strip-types scripts/ctcls.ts <IRのファイル（--emit=ir --passes）> <関数名…>
+//   node --experimental-strip-types scripts/ctcls.ts <IRのファイル（関数の展開の直後 — --emit=elf --passes --stop-after=inline --dump-ir）> <関数名…>
 // 関数ごとに condbr の比べを引き、オペランドを定義・ブロックの引数（入る値の全部）を通って葉までたどる。葉の種類:
 //   const（定数）・arg（関数の実引数の語）・hdr（列のヘッダの語・構造体の語 — 番地 + 定数の語の読み）・meta（rt の大域とその表 — 根が wkaddr / global の番地の読み）・call（呼び出しの結果）・addr（番地）・depth・
 //   byte（1バイトの読み — 列の中身）・elem（番地 + 変数の添字の先の語の読み — 列の中身の語）
 // byte か elem の葉を持つ比べがあれば、その比べを出して終了コード 1（CTCLS_COUNTS=1 なら関数ごとに「count 関数 本数」の行も出す）。IR に無い関数は名前を出して飛ばす（終了コードに数えない）。
 // 限り: 整数の実引数（arg）は秘密かどうかを見分けない（@main.negSelectIf の形は捕まえない — analyzer の範囲）
 const fs = require('fs');
+// rt の管理の大域（taskの記述子・regionの表・スロットの表）。ここから定数の位置で読んだポインタの先の、定数の位置の欄も meta にする
+const RT_DESC = new Set(['@rt.task', '@rt.meta', '@rt.slots']);
 const [file, ...fns] = process.argv.slice(2);
 const text: string = fs.readFileSync(file, 'utf8');
 let bad = 0;
@@ -33,6 +35,25 @@ for (const fn of fns) {
   // 番地の根（gep・add・itop・ptoi を遡った先）が rt の大域（wkaddr・global）か — region の表を深度で添字する読み（btip・bump）は rt の表
   const rootGlobal = (v: string): boolean => { for (let k = 0; k < 16; k++) { const r = def.get(v); if (!r) return false; if (/^(wkaddr|globaladdr|global) /.test(r)) return true; const g = r.match(/^(?:gep\.(?:word|byte)|add|itop|ptoi) (%\d+)/); if (!g) return false; v = g[1]; } return false; };
   const isConst = (v: string) => !v.startsWith('%') || (def.get(v) ?? '').startsWith('const');
+  // rt の記述子の欄の読み: 番地が「RT_DESC の大域から定数の位置で読んだポインタ」+ 定数の位置（taskの記述子のスタックの境界・regionの表の上限など）。
+  // たどるのは定数の添字の gep・定数の add・itop・ptoi だけで、ポインタの読みは1回まで（記述子が指す先の列の中身は含めない）
+  const constChain = (v: string): string | null => {
+    for (let k = 0; k < 16; k++) {
+      const r = def.get(v); if (!r) return null;
+      if (/^(wkaddr|load\S*) /.test(r)) return v;
+      const g = r.match(/^(?:gep\.(?:word|byte)|add) (%\d+), (\S+)$/);
+      if (g) { if (!isConst(g[2])) return null; v = g[1]; continue; }
+      const c = r.match(/^(?:itop|ptoi) (%\d+)$/); if (!c) return null; v = c[1];
+    }
+    return null;
+  };
+  const rtGlobal = (v: string | null): boolean => { const m = v === null ? null : (def.get(v) ?? '').match(/^wkaddr (@\S+)$/); return !!m && RT_DESC.has(m[1]); };
+  const rtDesc = (addr: string): boolean => {
+    const b = constChain(addr); if (b === null) return false;
+    if (rtGlobal(b)) return true;
+    const m = def.get(b)!.match(/^load\S* (%\d+)\[\d+\]$/);
+    return !!m && rtGlobal(constChain(m[1]));
+  };
   const leaves = (v: string, seen: Set<string>): Set<string> => {
     const out = new Set<string>();
     if (seen.has(v)) return out; seen.add(v);
@@ -41,6 +62,7 @@ for (const fn of fns) {
     const r = def.get(v); if (r === undefined) { out.add('arg'); return out; }
     const op = r.split(' ')[0];
     if (op === 'const') { out.add('const'); return out; }
+    if (op.startsWith('load')) { const m = r.match(/^load\S* (%\d+)\[\d+\]$/); if (m && rtDesc(m[1])) { out.add('meta'); return out; } }
     if (/^load(8|\.u8|\.i8)/.test(op)) { out.add('byte'); return out; }
     if (op.startsWith('load')) {
       const m = r.match(/^load\S* (%\d+)\[(\d+)\]/);

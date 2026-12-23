@@ -1,0 +1,29 @@
+package main
+
+// The state of an outer domain cannot hold a value that captures a domain of an inner scope (diag.Par kind 46)
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type Reg struct {
+    h Handler
+    n int
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        v, _ := task.Run((t) => {
+            c := task.NewDomain(t, C{n: 7})
+            d := task.NewDomain(s, Reg{h: (k) => k + task.Read(c, (st C) => st.n), n: 5})
+            task.Read(d, (st Reg) => st.n)
+        })
+        v
+    })
+    println("${r} ${e == nil}")
+}

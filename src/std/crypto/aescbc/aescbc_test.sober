@@ -40,21 +40,34 @@ func TestRoundTrip() {
     }
 }
 
-func TestBadSize() {
+func lab(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case WrongKeyLength{}: "WrongKeyLength"
+    case WrongIvLength{}: "WrongIvLength"
+    case NotBlockAligned{}: "NotBlockAligned"
+    case SliceOutOfRange{}: "SliceOutOfRange"
+    case NoHardware{}: "NoHardware"
+    }
+}
+
+func TestArgLabels() {
     if !Available() {
         _, e := Prepare(pat(16, 1))
-        assert(e != nil)
+        assert(lab(e) == "NoHardware")
         return
     }
     _, e1 := Prepare(pat(15, 1))
-    assert(e1 != nil)
+    assert(lab(e1) == "WrongKeyLength")
     k, _ := Prepare(pat(16, 1))
     _, e2 := Encrypt(k, pat(16, 2), pat(17, 3))
-    assert(e2 != nil)
+    assert(lab(e2) == "NotBlockAligned")
     _, e3 := Encrypt(k, pat(8, 2), pat(16, 3))
-    assert(e3 != nil)
+    assert(lab(e3) == "WrongIvLength")
     _, e4 := DecryptAt(k, pat(16, 2), pat(32, 3), 16, 32)
-    assert(e4 != nil)
+    assert(lab(e4) == "SliceOutOfRange")
+    _, e5 := DecryptAt(k, pat(16, 2), pat(32, 3), 0, 24)
+    assert(lab(e5) == "NotBlockAligned")
 }
 
 func unhex(s string) []byte {

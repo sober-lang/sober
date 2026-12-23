@@ -3,6 +3,7 @@
 # 割らないレベル1の、clean な木の ALL PASS の行が、実行の記録（gitの共通ディレクトリの gates-runs.tsv — gates.sh が書く）にあるかを見る。
 # 各行の選んだゲートの列のハッシュ（sel=）が、この木の gates.sh で計算した割り方と一致する行だけを数える（割り方・ゲートの表が変わった後の古い行は数えない）。
 # 記録の再利用（memo — HIT）を含む行も数える（ユーザー裁定 2026-11-18: 契約は普段の gates.sh と同じ形。冷の全件は push の前にナビが main の先頭で回す）。part ごとに最後の行で決める（ALL PASS の後に同じ part が落ちていれば NG）。worktree の間で記録は共有なので、同じコミットを別の木で回した行も数える。
+#   （枝の契約は、加えて gatememo.ts related で出る重いゲートの記録も要る — CONTRACTOK_BASE・CONTRACTOK_RELATED=0 で切る）
 #   scripts/contractok.sh [コミット（既定 HEAD）] [N（既定 = 記録にある割り方。無ければ3）] [--from=<基点>:<枝の先端>,…]
 # --from = 列車の契約（チェックレベル2 — gates.sh --level 2 --from=…・旧名 --carry=）: 組の欄 lv=2・lv=2:i/N の行を数え、scripts/carry.ts の条件がいまも成り立つことを確かめる
 # （枝の先端の記録が後で変わった・条件が崩れた場合に、古い持ち越しを数えない）。持ち越しを断られた行（全部を走らせた行）も同じ組として数える
@@ -34,11 +35,16 @@ hashof() { if [ -n "$carry" ]; then scripts/gates.sh --level 2 --from="$carry" "
 carryok=0
 if [ -n "$carry" ]; then
     [ "$(git rev-parse HEAD)" = "$rev" ] || { echo "contractok: NG — --from は HEAD のコミットでだけ確かめられる（持ち越しの条件は HEAD の first-parent の列で見る）"; exit 2; }
-    if out=$(NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/carry.ts "$carry" 2> /dev/null); then
+    cerr=$(mktemp)
+    out=$(NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/carry.ts "$carry" 2> "$cerr"); crc=$?
+    clast=$(tail -n 1 "$cerr" | cut -c1-160); rm -f "$cerr"
+    [ "$crc" = 2 ] && { echo "contractok: NG — --from の形の誤り（$clast）。形 = --from=<基点>:<枝の先端>,<枝の先端>…"; exit 2; }
+    if [ "$crc" = 0 ]; then
         carryok=1
         echo "contractok: 持ち越しの条件 OK（$(grep -c '^CARRY' <<< "$out")本を枝の全件から持ち越せる — $carry）"
     else
-        echo "contractok: 注意 — 持ち越しの条件が成り立たない（$(grep -m1 '^NOCARRY' <<< "$out" | cut -c9-)）。持ち越した行は数えない"
+        why=$(grep -m1 '^NOCARRY' <<< "$out" | cut -c9-)
+        echo "contractok: 注意 — 持ち越しの条件が成り立たない（${why:-carry.ts の終了 $crc・理由の行なし: $clast}）。持ち越した行は数えない"
     fi
 fi
 # 行: 1日時 2コミット 3clean 4組 5cache 6結果 7数 8sel= 9wall= 10fails= 11root= 12spot=（無い古い行もある）
@@ -46,10 +52,34 @@ fi
 # 組の欄の旧名（full / train — 2026-11-23 まで）は lv=1 / lv=2 に読み替える
 rows() { [ -f "$runs" ] && awk -F'\t' -v r="$rev" -v ok="$carryok" -v c="carry=$carry:" '$2 == r && $3 == "clean" && ($5 == "cold" || $5 == "cache") && ($13 !~ /:[1-9][0-9]*$/ || (ok == 1 && index($13, c) == 1))' "$runs" | awk -F'\t' -v OFS='\t' '{ sub(/^full/, "lv=1", $4); sub(/^train/, "lv=2", $4); print }'; }
 field() { sed -n "s/^$1=//p" <<< "$2"; }
+# 枝の契約（ユーザー決定 2026-12-19 20:05）: 重い組（@place train heavy）は列車の側でだけ回るので、枝の変更が見る物に当たる重いゲート
+# （gatememo.ts related <基点> — 基点 = CONTRACTOK_BASE か main との merge-base）にも、いまの木の鍵の記録（PASS）があること。無ければ名前を言って断る。OK の出口の全部で呼ぶ
+related_ok() {
+    if [ -z "$carry" ] && [ "${CONTRACTOK_RELATED:-1}" = 1 ]; then
+        if [ "$(git rev-parse HEAD)" != "$rev" ] || [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "contractok: NG — 関係する重いゲートは、作業木が ${rev:0:12} に居て綺麗なときだけ確かめられる"; exit 1
+        fi
+        base=${CONTRACTOK_BASE:-$(git merge-base "$rev" main 2> /dev/null)}
+        rel=$(NODE_NO_WARNINGS=1 node --experimental-strip-types scripts/gatememo.ts related "$base")
+        if [ "$rel" != 無し ]; then
+            # shellcheck disable=SC2086
+            miss=$(scripts/gates.sh --gate $rel --compose 2> /dev/null | awk '$1 == "MISS" { print $2 }' | tr '\n' ' ')
+            if [ -n "${miss// /}" ]; then
+                echo "contractok: NG — 枝の変更（基点 ${base:0:12} から）が見る物に当たる重いゲートに、いまの木の記録が無い: $miss"
+                echo "  次にすること: scripts/gates.sh --gate $miss（候補の前に作者が回す。出る名前を全部回すなら scripts/gates.sh --related=$base）"
+                exit 1
+            fi
+            echo "contractok: 枝の変更が見る物に当たる重いゲート（基点 ${base:0:12} から）: $rel — どれも記録がある"
+        else
+            echo "contractok: 枝の変更が見る物に当たる重いゲート（基点 ${base:0:12} から）: 無し"
+        fi
+    fi
+}
 # 割らないレベル1の ALL PASS
 fh=$(hashof)
 whole=$(rows | awk -F'\t' -v h="sel=$fh" -v s="$setb" '$4 == s && $6 == "ALL PASS" && $8 == h' | tail -n 1)
 if [ -n "$whole" ]; then
+    related_ok
     echo "contractok: OK — ${rev:0:12} で $setarg（$(cut -f7 <<< "$whole" | sed 's/.*gates=//')本・$(cut -f5 <<< "$whole")）が ALL PASS（$(cut -f1 <<< "$whole")・wall 合計 $(field wall "$(cut -f9 <<< "$whole")")秒・割らない1本）"
     exit 0
 fi
@@ -81,6 +111,7 @@ for i in $(seq "$n"); do
     fi
 done
 if [ "$ok" = 1 ]; then
+    related_ok
     echo "contractok: OK — ${rev:0:12} で $setarg の $n 個の part が全部 ALL PASS（wall 合計 ${sum}秒）"
     printf '%s\n' "${out[@]}"
     exit 0

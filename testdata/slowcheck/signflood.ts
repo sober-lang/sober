@@ -4,9 +4,10 @@
 // （probeの応答の時間に、繋ぐ側のイベントループの詰まりを入れない）。
 // 1. loop: k本の繋ぎ手が、返事（サーバーのflight）の最初のバイトを受けるか閉じられるたびに閉じて繋ぎ直す（攻撃の形。サーバーの速さで回る）。
 //    その最中に、確立済みのTLSの接続1本（probe）で GET / を前の応答の後20 msごとに送り、応答までの時間の最大を測る
-// 2. burst: n本を一度に繋ぎ、返事が来た数と、何も届かずに閉じられた数（署名の列で待つ間に期限が過ぎた接続）を数える
+// 2. burst: n本を一度に繋ぎ、返事が来た数と、何も届かずに閉じられた数（署名の列で待つ間に期限が過ぎた接続）を数える。
+//    全部の接続が返事を受けるか閉じられるまで待つ（時刻では打ち切らない。混雑で繋ぐ側が遅れても数が変わらない）。終わらなければ burst ms で止める
 // 出力: "probe max=<ms> n=<回数> loop=<loopで返事が来た数>"・"burst flights=<返事が来た数> empty=<何も届かずに閉じた数> probe=<その間のprobeの最大 ms>"・"ledger <サーバーの/ledgerの1行>"
-//   node signflood.ts <port> <k> <n> [loop ms] [burst ms]
+//   node signflood.ts <port> <k> <n> [loop ms] [burst ms（上限）]
 import net from "node:net";
 import tls from "node:tls";
 import { spawn } from "node:child_process";
@@ -26,26 +27,33 @@ if (process.argv[2] === "loop" || process.argv[2] === "burst") {
   const end = performance.now() + +fw;
   let flights = 0;
   let empty = 0;
+  let left = +fn;
+  let settled = () => {};
+  const all = new Promise<void>((r) => (settled = r));
   const one = () => {
     const s = net.connect(+fp, "127.0.0.1");
     let sent = false;
     let got = false;
+    let counted = false;
+    const settle = () => { if (!counted) { counted = true; if (--left === 0) settled(); } };
     s.on("connect", () => { sent = true; s.write(hello); });
-    s.once("data", () => { got = true; flights++; if (mode === "loop") s.destroy(); });
+    s.once("data", () => { got = true; flights++; if (mode === "loop") s.destroy(); else settle(); });
     s.on("close", () => {
       if (!got && sent) empty++;
-      if (mode === "loop" && performance.now() < end) one();
+      if (mode === "burst") settle();
+      else if (performance.now() < end) one();
     });
     s.on("error", () => {});
   };
   for (let i = 0; i < +fn; i++) one();
-  await new Promise((r) => setTimeout(r, +fw));
+  const timer = new Promise((r) => setTimeout(r, +fw));
+  await (mode === "burst" ? Promise.race([timer, all]) : timer);
   console.log(`${flights} ${empty}`);
   process.exit(0);
 }
 
 const [port, k, n] = [+process.argv[2], +process.argv[3], +process.argv[4]];
-const [loopMs, burstMs] = [+(process.argv[5] ?? 4000), +(process.argv[6] ?? 6000)];
+const [loopMs, burstMs] = [+(process.argv[5] ?? 4000), +(process.argv[6] ?? 40000)];
 const kids = (mode: string, total: number, ms: number) => {
   const ps = [0, 1, 2, 3].map(() => spawn(process.execPath, [...process.execArgv, process.argv[1], mode, String(port), String(Math.ceil(total / 4)), String(ms)], { stdio: ["ignore", "pipe", "inherit"] }));
   return Promise.all(ps.map((p) => new Promise<number[]>((r) => { let o = ""; p.stdout!.on("data", (d) => (o += d)); p.on("close", () => r(o.trim().split(" ").map(Number))); })))

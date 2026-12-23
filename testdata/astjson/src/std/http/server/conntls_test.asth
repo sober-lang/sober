@@ -1,13 +1,13 @@
-@@full	afda117a23d1d430	4367	154109
+@@full	2bdf71f5890e09e3	4408	155731
 @head	faf3ec81f88a9055	0	401
 func TestConnTlsBoth	bb2d9c4513feaa53	46	1553
 func TestConnTlsBothH11	17e880f68decc44b	15	592
 func TestConnTlsH1	f995db0473f569b6	14	554
 func TestConnTlsH2	23ee7f53398c3bb9	53	1772
 func TestConnTlsHuge	b9cef09f5f6cc27c	16	625
-func ctBoth	9f3e6d7e5c5f7ebf	15	590
-func ctH1	1da0286c4e20fed2	13	519
+func ctBoth	86404631c7bc7e75	18	696
+func ctH1	ad20d5dd509bc93c	16	625
 func ctH1Peer	fab3857ffad4abca	260	8975
-func ctH2	412582874587c49c	15	586
+func ctH2	255ff0f313a3218f	18	692
 func ctHugePeer	eb5c8ab7533443dc	92	3331
-func ctServe	2cea68af8f6bef4a	192	6370
+func ctServe	b05af259ebf4d4f8	190	6367

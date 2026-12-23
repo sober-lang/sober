@@ -1,11 +1,11 @@
-@@full	f4056db667185218	9212	256729
-@head	1a6e5736df5c1e55	18	1304
+@@full	9f52b3e525d5d7b4	9559	266522
+@head	5e22fa715dd1e92b	19	1394
 const GB	c5804c5c1f24bb54	1	51
 const KB	4920dd3a28823eee	1	45
 const MB	f214691af8e751bc	1	48
 const MS	9e37163ade3a0783	1	48
 const ledgerPoolRow	9d7f815d33d37465	1	54
-func Await	657e09c91e8560f4	58	2034
+func Await	c4d3edc32b0ecc06	70	2436
 func Close	dc82c4531d8f94a7	10	477
 func Fixed	48587976883a7bb7	5	230
 func Gather	c53cd9366d0ccc43	33	1184
@@ -15,7 +15,7 @@ func LeaseBlock	46b6b771b1cc19d7	6	311
 func LeaseGive	4c131b2743a4412d	16	647
 func LeaseTake	dd63c2ec30cf7612	102	3314
 func Ledger	d56ee2fa7e93a866	215	8031
-func LocalNew	7f178944de8d3a38	103	3496
+func LocalNew	884e0b55bb22e410	104	3587
 func Map	a60f8101dbba5669	91	3299
 func MarkFailed	5ca77d3b1e46a852	8	396
 func NewChannel	bad05d88762004aa	14	763
@@ -28,7 +28,10 @@ func RecvAll	ebda5477a28c1abc	25	957
 func Run	6abee7d7e9b31b89	29	1310
 func Send	c7456328fa2e94df	11	536
 func ServeAcceptRetry	fbad3a719b3b1731	13	576
-func ServePool	aa0aa720dd3953c8	35	1410
+func ServeBegin	edd9e50118a2b784	12	513
+func ServeEnd	4be2bacb9518ca63	11	438
+func ServeHalt	c3c8f8244079f449	11	439
+func ServePool	e498fcb1299e727f	31	1329
 func Spawn	bc8e9a6b7bf0faca	11	559
 func SpawnGive	c075da59b252bb97	13	653
 func SpawnIn	da711963453c7372	22	921
@@ -42,7 +45,7 @@ func domOut	e3a046df63f8052c	12	507
 func domView	5bf9c0d9b3c38880	12	510
 func domWait	dddad433cd7a43e0	12	608
 func fence	0d236c4328c97bd9	3	171
-func gatherE	04e761b78ec3cac0	71	2343
+func gatherE	d7906dab4f344345	72	2371
 func mapE	1fa3540ae90e8f50	140	4937
 type Cause	437f8cddbbc29857	2	118
 type ChildDied	0fea276789770f61	2	121
@@ -50,7 +53,7 @@ type Domain	c27b6d6edb545647	2	122
 type DomainView	7c19837116464060	5	280
 type Handle	0703180dfa8cc8d7	2	122
 type LedgerView	33676544303cff3e	30	1591
-type Local	f75c2ec26f68bf16	3	150
+type Local	93e51b77c3e951df	4	205
 type LocalType	f23dce0a0a20703b	1	70
 type LogView	770d72957aa4a2e5	4	227
 type NotLowered	237d4d914c5e97d7	1	71
@@ -62,5 +65,6 @@ type Receiver	fbde46a5963fedce	2	124
 type Scope	fd1cbf5f2a110b69	2	118
 type Sender	f10a5ed352d56e4e	2	122
 type Shed	b806c676a17246a6	1	65
+type localSeal	9a9ec0b7e6d96d87	1	71
 type mapRes	6a72dfa6f88e85c9	5	218
 type sealed	f7dd357c6459503c	2	113

@@ -31,6 +31,10 @@ type Binding struct {
     fres ListRef      // 関数値の結果の型式の列（名前付き関数から束縛した imm の関数値 — 後置 `?` の形。-1 = 不明）
     brw int       // 借りのクロージャの仮引数なら借りの位置の型式（値化可能な named fn type の匿名の関数型の仮引数の節）+ 1（0 = 借りでない — (α-L0)）
     nrw int       // mut の T? を絞った束縛なら絞った if の節 + 1（0 = 絞りでない — 書く文の後ろで外の束縛へ戻す: narrowkill.sober）
+    seal bool    // 失敗の側で読めない値（外の封の型・型パラメータ）を `T?` で受けた束縛か（sealbind.sober — 誤りの文が `T?` の理由を言う）
+    te int       // 値の型式の節 + 1（0 = 無し）。型の節か、スライスと map のリテラルの節（要素の型式を持つ）。入れ子の要素の宣言を何レベルでも辿るのに使う
+    tpk int      // te を読む package
+    tenv int     // te を読む総称の環境
 }
 
 // 束縛を積む。split = 割る場所か（呼び手の判定）— 宣言が struct のときだけ割った束縛になる
@@ -50,6 +54,25 @@ func bnd(st mut S, b int) Binding {
 func setNrw(st mut S, b int, e NodeRef) {
     mut x := bnd(mut st, b)
     x.nrw = int(e) + 1
+    table.Set(mut st.binds, b, x)
+}
+
+// 束縛 b を失敗の側で読めない値を `T?` で受けた束縛として記録する
+// 束縛 b に値の型式（te — 型の節かスライスと map のリテラルの節）と、それを読む文脈（package・総称の環境）を記録する
+func setBindTe(st mut S, b int, te TeRef) {
+    if int(te.n) < 0 {
+        return
+    }
+    mut x := bnd(mut st, b)
+    x.te = int(te.n) + 1
+    x.tpk = te.pk
+    x.tenv = te.env
+    table.Set(mut st.binds, b, x)
+}
+
+func setSeal(st mut S, b int) {
+    mut x := bnd(mut st, b)
+    x.seal = true
     table.Set(mut st.binds, b, x)
 }
 
@@ -1000,6 +1023,113 @@ func declOfTypeExpr(st mut S, pk int, te NodeRef) int {
         return declOfTypeExpr(mut st, pk, nA(nodeOf(mut st, te)))
     }
     return -1
+}
+
+// 値の型式と、それを読む文脈（n = -1 なら無し）
+type TeRef struct {
+    n NodeRef
+    pk int
+    env int
+}
+
+func noTe() TeRef {
+    return TeRef{n: NodeRef(-1), pk: 0, env: -1}
+}
+
+// 式 e の値の型式（束縛・仮引数の型・スライスと map のリテラル・その添字の要素）。分からなければ n = -1
+func teOfExpr(st mut S, e NodeRef, eb int) TeRef {
+    k := kindN(mut st, e)
+    if k == ast.EIdent {
+        b := lookup(mut st, eb, sA(nodeOf(mut st, e)))
+        return if b < 0 { noTe() } else { bindTe(mut st, b) }
+    }
+    if k == ast.ESlicelit || k == ast.EMaplit {
+        return TeRef{n: e, pk: st.curPkg, env: st.tenv}
+    }
+    if k == ast.EIndex {
+        return elemTe(mut st, teOfExpr(mut st, nA(nodeOf(mut st, e)), eb))
+    }
+    if k == ast.ESlice3 || k == ast.EParen {
+        return teOfExpr(mut st, nA(nodeOf(mut st, e)), eb)
+    }
+    if k == ast.ECall {
+        if sameElems(mut st, e) {
+            return teOfExpr(mut st, latN(mut st, lB(nodeOf(mut st, e)), 0), eb)
+        }
+        // 型パラメータの無い関数: 宣言の結果の型
+        fi := findFn(mut st, nA(nodeOf(mut st, e)), eb)
+        if fi >= 0 && lenL(mut st, fnTParams(mut st, fi)) == 0 && lenL(mut st, fnResults(mut st, fi)) == 1 {
+            return TeRef{n: latN(mut st, fnResults(mut st, fi), 0), pk: fnPkg(mut st, fi), env: -1}
+        }
+    }
+    return noTe()
+}
+
+// 結果の要素の型が、第1実引数と同じ組み込みの呼び出しか（freeze・clone・append）
+func sameElems(st mut S, e NodeRef) bool {
+    c := nA(nodeOf(mut st, e))
+    if kindN(mut st, c) != ast.EIdent {
+        return false
+    }
+    n := lenL(mut st, lB(nodeOf(mut st, e)))
+    f := sA(nodeOf(mut st, c))
+    return n == 1 && (strIs(mut st, f, "freeze") || strIs(mut st, f, "clone")) || n >= 1 && strIs(mut st, f, "append")
+}
+
+// 束縛 b の値の型式
+func bindTe(st mut S, b int) TeRef {
+    x := bnd(mut st, b)
+    return if x.te == 0 { noTe() } else { TeRef{n: NodeRef(x.te - 1), pk: x.tpk, env: x.tenv} }
+}
+
+// 束縛 b の値の型宣言の参照: 型式があれば型式から（正）、無ければ束縛のときに決めた decl
+func bindDecl(st mut S, b int) int {
+    t := bindTe(mut st, b)
+    return if int(t.n) >= 0 { declOfTe(mut st, t) } else { bnd(mut st, b).decl }
+}
+
+// 束縛 b の要素の型宣言の参照: 型式があれば型式から（正）、無ければ束縛のときに決めた elem
+func bindElem(st mut S, b int) int {
+    t := bindTe(mut st, b)
+    return if int(t.n) >= 0 { declOfTe(mut st, elemTe(mut st, t)) } else { bnd(mut st, b).elem }
+}
+
+// T? の型式なら中身の型式（ほかはそのまま）
+func unOptTe(st mut S, t TeRef) TeRef {
+    if int(t.n) < 0 || kindN(mut st, t.n) != ast.TOpt {
+        return t
+    }
+    return TeRef{n: nA(nodeOf(mut st, t.n)), pk: t.pk, env: t.env}
+}
+
+// 型式 t の要素の型式（スライスの要素・map の値。リテラルの節なら書いた要素の型）
+func elemTe(st mut S, t TeRef) TeRef {
+    if int(t.n) < 0 {
+        return t
+    }
+    k := kindN(mut st, t.n)
+    if k == ast.TMutP {
+        return elemTe(mut st, TeRef{n: nA(nodeOf(mut st, t.n)), pk: t.pk, env: t.env})
+    }
+    return if k == ast.TSlice || k == ast.ESlicelit {
+        TeRef{n: nA(nodeOf(mut st, t.n)), pk: t.pk, env: t.env}
+    } else if k == ast.TMap || k == ast.EMaplit {
+        TeRef{n: nB(nodeOf(mut st, t.n)), pk: t.pk, env: t.env}
+    } else {
+        noTe()
+    }
+}
+
+// 型式 t の型宣言の参照（struct / union の名前なら。無ければ -1）
+func declOfTe(st mut S, t TeRef) int {
+    if int(t.n) < 0 {
+        return -1
+    }
+    saved := st.tenv
+    st.tenv = t.env
+    d := declOfTypeExpr(mut st, t.pk, t.n)
+    st.tenv = saved
+    return d
 }
 
 // slice 型注釈の要素型の宣言

@@ -295,35 +295,43 @@ func ledgerText() string {
     return t
 }
 
-func route(ds []Item, st http.server.Table, sh http.server.Table, none http.server.Table, dp string, dl int, r http.server.Request) http.server.Response {
-    return switch {
-    case strings.HasPrefix(r.path, "/static/"): http.server.Dispatch(st, r)
-    case strings.HasPrefix(r.path, "/shared/") || r.path == "/pub" || r.path == "/me" || r.path == "/login": http.server.Dispatch(sh, r)
-    case r.path == "/file" || strings.HasPrefix(r.path, "/stream/"): stream(dp, dl, r)
-    case strings.HasPrefix(r.path, "/chunked/"): chunked(r)
-    case r.path == "/chunked-slow": slow(r)
-    case r.path == "/sse": sse(r)
-    case r.path == "/sse-body": sseFlat(r)
-    case r.path == "/pipeline": http.server.Text("ok")
-    case r.path == "/ledger": http.server.Text(ledgerText())
-    case r.path == "/headers": headerLines(r)
-    case strings.HasPrefix(r.path, "/dup/"): dup(r)
-    case r.path == "/upload": if r.method == "POST" { upload(r) } else { http.server.Status(405) }
-    case r.path == "/echo": if r.method == "POST" { http.server.Response{status: 200, contentType: "application/octet-stream", body: r.body} } else { http.server.Status(405) }
-    case r.path == "/baseline11": {
-        body := if r.method == "POST" { num(string(r.body) catch "") } else { 0 }
-        http.server.Text(convert.FormatInt(num(http.server.Query(r, "a")) + num(http.server.Query(r, "b")) + body))
+func routes(ds []Item, root string, dp string, dl int) []http.server.Route {
+    own := []http.server.Route{
+        {method: "GET", path: "/file", handler: (r) => stream(dp, dl, r)},
+        {method: "GET", path: "/stream/*rest", handler: (r) => stream(dp, dl, r)},
+        {method: "GET", path: "/chunked/*rest", handler: chunked},
+        {method: "GET", path: "/chunked-slow", handler: slow},
+        {method: "GET", path: "/sse", handler: sse},
+        {method: "GET", path: "/sse-body", handler: sseFlat},
+        {method: "GET", path: "/pipeline", handler: (r) => http.server.Text("ok")},
+        {method: "POST", path: "/pipeline", handler: (r) => http.server.Text("ok")},
+        {method: "GET", path: "/ledger", handler: (r) => http.server.Text(ledgerText())},
+        {method: "GET", path: "/headers", handler: headerLines},
+        {method: "GET", path: "/dup/*rest", handler: dup},
+        {method: "POST", path: "/upload", handler: upload},
+        {method: "POST", path: "/echo", handler: echo},
+        {method: "GET", path: "/baseline11", handler: baseline},
+        {method: "POST", path: "/baseline11", handler: baseline},
+        {method: "GET", path: "/stamp/:ms", handler: (r) => http.server.Delayed(num(http.server.Param(r, "ms")), http.server.Text(convert.FormatInt(os.Monotonic())))},
+        {method: "GET", path: "/delay/:ms", handler: delay},
+        {method: "GET", path: "/json/*rest", handler: (r) => items(ds, r)},
     }
-    case strings.HasPrefix(r.path, "/stamp/"): http.server.Delayed(num(strings.TrimPrefix(r.path, "/stamp/")), http.server.Text(convert.FormatInt(os.Monotonic())))
-    case strings.HasPrefix(r.path, "/delay/"): {
-        ms := num(strings.TrimPrefix(r.path, "/delay/"))
-        os.Sleep(ms)
-        http.server.Text(convert.FormatInt(ms))
-    }
-    case strings.HasPrefix(r.path, "/json/"): items(ds, r)
-    // 一致しないリクエストは空の表（none）のDispatchへ（404・CONNECTは501・asterisk-formの誤りは400）
-    default: http.server.Dispatch(none, r)
-    }
+    return http.server.Merge(http.server.Merge(http.server.Static("/static", root, precompressed: true), sharedRoutes(root)), own)
+}
+
+func echo(r http.server.Request) http.server.Response {
+    return http.server.Response{status: 200, contentType: "application/octet-stream", body: r.body}
+}
+
+func baseline(r http.server.Request) http.server.Response {
+    body := if r.method == "POST" { num(string(r.body) catch "") } else { 0 }
+    return http.server.Text(convert.FormatInt(num(http.server.Query(r, "a")) + num(http.server.Query(r, "b")) + body))
+}
+
+func delay(r http.server.Request) http.server.Response {
+    ms := num(http.server.Param(r, "ms"))
+    os.Sleep(ms)
+    return http.server.Text(convert.FormatInt(ms))
 }
 
 // uploadはPOST /uploadのレスポンス（部分ごとにname・filename〔nilは "-"〕・Content-Type・本文の長さ・本文の和〔Σ b[i] × (i + 1) mod 1000000007〕の1行）
@@ -360,20 +368,18 @@ func run(port string) error? {
     mb0 := num(os.Getenv("SRV_MAXBODY") catch nil)
     mb := if mb0 > 0 { mb0 } else { 16384 }
     sr := os.Getenv("STATIC_ROOT") catch nil
-    st := http.server.NewTable(http.server.Static("/static", if sr != nil { sr } else { "/nonexistent" }, precompressed: true))
-    sh := http.server.NewTable(sharedRoutes(if sr != nil { sr } else { "/nonexistent" }))
-    none := http.server.NewTable([]http.server.Route{})
+    t := http.server.NewTable(routes(ds, if sr != nil { sr } else { "/nonexistent" }, dp, dl))
     tp := os.Getenv("SRV_TLS_PORT") catch nil
     if tp == nil || tp == "" {
-        return plain(port, ds, st, sh, none, dp, dl, mb, wk)
+        return plain(port, t, mb, wk)
     }
     // TLSの構成: 同じrouteをtls.Serveの上のServeConn（TLSの接続はレスポンスの列をnet.Putで積む）で127.0.0.1:<SRV_TLS_PORT> に立てる（平文の待ち受けは立てない）
     cfg := tls.Load("testdata/crypto/httparena-server.crt", "testdata/crypto/httparena-server.key")?
     println("tls-ready ${tp}")
-    return serveTls(tp, cfg, ds, if sr != nil { sr } else { "/nonexistent" }, dp, dl, mb)
+    return serveTls(tp, cfg, t, mb)
 }
 
-func plain(port string, ds []Item, st http.server.Table, sh http.server.Table, none http.server.Table, dp string, dl int, mb int, wk task.Local?) error? {
+func plain(port string, t http.server.Table, mb int, wk task.Local?) error? {
     // SRV_LISTEN=dual: ホストを省いた ":port"（dual-stack。IPv4 と IPv6 の両方を受ける）で立つ。既定は 0.0.0.0（IPv4 だけ）
     lz := os.Getenv("SRV_LISTEN") catch nil
     la := if lz != nil && lz == "dual" { ":${port}" } else { "0.0.0.0:${port}" }
@@ -381,21 +387,14 @@ func plain(port string, ds []Item, st http.server.Table, sh http.server.Table, n
         println("ready ${net.Port(l)}")
         fz := os.Getenv("SRV_FRESH") catch nil
         fresh := fz != nil && fz != ""
-        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, (r http.server.Request) => route(ds, st, sh, none, dp, dl, r), maxBody: mb, compression: http.server.Gzip{fresh: fresh}, work: wk), conns: 40000)?
+        net.Serve(l, (c net.Conn) => http.server.ServeConn(c, t, maxBody: mb, compression: http.server.Gzip{fresh: fresh}, work: wk), conns: 40000)?
     }
     return nil
 }
 
-// TLSの構成の待ち受け（符号器の作業域はリクエストごと — work: は平文の構成だけが見る・routeの表は接続ごとに組む — Handlerのクロージャは平たい値だけを捕捉する）
-func serveTls(tp string, cfg tls.Config, ds []Item, root string, dp string, dl int, mb int) error? {
-    return tls.Serve("127.0.0.1:${tp}", cfg, (c net.Conn) => serveTlsConn(c, ds, root, dp, dl, mb))
-}
-
-func serveTlsConn(c net.Conn, ds []Item, root string, dp string, dl int, mb int) error? {
-    st := http.server.NewTable(http.server.Static("/static", root, precompressed: true))
-    sh := http.server.NewTable(sharedRoutes(root))
-    none := http.server.NewTable([]http.server.Route{})
-    return http.server.ServeConn(c, (r http.server.Request) => route(ds, st, sh, none, dp, dl, r), maxBody: mb, compression: http.server.Gzip{})
+// TLSの構成の待ち受け（符号器の作業域はリクエストごと — work: は平文の構成だけが見る）
+func serveTls(tp string, cfg tls.Config, t http.server.Table, mb int) error? {
+    return tls.Serve("127.0.0.1:${tp}", cfg, (c net.Conn) => http.server.ServeConn(c, t, maxBody: mb, compression: http.server.Gzip{}))
 }
 
 func main() int {

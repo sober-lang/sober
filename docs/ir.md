@@ -186,7 +186,7 @@ Soberの唯一の中間表現。`sober build` はAST → IR → 正規バック�
     定数のgep.wordのチェーンで届くワード（展開した小関数のmut仮引数が呼び手のstructのフィールドを指す形 — Scratchやsliceのフィールドのヘッダ）のloadは、ループの中にそのワードを
     書きうるものが無ければ前置きの1本にしてよい。書かない番地の根はhdr.soberのhdrRootの一般化: メモリから読んだ番地（`itop(load …)` を経る根 — 値は
     セルの番地を持たない）・別のmut仮引数（同じ呼び出しのmut実引数は排他）・スロット・大域・確保するrtの結果。ループの中で許す呼び出しはPのセルを
-    書かないrt（panic / panic_mem・matchlen / str_eq / jclean・反復の軽いenter・region_alloc / alloc8・slice_grow / grow8）で、実引数にPのチェーンを渡さないもの。
+    書かないrt（panic / panic_mem・matchlen / str_eq / jclean・jcopy〔書くのは列のデータだけ〕・反復の軽いenter・region_alloc / alloc8・slice_grow / grow8）で、実引数にPのチェーンを渡さないもの。
     関数の中でPのチェーンの値がメモリへの書きの値・ブロックの実引数・算術に出たらPは対象外（展開の内部の形の保険）。掛けるのは狭いワードのop
     （pool.Scratchの表のAPI）を含むループの関数だけ（全関数に掛ける形は自己buildの判定の仕事 +0.6%に対しコンパイラ自身の効き +0.06%で棄却）
   - 同じ型の論証で、コピーの転送（src/compiler/lower/cpfwd.sober — Gタスク・2026-10-12決定）: rt.str_eqは引数の指す先（文字列のワード0 / 1とそのバイト）を読むだけで、
@@ -222,6 +222,7 @@ Soberの唯一の中間表現。`sober build` はAST → IR → 正規バック�
   rt.jclean(p, n) はp[0:n] の中で最初にJSONのエスケープが要るバイト（`"`・`\`・0x20未満）の位置かn — 区間の外を読まない（n ≥ 16は16バイトずつ +
   終わりに揃えた重ねた読み込み・8〜15は始めと終わりの8バイト〔movq × 2〕・4〜7は始めと終わりの4バイト〔movd × 2〕・3以下は1バイトずつ）。--rt-mutant=25 / 26 / 27
   （`\` の判定の省略・端数の重ねた読み込みの省略・8〜15の後ろのワードの位置の誤り）— testdata/jclean（scripts/jcleancheck.sh）が鳴ることの確認用
+  rt.jcopy(dst, src, n) はsrc[0:n] をdst[0:n] へ写し、src[0:n] の中で最初にJSONのエスケープが要るバイトの位置かnを返す（見つかった後も最後まで写す。dstとsrcは重ならない）。読みと書きの形はrt.jcleanと同じで区間の外を読まない・書かない（n ≥ 16の端数は終わりに揃えた重ねた読みと書き）。最初の当たりの後は判定をやめて写すだけ。手書きの本体はxJCopyBody（rsi / rdi / r8を積んで戻す）。--rt-mutant=252（`\` の判定の省略）— std/internal/jsonwのTestJCopy（scripts/jcleancheck.sh）が鳴ることの確認用
 - 全レジスタを保つ中継（2026-11-17・工程1の案V）: 計上済みの上限の低速パス（rt.wm_alloc・rt.wm_raise）は、確保の点から中継 rt.wm_alloc_s / rt.wm_raise_s（実引数2本・答えはi64）を経て呼ぶ。IRの中継の本体は本体を呼んで答えを返すだけで、LLVMと写しのバックエンドはそのまま下ろす。x86の最適化のバックエンドは手書きの本体（x86.soberのxKeepAllBody）を吐く。
   - 中継の本体: 割り当てに使うcaller-saved（rsi・rdi・r8〜r11）と戻り番地と入口のrspを、ワーカーの記録の退避の場所（rt.keep）へ置き、呼び手が本体を直に呼んだのと同じrspで本体を呼んで戻す。スタックには何も積まない（接続のtaskの常駐のページを増やさない）。中継の中にtaskの切替と再入は無いので、退避の場所はワーカーごとに1組で足りる。callee-savedと割り当てのxmm（xmm2〜15）は本体が守る
   - 呼び手: 呼び出しを「rax（結果）・rcx・rdx・フラグだけを壊す命令」として扱う（xIsCallOpの外）。確保の点が跨ぎの集合と冷たい呼び出しの退避を作らず、枠を省いた関数のままでいられる

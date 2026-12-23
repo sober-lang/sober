@@ -1,0 +1,21 @@
+package main
+
+// 負例: task.Readの本体で、状態の列の要素に書く（本体で作った文字列は、本体の後に解放される）
+
+import "std/task"
+
+type Buf struct {
+    items mut []string
+    n int
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Buf{items: mut []string{"a", "b"}, n: 1})
+        task.Read(d, (st Buf) => {
+            st.items[0] = "n=${st.n}"
+            0
+        })
+    })
+    println(r, e == nil)
+}

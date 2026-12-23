@@ -96,6 +96,14 @@ func freezeTy(st mut S, aty TyRef) TyRef {
 }
 
 func computeTy0(st mut S, e NodeRef, eb int, ef int) TyRef {
+    if st.domOn && !st.domIn {
+        saved := domEnter(mut st, e, eb, ef)
+        st.domIn = true
+        t := computeTy0(mut st, e, eb, ef)
+        st.domHome = saved
+        return t
+    }
+    st.domIn = false
     k := kindN(mut st, e)
     switch k {
     case ast.EFor:
@@ -204,7 +212,8 @@ func computeTy0(st mut S, e NodeRef, eb int, ef int) TyRef {
     case ast.ECall:
         return callTy(mut st, e, eb, ef)
     case ast.EComposite:
-        return compositeTy(mut st, e, eb, ef)
+        t := compositeTy(mut st, e, eb, ef)
+        return domJoin(mut st, t)
     case ast.ESelector:
         dc := dictConstOf(mut st, e, eb)
         if dc >= 0 {
@@ -232,9 +241,9 @@ func computeTy0(st mut S, e NodeRef, eb int, ef int) TyRef {
     // if 式の値の型（`bytes(if …)`・`s := if …` の束縛 — 無いと bytes の文字列判定が Malformed。build は受理していた）。
     // switch 式も同じ（switch を返す本体に結果型の ann が付く）
     case ast.EIf:
-        return ifTy(mut st, e, eb, ef)
+        return domJoin(mut st, ifTy(mut st, e, eb, ef))
     case ast.ESwitch:
-        return switchTy(mut st, e, eb, ef)
+        return domJoin(mut st, switchTy(mut st, e, eb, ef))
     }
     return -1
 }
@@ -292,6 +301,9 @@ func litStructTy(st mut S, e NodeRef, pk int, fs ListRef, eb int, ef int) TyRef 
             vt := computeTy(mut st, nB(nodeOf(mut st, latN(mut st, elems, j))), eb, ef)
             if vt != -1 && vt != w && tyEqlLoose(mut st, vt, w) {
                 hsetTy(mut st, int(ts) + 1 + fi, vt)
+            } else if vt == -1 && st.domOn && tyHasDom(mut st, w) {
+                // 値の位置のラムダ: 捕捉は作成点の座標にある
+                hsetTy(mut st, int(ts) + 1 + fi, pointTy(mut st, w))
             }
             j += 1
         }
@@ -475,7 +487,7 @@ func callTy(st mut S, e NodeRef, eb int, ef int) TyRef {
             return if skip == 0 && na == 1 { fieldConvTy(mut st, callee0, e) } else { TyRef(-1) }
         }
         fcd := if skip == 0 && na == 1 { fnConvDr(mut st, callee0, eb) } else { -1 }
-        return if fcd >= 0 { fnConvTy(mut st, fcd, e) } else { TyRef(-1) }
+        return if fcd >= 0 { fnConvAt(mut st, fnConvTy(mut st, fcd, e), if na == 1 { latN(mut st, args, 0) } else { e }, eb, ef) } else { TyRef(-1) }
     }
     pkey := ParKey(mut st, fi)
     if pkey != 0 {
@@ -524,7 +536,7 @@ func callTy(st mut S, e NodeRef, eb int, ef int) TyRef {
 // ブロックの末尾・束縛の値の型が外のregionを指し、ブロックの出口のコピー〔CBlockR〕が付かずにcheckがtype error。buildは正しくコピーしていた）
 func plainResult(st mut S, fi int, t TyRef) TyRef {
     if inlineFn(mut st, fi) {
-        return tyRelocAll(mut st, t, st.rdepth - 1)
+        return domPoint(mut st, tyRelocAll(mut st, t, st.rdepth - 1), st.rdepth - 1)
     }
     c := callResultTop(mut st, t)
     return if c != -1 { c } else { t }
@@ -532,6 +544,12 @@ func plainResult(st mut S, fi int, t TyRef) TyRef {
 
 // 式の値の型宣言（struct / union）を静的に辿る
 func declOfExpr(st mut S, e NodeRef, eb int, ef int) int {
+    d := declOfExpr0(mut st, e, eb, ef)
+    // 綴りから分からない形（構造体のフィールド・総称の呼び出しの結果の入れ子など）は、表層型検査器の型から引く
+    return if d != -1 { d } else { declOfY(mut st, YTypeOf(mut st, e)) }
+}
+
+func declOfExpr0(st mut S, e NodeRef, eb int, ef int) int {
     dc := dictConstOf(mut st, e, eb)
     if dc >= 0 {
         r := dictEnter(mut st, ConPkg(mut st, dc))
@@ -543,7 +561,7 @@ func declOfExpr(st mut S, e NodeRef, eb int, ef int) int {
     switch k {
     case ast.EIdent:
         b := lookup(mut st, eb, sA(nodeOf(mut st, e)))
-        return if b >= 0 { bnd(mut st, b).decl } else { -1 }
+        return if b >= 0 { bindDecl(mut st, b) } else { -1 }
     case ast.ETry:
         if kindN(mut st, nA(nodeOf(mut st, e))) != ast.ECall {
             return -1
@@ -659,7 +677,9 @@ func declOfExpr(st mut S, e NodeRef, eb int, ef int) int {
         }
         return -1
     case ast.EIndex:
-        return elemDeclOfExpr(mut st, nA(nodeOf(mut st, e)), eb, ef)
+        d := elemDeclOfExpr(mut st, nA(nodeOf(mut st, e)), eb, ef)
+        // 入れ子の要素（`g[i][j]` の g が `[][]P`）: 束縛の宣言は1レベルだけなので、値の型式を辿る
+        return if d >= 0 { d } else { declOfTe(mut st, teOfExpr(mut st, e, eb)) }
     case ast.EBlock:
         tl := tailExpr(mut st, e)
         return if tl == -1 { -1 } else { declOfExpr(mut st, tl, eb, ef) }
@@ -731,6 +751,12 @@ func elseTail(st mut S, e NodeRef) NodeRef {
 }
 
 func elemDeclOfExpr(st mut S, e NodeRef, eb int, ef int) int {
+    d := elemDeclOfExpr0(mut st, e, eb, ef)
+    // 綴りから分からない形（構造体のフィールド・総称の呼び出しの結果の入れ子など）は、表層型検査器の型から引く
+    return if d != -1 { d } else { elemDeclOfY(mut st, YTypeOf(mut st, e)) }
+}
+
+func elemDeclOfExpr0(st mut S, e NodeRef, eb int, ef int) int {
     // 組み立ての const（`const L = []F{…}`）は宣言側の文脈で式を辿る（declOfExpr と同じ）
     dc := dictConstOf(mut st, e, eb)
     if dc >= 0 {
@@ -769,7 +795,10 @@ func elemDeclOfExpr(st mut S, e NodeRef, eb int, ef int) int {
     switch k {
     case ast.EIdent:
         b := lookup(mut st, eb, sA(nodeOf(mut st, e)))
-        return if b >= 0 { bnd(mut st, b).elem } else { -1 }
+        return if b >= 0 { bindElem(mut st, b) } else { -1 }
+    case ast.EIndex:
+        // 入れ子の要素の要素（`g[i]` の要素の宣言・g が `[][]P`）: 値の型式を辿る
+        return declOfTe(mut st, elemTe(mut st, teOfExpr(mut st, e, eb)))
     case ast.ETry:
         if kindN(mut st, nA(nodeOf(mut st, e))) != ast.ECall {
             return -1
@@ -802,7 +831,7 @@ func elemDeclOfExpr(st mut S, e NodeRef, eb int, ef int) int {
         st.trySkip = 0
         c0 := nA(nodeOf(mut st, e))
         args := lB(nodeOf(mut st, e))
-        if skip == 0 && kindN(mut st, c0) == ast.EIdent && (strIs(mut st, sA(nodeOf(mut st, c0)), "freeze") || strIs(mut st, sA(nodeOf(mut st, c0)), "clone")) && lenL(mut st, args) == 1 {
+        if skip == 0 && sameElems(mut st, e) {
             return elemDeclOfExpr(mut st, latN(mut st, args, 0), eb, ef)
         }
         mut callee := c0
@@ -886,9 +915,12 @@ func callResultTop(st mut S, rt TyRef) TyRef {
     r := st.rdepth - 1
     k := tg(mut st, rt)
     switch k {
+    case TOwn:
+        // domain を持つ結果は家の上界で呼ぶ（call.sober）: 結果の domain の家もその上界で読む
+        return if tyAt(mut st, rt).a == OWN_DOM { pointTy(mut st, rt) } else { rt }
     case TVar:
         // 型変数の値も imm の器と同じく呼び手の最内へ（Lean の tsubst の atR と relocA。kind が rf なら検査器へ写すところで 0 に揃う）
-        return tVarAt(mut st, rt, r)
+        return tVarAt(mut st, rt, tvR(mut st, r))
     case TSl:
         if tMutBit(mut st, rt) != 0 {
             return -1
@@ -917,7 +949,7 @@ func callResultTop(st mut S, rt TyRef) TyRef {
         return if r2 == -1 { TyRef(-1) } else { tPair(mut st, k, l, r2) }
     case TMuRs:
         // D の μ は slice と同じ — imm の組なら点座標へ（本体は局所座標のまま）
-        return if tyMutFreeD(mut st, muRsBody(mut st, rt)) { tMuRsAt(mut st, rt, r) } else { TyRef(-1) }
+        return if tyMutFreeD(mut st, muRsBody(mut st, rt)) { tMuRsAt(mut st, rt, recR(mut st, rt, r)) } else { TyRef(-1) }
     }
     return -1
 }
@@ -941,6 +973,11 @@ func patFieldTy(st mut S, pk int, te NodeRef, at NodeRef) TyRef {
 func sigTy(st mut S, fi int) (TyRef, error?) {
     pk := fnPkg(mut st, fi)
     at := fnNode(mut st, fi)
+    tvs := st.tvOn
+    st.tvOn = tvAtCaller(mut st, fi)
+    defer {
+        st.tvOn = tvs
+    }
     pl := fnParams(mut st, fi)
     ps := ListRef(listN(mut st, lenL(mut st, pl)))
     for i <- iter.Range(0, lenL(mut st, pl)) {
@@ -1076,12 +1113,12 @@ func localCallDecl(st mut S, callee NodeRef, args ListRef, skip int, eb int, ef 
     return if elem { elemDeclOfExpr(mut st, tl, lb, cr.envF) } else { declOfExpr(mut st, tl, lb, cr.envF) }
 }
 
-// index 位置の式を型名として読む（`f[int]`）— 名前なら同じ綴りの TName 節、でなければ -1
-func typeNameOf(st mut S, e NodeRef) NodeRef {
-    if kindN(mut st, e) != ast.EIdent {
+// 明示の型引数の節 e（ast.ETypeList）がちょうど1つの型ならその型の節（でなければ -1）
+func oneTypeArg(st mut S, e NodeRef) NodeRef {
+    if kindN(mut st, e) != ast.ETypeList || lenL(mut st, lA(nodeOf(mut st, e))) != 1 {
         return -1
     }
-    return NodeRef(rec8(mut st, ast.TName, e, nodeOf(mut st, e).a, 0, 0, 0, 0, 0))
+    return latN(mut st, lA(nodeOf(mut st, e)), 0)
 }
 
 // ジェネリック関数の型引数（明示か、値引数の型からの推論）。inl は展開されるジェネリック（型引数は region を含んでよい）。
@@ -1112,14 +1149,14 @@ func inferTs0(st mut S, fi int, explicit NodeRef, args ListRef, eb int, ef int, 
         lput(mut st, binds, i, -1)
     }
     if explicit != -1 {
-        if n != 1 {
-            return 0, diag.Malformed{at: posOf(mut st, at)}
+        if kindN(mut st, explicit) != ast.ETypeList || lenL(mut st, lA(nodeOf(mut st, explicit))) != n {
+            return 0, diag.Malformed{at: posOf(mut st, at), kind: 2}
         }
-        te := typeNameOf(mut st, explicit)
-        if te == -1 {
-            return 0, diag.Malformed{at: posOf(mut st, at)}
+        tes := lA(nodeOf(mut st, explicit))
+        for i <- iter.Range(0, n) {
+            t := tyOf(mut st, st.curPkg, latN(mut st, tes, i), at, TYFUEL)?
+            hsetTy(mut st, int(binds) + 1 + i, t)
         }
-        hsetTy(mut st, int(binds) + 1, tyOf(mut st, st.curPkg, te, at, TYFUEL)?)
     }
     ph := tvarEnv(mut st, tps, PH)
     ps := fnParams(mut st, fi)
@@ -1151,6 +1188,10 @@ func inferTs0(st mut S, fi int, explicit NodeRef, args ListRef, eb int, ef int, 
             if anonFnTArg(mut st, fi, ps, args, ef, i) {
                 return 0, diag.TypeMismatch{at: posOf(mut st, at), kind: 11}
             }
+            nv := noValueTArg(mut st, fi, ps, args, eb, i)
+            if nv != -1 {
+                return 0, diag.TypeMismatch{at: posOf(mut st, nv), kind: 15}
+            }
             return 0, diag.CoreFragment{at: posOf(mut st, at)}
         }
         // Def として呼ぶジェネリックの型引数の条件は検査器の kindsArgsOk（呼び出しの規則）だけが見る
@@ -1175,6 +1216,66 @@ func anonFnTArg(st mut S, fi int, ps ListRef, args ListRef, ef int, i int) bool 
         if kindN(mut st, a) == ast.ELambda || (kindN(mut st, a) == ast.EIdent && lookupF(mut st, ef, sA(nodeOf(mut st, a))) >= 0) {
             return true
         }
+    }
+    return false
+}
+
+// 型パラメータiが関数型の仮引数の結果で、そこへ渡したラムダか名前つきの関数が値を返さないなら、その実引数（無ければ -1）。型引数を決める値が無い
+func noValueTArg(st mut S, fi int, ps ListRef, args ListRef, eb int, i int) NodeRef {
+    tp := StrRef(latI(mut st, fnTParams(mut st, fi), i))
+    for k <- iter.Range(0, lenL(mut st, ps)) {
+        pt := nB(nodeOf(mut st, latN(mut st, ps, k)))
+        if pt == -1 || kindN(mut st, pt) != ast.TFunc {
+            continue
+        }
+        rl := lB(nodeOf(mut st, pt))
+        if lenL(mut st, rl) != 1 {
+            continue
+        }
+        r0 := latN(mut st, rl, 0)
+        if kindN(mut st, r0) != ast.TName || !strEq(mut st, sA(nodeOf(mut st, r0)), tp) {
+            continue
+        }
+        a := latN(mut st, args, k)
+        if kindN(mut st, a) == ast.ELambda && noValueBody(mut st, nB(nodeOf(mut st, a)), eb) {
+            return a
+        }
+        if kindN(mut st, a) == ast.EIdent || kindN(mut st, a) == ast.ESelector {
+            g := findFn(mut st, a, eb)
+            if g >= 0 && lenL(mut st, fnResults(mut st, g)) == 0 {
+                return a
+            }
+        }
+    }
+    return -1
+}
+
+// ラムダの本体bの末尾が値を持たないと、綴りだけで分かるか
+func noValueBody(st mut S, b NodeRef, eb int) bool {
+    k := kindN(mut st, b)
+    if k == ast.EBlock || k == ast.KBlock {
+        l := lA(nodeOf(mut st, b))
+        n := lenL(mut st, l)
+        if n == 0 {
+            return true
+        }
+        s := latN(mut st, l, n - 1)
+        return switch kindN(mut st, s) {
+        case ast.SExpr: noValueBody(mut st, nA(nodeOf(mut st, s)), eb)
+        case ast.SRet: false
+        default: true
+        }
+    }
+    if k == ast.EIf {
+        return nC(nodeOf(mut st, b)) == -1 || noValueBody(mut st, nB(nodeOf(mut st, b)), eb) && noValueBody(mut st, nC(nodeOf(mut st, b)), eb)
+    }
+    if k == ast.ECall {
+        cal := nA(nodeOf(mut st, b))
+        if kindN(mut st, cal) == ast.EIdent && (strIs(mut st, sA(nodeOf(mut st, cal)), "println") || strIs(mut st, sA(nodeOf(mut st, cal)), "delete")) {
+            return true
+        }
+        g := findFn(mut st, cal, eb)
+        return g >= 0 && ParKey(mut st, g) == 0 && lenL(mut st, fnResults(mut st, g)) == 0
     }
     return false
 }
@@ -1387,7 +1488,7 @@ func callEnv(st mut S, fi int, cn NodeRef, explicit NodeRef, args ListRef, eb in
             mut ad := -1
             if kindN(mut st, arg) == ast.EMutArg {
                 bm := lookup(mut st, eb, sA(nodeOf(mut st, arg)))
-                ad = if bm >= 0 { bnd(mut st, bm).decl } else { -1 }
+                ad = if bm >= 0 { bindDecl(mut st, bm) } else { -1 }
             } else {
                 ad = declOfExpr(mut st, arg, eb, ef)
             }
@@ -1408,10 +1509,13 @@ func callEnv(st mut S, fi int, cn NodeRef, explicit NodeRef, args ListRef, eb in
         }
     }
     // 明示の型引数 `f[Tk](…)` の宣言
-    if explicit != -1 && n == 1 && hget(mut st, penv + 3) == -1 {
-        te := typeNameOf(mut st, explicit)
-        if te != -1 {
-            hset(mut st, penv + 3, declOfTypeExpr(mut st, st.curPkg, te))
+    if explicit != -1 {
+        // 型の数が型パラメータの数と等しいことは inferTs が検査済み
+        tes := lA(nodeOf(mut st, explicit))
+        for i <- iter.Range(0, n) {
+            if hget(mut st, penv + 3 + i * 3) == -1 {
+                hset(mut st, penv + 3 + i * 3, declOfTypeExpr(mut st, st.curPkg, latN(mut st, tes, i)))
+            }
         }
     }
     // ラムダの結果からだけ決まる型引数の宣言（P3b 残穴2）: 関数型の仮引数の結果が `U` / `[]U` なら、ラムダの本体の値の宣言
@@ -1509,10 +1613,16 @@ func bindsOf(st mut S, s NodeRef, eb0 int, ef int) int {
         // `r, err := task.Run(…)`: 総称の多値なので結果の型式からは読めない — 呼び出しの型（parTy の組 (T, error?)）を成分に割る
         whole := if (lenL(mut st, names) == 2 && isParScope(mut st, latN(mut st, vals, 0), eb0)) || ra != latN(mut st, vals, 0) { computeTy(mut st, latN(mut st, vals, 0), eb0, ef) } else { TyRef(-1) }
         mut eb := eb0
+        dh := st.domHome
+        st.domHome = if nodeOf(mut st, s).b != 0 { DH_WIDE } else { 0 }
+        if st.domOn {
+            _ = domEnter(mut st, latN(mut st, vals, 0), eb0, ef)
+        }
         for j <- iter.Range(0, lenL(mut st, names)) {
             has := cr.rtys != -1 && j < lenL(mut st, cr.rtys)
-            d := if has { declOfTypeExpr(mut st, cr.pk, latN(mut st, cr.rtys, j)) } else { -1 }
-            el := if has { elemDeclOfTypeExpr(mut st, cr.pk, latN(mut st, cr.rtys, j)) } else { -1 }
+            // 総称の呼び出しは型引数の束縛のもとで読む（stmts.sober の束縛と同じ — genericResDecl）
+            d := if !has { -1 } else if cr.generic { genericResDecl(mut st, ra, eb0, ef, j, s, false) } else { declOfTypeExpr(mut st, cr.pk, latN(mut st, cr.rtys, j)) }
+            el := if !has { -1 } else if cr.generic { genericResDecl(mut st, ra, eb0, ef, j, s, true) } else { elemDeclOfTypeExpr(mut st, cr.pk, latN(mut st, cr.rtys, j)) }
             mut ty := TyRef(-1)
             mut sty := SUNK
             if has && !cr.generic {
@@ -1527,8 +1637,15 @@ func bindsOf(st mut S, s NodeRef, eb0 int, ef int) int {
             } else if has && cr.generic && ty == -1 {
                 ty = genericResTy(mut st, ra, eb0, ef, j, s)
             }
+            if SealAt(mut st, s, j) {
+                if ty == -1 {
+                    ty = sealCoreTy(mut st, s, j, eb0, ef, s)
+                }
+                ty = if ty == -1 { ty } else { tOpt(mut st, ty) }
+            }
             eb = bind(mut st, eb, latS(mut st, names, j), 0, nodeOf(mut st, s).b != 0, d, ty, el, 0, -1, false, sty)
         }
+        st.domHome = dh
         return eb
     }
     if lenL(mut st, names) != lenL(mut st, vals) {
@@ -1539,9 +1656,12 @@ func bindsOf(st mut S, s NodeRef, eb0 int, ef int) int {
         v := latN(mut st, vals, i)
         // mutの束縛のセルはmutInitAnnが緩めた型（束縛点の点座標 — 名前・フィールド読み・添字・structリテラルの初期値）で読む: 式位置の `{ mut r := x; r }` の
         // 末尾はチャンクのregionの点座標なので出口のコピー（blockR）が要る（catchの実引数のコピーが当たった — r848）
+        dh := st.domHome
+        st.domHome = if nodeOf(mut st, s).b != 0 { DH_WIDE } else { 0 }
         t0 := computeTy(mut st, v, eb, ef)
         vk := kindN(mut st, v)
         pt := if nodeOf(mut st, s).b != 0 && t0 != -1 && (vk == ast.EIdent || vk == ast.ESelector || vk == ast.EIndex || vk == ast.EComposite) { pointTy(mut st, t0) } else { t0 }
+        st.domHome = dh
         t := if tyLooser(mut st, t0, pt) { pt } else { t0 }
         d := declOfExpr(mut st, v, eb, ef)
         el := elemDeclOfExpr(mut st, v, eb, ef)
@@ -1800,7 +1920,8 @@ func optMixIf(st mut S, e NodeRef, eb int, ef int) bool {
         b := lookup(mut st, eb, nt)
         bt := bnd(mut st, b).ty
         pty := if isTag(mut st, bt, TOpt) { tInner(mut st, bt) } else { TyRef(-1) }
-        eb2 := bind(mut st, eb, nt, bnd(mut st, b).level, false, bnd(mut st, b).decl, pty, -1, 0, -1, false, bnd(mut st, b).sty)
+        eb2 := bind(mut st, eb, nt, bnd(mut st, b).level, false, bindDecl(mut st, b), pty, -1, 0, -1, false, bnd(mut st, b).sty)
+        setBindTe(mut st, eb2, unOptTe(mut st, bindTe(mut st, b)))
         if bnd(mut st, b).mutable {
             setNrw(mut st, eb2, e)
             if IfWrites(mut st, e, nt) {
@@ -1935,7 +2056,8 @@ func ifnilTy(st mut S, e NodeRef, name StrRef, some bool, eb int, ef int) TyRef 
     b := lookup(mut st, eb, name)
     bt := bnd(mut st, b).ty
     pty := if isTag(mut st, bt, TOpt) { tInner(mut st, bt) } else { TyRef(-1) }
-    eb2 := bind(mut st, eb, name, bnd(mut st, b).level, false, bnd(mut st, b).decl, pty, -1, 0, -1, false, bnd(mut st, b).sty)
+    eb2 := bind(mut st, eb, name, bnd(mut st, b).level, false, bindDecl(mut st, b), pty, -1, 0, -1, false, bnd(mut st, b).sty)
+    setBindTe(mut st, eb2, unOptTe(mut st, bindTe(mut st, b)))
     nrwMark := len(st.nrwNames)
     if bnd(mut st, b).mutable {
         setNrw(mut st, eb2, e)
@@ -2069,4 +2191,21 @@ func isErrOpt(st mut S, t TyRef) (bool, error?) {
     }
     et := errTy(mut st, st.curPkg, NodeRef(-1), TYFUEL)?
     return tyEqlLoose(mut st, tInner(mut st, t), et), nil
+}
+
+// 表層型yが、型引数の無い構造体（かそのT?）ならその宣言の参照（でなければ -1）
+func declOfY(st mut S, y0 int) int {
+    y := if yk(mut st, y0) == YOpt { YAt(mut st, y0).a } else { y0 }
+    if yk(mut st, y) != YDecl {
+        return -1
+    }
+    x := YAt(mut st, y)
+    return if x.c == -1 && kindN(mut st, nC(nodeOf(mut st, yNa(x)))) == ast.BStruct { declRef(mut st, x.a, x.b, -1) } else { -1 }
+}
+
+// 表層型yがスライスかmap（かそのT?）なら、要素（mapは値）の宣言の参照
+func elemDeclOfY(st mut S, y0 int) int {
+    y := if yk(mut st, y0) == YOpt { YAt(mut st, y0).a } else { y0 }
+    k := yk(mut st, y)
+    return if k == YSlice { declOfY(mut st, YAt(mut st, y).a) } else if k == YMap { declOfY(mut st, YAt(mut st, y).b) } else { -1 }
 }

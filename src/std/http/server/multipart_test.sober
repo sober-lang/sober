@@ -14,7 +14,7 @@ func mpOf(ct string, s string) []Part {
     return ps
 }
 
-// ct と本文 s が BadMultipart か
+// ct と本文 s が読めないか（どのラベルでも）
 func mpBad(ct string, s string) bool {
     _, e := multipartOf(ct, bytes(s))
     return e != nil
@@ -32,7 +32,7 @@ func mpCat(a []byte, b []byte) []byte {
     return freeze(out)
 }
 
-// a + バイト c + b の本文（boundary=x）が BadMultipart か
+// a + バイト c + b の本文（boundary=x）が読めないか
 func mpByte(a string, c int, b string) bool {
     _, e := multipartOf("multipart/form-data; boundary=x", mpCat(mpCat(bytes(a), []byte{byte(c)}), bytes(b)))
     return e != nil
@@ -223,4 +223,39 @@ func TestMultipartRequest() {
     assert(len(ps) == 1 && mpIs(ps[0], "a", "<nil>", "", "v"))
     n := rq("POST /up HTTP/1.1\r\nHost: x\r\n\r\n")
     _, e := Multipart(n)
+}
+
+func mpLab(ct string, s string) string {
+    _, e := multipartOf(ct, bytes(s))
+    return switch e {
+    case nil: "nil"
+    case NotMultipart{}: "NotMultipart"
+    case TooManyParts{limit}: "TooManyParts ${limit}"
+    case PartHeaderTooLarge{limit}: "PartHeaderTooLarge ${limit}"
+    case MalformedMultipart{}: "MalformedMultipart"
+    }
+}
+
+// 断る原因ごとのラベル（415・413・400 で受け分ける）
+func TestMultipartLabels() {
+    ct := "multipart/form-data; boundary=x"
+    one := "Content-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n"
+    assert(mpLab("multipart/mixed; boundary=x", "--x\r\n" + one + "--x--") == "NotMultipart")
+    assert(mpLab("application/x-www-form-urlencoded", "a=1") == "NotMultipart")
+    assert(mpLab("multipart/form-data", "--x\r\n" + one + "--x--") == "MalformedMultipart")
+    mut many := mut []byte{}
+    for k <- iter.Range(0, 1001) {
+        for c <- bytes("--x\r\n" + one) {
+            many = append(many, c)
+        }
+    }
+    for c <- bytes("--x--") {
+        many = append(many, c)
+    }
+    assert(mpLab(ct, bytesToString(freeze(many))) == "TooManyParts 1000")
+    long := "--x\r\nX-Pad: " + mpRep("a", 9000) + "\r\n" + one + "--x--"
+    assert(mpLab(ct, long) == "PartHeaderTooLarge 8192")
+    // ヘッダの途中で本文が終わる（上限の手前）は形の誤り
+    assert(mpLab(ct, "--x\r\nContent-Disposition: form-data; name=\"a\"") == "MalformedMultipart")
+    assert(mpLab(ct, "--x\r\n" + one + "--x\r\n") == "MalformedMultipart")
 }

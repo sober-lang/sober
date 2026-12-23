@@ -130,7 +130,8 @@ func main() {
                 cs = append(cs, task.Spawn(s, () => client(port, end)))
                 i += 1
             }
-            _, _ = task.Run((s2 task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, route), conns: 4096), deadline: 2500 * task.MS)
+            t := http.server.NewTable(handler: route)
+            _, _ = task.Run((s2 task.Scope) => net.Serve(l, (c net.Conn) => http.server.ServeConn(c, t), conns: 4096), deadline: 2500 * task.MS)
             task.Gather(cs)
         })
         mut sum := mut []int{}

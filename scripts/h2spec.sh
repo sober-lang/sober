@@ -109,6 +109,7 @@ done
 # testdata/httpcheck/h2gather の /mid（4000バイト）にして、ワーカー2本（netのring）で掛ける。サーバーはSOBER_MUX_POISON=1（返したチャンクを0xA5で塗る）。
 # 落ちてよい項目はproto: H2と同じ。飛行記録で集める送り（POSTのres = 8）が1回以上あることも見る
 "$SOBER" build testdata/httpcheck/h2gather.sober -o "$W/gsrv" > "$W/gbuild.log" 2>&1 || { cat "$W/gbuild.log"; echo "FAIL: build testdata/httpcheck/h2gather"; exit 1; }
+: > "$W/gsrv.out"
 SOBER_WORKERS=2 SOBER_MUX_POISON=1 SOBER_FLIGHT="$W/gfl" "$W/gsrv" > "$W/gsrv.out" 2> "$W/gsrv.err" &
 SPID=$!
 gp=
@@ -136,6 +137,7 @@ fi
 # （testdata/h2flood/check.ts）。メモリの量は見ない
 "$SOBER" build testdata/h2flood/srv.sober -o "$W/fsrv" > "$W/fbuild.log" 2>&1 || { cat "$W/fbuild.log"; echo "FAIL: build testdata/h2flood/srv"; exit 1; }
 for w in 1 2; do
+    : > "$W/fsrv.$w.out"
     SOBER_WORKERS=$w "$W/fsrv" > "$W/fsrv.$w.out" 2> "$W/fsrv.$w.err" &
     SPID=$!
     fport=
@@ -167,6 +169,7 @@ fi
 # （TLSの接続の受けと送りの道 — mux.RecvFromのTLSの分岐・net.Sendの暗号化 — の上の守りの形）
 for w in 1 2; do
     tport=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    : > "$W/tsrv.$w.out"
     SOBER_WORKERS=$w "$W/fsrv" tls "$tport" > "$W/tsrv.$w.out" 2> "$W/tsrv.$w.err" &
     SPID=$!
     up=0

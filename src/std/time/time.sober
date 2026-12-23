@@ -30,8 +30,13 @@ type Instant struct {
     ns int
 }
 
-// RFC 3339 / HTTP の日付が読めない
-type Bad error
+// RFC 3339 / HTTP の日付の綴りが形に合わない（区切り・数字の桁・月の名前・端数の秒の桁）。pos = 合わない最初の位置（長さが足りなければ入力の長さ・どの形にも合わなければ 0）
+type Malformed error {
+    pos int
+}
+
+// 綴りは形に合うが、月・日・時・分・秒・時差の値が範囲の外（2 月 30 日・25 時など）
+type FieldOutOfRange error
 
 @intrinsic("clock")
 func rtClock(clk int) int

@@ -1,8 +1,12 @@
-@@full	21e767b19c10ca9e	3911	118212
+@@full	7990abbacb6cd45a	5387	170011
 @head	b3a827e756382540	0	925
 const Keys	ed30bd821cb0bffe	3	134
-func main	65455e94be886dc5	566	18943
+func main	14ee8c7c061d7b2d	742	24570
+func negDescRead	9bd980e15354c901	21	727
+func negDiffAt	9e5e8ebff129f5df	27	1011
 func negEqEarly	a96e8e951a886522	39	1319
+func negEqInl	9a7716cd2b79c060	26	941
 func negPrefix	77928582bdb0c86b	11	439
 func negSelectIf	37ae2d5dec4b84fc	14	575
 func serveNet	b8e783fb3d5711cc	25	899
+type negBox	467310c5923e3ce0	5	248

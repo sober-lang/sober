@@ -224,7 +224,8 @@ while read -r item col lim ref; do
     [ "$item" = self/build3 ] && continue
     # self/check body（検査器の本体の命令数）はscripts/selfpar.shが、srv/*（リクエスト1件の命令と足跡）はscripts/reqinst.shが照合する
     [ "$item $col" = "self/check body" ] && continue
-    case "$item" in srv/*) continue ;; esac
+    # check/*（利用者のプログラムのcheck）もscripts/selfpar.shが照合する
+    case "$item" in srv/*|check/*) continue ;; esac
     if [ "$col" = nodes ]; then
         v=$NODES
     elif [ "$col" = inst ]; then

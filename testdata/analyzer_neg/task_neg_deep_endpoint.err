@@ -1,0 +1,1 @@
+sober: load error at testdata/analyzer_neg/task_neg_deep_endpoint.sober:46:12: task.Scope, task.Handle and channel endpoints do not cross a function boundary, and a task.Domain is not returned from a function (pass values to the function and spawn in the scope body)

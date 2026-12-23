@@ -1,0 +1,15 @@
+package main
+
+// 負例（拒否）: 段の `?` は、最後の結果が error? の呼び出しの段にだけ付けられる（`f(x)?` と同じ — docs/spec/07-errors E-7）
+
+func add(a int, b int) int {
+    return a + b
+}
+
+func run() (int, error?) {
+    return 1 |> add(2)?, nil
+}
+
+func main() {
+    println(run() catch -1)
+}

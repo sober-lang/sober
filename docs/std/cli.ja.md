@@ -220,10 +220,10 @@ type MissingValue error {
 
 値を取るフラグが末尾にあって値が無い
 
-## BadValue
+## InvalidValue
 
 ```sober
-type BadValue error {
+type InvalidValue error {
     arg int
     flag string
     word string
@@ -437,10 +437,10 @@ name のコマンド（空なら App の全体・語の途中ならその下の�
 
 ```sober
 @effects()
-func Format(app App, r Parsed, e error) string
+func Format(app App, args []string, e error) string
 ```
 
-Parse の誤り e の文面（r = Parse が返した Parsed）。Request は要求された文書（使い方・版・表の JSON）、それ以外は「何が・どこが」の 1〜2 行と `--help` への誘導の 1 行
+Parse(app, args) の誤り e の文面。文面の頭のコマンドのパスは、Parseと同じ走査で args から引く。Request は要求された文書（使い方・版・表の JSON）、それ以外は「何が・どこが」の 1〜2 行と `--help` への誘導の 1 行
 
 ## Spec
 
@@ -454,11 +454,11 @@ app の表の JSON（空白なし・宣言の順。フラグは種類つきの 1
 ## Parse
 
 ```sober
-@errors(UnknownFlag, UnknownCommand, MissingValue, BadValue, Missing, Extra, Duplicate, Request)
+@errors(UnknownFlag, UnknownCommand, MissingValue, InvalidValue, Missing, Extra, Duplicate, Request)
 @effects(io, panic)
 func Parse(app App, args []string) (Parsed, error?)
 ```
 
-args（0番 = プログラム名 — os.Argsの並び）をappの表で読む。誤りのときも、そこまでに当たったコマンドのパスを持つParsedを返す（Format が文面の頭に使う）。予約の綴りは error の Request で返す。表の宣言の誤りは panic(Misdeclared)
+args（0番 = プログラム名 — os.Argsの並び）をappの表で読む。予約の綴りは error の Request で返す（誤りと要求の文面は Format が args から作る）。表の宣言の誤りは panic(Misdeclared)
 
-失敗のラベル: [`UnknownFlag`](#unknownflag)・[`UnknownCommand`](#unknowncommand)・[`MissingValue`](#missingvalue)・[`BadValue`](#badvalue)・[`Missing`](#missing)・[`Extra`](#extra)・[`Duplicate`](#duplicate)・[`Request`](#request)
+失敗のラベル: [`UnknownFlag`](#unknownflag)・[`UnknownCommand`](#unknowncommand)・[`MissingValue`](#missingvalue)・[`InvalidValue`](#invalidvalue)・[`Missing`](#missing)・[`Extra`](#extra)・[`Duplicate`](#duplicate)・[`Request`](#request)

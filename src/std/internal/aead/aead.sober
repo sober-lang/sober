@@ -1,0 +1,18 @@
+package aead
+
+// AEADの本体（AES-128-GCM = gcm.sober・ChaCha20-Poly1305 = chacha.sober）。公開の包みはstd/crypto/aesgcmとstd/crypto/chacha20poly1305で、
+// std/internal/recordは包みを通らずにここを呼ぶ。鍵は準備済みのバイト列ctx（AES-GCM = GcmPrepareで展開した鍵の表・ChaCha20-Poly1305 = 鍵そのもの）で受ける。
+// ctxの長さは呼び手の不変条件で、短ければ添字の検査でpanicする（AES-GCMの専用命令は表を番地で読むので、読む前に止める）。
+// 誤りは負の数で返す。ラベルは公開のpackageのものなので、包みがラベルに直す
+
+// 誤りの番号（結果が負のとき）
+const ErrNoHardware = 0 - 1 // AES-GCMの専用命令を使えない
+const ErrKeyLength = 0 - 2 // 鍵の長さが違う（Prepareだけが返す）
+const ErrNonceLength = 0 - 3 // nonceの長さが違う
+const ErrTruncated = 0 - 4 // 暗号文がtagより短い
+const ErrRange = 0 - 5 // [off, off + n) か宛先の [at, at + n) が切片の外
+const ErrAuth = 0 - 6 // tagが合わない
+
+// 長さの定数（バイト — 2つの方式で同じ）
+const NonceSize = 12 // nonce の長さ
+const Overhead = 16 // 暗号文が平文より長くなる分（tag）

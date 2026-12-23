@@ -48,8 +48,7 @@ func main() {
     if rerr != nil {
         return
     }
-    d, err := json.Parse(b)
-    if err != nil {
+    d := json.Parse(b) catch {
         println("parse error")
         return
     }

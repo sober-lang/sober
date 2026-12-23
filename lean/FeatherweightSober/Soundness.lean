@@ -193,9 +193,9 @@ theorem canonical_rx {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b d : Nat} {Γ 
 /-- domain の canonical form -/
 theorem canonical_dom {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b d : Nat} {Γ : Ctx} {v : Expr}
     {r : Nat} {t : Ty} (hv : Value v) (ht : HasType Δ Ξ Ψ f b d Γ Λ v (.dom r t)) :
-    ∃ p k r0, v = .domV p k r0 ∧ r0 ≤ r ∧ r0 < d ∧ Ξ.dom.lookup (p, k) = some (t.relocR 0) := by
+    ∃ p k r0, v = .domV p k r0 ∧ r0 ≤ r ∧ r0 < d ∧ Ξ.dom.lookup (p, k) = some (t.relocR 0) ∧ t.homesBelow (r0 + 1) = true := by
   cases hv <;> cases ht
-  exact ⟨_, _, _, rfl, by assumption, by assumption, by assumption⟩
+  exact ⟨_, _, _, rfl, by assumption, by assumption, by assumption, by assumption⟩
 
 /-- fn の canonical form（V3-1）: 値は fnref で、関数表のシグネチャが型と一致する -/
 theorem canonical_fn {Δ : Defs} {Ξ : ChanTy} {Ψ : StoreTy} {f b d : Nat} {Γ : Ctx} {v : Expr}
@@ -1181,6 +1181,113 @@ theorem relocListJ_ok {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {W : Ty} {D0 : Nat}
       · exact ⟨hm, hwv', relocJ_carry hout2.2.2.1 hout2.2.2.2.1 hwt'⟩
       · exact hcs' c hc
 
+/-- 締めの条件は部分型の下へ移る（region は上界なので、狭い側の region は広い側以下） -/
+theorem Ty.clampOk_of_sub {b k : Nat} : ∀ {a c : Ty}, Ty.sub a c = true → c.clampOk b k = true → a.clampOk b k = true := by
+  intro a
+  induction a with
+  | tvar i r kd =>
+    intro c hs hc
+    cases c with
+    | tvar j r' kd' =>
+      simp only [Ty.sub, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hs
+      obtain ⟨⟨-, rfl⟩, h⟩ := hs
+      simp only [Ty.clampOk, Bool.or_eq_true, decide_eq_true_eq] at hc ⊢
+      rcases h with (rfl | hrf) | ⟨-, hle⟩
+      · exact hc
+      · exact .inl (.inl (.inl hrf))
+      · rcases hc with (h1 | h1) | h1
+        · exact .inl (.inl h1)
+        · exact .inl (.inr (by omega))
+        · exact .inr h1
+    | _ => simp [Ty.sub] at hs
+  | opt t ih =>
+    intro c hs hc
+    cases c with
+    | opt t' => simp only [Ty.sub] at hs; simp only [Ty.clampOk] at hc ⊢; exact ih hs hc
+    | _ => simp [Ty.sub] at hs
+  | union l r ihl ihr =>
+    intro c hs hc
+    cases c with
+    | union l' r' =>
+      simp only [Ty.sub, Bool.and_eq_true] at hs
+      simp only [Ty.clampOk, Bool.and_eq_true] at hc ⊢
+      exact ⟨ihl hs.1 hc.1, ihr hs.2 hc.2⟩
+    | _ => simp [Ty.sub] at hs
+  | prod l r ihl ihr =>
+    intro c hs hc
+    cases c with
+    | prod l' r' =>
+      simp only [Ty.sub, Bool.and_eq_true] at hs
+      simp only [Ty.clampOk, Bool.and_eq_true] at hc ⊢
+      exact ⟨ihl hs.1 hc.1, ihr hs.2 hc.2⟩
+    | _ => simp [Ty.sub] at hs
+  | ref m r t ih =>
+    intro c hs hc
+    cases m with
+    | true => rfl
+    | false =>
+      cases c with
+      | ref m' r' t' =>
+        cases m' with
+        | true => simp [Ty.sub] at hs
+        | false =>
+          simp only [Ty.sub, Bool.and_eq_true, decide_eq_true_eq] at hs
+          simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc ⊢
+          rcases hc with h | h
+          · exact .inl (by omega)
+          · exact .inr ⟨h.1, hs.2 ▸ h.2⟩
+      | _ => simp [Ty.sub] at hs
+  | slice m r t ih =>
+    intro c hs hc
+    cases m with
+    | true => rfl
+    | false =>
+      cases c with
+      | slice m' r' t' =>
+        cases m' with
+        | true => simp [Ty.sub] at hs
+        | false =>
+          simp only [Ty.sub, Bool.and_eq_true, decide_eq_true_eq] at hs
+          simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc ⊢
+          rcases hc with h | h
+          · exact .inl (by omega)
+          · exact .inr ⟨h.1, ih hs.2 h.2⟩
+      | _ => simp [Ty.sub] at hs
+  | map m r t ih =>
+    intro c hs hc
+    cases m with
+    | true => rfl
+    | false =>
+      cases c with
+      | map m' r' t' =>
+        cases m' with
+        | true => simp [Ty.sub] at hs
+        | false =>
+          simp only [Ty.sub, Bool.and_eq_true, decide_eq_true_eq] at hs
+          simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc ⊢
+          rcases hc with h | h
+          · exact .inl (by omega)
+          · exact .inr ⟨h.1, ih hs.2 h.2⟩
+      | _ => simp [Ty.sub] at hs
+  | muRs r n i b' _ =>
+    intro c hs hc
+    cases c with
+    | muRs r' n' i' b'' =>
+      simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc ⊢
+      simp only [Ty.sub, Bool.and_eq_true, decide_eq_true_eq] at hs
+      have hb : b' = b'' := hs.1.2
+      have hr : r ≤ r' := by
+        have h2 := hs.2
+        simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h2
+        rcases h2 with h2 | h2
+        · omega
+        · exact h2.1
+      rcases hc with h | h
+      · exact .inl (by omega)
+      · exact .inr ⟨h.1, hb ▸ h.2⟩
+    | _ => simp [Ty.sub] at hs
+  | _ => intros; rfl
+
 /-- region r（> k）の [base, base + len) の imm セル列を、中身を写してから region k の末尾へ連続に積む
 （セル j の型 tc_j は締めると W 以下 — 写した後のセルは型 W） -/
 theorem reloc_cellsJ {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {W : Ty} {f : Ty → Heap → Expr → Option (Heap × Expr)}
@@ -1190,7 +1297,7 @@ theorem reloc_cellsJ {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {W : Ty} {f : Ty → 
     {ρs : List (Bool × Expr)} {σs : List (Bool × Ty)} (hρs : H[r]? = some ρs) (hσs : Ψ[r]? = some σs)
     {base len : Nat}
     (hk : ∀ j, j < len → ∃ tc, σs[base + j]? = some (false, tc) ∧ Ty.sub (tc.clampR k) W = true ∧
-      tc.chanFree = true) :
+      tc.clampOk b k = true) :
     ((∃ H'' Ψ'' j w, j < len ∧ ρs[base + j]? = some (false, w) ∧ RelocJ Δ Ξ b k Ψ H Ψ'' H'' ∧ P W H'' w) ∧
       relocList (f W) H ((ρs.drop base).take len) = none) ∨
     ∃ H1 cs ρd Ψ', relocList (f W) H ((ρs.drop base).take len) = some (H1, cs) ∧
@@ -1221,7 +1328,7 @@ theorem reloc_cellsJ {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {W : Ty} {f : Ty → 
     have htag := hH.tags r ρs σs (base + j) mc w false _ hρs hσs hρj hσk
     subst htag
     obtain ⟨hwv, hwt⟩ := hH.typed r ρs σs (base + j) false w false _ hρs hσs hρj hσk (.inl rfl)
-    exact ⟨rfl, hwv, tc, hwt, hsc, Ty.clampOk_of_chanFree hbk _ hcf⟩
+    exact ⟨rfl, hwv, tc, hwt, hsc, hcf⟩
   rcases relocListJ_ok (D0 := r + 1) ih hW _ hH (by omega) (by omega) hcs with
     ⟨⟨H'', Ψ'', c, hcm, hJ, hPc⟩, hn⟩ | ⟨H1, Ψ1, cs, hrel, ⟨hH1, hlen1, hle1, htb1, htH1, htk1, htkH1, hfr1⟩, hcsl, hcs'⟩
   · obtain ⟨j, hj, hcj⟩ := List.getElem_of_mem hcm
@@ -1319,8 +1426,9 @@ theorem relocW_ok {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {rec : Ty → Heap → E
       | muRs _ _ _ tb => cases hm' : tb.mutFree <;> simp_all [Ty.clampR, Ty.sub]
       | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.clampR, Ty.sub, hr, hi] at hs
       | _ => simp_all [Ty.clampR, Ty.sub]
-    obtain ⟨p', k', r0, rfl, hle0, hlt, hlk⟩ := canonical_dom hv he
-    exact leaf hH hDk hv (.domVT hlt (Nat.le_trans hle0 hr1) (by rw [← he1]; exact hlk)) hW rfl
+    obtain ⟨p', k', r0, rfl, hle0, hlt, hlk, hhm⟩ := canonical_dom hv he
+    exact leaf hH hDk hv (.domVT hlt (Nat.le_trans hle0 hr1) (by rw [← he1]; exact hlk)
+      (by rw [← Ty.homesBelow_congr he1]; exact hhm)) hW rfl
   | own _ r t ih =>
     intro T v Ψ H D0 hH hD hDk hv he hW hs hc
     obtain rfl := Ty.clampR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hs
@@ -1444,7 +1552,7 @@ theorem relocW_ok {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {rec : Ty → Heap → E
       have hHlen : H.length = Ψ.length := hH.len
       have hbt : e.regionsBelow (r' + 1) = true := hH.tyBelow r' σs x false _ hσs hcell
       by_cases hkr : k < r'
-      · have hc' : b ≤ k ∧ e.chanFree = true := by
+      · have hc' : b ≤ k ∧ e.clampOk b k = true := by
           simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
           rcases hc with h | h
           · omega
@@ -1492,7 +1600,7 @@ theorem relocW_ok {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {rec : Ty → Heap → E
         obtain rfl := hmk rfl
         exact ⟨σ', tc, (getElem?_take_some hσ').2, hc, hsc⟩
       by_cases hkr : k < r'
-      · have hc' : b ≤ k ∧ e.chanFree = true := by
+      · have hc' : b ≤ k ∧ e.clampOk b k = true := by
           simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
           rcases hc with h | h
           · omega
@@ -1503,7 +1611,7 @@ theorem relocW_ok {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {rec : Ty → Heap → E
             hH hkr (by omega) hρs hσs (fun j hj => by
               obtain ⟨σ', tc, hσ', hc, hsc⟩ := hσ0 j hj
               rw [hσs] at hσ'; cases hσ'
-              exact ⟨tc, hc, Ty.sub_trans (Ty.clampR_mono hsc) hse, (Ty.sub_chanFree hsc) ▸ hc'.2⟩)
+              exact ⟨tc, hc, Ty.sub_trans (Ty.clampR_mono hsc) hse, Ty.clampOk_of_sub hsc hc'.2⟩)
           with ⟨⟨H'', Ψ'', j, w, hjl, hρj, hJ, hPw⟩, hn⟩ | ⟨H1, cs, ρd, Ψ', hrel, hρd, hout, hcsl, hcells⟩
         · refine .inl ⟨⟨by simpa [Ty.hasMuR] using hPw.1, fun hrk => ?_⟩, by simp only [relocW, if_pos hkr, hρs, hn]⟩
           have hag : ∀ i, k + 1 ≤ i → H''[i]? = H[i]? := fun i hi => hJ.2.2.2.2.2.2.2 i (by omega)
@@ -1549,7 +1657,7 @@ theorem relocW_ok {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {rec : Ty → Heap → E
         obtain rfl := hmk rfl
         exact ⟨σ', tc, (getElem?_take_some hσ').2, hc, hsc⟩
       by_cases hkr : k < r'
-      · have hc' : b ≤ k ∧ e.chanFree = true := by
+      · have hc' : b ≤ k ∧ e.clampOk b k = true := by
           simp only [Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
           rcases hc with h | h
           · omega
@@ -1560,7 +1668,7 @@ theorem relocW_ok {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {rec : Ty → Heap → E
             hH hkr (by omega) hρs hσs (fun j hj => by
               obtain ⟨σ', tc, hσ', hc, hsc⟩ := hσ0 j hj
               rw [hσs] at hσ'; cases hσ'
-              exact ⟨tc, hc, Ty.sub_trans (Ty.clampR_mono hsc) hse, (Ty.sub_chanFree hsc) ▸ hc'.2⟩)
+              exact ⟨tc, hc, Ty.sub_trans (Ty.clampR_mono hsc) hse, Ty.clampOk_of_sub hsc hc'.2⟩)
           with ⟨⟨H'', Ψ'', j, w, hjl, hρj, hJ, hPw⟩, hn⟩ | ⟨H1, cs, ρd, Ψ', hrel, hρd, hout, hcsl, hcells⟩
         · refine .inl ⟨⟨by simpa [Ty.hasMuR] using hPw.1, fun hrk => ?_⟩, by simp only [relocW, if_pos hkr, hρs, hn]⟩
           have hag : ∀ i, k + 1 ≤ i → H''[i]? = H[i]? := fun i hi => hJ.2.2.2.2.2.2.2 i (by omega)
@@ -1879,22 +1987,241 @@ theorem Ty.relocR_sub_map {k rW : Nat} {T W : Ty} (hs : Ty.sub (T.relocR k) (.ma
   | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocR, Ty.sub, hr, hi] at hs
   | _ => simp [Ty.relocR, Ty.sub] at hs
 
+theorem Ty.sub_payFree : ∀ {a b : Ty}, Ty.sub a b = true → a.payFree = b.payFree
+  | .int, _, h => by obtain rfl := Ty.sub_int_inv h; rfl
+  | .tvar _ ρ kd, _, h => by obtain ⟨ρ', rfl, _⟩ := Ty.sub_tvar_inv h; rfl
+  | .bool, _, h => by obtain rfl := Ty.sub_bool_inv h; rfl
+  | .byte, _, h => by obtain rfl := Ty.sub_byte_inv h; rfl
+  | .f64, _, h => by obtain rfl := Ty.sub_f64_inv h; rfl
+  | .unit, _, h => by obtain rfl := Ty.sub_unit_inv h; rfl
+  | .chan _ _, _, h => by obtain rfl := Ty.sub_chan_inv h; rfl
+  | .dom _ _, _, h => by
+    obtain ⟨_, _, rfl, -, hst, -⟩ := Ty.sub_dom_inv h
+    simp [Ty.payFree, Ty.sub_payFree hst]
+  | .own _ _ _, _, h => by obtain rfl := Ty.sub_own_inv h; rfl
+  | .fn _ _, _, h => by obtain rfl := Ty.sub_fn_inv h; rfl
+  | .mus _ _ _, _, h => by obtain rfl := Ty.sub_mus_inv h; rfl
+  | .rvar _, _, h => by obtain rfl := Ty.sub_rvar_inv h; rfl
+  | .ref true _ _, _, h => by obtain rfl := Ty.sub_refT_inv h; rfl
+  | .slice true _ _, _, h => by obtain rfl := Ty.sub_sliceT_inv h; rfl
+  | .map true _ _, _, h => by obtain rfl := Ty.sub_mapT_inv h; rfl
+  | .opt a, _, h => by
+    obtain ⟨b, rfl, hb⟩ := Ty.sub_opt_inv h
+    simp only [Ty.payFree]; exact Ty.sub_payFree hb
+  | .union a1 a2, _, h => by
+    obtain ⟨b1, b2, rfl, h1, h2⟩ := Ty.sub_union_inv h
+    simp only [Ty.payFree]; rw [Ty.sub_payFree h1, Ty.sub_payFree h2]
+  | .prod a1 a2, _, h => by
+    obtain ⟨b1, b2, rfl, h1, h2⟩ := Ty.sub_prod_inv h
+    simp only [Ty.payFree]; rw [Ty.sub_payFree h1, Ty.sub_payFree h2]
+  | .ref false r a, _, h => by obtain ⟨r', rfl, _⟩ := Ty.sub_refF_inv h; rfl
+  | .slice false r a, _, h => by
+    obtain ⟨r', b, rfl, _, hab⟩ := Ty.sub_sliceF_inv h
+    simp only [Ty.payFree]; exact Ty.sub_payFree hab
+  | .map false r a, _, h => by
+    obtain ⟨r', b, rfl, _, hab⟩ := Ty.sub_mapF_inv h
+    simp only [Ty.payFree]; exact Ty.sub_payFree hab
+  | .muRs r _ _ b, _, h => by obtain ⟨r', rfl, _⟩ := Ty.sub_muRs_inv h; rfl
+
+theorem Ty.relocD_tvar_inv {k i ρ' : Nat} {κ : Kind} {T : Ty} (hs : Ty.sub (T.relocD k) (.tvar i ρ' κ) = true) :
+    ∃ ρ, T = .tvar i ρ κ := by
+  cases T with
+  | tvar j ρ κ' => cases hr : κ'.rf <;> cases hi : κ'.imm <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+  | ref m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | slice m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | map m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | muRs r n i t => cases hm' : t.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hm'] at hs
+  | _ => simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+
+theorem Ty.relocD_sub_muRs {k r n i : Nat} {T b : Ty} (hs : Ty.sub (T.relocD k) (.muRs r n i b) = true) : ∃ r', T = .muRs r' n i b := by
+  cases T with
+  | muRs r' n' i' b' =>
+    cases hm : b'.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hm] at hs <;> exact ⟨r', by rw [hs.1.1.1, hs.1.1.2, hs.1.2]⟩
+  | ref m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | slice m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | map m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+  | _ => simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+
+theorem Ty.relocD_sub_leaf {k : Nat} {T W : Ty}
+    (hW : ∀ o, W ≠ .opt o) (hU : ∀ l r, W ≠ .union l r) (hP : ∀ l r, W ≠ .prod l r)
+    (hR : ∀ r t, W ≠ .ref false r t) (hS : ∀ r t, W ≠ .slice false r t) (hM : ∀ r t, W ≠ .map false r t)
+    (hDm : ∀ r t, W ≠ .dom r t) (hMuRs : ∀ r n i t, W ≠ .muRs r n i t) (hTv : ∀ i ρ κ, W ≠ .tvar i ρ κ)
+    (hm : T.mutFree = true) (hc : T.payFree = true)
+    (hs : Ty.sub (T.relocD k) W = true) : T = W := by
+  cases T with
+  | opt t => cases W <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+  | union l r => cases W <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+  | prod l r => cases W <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+  | ref m r t => cases m <;> cases W <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub, Ty.mutFree]
+  | slice m r t => cases m <;> cases W <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub, Ty.mutFree]
+  | map m r t => cases m <;> cases W <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub, Ty.mutFree]
+  | chan _ _ => simp [Ty.payFree] at hc
+  | dom r t => cases W <;> simp_all [Ty.relocD, Ty.sub]
+  | own _ _ _ => simp [Ty.mutFree] at hm
+  | muRs r n i t =>
+    cases hm' : t.mutFree <;> cases W <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub] <;> exact (hMuRs _ _ _ _ rfl rfl rfl rfl).elim
+  | tvar _ _ kd =>
+    cases W with
+    | tvar => exact absurd rfl (hTv _ _ _)
+    | _ => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+  | _ => cases W <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+
+theorem Ty.relocD_sub_opt {k : Nat} {T W : Ty} (hs : Ty.sub (T.relocD k) (.opt W) = true) :
+    ∃ T', T = .opt T' ∧ Ty.sub (T'.relocD k) W = true := by
+  cases T with
+  | opt t => exact ⟨t, rfl, by simpa [Ty.relocD, Ty.sub] using hs⟩
+  | ref m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | slice m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | map m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | muRs r n i t => cases hm' : t.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hm'] at hs
+  | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+  | _ => simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+
+theorem Ty.relocD_sub_union {k : Nat} {T l r : Ty} (hs : Ty.sub (T.relocD k) (.union l r) = true) :
+    ∃ l' r', T = .union l' r' ∧ Ty.sub (l'.relocD k) l = true ∧ Ty.sub (r'.relocD k) r = true := by
+  cases T with
+  | union a c => exact ⟨a, c, rfl, by simp_all [Ty.relocD, Ty.relocR, Ty.sub]⟩
+  | ref m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | slice m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | map m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | muRs r n i t => cases hm' : t.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hm'] at hs
+  | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+  | _ => simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+
+theorem Ty.relocD_sub_prod {k : Nat} {T l r : Ty} (hs : Ty.sub (T.relocD k) (.prod l r) = true) :
+    ∃ l' r', T = .prod l' r' ∧ Ty.sub (l'.relocD k) l = true ∧ Ty.sub (r'.relocD k) r = true := by
+  cases T with
+  | prod a c => exact ⟨a, c, rfl, by simp_all [Ty.relocD, Ty.relocR, Ty.sub]⟩
+  | ref m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | slice m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | map m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | muRs r n i t => cases hm' : t.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hm'] at hs
+  | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+  | _ => simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+
+theorem Ty.relocD_sub_ref {k rW : Nat} {T W : Ty} (hs : Ty.sub (T.relocD k) (.ref false rW W) = true) :
+    ∃ r e, T = .ref false r e ∧ k ≤ rW ∧ e.relocD k = W := by
+  cases T with
+  | ref m r t =>
+    cases m
+    · exact ⟨r, t, rfl, by simpa [Ty.relocD, Ty.sub] using hs⟩
+    · simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | slice m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | map m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | muRs r n i t => cases hm' : t.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hm'] at hs
+  | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+  | _ => simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+
+theorem Ty.relocD_sub_slice {k rW : Nat} {T W : Ty} (hs : Ty.sub (T.relocD k) (.slice false rW W) = true) :
+    ∃ r e, T = .slice false r e ∧ k ≤ rW ∧ Ty.sub (e.relocD k) W = true := by
+  cases T with
+  | slice m r t =>
+    cases m
+    · exact ⟨r, t, rfl, by simpa [Ty.relocD, Ty.sub] using hs⟩
+    · simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | ref m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | map m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | muRs r n i t => cases hm' : t.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hm'] at hs
+  | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+  | _ => simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+
+theorem Ty.relocD_sub_map {k rW : Nat} {T W : Ty} (hs : Ty.sub (T.relocD k) (.map false rW W) = true) :
+    ∃ r e, T = .map false r e ∧ k ≤ rW ∧ Ty.sub (e.relocD k) W = true := by
+  cases T with
+  | map m r t =>
+    cases m
+    · exact ⟨r, t, rfl, by simpa [Ty.relocD, Ty.sub] using hs⟩
+    · simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | ref m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | slice m r t => cases m <;> simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+  | muRs r n i t => cases hm' : t.mutFree <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hm'] at hs
+  | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+  | _ => simp [Ty.relocD, Ty.relocR, Ty.sub] at hs
+
+/-- relocD は imm の sub を保つ（domain はそのまま） -/
+theorem Ty.relocD_mono {k : Nat} : ∀ {a b : Ty}, Ty.sub a b = true → Ty.sub (a.relocD k) (b.relocD k) = true
+  | .dom _ _, _, h => by obtain ⟨r', t', rfl, -⟩ := Ty.sub_dom_inv h; exact h
+  | .opt a, _, h => by
+    obtain ⟨b, rfl, hb⟩ := Ty.sub_opt_inv h
+    simp only [Ty.relocD, Ty.sub]; exact Ty.relocD_mono hb
+  | .union a1 a2, _, h => by
+    obtain ⟨b1, b2, rfl, h1, h2⟩ := Ty.sub_union_inv h
+    simp only [Ty.relocD, Ty.sub, Bool.and_eq_true]; exact ⟨Ty.relocD_mono h1, Ty.relocD_mono h2⟩
+  | .prod a1 a2, _, h => by
+    obtain ⟨b1, b2, rfl, h1, h2⟩ := Ty.sub_prod_inv h
+    simp only [Ty.relocD, Ty.sub, Bool.and_eq_true]; exact ⟨Ty.relocD_mono h1, Ty.relocD_mono h2⟩
+  | .ref false r a, _, h => by
+    obtain ⟨r', rfl, hr⟩ := Ty.sub_refF_inv h
+    simp [Ty.relocD, Ty.sub]
+  | .slice false r a, _, h => by
+    obtain ⟨r', b, rfl, hr, hab⟩ := Ty.sub_sliceF_inv h
+    simp only [Ty.relocD, Ty.sub, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨Nat.le_refl _, Ty.relocD_mono hab⟩
+  | .map false r a, _, h => by
+    obtain ⟨r', b, rfl, hr, hab⟩ := Ty.sub_mapF_inv h
+    simp only [Ty.relocD, Ty.sub, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨Nat.le_refl _, Ty.relocD_mono hab⟩
+  | .muRs r n i b, _, h => by
+    have h' := Ty.relocR_mono_mf (k := k) h
+    obtain ⟨r', rfl, -⟩ := Ty.sub_muRs_inv h; exact h'
+  | .tvar i ρ kd, _, h => by
+    have h' := Ty.relocR_mono_mf (k := k) h
+    obtain ⟨r', rfl, -⟩ := Ty.sub_tvar_inv h; exact h'
+  | .int, _, h => by obtain rfl := Ty.sub_int_inv h; exact Ty.sub_refl _
+  | .bool, _, h => by obtain rfl := Ty.sub_bool_inv h; exact Ty.sub_refl _
+  | .byte, _, h => by obtain rfl := Ty.sub_byte_inv h; exact Ty.sub_refl _
+  | .f64, _, h => by obtain rfl := Ty.sub_f64_inv h; exact Ty.sub_refl _
+  | .unit, _, h => by obtain rfl := Ty.sub_unit_inv h; exact Ty.sub_refl _
+  | .chan _ _, _, h => by obtain rfl := Ty.sub_chan_inv h; exact Ty.sub_refl _
+  | .own _ _ _, _, h => by obtain rfl := Ty.sub_own_inv h; exact Ty.sub_refl _
+  | .fn _ _, _, h => by obtain rfl := Ty.sub_fn_inv h; exact Ty.sub_refl _
+  | .mus _ _ _, _, h => by obtain rfl := Ty.sub_mus_inv h; exact Ty.sub_refl _
+  | .rvar _, _, h => by obtain rfl := Ty.sub_rvar_inv h; exact Ty.sub_refl _
+  | .ref true _ _, _, h => by obtain rfl := Ty.sub_refT_inv h; exact Ty.sub_refl _
+  | .slice true _ _, _, h => by obtain rfl := Ty.sub_sliceT_inv h; exact Ty.sub_refl _
+  | .map true _ _, _, h => by obtain rfl := Ty.sub_mapT_inv h; exact Ty.sub_refl _
+
+/-- 写せる形: g = true は domain を持ってよい（チャネル・domain の状態 — 写す元と先が同じ domain の表を見る）・
+false は持たない（task の結果） -/
+def Ty.xfree (g : Bool) (t : Ty) : Bool := if g then t.payFree else t.chanFree
+
+theorem Ty.xfree_opt {g : Bool} {t : Ty} : (Ty.opt t).xfree g = t.xfree g := by cases g <;> rfl
+theorem Ty.xfree_union {g : Bool} {l r : Ty} : (Ty.union l r).xfree g = (l.xfree g && r.xfree g) := by cases g <;> rfl
+theorem Ty.xfree_prod {g : Bool} {l r : Ty} : (Ty.prod l r).xfree g = (l.xfree g && r.xfree g) := by cases g <;> rfl
+theorem Ty.xfree_ref {g m : Bool} {r : Nat} {t : Ty} : (Ty.ref m r t).xfree g = t.xfree g := by cases g <;> rfl
+theorem Ty.xfree_slice {g m : Bool} {r : Nat} {t : Ty} : (Ty.slice m r t).xfree g = t.xfree g := by cases g <;> rfl
+theorem Ty.xfree_map {g m : Bool} {r : Nat} {t : Ty} : (Ty.map m r t).xfree g = t.xfree g := by cases g <;> rfl
+theorem Ty.xfree_muRs {g : Bool} {r n i : Nat} {b : Ty} : (Ty.muRs r n i b).xfree g = b.chanFree := by cases g <;> rfl
+theorem Ty.payFree_of_xfree {g : Bool} {t : Ty} (h : t.xfree g = true) : t.payFree = true := by
+  cases g
+  · exact Ty.payFree_of_chanFree h
+  · exact h
+theorem Ty.xfree_of_chanFree {g : Bool} {t : Ty} (h : t.chanFree = true) : t.xfree g = true := by
+  cases g
+  · exact h
+  · exact Ty.payFree_of_chanFree h
+theorem Ty.sub_xfree {g : Bool} {a b : Ty} (h : Ty.sub a b = true) : a.xfree g = b.xfree g := by
+  cases g
+  · exact Ty.sub_chanFree h
+  · exact Ty.sub_payFree h
+
 /-- 写しの帰納法の仮定（P3b-4 — 写す元は子のヒープ Hs〔世界 Ξs / 床 bs / Ψs〕で固定、写す先は親のヒープ H の region k）。
 歩く型 W を固定、値の型 T は量化（深い共変でセルごとに型が違う） -/
-def XferIH (Δ : Defs) (Ξs : ChanTy) (bs : Nat) (Ψs : StoreTy) (Ξ : ChanTy) (b k : Nat)
+def XferIH (g : Bool) (Δ : Defs) (Ξs : ChanTy) (bs : Nat) (Ψs : StoreTy) (Ξ : ChanTy) (b k : Nat)
     (f : Ty → Heap → Expr → Option (Heap × Expr)) (P : Ty → Heap → Expr → Prop) (W : Ty) : Prop :=
   ∀ {T : Ty} {v : Expr} {Ψ : StoreTy} {H : Heap} {D0 : Nat},
     HeapOk Δ Ξ b Ψ H → k < Ψ.length → D0 ≤ Ψs.length → Value v →
     HasType Δ Ξs (Ψs.take D0) bs bs D0 [] [] v T → W.regionsBelow (k + 1) = true →
-    Ty.sub (T.relocR k) W = true → T.mutFree = true → T.chanFree = true →
+    Ty.sub (T.relocD k) W = true → T.mutFree = true → T.xfree g = true →
     RelocRes Δ Ξ b k Ψ H W (P W H v) (f W H v)
 
-theorem xferListJ_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Ξ : ChanTy} {b k : Nat}
+theorem xferListJ_ok {g : Bool} {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Ξ : ChanTy} {b k : Nat}
     {W : Ty} {f : Ty → Heap → Expr → Option (Heap × Expr)} {P : Ty → Heap → Expr → Prop}
-    (ih : XferIH Δ Ξs bs Ψs Ξ b k f P W) (hWb : W.regionsBelow (k + 1) = true) :
+    (ih : XferIH g Δ Ξs bs Ψs Ξ b k f P W) (hWb : W.regionsBelow (k + 1) = true) :
     ∀ (cs : List (Bool × Expr)) {Ψ : StoreTy} {H : Heap}, HeapOk Δ Ξ b Ψ H → k < Ψ.length →
       (∀ c ∈ cs, c.1 = false ∧ Value c.2 ∧ ∃ T D0, D0 ≤ Ψs.length ∧ HasType Δ Ξs (Ψs.take D0) bs bs D0 [] [] c.2 T ∧
-        Ty.sub (T.relocR k) W = true ∧ T.mutFree = true ∧ T.chanFree = true) →
+        Ty.sub (T.relocD k) W = true ∧ T.mutFree = true ∧ T.xfree g = true) →
       ((∃ H'' Ψ'' c, c ∈ cs ∧ RelocJ Δ Ξ b k Ψ H Ψ'' H'' ∧ P W H'' c.2) ∧ relocList (f W) H cs = none) ∨
       ∃ H' Ψ' cs', relocList (f W) H cs = some (H', cs') ∧ RelocJ Δ Ξ b k Ψ H Ψ' H' ∧
         cs'.length = cs.length ∧
@@ -1922,15 +2249,15 @@ theorem xferListJ_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Ξ :
       · exact hcs' c hc
 
 /-- 子のヒープの region r の [base, base + len) の imm セル列を、中身を写してから親の region k の末尾へ連続に積む -/
-theorem xfer_cellsJ {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Heap} {Ξ : ChanTy} {b k : Nat}
+theorem xfer_cellsJ {g : Bool} {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Heap} {Ξ : ChanTy} {b k : Nat}
     {W : Ty} {f : Ty → Heap → Expr → Option (Heap × Expr)} {P : Ty → Heap → Expr → Prop}
     (hbk : b ≤ k) (hW : W.regionsBelow (k + 1) = true) (hmf : W.mutFree = true)
-    (ih : XferIH Δ Ξs bs Ψs Ξ b k f P W) (hHs : HeapOk Δ Ξs bs Ψs Hs)
+    (ih : XferIH g Δ Ξs bs Ψs Ξ b k f P W) (hHs : HeapOk Δ Ξs bs Ψs Hs)
     {Ψ : StoreTy} {H : Heap} (hH : HeapOk Δ Ξ b Ψ H) (hkl : k < Ψ.length)
     {r : Nat} {ρs : List (Bool × Expr)} {σs : List (Bool × Ty)} (hρs : Hs[r]? = some ρs) (hσs : Ψs[r]? = some σs)
     {base len : Nat}
-    (hk : ∀ j, j < len → ∃ tc, σs[base + j]? = some (false, tc) ∧ Ty.sub (tc.relocR k) W = true ∧
-      tc.chanFree = true) :
+    (hk : ∀ j, j < len → ∃ tc, σs[base + j]? = some (false, tc) ∧ Ty.sub (tc.relocD k) W = true ∧
+      tc.xfree g = true) :
     ((∃ H'' Ψ'' j w, j < len ∧ ρs[base + j]? = some (false, w) ∧ RelocJ Δ Ξ b k Ψ H Ψ'' H'' ∧ P W H'' w) ∧
       relocList (f W) H ((ρs.drop base).take len) = none) ∨
     ∃ H1 cs ρd Ψ', relocList (f W) H ((ρs.drop base).take len) = some (H1, cs) ∧
@@ -1948,8 +2275,8 @@ theorem xfer_cellsJ {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : 
     · subst h; simp
     · rw [List.length_take, List.length_drop]; omega
   have hcs : ∀ c ∈ (ρs.drop base).take len, c.1 = false ∧ Value c.2 ∧ ∃ T D0, D0 ≤ Ψs.length ∧
-      HasType Δ Ξs (Ψs.take D0) bs bs D0 [] [] c.2 T ∧ Ty.sub (T.relocR k) W = true ∧
-      T.mutFree = true ∧ T.chanFree = true := by
+      HasType Δ Ξs (Ψs.take D0) bs bs D0 [] [] c.2 T ∧ Ty.sub (T.relocD k) W = true ∧
+      T.mutFree = true ∧ T.xfree g = true := by
     intro c hc
     obtain ⟨j, hj, hcj⟩ := List.getElem_of_mem hc
     have hjl : j < len := by rw [hcl] at hj; exact hj
@@ -1999,12 +2326,13 @@ theorem xfer_cellsJ {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : 
 緩めた型）に沿って親のヒープ H の region k へ 1 段の歩き xferW で写すと、(a) D の μ を開いた先の rec が燃料切れなら none、
 そうでなければ (b) 親のストアは region k だけが lookup 保存で伸び、(c) 結果は親の世界（take (k + 1)、深さ k + 1）で W に型付く。
 コンテナは region に依らず全部写す -/
-theorem xferW_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Heap} {Ξ : ChanTy} {b k : Nat}
+theorem xferW_ok {g : Bool} {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Heap} {Ξ : ChanTy} {b k : Nat}
     {rec : Ty → Heap → Expr → Option (Heap × Expr)} {rank : Nat → Nat → Nat} {N : Nat} {Q : Ty → Heap → Expr → Prop}
-    (hrec : ∀ W, XferIH Δ Ξs bs Ψs Ξ b k rec Q W)
+    (hdl : g = true → ∀ (k : EpKey) (t : Ty), Ξs.dom.lookup k = some t → Ξ.dom.lookup k = some t)
+    (hrec : ∀ W, XferIH g Δ Ξs bs Ψs Ξ b k rec Q W)
     (hQ : ∀ W H e t, Q W H e → RankOK 0 rank Hs → N < need 0 rank Hs (.fold t e))
     (hbk : b ≤ k) (hHs : HeapOk Δ Ξs bs Ψs Hs) :
-    ∀ {W : Ty}, XferIH Δ Ξs bs Ψs Ξ b k (xferW k rec Hs) (fun W _ v => PN 0 rank N W Hs v) W := by
+    ∀ {W : Ty}, XferIH g Δ Ξs bs Ψs Ξ b k (xferW k rec Hs) (fun W _ v => PN 0 rank N W Hs v) W := by
   have leaf : ∀ {W : Ty} {v : Expr} {Ψ : StoreTy} {H : Heap} {D0 : Nat},
       HeapOk Δ Ξ b Ψ H → Value v → HasType Δ Ξs (Ψs.take D0) bs bs D0 [] [] v W →
       W.regionsBelow 0 = true → W.mutFree = true → W.chanFree = true →
@@ -2018,72 +2346,88 @@ theorem xferW_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Hea
   induction W with
   | int =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     exact leaf hH hv he rfl rfl rfl (by cases v <;> rfl)
   | tvar i =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain ⟨_, rfl⟩ := Ty.relocR_tvar_inv hs
+    obtain ⟨_, rfl⟩ := Ty.relocD_tvar_inv hs
     exact (canonical_tvar hv he).elim
   | bool =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     exact leaf hH hv he rfl rfl rfl (by cases v <;> rfl)
   | byte =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     exact leaf hH hv he rfl rfl rfl (by cases v <;> rfl)
   | f64 =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     exact leaf hH hv he rfl rfl rfl (by cases v <;> rfl)
   | unit =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     exact leaf hH hv he rfl rfl rfl (by cases v <;> rfl)
   | fn p r ihp ihr =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     exact leaf hH hv he rfl rfl rfl (by cases v <;> rfl)
   | mus nW iW p ihp =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     exact leaf hH hv he rfl rfl rfl (by cases v <;> rfl)
   | rvar p =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     exact leaf hH hv he rfl rfl rfl (by cases v <;> rfl)
   | muRs rW nW iW bW _ =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain ⟨r', rfl⟩ := Ty.relocR_sub_muRs hs
+    obtain ⟨r', rfl⟩ := Ty.relocD_sub_muRs hs
     obtain ⟨w, rfl, hw, hwt, hok⟩ := canonical_muRs hv he
     have hokW : (Ty.muRs rW nW iW bW).muRsOk = true := Ty.muRsOk_r hok
     have hWu : (Ty.muRs rW nW iW bW).unfold.regionsBelow (k + 1) = true := Ty.unfold_rb_muRs hokW hW
     simp only [Ty.mutFree] at hm
-    simp only [Ty.chanFree] at hc
-    simp only [Ty.relocR, hm, if_true] at hs
-    have hsu : Ty.sub ((Ty.muRs r' nW iW bW).unfold.relocR k) (Ty.muRs rW nW iW bW).unfold = true := by
-      rw [Ty.unfold_relocR_muRs hok hm hc]; exact Ty.sub_unfold_muRs (Ty.muRsOk_r hok) hs
-    rcases hrec _ hH hk hD hw hwt hWu hsu (Ty.unfold_mf_muRs hm) (Ty.unfold_cf_muRs hc) with
+    rw [Ty.xfree_muRs] at hc
+    simp only [Ty.relocD, Ty.relocR, hm, if_true] at hs
+    have hsu : Ty.sub ((Ty.muRs r' nW iW bW).unfold.relocD k) (Ty.muRs rW nW iW bW).unfold = true := by
+      rw [Ty.relocD_chanFree (Ty.unfold_cf_muRs hc), Ty.unfold_relocR_muRs hok hm hc]; exact Ty.sub_unfold_muRs (Ty.muRsOk_r hok) hs
+    rcases hrec _ hH hk hD hw hwt hWu hsu (Ty.unfold_mf_muRs hm) (Ty.xfree_of_chanFree (Ty.unfold_cf_muRs hc)) with
       ⟨hq, hn⟩ | ⟨H', Ψ', w', hr, hw', hout, ht'⟩
     · exact .inl ⟨⟨rfl, fun hrk => hQ _ _ _ _ hq hrk⟩, by simp [xferW, hn]⟩
     · exact .inr ⟨H', Ψ', .fold (.muRs rW nW iW bW) w', by simp [xferW, hr], .fold _ hw', hout, .foldRs hokW ht'⟩
   | chan rc t ih =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
-    simp [Ty.chanFree] at hc
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
+    cases g <;> simp [Ty.xfree, Ty.chanFree, Ty.payFree] at hc
   | dom rc t ih =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
-    simp [Ty.chanFree] at hc
+    -- domain は写さない: 値はそのまま、写す先の世界でも同じ表の同じ鍵
+    obtain ⟨r1, t1, rfl, hr1, he1⟩ : ∃ r1 t1, T = .dom r1 t1 ∧ r1 ≤ rc ∧ t1.relocR 0 = t.relocR 0 := by
+      cases T with
+      | dom r1 t1 =>
+        simp only [Ty.relocD, Ty.sub, Bool.and_eq_true, decide_eq_true_eq] at hs
+        exact ⟨_, _, rfl, hs.1.1, hs.2⟩
+      | ref m _ _ => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+      | slice m _ _ => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+      | map m _ _ => cases m <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+      | muRs _ _ _ tb => cases hm' : tb.mutFree <;> simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+      | tvar _ _ kd => cases hr : kd.rf <;> cases hi : kd.imm <;> simp [Ty.relocD, Ty.relocR, Ty.sub, hr, hi] at hs
+      | _ => simp_all [Ty.relocD, Ty.relocR, Ty.sub]
+    have hgt : g = true := by cases g <;> simp_all [Ty.xfree, Ty.chanFree]
+    obtain ⟨p', k', r0, rfl, hle0, hlt, hlk, hhm⟩ := canonical_dom hv he
+    simp only [Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq] at hW
+    refine .inr ⟨H, Ψ, .domV p' k' r0, rfl, hv, RelocJ.refl hH, .domVT (by omega) (Nat.le_trans hle0 hr1) ?_ ?_⟩
+    · rw [← he1]; exact hdl hgt _ _ hlk
+    · rw [← Ty.homesBelow_congr he1]; exact hhm
   | own _ r t ih =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+    obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
     simp [Ty.mutFree] at hm
   | opt W' ih =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain ⟨T', rfl, hs'⟩ := Ty.relocR_sub_opt hs
+    obtain ⟨T', rfl, hs'⟩ := Ty.relocD_sub_opt hs
     simp only [Ty.regionsBelow] at hW
-    simp only [Ty.mutFree, Ty.chanFree] at hm hc
+    simp only [Ty.mutFree, Ty.xfree_opt, Ty.xfree_union, Ty.xfree_prod, Ty.xfree_ref, Ty.xfree_slice, Ty.xfree_map] at hm hc
     rcases canonical_opt hv he with rfl | ⟨w, rfl, hw⟩
     · exact .inr ⟨H, Ψ, .nil _, rfl, .nil _, RelocJ.refl hH, .nil⟩
     · cases he with
@@ -2093,9 +2437,9 @@ theorem xferW_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Hea
         exact .inr ⟨H', Ψ', .some w', by simp [xferW, hrel], .some hv', hout, .some ht'⟩
   | union l r ihl ihr =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain ⟨l', r', rfl, hsl, hsr⟩ := Ty.relocR_sub_union hs
+    obtain ⟨l', r', rfl, hsl, hsr⟩ := Ty.relocD_sub_union hs
     simp only [Ty.regionsBelow, Bool.and_eq_true] at hW
-    simp only [Ty.mutFree, Ty.chanFree, Bool.and_eq_true] at hm hc
+    simp only [Ty.mutFree, Ty.xfree_opt, Ty.xfree_union, Ty.xfree_prod, Ty.xfree_ref, Ty.xfree_slice, Ty.xfree_map, Bool.and_eq_true] at hm hc
     rcases canonical_union hv he with ⟨w, rfl, hw⟩ | ⟨w, rfl, hw⟩
     · cases he with
       | inl hwt =>
@@ -2109,9 +2453,9 @@ theorem xferW_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Hea
         exact .inr ⟨H', Ψ', .inr _ w', by simp [xferW, hrel], .inr _ hv', hout, .inr ht'⟩
   | prod l r ihl ihr =>
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
-    obtain ⟨l', r', rfl, hsl, hsr⟩ := Ty.relocR_sub_prod hs
+    obtain ⟨l', r', rfl, hsl, hsr⟩ := Ty.relocD_sub_prod hs
     simp only [Ty.regionsBelow, Bool.and_eq_true] at hW
-    simp only [Ty.mutFree, Ty.chanFree, Bool.and_eq_true] at hm hc
+    simp only [Ty.mutFree, Ty.xfree_opt, Ty.xfree_union, Ty.xfree_prod, Ty.xfree_ref, Ty.xfree_slice, Ty.xfree_map, Bool.and_eq_true] at hm hc
     obtain ⟨a, c, rfl, hva, hvc, hta, htc⟩ := canonical_prod hv he
     rcases ihl hH hk hD hva hta hW.1 hsl hm.1 hc.1 with ⟨hP, hn⟩ | ⟨H1, Ψ1, a', hrel1, hva', hout1, hta'⟩
     · exact .inl ⟨⟨by simp [Ty.hasMuR, hP.1], fun hrk => Nat.lt_of_lt_of_le (hP.2 hrk) (need_mono (by simp [Expr.vsize]; omega) (fun q hq => by simp [Expr.refs, hq]))⟩, by simp [xferW, hn]⟩
@@ -2125,19 +2469,19 @@ theorem xferW_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Hea
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
     cases m with
     | true =>
-      obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+      obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
       simp [Ty.mutFree] at hm
     | false =>
-      obtain ⟨r, e, rfl, hkr, rfl⟩ := Ty.relocR_sub_ref hs
+      obtain ⟨r, e, rfl, hkr, rfl⟩ := Ty.relocD_sub_ref hs
       simp only [Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq] at hW
-      simp only [Ty.mutFree, Ty.chanFree, Bool.not_false, Bool.true_and] at hm hc
+      simp only [Ty.mutFree, Ty.xfree_opt, Ty.xfree_union, Ty.xfree_prod, Ty.xfree_ref, Ty.xfree_slice, Ty.xfree_map, Bool.not_false, Bool.true_and] at hm hc
       obtain ⟨r', x, σs, m', rfl, hσs0, hcell, hrd, hrle, -, hmm⟩ := canonical_ref hv he
       have hm' : m' = false := hmm rfl
       subst hm'
       have hσs : Ψs[r']? = some σs := (getElem?_take_some hσs0).2
       have hr'l : r' < Ψs.length := (List.getElem?_eq_some_iff.mp hσs).1
       obtain ⟨ρs, hρs⟩ : ∃ ρs, Hs[r']? = some ρs := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-      rcases xfer_cellsJ (f := xferW k rec Hs) (P := fun W _ v => PN 0 rank N W Hs v) (base := x) (len := 1) hbk hW.2 (Ty.relocR_mutFree_of hm) ih hHs hH hk hρs hσs
+      rcases xfer_cellsJ (f := xferW k rec Hs) (P := fun W _ v => PN 0 rank N W Hs v) (base := x) (len := 1) hbk hW.2 (Ty.relocD_mutFree hm) ih hHs hH hk hρs hσs
           (fun j hj => ⟨e, by simpa [show j = 0 by omega] using hcell, Ty.sub_refl _, hc⟩)
         with ⟨⟨H'', Ψ'', j, w, hjl, hρj, hJ, hPw⟩, hn⟩ | ⟨H1, cs, ρd, Ψ', hrel, hρd, hout, hcsl, hcells⟩
       · exact .inl ⟨⟨by simpa [Ty.hasMuR] using hPw.1, fun hrk => Nat.lt_of_lt_of_le (hPw.2 hrk)
@@ -2150,29 +2494,29 @@ theorem xferW_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Hea
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
     cases m with
     | true =>
-      obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+      obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
       simp [Ty.mutFree] at hm
     | false =>
-      obtain ⟨r, e, rfl, hkr, hse⟩ := Ty.relocR_sub_slice hs
+      obtain ⟨r, e, rfl, hkr, hse⟩ := Ty.relocD_sub_slice hs
       simp only [Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq] at hW
-      simp only [Ty.mutFree, Ty.chanFree, Bool.not_false, Bool.true_and] at hm hc
+      simp only [Ty.mutFree, Ty.xfree_opt, Ty.xfree_union, Ty.xfree_prod, Ty.xfree_ref, Ty.xfree_slice, Ty.xfree_map, Bool.not_false, Bool.true_and] at hm hc
       obtain ⟨mt, r', base, len, rfl, hmt, hkk, hrd, hrle, -, hmf, -⟩ := canonical_slice hv he
       subst hmt
       have hmfW : W'.mutFree = true := by
-        rw [← Ty.sub_mutFree hse]; exact Ty.relocR_mutFree_of hm
+        rw [← Ty.sub_mutFree hse]; exact Ty.relocD_mutFree hm
       have hσ0 : ∀ j, j < len → ∃ σ' tc, Ψs[r']? = some σ' ∧ σ'[base + j]? = some (false, tc) ∧
           Ty.sub tc e = true := by
         intro j hj
         obtain ⟨σ', mk, tc, hσ', hc', hmk, hsc, -⟩ := hkk j hj
         obtain rfl := hmk rfl
         exact ⟨σ', tc, (getElem?_take_some hσ').2, hc', hsc⟩
-      have hce : e.chanFree = true := hc
+      have hce : e.xfree g = true := hc
       obtain ⟨ρs, hρs⟩ : ∃ ρs, Hs[r']? = some ρs := ⟨_, List.getElem?_eq_getElem (by omega)⟩
       obtain ⟨σs, hσs⟩ : ∃ σs, Ψs[r']? = some σs := ⟨_, List.getElem?_eq_getElem (by omega)⟩
       rcases xfer_cellsJ (f := xferW k rec Hs) (P := fun W _ v => PN 0 rank N W Hs v) (base := base) (len := len) hbk hW.2 hmfW ih hHs hH hk hρs hσs (fun j hj => by
           obtain ⟨σ', tc, hσ', hc', hsc⟩ := hσ0 j hj
           rw [hσs] at hσ'; cases hσ'
-          exact ⟨tc, hc', Ty.sub_trans (Ty.relocR_mono_mf hsc) hse, (Ty.sub_chanFree hsc) ▸ hce⟩)
+          exact ⟨tc, hc', Ty.sub_trans (Ty.relocD_mono hsc) hse, (Ty.sub_xfree hsc) ▸ hce⟩)
         with ⟨⟨H'', Ψ'', j, w, hjl, hρj, hJ, hPw⟩, hn⟩ | ⟨H1, cs, ρd, Ψ', hrel, hρd, hout, hcsl, hcells⟩
       · exact .inl ⟨⟨by simpa [Ty.hasMuR] using hPw.1, fun hrk => Nat.lt_of_lt_of_le (hPw.2 hrk)
           (need_cell hrk (Nat.zero_le _) (cellAt_eq.mpr ⟨ρs, hρs, hρj⟩) (by simp only [Expr.refs]; exact List.mem_map.mpr ⟨j, List.mem_range.mpr hjl, rfl⟩))⟩, by simp only [xferW, hρs, hn]⟩
@@ -2186,29 +2530,29 @@ theorem xferW_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Hea
     intro T v Ψ H D0 hH hk hD hv he hW hs hm hc
     cases m with
     | true =>
-      obtain rfl := Ty.relocR_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm hc hs
+      obtain rfl := Ty.relocD_sub_leaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) hm (Ty.payFree_of_xfree hc) hs
       simp [Ty.mutFree] at hm
     | false =>
-      obtain ⟨r, e, rfl, hkr, hse⟩ := Ty.relocR_sub_map hs
+      obtain ⟨r, e, rfl, hkr, hse⟩ := Ty.relocD_sub_map hs
       simp only [Ty.regionsBelow, Bool.and_eq_true, decide_eq_true_eq] at hW
-      simp only [Ty.mutFree, Ty.chanFree, Bool.not_false, Bool.true_and] at hm hc
+      simp only [Ty.mutFree, Ty.xfree_opt, Ty.xfree_union, Ty.xfree_prod, Ty.xfree_ref, Ty.xfree_slice, Ty.xfree_map, Bool.not_false, Bool.true_and] at hm hc
       obtain ⟨mt, r', base, len, rfl, hmt, hkk, hrd, hrle, -, hmf, -⟩ := canonical_map hv he
       subst hmt
       have hmfW : W'.mutFree = true := by
-        rw [← Ty.sub_mutFree hse]; exact Ty.relocR_mutFree_of hm
+        rw [← Ty.sub_mutFree hse]; exact Ty.relocD_mutFree hm
       have hσ0 : ∀ j, j < len → ∃ σ' tc, Ψs[r']? = some σ' ∧ σ'[base + j]? = some (false, tc) ∧
           Ty.sub tc e = true := by
         intro j hj
         obtain ⟨σ', mk, tc, hσ', hc', hmk, hsc, -⟩ := hkk j hj
         obtain rfl := hmk rfl
         exact ⟨σ', tc, (getElem?_take_some hσ').2, hc', hsc⟩
-      have hce : e.chanFree = true := hc
+      have hce : e.xfree g = true := hc
       obtain ⟨ρs, hρs⟩ : ∃ ρs, Hs[r']? = some ρs := ⟨_, List.getElem?_eq_getElem (by omega)⟩
       obtain ⟨σs, hσs⟩ : ∃ σs, Ψs[r']? = some σs := ⟨_, List.getElem?_eq_getElem (by omega)⟩
       rcases xfer_cellsJ (f := xferW k rec Hs) (P := fun W _ v => PN 0 rank N W Hs v) (base := base) (len := len) hbk hW.2 hmfW ih hHs hH hk hρs hσs (fun j hj => by
           obtain ⟨σ', tc, hσ', hc', hsc⟩ := hσ0 j hj
           rw [hσs] at hσ'; cases hσ'
-          exact ⟨tc, hc', Ty.sub_trans (Ty.relocR_mono_mf hsc) hse, (Ty.sub_chanFree hsc) ▸ hce⟩)
+          exact ⟨tc, hc', Ty.sub_trans (Ty.relocD_mono hsc) hse, (Ty.sub_xfree hsc) ▸ hce⟩)
         with ⟨⟨H'', Ψ'', j, w, hjl, hρj, hJ, hPw⟩, hn⟩ | ⟨H1, cs, ρd, Ψ', hrel, hρd, hout, hcsl, hcells⟩
       · exact .inl ⟨⟨by simpa [Ty.hasMuR] using hPw.1, fun hrk => Nat.lt_of_lt_of_le (hPw.2 hrk)
           (need_cell hrk (Nat.zero_le _) (cellAt_eq.mpr ⟨ρs, hρs, hρj⟩) (by simp only [Expr.refs]; exact List.mem_map.mpr ⟨j, List.mem_range.mpr hjl, rfl⟩))⟩, by simp only [xferW, hρs, hn]⟩
@@ -2219,30 +2563,41 @@ theorem xferW_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Hea
         obtain ⟨σ', hσ', hσ'c⟩ := hcells j hj
         exact ⟨σ', false, W', hσ', hσ'c, fun _ => rfl, Ty.sub_refl _, fun h => nomatch h⟩
 
-theorem xferN_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Heap} {Ξ : ChanTy} {b k : Nat}
+theorem xferN_ok {g : Bool} {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Heap} {Ξ : ChanTy} {b k : Nat}
+    (hdl : g = true → ∀ (k : EpKey) (t : Ty), Ξs.dom.lookup k = some t → Ξ.dom.lookup k = some t)
     (hbk : b ≤ k) (hHs : HeapOk Δ Ξs bs Ψs Hs) (rank : Nat → Nat → Nat) :
-    ∀ (n : Nat) {W : Ty}, XferIH Δ Ξs bs Ψs Ξ b k (xferN k Hs n) (fun W _ v => PN 0 rank n W Hs v) W
+    ∀ (n : Nat) {W : Ty}, XferIH g Δ Ξs bs Ψs Ξ b k (xferN k Hs n) (fun W _ v => PN 0 rank n W Hs v) W
   | 0 => by
-      apply xferW_ok (Q := fun _ _ _ => True) _ _ hbk hHs
+      apply xferW_ok (Q := fun _ _ _ => True) hdl _ _ hbk hHs
       · intro W T v Ψ H D0 _ _ _ _ _ _ _ _ _; exact .inl ⟨trivial, rfl⟩
       · intro W H e t _ _; rw [need_fold]; omega
   | n + 1 => by
-      apply xferW_ok (Q := fun W _ v => PN 0 rank n W Hs v) (fun W => xferN_ok hbk hHs rank n) _ hbk hHs
+      apply xferW_ok (Q := fun W _ v => PN 0 rank n W Hs v) hdl (fun W => xferN_ok hdl hbk hHs rank n) _ hbk hHs
       intro W H e t hq hrk; rw [need_fold]; have := hq.2 hrk; omega
 
 /-- 境界をまたぐ写しの保存（P3b-4・再帰型）: 子のヒープ Hs で型 T（imm・chan なし）の値 v を、W（T の region を全部 k へ締めて共変で
 緩めた型）に沿って親のヒープ H の region k へ xfer で写すと**必ず成功し**、(b) 親のストアは region k だけが lookup 保存で伸び、
 (c) 結果は親の世界（take (k + 1)、深さ k + 1）で W に型付く。燃料切れは起きない（Hs の凍結セルの参照は非循環） -/
+theorem xfer_okG {g : Bool} {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Heap} {Ξ : ChanTy} {b k : Nat}
+    (hdl : g = true → ∀ (k : EpKey) (t : Ty), Ξs.dom.lookup k = some t → Ξ.dom.lookup k = some t)
+    (hbk : b ≤ k) (hHs : HeapOk Δ Ξs bs Ψs Hs) {W T : Ty} {v : Expr} {Ψ : StoreTy} {H : Heap} {D0 : Nat}
+    (hH : HeapOk Δ Ξ b Ψ H) (hk : k < Ψ.length) (hD : D0 ≤ Ψs.length) (hv : Value v)
+    (he : HasType Δ Ξs (Ψs.take D0) bs bs D0 [] [] v T) (hW : W.regionsBelow (k + 1) = true)
+    (hs : Ty.sub (T.relocD k) W = true) (hm : T.mutFree = true) (hc : T.xfree g = true) :
+    RelocRes Δ Ξ b k Ψ H W False (xfer k W Hs H v) := by
+  obtain ⟨rank, hrk⟩ := RankOK.of_acyc hHs.acyc 0
+  rcases xferN_ok hdl hbk hHs rank (relocFuel Hs v) hH hk hD hv he hW hs hm hc with ⟨⟨-, hP⟩, -⟩ | h
+  · have := hP hrk; have := need_le_fuel (lo := 0) (rank := rank) (H := Hs) (v := v); omega
+  · exact .inr h
+
+/-- task の結果の写し（domain を持たない型）: 写す元と先の domain の表は問わない -/
 theorem xfer_ok {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs : Heap} {Ξ : ChanTy} {b k : Nat}
     (hbk : b ≤ k) (hHs : HeapOk Δ Ξs bs Ψs Hs) {W T : Ty} {v : Expr} {Ψ : StoreTy} {H : Heap} {D0 : Nat}
     (hH : HeapOk Δ Ξ b Ψ H) (hk : k < Ψ.length) (hD : D0 ≤ Ψs.length) (hv : Value v)
     (he : HasType Δ Ξs (Ψs.take D0) bs bs D0 [] [] v T) (hW : W.regionsBelow (k + 1) = true)
     (hs : Ty.sub (T.relocR k) W = true) (hm : T.mutFree = true) (hc : T.chanFree = true) :
-    RelocRes Δ Ξ b k Ψ H W False (xfer k W Hs H v) := by
-  obtain ⟨rank, hrk⟩ := RankOK.of_acyc hHs.acyc 0
-  rcases xferN_ok hbk hHs rank (relocFuel Hs v) hH hk hD hv he hW hs hm hc with ⟨⟨-, hP⟩, -⟩ | h
-  · have := hP hrk; have := need_le_fuel (lo := 0) (rank := rank) (H := Hs) (v := v); omega
-  · exact .inr h
+    RelocRes Δ Ξ b k Ψ H W False (xfer k W Hs H v) :=
+  xfer_okG (g := false) (by intro h; cases h) hbk hHs hH hk hD hv he hW (by rw [Ty.relocD_chanFree hc]; exact hs) hm hc
 
 /-- 型付きの状態の境界コピーは none にならない（機械の写しの panic の腕は到達しない） -/
 theorem relocTo_ne_none {Δ : Defs} {Ξ : ChanTy} {b k : Nat} {W T : Ty} {v : Expr} {Ψ : StoreTy} {H : Heap} {D0 : Nat}
@@ -2264,38 +2619,24 @@ theorem xfer_ne_none {Δ : Defs} {Ξs : ChanTy} {bs : Nat} {Ψs : StoreTy} {Hs :
   · exact h.elim
   · simp [h]
 
-theorem Ty.retOk_chanFree : ∀ {t : Ty}, t.retOk = true → t.chanFree = true
-  | .int, _ => rfl
-  | .tvar _ _ kd, a0 => by cases hr : kd.rf <;> cases hi : kd.imm <;> simp_all [Ty.clampR, Ty.relocR, Ty.relocA, Ty.regionsBelow, Ty.mutFree, Ty.chanFree, Ty.retOk, Ty.sub, Kind.imm]
-  | .bool, _ => rfl
-  | .byte, _ => rfl
-  | .f64, _ => rfl
-  | .unit, _ => rfl
-  | .opt t, h => by simp only [Ty.retOk] at h; simp [Ty.chanFree, Ty.retOk_chanFree h]
-  | .union l r, h => by
-    simp only [Ty.retOk, Bool.and_eq_true] at h
-    simp [Ty.chanFree, Ty.retOk_chanFree h.1, Ty.retOk_chanFree h.2]
-  | .prod l r, h => by
-    simp only [Ty.retOk, Bool.and_eq_true] at h
-    simp [Ty.chanFree, Ty.retOk_chanFree h.1, Ty.retOk_chanFree h.2]
-  | .ref m r t, h => by
-    cases m
-    · simp only [Ty.retOk, Bool.and_eq_true] at h; simp [Ty.chanFree, Ty.retOk_chanFree h.2]
-    · simp [Ty.retOk] at h
-  | .slice m r t, h => by
-    cases m
-    · simp only [Ty.retOk, Bool.and_eq_true] at h; simp [Ty.chanFree, Ty.retOk_chanFree h.2]
-    · simp [Ty.retOk] at h
-  | .map m r t, h => by
-    cases m
-    · simp only [Ty.retOk, Bool.and_eq_true] at h; simp [Ty.chanFree, Ty.retOk_chanFree h.2]
-    · simp [Ty.retOk] at h
-  | .chan _ _, h => by simp [Ty.retOk] at h
-  | .dom _ _, h => by simp [Ty.retOk] at h
-  | .fn _ _, _ => rfl
-  | .mus _ _ _, _ => rfl
-  | .rvar _, _ => rfl
-  | .muRs r _ _ b, h => by simp only [Ty.retOk, Bool.and_eq_true] at h; simp [Ty.chanFree, Ty.retOk_chanFree h.2]
+/-- 戻りの型は、写像した先で締めの条件を満たす（domain は場所を持たないので写しで変わらない） -/
+theorem Ty.retOk_clampOk {b d ρ0 : Nat} (hb : b ≤ d) (h0 : ρ0 ≤ d) : ∀ {t : Ty}, t.retOk = true → (t.renR ρ0 d).clampOk b d = true := by
+  intro t
+  induction t with
+  | tvar i r kd => intro _; simp [Ty.renR, Ty.clampOk]; split <;> simp [Ty.clampOk, hb]
+  | opt t ih => intro h; simp only [Ty.retOk] at h; simpa [Ty.renR, Ty.clampOk] using ih h
+  | union l r ihl ihr => intro h; simp only [Ty.retOk, Bool.and_eq_true] at h; simp [Ty.renR, Ty.clampOk, ihl h.1, ihr h.2]
+  | prod l r ihl ihr => intro h; simp only [Ty.retOk, Bool.and_eq_true] at h; simp [Ty.renR, Ty.clampOk, ihl h.1, ihr h.2]
+  | ref m r t ih => intro h; cases m <;> simp [Ty.retOk] at h; simp [Ty.renR, Ty.clampOk, hb, ih h.2]
+  | slice m r t ih => intro h; cases m <;> simp [Ty.retOk] at h; simp [Ty.renR, Ty.clampOk, hb, ih h.2]
+  | map m r t ih => intro h; cases m <;> simp [Ty.retOk] at h; simp [Ty.renR, Ty.clampOk, hb, ih h.2]
+  | muRs r n i bd ih =>
+    intro h; simp only [Ty.retOk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+    simp only [Ty.renR, Ty.clampOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+    rcases h.2 with ⟨rfl, -⟩ | h2
+    · exact .inl (by simpa [rmap] using h0)
+    · exact .inr ⟨hb, h2.2.2⟩
+  | _ => intro _; rfl
 
 /-- 戻りの締め（relocA）は写像してから呼び手最内へ締めたもの（retOk — region は 0 か 1 だけ） -/
 theorem Ty.relocA_eq_clampR {ρ0 d : Nat} (h0 : ρ0 ≤ d) :
@@ -2343,13 +2684,16 @@ theorem Ty.relocA_eq_clampR {ρ0 d : Nat} (h0 : ρ0 ≤ d) :
       · omega
     · simp [Ty.retOk] at h
   | .chan _ _, h => by simp [Ty.retOk] at h
-  | .dom _ _, h => by simp [Ty.retOk] at h
+  | .dom r t, h => by
+    simp only [Ty.retOk, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp [Ty.relocA, Ty.renR, Ty.clampR]
   | .fn _ _, _ => rfl
   | .mus _ _ _, _ => rfl
   | .rvar _, _ => rfl
   | .muRs r _ _ b, h => by
-    simp only [Ty.retOk, Bool.and_eq_true, decide_eq_true_eq] at h
-    simp only [Ty.relocA, Ty.renR, Ty.clampR, h.1.1, if_true]
+    simp only [Ty.retOk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+    have hr : r < 2 := by rcases h.2 with h2 | h2 <;> omega
+    simp only [Ty.relocA, Ty.renR, Ty.clampR, h.1, if_true]
     congr 1
     rcases r with _ | _ | r
     · simp [rmap]; omega
@@ -2371,7 +2715,7 @@ theorem relocRet_ok {Δ : Defs} {Ξ : ChanTy} {b d ρ0 : Nat} (h0 : ρ0 ≤ d) (
     rw [h2]; exact he
   have hcl := Ty.relocA_eq_clampR h0 hro
   rcases relocTo_ok (k := d) hH (by omega) (.inr hlen.symm) hv he0 (Ty.relocA_regionsBelow h0 hro)
-      (by rw [hcl]; exact Ty.sub_refl _) (Ty.clampOk_of_chanFree hb _ (by rw [Ty.chanFree_renR]; exact Ty.retOk_chanFree hro)) with
+      (by rw [hcl]; exact Ty.sub_refl _) (Ty.retOk_clampOk hb h0 hro) with
     ⟨-, hn⟩ | ⟨H', Ψ', v', hrel, hv', ⟨hH', hl', hle, -, -, htk, htkH, -⟩, ht'⟩
   · exact .inl hn
   exact .inr ⟨H', Ψ', v', hrel, hv', ⟨hH', by omega, hle, htk, htkH⟩, ht'⟩
@@ -2632,52 +2976,81 @@ theorem Ty.relocR_relocR_mf {a k : Nat} : ∀ {t : Ty}, t.mutFree = true → t.c
   | .own _ _ _, hm, _ => by simp [Ty.mutFree] at hm
   | .muRs r _ _ b, hm, _ => by simp only [Ty.mutFree] at hm; simp [Ty.relocR, hm]
 
-/-- 送りの梱包の保存（P3b-4b）: 送り手のヒープ H の値 v（型 te — payOk te t）を項目の型 t0 = t.relocR 0 で梱包すると成功し、梱包は型付く -/
+/-- 空の region を積んだ世界は型付く（梱包の器） -/
+theorem heapOk_replicate {Δ : Defs} {Ξ : ChanTy} {b : Nat} : ∀ n : Nat,
+    HeapOk Δ Ξ b (List.replicate n []) (List.replicate n [])
+  | 0 => heapOk_empty
+  | n + 1 => by
+    have h := heapOk_push (heapOk_replicate (Δ := Δ) (Ξ := Ξ) (b := b) n)
+    rwa [← List.replicate_succ', ← List.replicate_succ'] at h
+
+/-- 送りの梱包の保存（P3b-4b）: 送り手のヒープ H の値 v（型 te — payOk te t）を項目の型 t0 = t.relocR 0 で梱包すると成功し、梱包は型付く。
+中の domain の家は動かさないので、梱包のヒープは送り手の深さまで空の region を敷く -/
 theorem pack_ok {Δ : Defs} {Ξ : ChanTy} {b : Nat} {Ψ : StoreTy} {H : Heap} {v : Expr} {te t : Ty}
-    (hH : HeapOk Δ Ξ b Ψ H) (hv : Value v) (he : HasType Δ Ξ Ψ b b Ψ.length [] [] v te) (hp : Ty.payOk te t = true) :
-    packV (t.relocR 0) H v = none ∨ ∃ w, packV (t.relocR 0) H v = some w ∧ PktOk Δ (t.relocR 0) w := by
+    (hH : HeapOk Δ Ξ b Ψ H) (hv : Value v) (he : HasType Δ Ξ Ψ b b Ψ.length [] [] v te) (hp : Ty.payOk te t = true)
+    (hd : 0 < Ψ.length) (hh : t.homesBelow Ψ.length = true) :
+    packV (t.relocR 0) H v = none ∨ ∃ w, packV (t.relocR 0) H v = some w ∧ PktOk Δ Ξ.dom (t.relocR 0) w := by
   simp only [Ty.payOk, Bool.and_eq_true, decide_eq_true_eq] at hp
   obtain ⟨⟨⟨⟨hm1, hc1⟩, hm2⟩, hc2⟩, heq⟩ := hp
-  have hdst : HeapOk Δ ∅ 0 [[]] [[]] := heapOk_push (Ψ := []) (H := []) heapOk_empty
-  rcases xfer_ok (Ξ := ∅) (b := 0) (k := 0) (Nat.le_refl 0) hH hdst (by simp) (Nat.le_refl _) hv
-      (by rw [List.take_length]; exact he) (Ty.relocR_regionsBelow_of hm2 hc2) (by rw [heq]; exact Ty.sub_refl _) hm1 hc1 with
-    ⟨-, hn⟩ | ⟨H', Ψ', v', hx, hv', ⟨hH', hl', -, -, -, -, -⟩, ht'⟩
-  · exact .inl (by simp [packV, hn])
-  have hHl : H'.length = 1 := by rw [hH'.len, hl']; rfl
-  obtain ⟨σ, rfl⟩ : ∃ σ, Ψ' = [σ] := by
-    match Ψ', hl' with
-    | [σ], _ => exact ⟨σ, rfl⟩
-  obtain ⟨c, rfl⟩ : ∃ c, H' = [c] := by
-    match H', hHl with
-    | [c], _ => exact ⟨c, rfl⟩
-  refine .inr ⟨⟨v', c, t.relocR 0⟩, by simp [packV, hx, Heap.r0], rfl, σ, hH', hv', ?_⟩
-  simpa using ht'
+  obtain ⟨L, hL⟩ : ∃ L, Ψ.length = L + 1 := ⟨Ψ.length - 1, by omega⟩
+  have hHL : H.length - 1 = L := by rw [hH.len, hL]; rfl
+  have hdst : HeapOk Δ { dom := Ξ.dom } 0 (List.replicate L [] ++ [[]]) (List.replicate L [] ++ [[]]) :=
+    heapOk_push (heapOk_replicate L)
+  have hWe : (t.relocR 0).relocD L = te.relocD L := by rw [← heq]; exact Ty.relocR0_relocD hm1 hc1
+  rcases xfer_okG (g := true) (Ξs := Ξ) (Ξ := { dom := Ξ.dom }) (b := 0) (k := L) (W := (t.relocR 0).relocD L) (fun _ _ _ h => h)
+      (Nat.zero_le _) hH hdst (by simp) (Nat.le_refl _) hv
+      (by rw [List.take_length]; exact he)
+      (by rw [Ty.relocR0_relocD hm2 hc2]; exact Ty.relocD_regionsBelow hm2 hc2 (by rw [← hL]; exact hh))
+      (by rw [hWe]; exact Ty.sub_refl _) hm1 hc1 with
+    ⟨-, hn⟩ | ⟨H', Ψ', v', hx, hv', ⟨hH', hl', -, -, -, hΨt, hHt, -⟩, ht'⟩
+  · exact .inl (by simp [packV, hHL, hn])
+  have hHl : H'.length = L + 1 := by rw [hH'.len, hl']; simp
+  have hΨl : Ψ'.length = L + 1 := by rw [hl']; simp
+  have split : ∀ {α : Type} (X : List (List α)), X.length = L + 1 → X.take L = (List.replicate L [] ++ [[]]).take L →
+      ∃ c, X[L]? = some c ∧ X = List.replicate L [] ++ [c] := by
+    intro α X h1 h2
+    refine ⟨X[L]'(by omega), List.getElem?_eq_getElem (by omega), ?_⟩
+    have h3 : (List.replicate L ([] : List α) ++ [[]]).take L = List.replicate L [] := by
+      rw [List.take_append_of_le_length (by simp)]; simp
+    rw [h3] at h2
+    conv => lhs; rw [← List.take_append_drop L X]
+    rw [h2, List.drop_eq_getElem_cons (by omega), List.drop_eq_nil_of_le (by omega)]
+  obtain ⟨σ, -, hσ⟩ := split Ψ' hΨl hΨt
+  obtain ⟨c, hcl, hc⟩ := split H' hHl hHt
+  refine .inr ⟨⟨v', c, t.relocR 0, L⟩, by simp [packV, hHL, hx, hcl], rfl, σ, ?_, hv', ?_⟩
+  · simp only [Pkt.hs]; rw [← hσ, ← hc]; exact hH'
+  · rw [← hσ]; rwa [List.take_of_length_le (by omega)] at ht'
 
 /-- 送りの梱包（P3b-4 ③）: 梱包は `T?` の値 `some v`（閉じて空の受けの nil と同じ形） -/
 theorem pack_ok_opt {Δ : Defs} {Ξ : ChanTy} {b : Nat} {Ψ : StoreTy} {H : Heap} {v : Expr} {te t : Ty}
-    (hH : HeapOk Δ Ξ b Ψ H) (hv : Value v) (he : HasType Δ Ξ Ψ b b Ψ.length [] [] v te) (hp : Ty.payOk te t = true) :
+    (hH : HeapOk Δ Ξ b Ψ H) (hv : Value v) (he : HasType Δ Ξ Ψ b b Ψ.length [] [] v te) (hp : Ty.payOk te t = true)
+    (hd : 0 < Ψ.length) (hh : t.homesBelow Ψ.length = true) :
     packV (.opt (t.relocR 0)) H (.some v) = none ∨
-    ∃ w, packV (.opt (t.relocR 0)) H (.some v) = some w ∧ PktOk Δ (.opt (t.relocR 0)) w := by
+    ∃ w, packV (.opt (t.relocR 0)) H (.some v) = some w ∧ PktOk Δ Ξ.dom (.opt (t.relocR 0)) w := by
   have hp' : Ty.payOk (.opt te) (.opt t) = true := by
-    simpa [Ty.payOk, Ty.mutFree, Ty.chanFree, Ty.relocR] using hp
-  simpa [Ty.relocR] using pack_ok (te := .opt te) (t := .opt t) hH (.some hv) (.some he) hp'
+    simpa [Ty.payOk, Ty.mutFree, Ty.payFree, Ty.relocR] using hp
+  simpa [Ty.relocR] using pack_ok (te := .opt te) (t := .opt t) hH (.some hv) (.some he) hp' hd (by simpa [Ty.homesBelow] using hh)
 
-/-- 受けの展開の保存（P3b-4b）: 型付いた梱包 w（型 t0 — imm・chan なし）を受け手のヒープ H の最内の region（D - 1）へ写すと成功し、
-受け手のストアは region D - 1 だけが伸び、値は t0.relocR (D - 1) に型付く -/
+/-- 受けの展開の保存（P3b-4b）: 型付いた梱包 w（型 t0 — imm・端点なし・domain の家は受け手の世界にある）を受け手のヒープ H の最内の
+region（D - 1）へ写すと成功し、受け手のストアは region D - 1 だけが伸び、値は t0.relocD (D - 1) に型付く -/
 theorem unpack_ok {Δ : Defs} {Ξ : ChanTy} {b : Nat} {Ψ : StoreTy} {H : Heap} {S : Stack} {D : Nat}
     {tS tf : Ty} {Λ : LCtx} {w : Pkt} {t0 : Ty}
-    (hH : HeapOk Δ Ξ b Ψ H) (hD : Ψ.length = D) (hbD : b + 1 ≤ D) (hw : PktOk Δ t0 w)
-    (hmf : t0.mutFree = true) (hcf : t0.chanFree = true) (hS : StackTy Δ Ξ Ψ b S Λ D tS tf) :
-    xfer (H.length - 1) (w.ty.relocR (H.length - 1)) [w.cs] H w.v = none ∨
+    (hH : HeapOk Δ Ξ b Ψ H) (hD : Ψ.length = D) (hbD : b + 1 ≤ D) (hw : PktOk Δ Ξ.dom t0 w)
+    (hmf : t0.mutFree = true) (hcf : t0.payFree = true) (hh : t0.homesBelow D = true) (hS : StackTy Δ Ξ Ψ b S Λ D tS tf) :
+    xfer (H.length - 1) (w.ty.relocD (H.length - 1)) w.hs H w.v = none ∨
     ∃ (H' : Heap) (Ψ' : StoreTy) (v' : Expr),
-      xfer (H.length - 1) (w.ty.relocR (H.length - 1)) [w.cs] H w.v = some (H', v') ∧
-      Value v' ∧ HeapOk Δ Ξ b Ψ' H' ∧ Ψ'.length = D ∧ HasType Δ Ξ Ψ' b b D [] Λ v' (t0.relocR (D - 1)) ∧
+      xfer (H.length - 1) (w.ty.relocD (H.length - 1)) w.hs H w.v = some (H', v') ∧
+      Value v' ∧ HeapOk Δ Ξ b Ψ' H' ∧ Ψ'.length = D ∧ HasType Δ Ξ Ψ' b b D [] Λ v' (t0.relocD (D - 1)) ∧
       StackTy Δ Ξ Ψ' b S Λ D tS tf ∧ H'.take b = H.take b := by
   obtain ⟨hty, σ, hHs, hvw, hwt⟩ := hw
   have hHl : H.length = D := by rw [hH.len, hD]
   rw [hHl, hty]
-  rcases xfer_ok (Ξ := Ξ) (b := b) (k := D - 1) (Ξs := ∅) (bs := 0) (Ψs := [σ]) (Hs := [w.cs]) (by omega) hHs hH (by omega)
-      (D0 := 1) (by simp) hvw (by simpa using hwt) (Ty.relocR_regionsBelow_of hmf hcf) (Ty.sub_refl _) hmf hcf with
+  rcases xfer_okG (g := true) (Ξ := Ξ) (b := b) (k := D - 1) (Ξs := { dom := Ξ.dom }) (bs := 0) (W := t0.relocD (D - 1))
+      (T := t0.relocD w.lv) (fun _ _ _ h => h) (by omega) hHs hH (by omega)
+      (D0 := w.lv + 1) (by simp) hvw (by rw [List.take_of_length_le (by simp)]; exact hwt)
+      (Ty.relocD_regionsBelow hmf hcf (by rwa [show D - 1 + 1 = D by omega]))
+      (by rw [Ty.relocD_relocD hmf hcf]; exact Ty.sub_refl _) (Ty.relocD_mutFree hmf)
+      (by simp only [Ty.xfree, if_true]; rw [Ty.payFree_relocD]; exact hcf) with
     ⟨-, hn⟩ | ⟨H', Ψ', v', hx, hv', ⟨hH', hlen', hle, htb, htH, -, -⟩, ht'⟩
   · exact .inl hn
   refine .inr ⟨H', Ψ', v', hx, hv', hH', by omega, ?_, ?_, htH⟩
@@ -2859,9 +3232,9 @@ theorem chanOk_world {Δ : Defs} {Ξ Ξ' : ChanTy} {K : ChanSt} (hC : ChanOk Δ 
     (hep : Ξ'.ep = Ξ.ep) (hdom : Ξ'.dom = Ξ.dom) : ChanOk Δ Ξ' K := by
   refine ⟨by rw [hch]; exact hC.len, fun c Ψc t h => hC.wf c Ψc t (by rw [← hch]; exact h), ?_,
     fun k t h => hC.epdom k t (by rw [← hep]; exact h), fun k e h => by rw [hep]; exact hC.eprev k e h,
-    fun k t e h1 h2 => hC.eptyped k t e (by rw [← hep]; exact h1) h2,
+    fun k t e h1 h2 => by rw [hdom]; exact hC.eptyped k t e (by rw [← hep]; exact h1) h2,
     fun k t h => hC.domdom k t (by rw [← hdom]; exact h),
-    fun k t e h1 h2 => hC.domtyped k t e (by rw [← hdom]; exact h1) h2⟩
+    fun k t e h1 h2 => by rw [hdom]; exact hC.domtyped k t e (by rw [← hdom]; exact h1) h2⟩
   intro c q Ψc t h1 h2 v hv
   rw [hch] at h2
   obtain ⟨hvv, ht⟩ := hC.typed c q Ψc t h1 h2 v hv
@@ -3629,11 +4002,11 @@ theorem preservation_eval {Δ : Defs} {Ξ : ChanTy} {Λ : LCtx} {b : Nat} {Ψ : 
     | dnew r i t₀ =>
       simp only [step] at hs; cases hs
       cases he with
-      | dnewE h1 h2 h3 hp => exact ⟨Ξ, .refl Ξ, .eval' hD h3 (.dnewKE h1 h2 hp hS) hH, hC⟩
+      | dnewE h1 h2 h3 hp hh => exact ⟨Ξ, .refl Ξ, .eval' hD h3 (.dnewKE h1 h2 hp hh hS) hH, hC⟩
     | domV p k r =>
       simp only [step] at hs; cases hs
       cases he with
-      | domVT h0 h1 h2 => exact ⟨Ξ, .refl Ξ, .ret' hD (.domV p k r) (.domVT h0 h1 h2) hS hH, hC⟩
+      | domVT h0 h1 h2 h3 => exact ⟨Ξ, .refl Ξ, .ret' hD (.domV p k r) (.domVT h0 h1 h2 h3) hS hH, hC⟩
     | denter t₀ d =>
       simp only [step] at hs; cases hs
       cases he with
@@ -3649,8 +4022,8 @@ theorem preservation_eval {Δ : Defs} {Ξ : ChanTy} {Λ : LCtx} {b : Nat} {Ψ : 
     | epV p k bx r =>
       simp only [step] at hs; cases hs
       cases he with
-      | epTx h1 h2 h3 => exact ⟨Ξ, .refl Ξ, .ret' hD (.epV p k true r) (.epTx h1 h2 h3) hS hH, hC⟩
-      | epRx h1 h2 h3 => exact ⟨Ξ, .refl Ξ, .ret' hD (.epV p k false r) (.epRx h1 h2 h3) hS hH, hC⟩
+      | epTx h1 h2 h3 h4 => exact ⟨Ξ, .refl Ξ, .ret' hD (.epV p k true r) (.epTx h1 h2 h3 h4) hS hH, hC⟩
+      | epRx h1 h2 h3 h4 => exact ⟨Ξ, .refl Ξ, .ret' hD (.epV p k false r) (.epRx h1 h2 h3 h4) hS hH, hC⟩
     -- 段 6 P1: scope / spawn / join / try の分解（葉の歩 — 子の表には触れない）
     | scope t₀ ε₀ e =>
       simp only [step] at hs; cases hs
@@ -5211,9 +5584,9 @@ theorem Ty.rehome_of_mutFree {d : Nat} : ∀ {t : Ty}, t.mutFree = true → t.re
 持ち主の札だけを書き換えたストアを返す。データの部分の世界の移し替えは htr が担う -/
 theorem giveV_ok {Δ : Defs} {Ξ : ChanTy} {Ψ Ψ2 : StoreTy} {f b d f2 d2 rs D : Nat} {Γ : Ctx} {Λ : LCtx}
     {me kid : List Nat}
-    (htr : ∀ v t, Value v → t.mutFree = true → t.chanFree = true → t.regionsBelow (rs + 1) = true →
+    (htr : ∀ v t, Value v → t.mutFree = true →
       HasType Δ Ξ Ψ f b d Γ Λ v t → HasType Δ Ξ Ψ2 f2 D d2 [] [] v t)
-    (hD : D < d2) (hdd : d ≤ d2) :
+    (hD : D < d2) (hdd : d ≤ d2) (hrs : rs ≤ D) :
     ∀ {va va' : Expr} {ta : Ty} {K K' : ChanSt}, ChanOk Δ Ξ K → Value va → HasType Δ Ξ Ψ f b d Γ Λ va ta →
       ta.givable rs = true → giveV me kid D va K = some (va', K') →
       Value va' ∧ HasType Δ Ξ Ψ2 f2 D d2 [] [] va' (ta.rehome D) ∧ ChanOk Δ Ξ K' := by
@@ -5223,38 +5596,40 @@ theorem giveV_ok {Δ : Defs} {Ξ : ChanTy} {Ψ Ψ2 : StoreTy} {f b d f2 d2 rs D 
     cases bb with
     | true =>
       cases he with
-      | epTx h1 h2 h3 =>
+      | epTx h1 h2 h3 h4 =>
         simp only [giveV] at hgv
         split at hgv
         · rename_i ent hent
           split at hgv
           · simp only [Option.some.injEq, Prod.mk.injEq] at hgv
             obtain ⟨rfl, rfl⟩ := hgv
-            refine ⟨.epV _ _ _ _, .epTx (Nat.le_refl _) hD h3, chanOk_epSet hC hent rfl ?_⟩
+            refine ⟨.epV _ _ _ _, .epTx (Nat.le_refl _) hD h3 (by
+              simp only [Ty.givable, Bool.and_eq_true] at hg; exact Ty.homesBelow_mono (by omega) hg.2), chanOk_epSet hC hent rfl ?_⟩
             intro t ht w hw
             exact (hC.eptyped _ t ent ht hent).2.2.2.2 w hw
           · cases hgv
         · cases hgv
     | false =>
       cases he with
-      | epRx h1 h2 h3 =>
+      | epRx h1 h2 h3 h4 =>
         simp only [giveV] at hgv
         split at hgv
         · rename_i ent hent
           split at hgv
           · simp only [Option.some.injEq, Prod.mk.injEq] at hgv
             obtain ⟨rfl, rfl⟩ := hgv
-            refine ⟨.epV _ _ _ _, .epRx (Nat.le_refl _) hD h3, chanOk_epSet hC hent rfl ?_⟩
+            refine ⟨.epV _ _ _ _, .epRx (Nat.le_refl _) hD h3 (by
+              simp only [Ty.givable, Bool.and_eq_true] at hg; exact Ty.homesBelow_mono (by omega) hg.2), chanOk_epSet hC hent rfl ?_⟩
             intro t ht w hw
             exact (hC.eptyped _ t ent ht hent).2.2.2.2 w hw
           · cases hgv
         · cases hgv
   | domV p k r =>
     cases he with
-    | domVT h0 h1 h2 =>
+    | domVT h0 h1 h2 hh0 =>
       simp only [giveV, Option.some.injEq, Prod.mk.injEq] at hgv
       obtain ⟨rfl, rfl⟩ := hgv
-      exact ⟨.domV p k r, .domVT (by omega) h1 h2, hC⟩
+      exact ⟨.domV p k r, .domVT (by omega) h1 h2 hh0, hC⟩
   | pair hva hvb iha ihb =>
     cases he with
     | pair h1 h2 =>
@@ -5275,13 +5650,13 @@ theorem giveV_ok {Δ : Defs} {Ξ : ChanTy} {Ψ Ψ2 : StoreTy} {f b d f2 d2 rs D 
     simp only [giveV, Option.some.injEq, Prod.mk.injEq] at hgv
     obtain ⟨rfl, rfl⟩ := hgv
     refine ⟨by constructor <;> assumption, ?_, hC⟩
-    have hdat : ta.mutFree = true ∧ ta.chanFree = true ∧ ta.regionsBelow (rs + 1) = true := by
+    have hdat : ta.mutFree = true := by
       cases he <;> first
         | (simp [Ty.givable, Ty.mutFree] at hg; done)
-        | (rw [Ty.givable_eq_data (by intros; nofun) (by intros; nofun) (by intros; nofun)] at hg
-           simpa only [Bool.and_eq_true, and_assoc] using hg)
-    rw [Ty.rehome_of_mutFree hdat.1]
-    exact htr _ _ (by constructor <;> assumption) hdat.1 hdat.2.1 hdat.2.2 he
+        | (rw [Ty.givable_eq_data (by intros; nofun) (by intros; nofun) (by intros; nofun) (by intros; nofun)] at hg
+           simp only [Bool.and_eq_true] at hg; exact hg.1.1)
+    rw [Ty.rehome_of_mutFree hdat]
+    exact htr _ _ (by constructor <;> assumption) hdat he
 
 /-- domain の生成の型環境の伸び: 新しい鍵を dom の先頭に足しても引ける項目は引けたまま -/
 theorem chanLE_addDom {Ξ : ChanTy} {k : EpKey} {t : Ty} (hfresh : Ξ.dom.lookup k = none) :
@@ -5420,11 +5795,11 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
             -- 渡す値: データは写す（mutFree なので共有境界 b → Ψ.length・深さ +1・ラベルなしの子の世界へ）・端点は家を子の region へ
             rw [← hD] at he
             obtain ⟨hva'v, hva, hCg⟩ := giveV_ok (Ψ2 := Ψ ++ [[]]) (f2 := Ψ.length) (d2 := Ψ.length + 1)
-              (fun w tw hw hmw _ _ hwe => by
+              (fun w tw hw hmw hwe => by
                 have h0 := HasType.value_ctx (Γ' := []) (Λ' := []) hw
                   (HasType.value_depth_weaken hw (HasType.value_sb (b' := Ψ.length) hw hmw hwe) (Nat.le_succ _))
                 exact (h0.f_mono hbD).store_mono (storeLE_append Ψ [[]]) hpre)
-              (Nat.lt_succ_self _) (Nat.le_succ _) hC hv he hmta hgv
+              (Nat.lt_succ_self _) (Nat.le_succ _) (by omega) hC hv he hmta hgv
             let Ξ' : ChanTy := { Ξ with tk := Ξ.tk ++ [(rs, t.relocR rs)] }
             have hle : ChanLE Ξ Ξ' := ⟨fun _ _ h => h, fun _ _ h => h, fun i p h => by
               have : i < Ξ.tk.length := (List.getElem?_eq_some_iff.mp h).1
@@ -5518,16 +5893,16 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
           | @eval Λ _ _ Ψ _ _ _ _ _ he hS hH =>
             generalize hD : Ψ.length = D at he hS
             cases he with
-            | newch hbr hrd hcap hmf hcf hrbd =>
+            | newch hbr hrd hcap hmf hcf hrbd hhm =>
               have hfresh : Ξ.ep.lookup (id, n) = none := by
                 cases h : Ξ.ep.lookup (id, n) with
                 | none => rfl
                 | some t' => obtain ⟨e', he'⟩ := hC.epdom _ t' h; rw [hnone] at he'; cases he'
               have hle := chanLE_addEp (t := t0.relocR 0) hfresh
               refine ⟨_, hle, fun h => by simp [State.isFam] at h, ?_,
-                chanOk_epNew _ hC hnone (Ty.relocR_relocR_mf hmf hcf) (Ty.relocR_mutFree_of hmf) (Ty.relocR_chanFree_of hmf hcf) rfl rfl⟩
+                chanOk_epNew _ hC hnone (by rw [Ty.relocR0_eq_relocD, Ty.relocR0_eq_relocD]; exact Ty.relocD_relocD hmf hcf) (Ty.relocR_mutFree_of hmf) (by rw [Ty.payFree_relocR0]; exact hcf) rfl rfl⟩
               exact famTy_rebase hle rfl rfl
-                (.ret' hD (.pair (.epV _ _ _ _) (.epV _ _ _ _)) (.pair (.epTx hbr hrd lookup_cons_self) (.epRx hbr hrd lookup_cons_self))
+                (.ret' hD (.pair (.epV _ _ _ _) (.epV _ _ _ _)) (.pair (.epTx hbr hrd lookup_cons_self hhm) (.epRx hbr hrd lookup_cons_self hhm))
                   (hS.chan_mono hle) (heapOk_chan_mono hle hH)) hlen hch hep hdm hloc hex hkt hk htg
       · -- 送信: 持ち主で空きがあればキューの末尾へ（値は loc-free なので空の世界へ）・満杯は待つ（none）・持ち主違いは panic
         rename_i H p k r' S v
@@ -5540,11 +5915,11 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
           | sendR _ hc _ => cases hc
           | sendRE _ hc hp hS' =>
             cases hc with
-            | epTx h1 h2 h3 =>
+            | epTx h1 h2 h3 h4 =>
               split at hfm
               · rename_i ent hent
                 obtain ⟨hcan, hmf0, hcf0, hty, hq⟩ := hC.eptyped _ _ ent h3 hent
-                rcases pack_ok_opt hH hv (by rw [hD]; exact HasType.value_ctx hv he) hp with hpk0 | ⟨w', hpk', hw'⟩
+                rcases pack_ok_opt hH hv (by rw [hD]; exact HasType.value_ctx hv he) hp (by omega) (Ty.homesBelow_mono (by omega) h4) with hpk0 | ⟨w', hpk', hw'⟩
                 · rw [← hty] at hpk0
                   split at hfm
                   · split at hfm
@@ -5597,7 +5972,7 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
           | recvK _ => cases he
           | recvKE hmr hcr hS' =>
             cases he with
-            | epRx h1 h2 h3 =>
+            | epRx h1 h2 h3 h4 =>
               split at hfm
               · rename_i ent hent
                 obtain ⟨hcan, hmf0, hcf0, hty, hq⟩ := hC.eptyped _ _ ent h3 hent
@@ -5605,7 +5980,8 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
                 · split at hfm
                   · rename_i w q' hcons
                     have hw := hq w (by rw [hcons]; exact List.mem_cons_self ..)
-                    rcases unpack_ok hH hD (by omega) hw (by simpa [Ty.mutFree] using hmf0) (by simpa [Ty.chanFree] using hcf0) hS' with
+                    rcases unpack_ok hH hD (by omega) hw (by simpa [Ty.mutFree] using hmf0) (by simpa [Ty.payFree] using hcf0)
+                      (by simpa [Ty.homesBelow, Ty.homesBelow_relocR0] using Ty.homesBelow_mono (show r' + 1 ≤ D by omega) h4) hS' with
                       hn | ⟨H'', Ψ', v'', hx', hv', hH', hl', ht', hS'', -⟩
                     · rw [hn] at hfm
                       simp only [Option.some.injEq, Prod.mk.injEq] at hfm
@@ -5617,8 +5993,8 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
                     rw [hx'] at hfm
                     simp only [Option.some.injEq, Prod.mk.injEq] at hfm
                     obtain ⟨rfl, rfl⟩ := hfm
-                    simp only [Ty.relocR] at ht'
-                    rw [Ty.relocR_relocR_mf hmr hcr] at ht'
+                    simp only [Ty.relocD] at ht'
+                    rw [Ty.relocR0_relocD hmr hcr] at ht'
                     refine ⟨Ξ, .refl Ξ, fun _ => rfl,
                       famTy_rebase (.refl Ξ) rfl rfl (.ret' hl' hv' ht' hS'' hH') hlen hch hep hdm hloc hex hkt hk htg,
                       chanOk_epSet hC hent rfl ?_⟩
@@ -5630,7 +6006,7 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
                     · simp only [Option.some.injEq, Prod.mk.injEq] at hfm
                       obtain ⟨rfl, rfl⟩ := hfm
                       have hHl : H.length = D := by rw [hH.len, hD]
-                      rw [hty, Ty.relocR_relocR_mf hmr hcr, hHl]
+                      rw [hty, Ty.relocR0_relocD hmr hcr, hHl]
                       exact ⟨Ξ, .refl Ξ, fun _ => rfl,
                         famTy_rebase (.refl Ξ) rfl rfl (.ret' hD (.nil _) .nil hS' hH) hlen hch hep hdm hloc hex hkt hk htg, hC⟩
                     · cases hfm
@@ -5820,11 +6196,11 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
           | @ret Λ _ _ Ψ _ _ _ _ _ hv he hS hH =>
             generalize hD : Ψ.length = D at he hS
             cases hS with
-            | dnewKE hbr hrd hp hS' =>
+            | dnewKE hbr hrd hp hhm hS' =>
               have hp' := hp
               simp only [Ty.payOk, Bool.and_eq_true, decide_eq_true_eq] at hp'
               obtain ⟨⟨⟨⟨-, -⟩, hmf⟩, hcf⟩, -⟩ := hp'
-              rcases pack_ok hH hv (by rw [hD]; exact HasType.value_ctx hv he) hp with hpk0 | ⟨w, hpk, hw⟩
+              rcases pack_ok hH hv (by rw [hD]; exact HasType.value_ctx hv he) hp (by omega) (Ty.homesBelow_mono (by omega) hhm) with hpk0 | ⟨w, hpk, hw⟩
               · simp only [hpk0, Option.some.injEq, Prod.mk.injEq] at hfm
                 obtain ⟨rfl, rfl⟩ := hfm
                 exact ⟨Ξ, .refl Ξ, fun _ => rfl, hpanic _, hC⟩
@@ -5836,10 +6212,10 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
                 | some t' => obtain ⟨e', he'⟩ := hC.domdom _ t' h; rw [hnone] at he'; cases he'
               have hle := chanLE_addDom (t := t0.relocR 0) hfresh
               refine ⟨_, hle, fun h => by simp [State.isFam] at h, ?_,
-                chanOk_domNew _ hC hnone (Ty.relocR_relocR_mf hmf hcf) (Ty.relocR_mutFree_of hmf)
-                  (Ty.relocR_chanFree_of hmf hcf) rfl hw⟩
+                chanOk_domNew _ hC hnone (by rw [Ty.relocR0_eq_relocD, Ty.relocR0_eq_relocD]; exact Ty.relocD_relocD hmf hcf) (Ty.relocR_mutFree_of hmf)
+                  (by rw [Ty.payFree_relocR0]; exact hcf) rfl hw⟩
               exact famTy_rebase hle rfl rfl
-                (.ret' hD (.domV _ _ _) (.domVT hrd (Nat.le_refl _) lookup_cons_self) (hS'.chan_mono hle) (heapOk_chan_mono hle hH))
+                (.ret' hD (.domV _ _ _) (.domVT hrd (Nat.le_refl _) lookup_cons_self hhm) (hS'.chan_mono hle) (heapOk_chan_mono hle hH))
                 hlen hch hep hdm hloc hex hkt hk htg
       -- domain に入る: 空きでオラクルの番なら持ち手になり、状態の梱包を今の最内へ写して受ける・それ以外は待つ
       · rename_i H S p k r'
@@ -5851,21 +6227,21 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
           cases hS with
           | denterKE hbD hmr hcr hS' =>
             cases he with
-            | domVT h0 h1 h3 =>
+            | domVT h0 h1 h3 hh0 =>
               split at hfm
               · rename_i de hde
                 obtain ⟨hcan, hmf0, hcf0, hty, hst⟩ := hC.domtyped _ _ de h3 hde
                 have hset : ChanOk Δ Ξ (K.setDom (p, k) { de with holder := some id }) :=
                   chanOk_domSet hC hde rfl (fun t' ht' => by rw [h3] at ht'; cases ht'; exact hst)
                 split at hfm
-                · rcases unpack_ok hH hD (by omega) hst hmf0 hcf0 hS' with
+                · rcases unpack_ok hH hD (by omega) hst hmf0 (by rw [Ty.payFree_relocR0] at hcf0 ⊢; exact hcf0) (by rw [Ty.homesBelow_relocR0]; exact Ty.homesBelow_mono (by omega) hh0) hS' with
                     hn | ⟨H'', Ψ', v'', hx', hv', hH', hl', ht', hS'', -⟩
                   · simp only [hn, Option.some.injEq, Prod.mk.injEq] at hfm
                     obtain ⟨rfl, rfl⟩ := hfm
                     exact ⟨Ξ, .refl Ξ, fun _ => rfl, hpanic _, hset⟩
                   simp only [hx', Option.some.injEq, Prod.mk.injEq] at hfm
                   obtain ⟨rfl, rfl⟩ := hfm
-                  rw [Ty.relocR_relocR_mf hmr hcr] at ht'
+                  rw [Ty.relocR0_relocD hmr hcr] at ht'
                   exact ⟨Ξ, .refl Ξ, fun _ => rfl,
                     famTy_rebase (.refl Ξ) rfl rfl (.ret' hl' hv' ht' hS'' hH') hlen hch hep hdm hloc hex hkt hk htg, hset⟩
                 · cases hfm
@@ -5880,12 +6256,12 @@ theorem preservation {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf : Ty}
           cases hS with
           | dexitRE _ hc hp hS' =>
             cases hc with
-            | domVT h0 h1 h3 =>
+            | domVT h0 h1 h3 hh0 =>
               split at hfm
               · rename_i de hde
                 obtain ⟨hcan, hmf0, hcf0, hty, hst⟩ := hC.domtyped _ _ de h3 hde
                 split at hfm
-                · rcases pack_ok hH hv (by rw [hD]; exact HasType.value_ctx hv he) hp with hpk0 | ⟨w', hpk', hw'⟩
+                · rcases pack_ok hH hv (by rw [hD]; exact HasType.value_ctx hv he) hp (by omega) (Ty.homesBelow_mono (by omega) hh0) with hpk0 | ⟨w', hpk', hw'⟩
                   · rw [← hty] at hpk0
                     simp only [hpk0, Option.some.injEq, Prod.mk.injEq] at hfm
                     obtain ⟨rfl, rfl⟩ := hfm
@@ -7612,7 +7988,7 @@ theorem step_shared_stable {Δ : Defs} {Ξ : ChanTy} {b : Nat} {s : State} {tf :
             | recvK _ => cases he
             | recvKE _ _ hS' =>
               cases he with
-              | epRx h1 h2 h3 =>
+              | epRx h1 h2 h3 h4 =>
                 simp only [State.heap]
                 exact take_of_xfer (by rw [hH.len]; omega) hx
         -- close: main のヒープはそのまま

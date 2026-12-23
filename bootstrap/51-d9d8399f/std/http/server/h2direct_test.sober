@@ -1,0 +1,493 @@
+package server
+
+// HTTP/2のストリームの子の応答の道: 待たずに走り切る子は、メッセージを直接のキューへ積む。待った子は待つ点で独立したtaskへ切り替わり（promote）、
+// そのとき直接のキューの残りを通常のキューへ繋ぐ。どちらの道でも、クライアントが受け取るヘッダの欄と本文のバイトは同じで、順も同じ
+
+import "std/http"
+import "std/internal/h2frame"
+import "std/internal/hpack"
+import "std/internal/mux"
+import "std/io"
+import "std/net"
+import "std/os"
+import "std/task"
+
+// 接頭辞 /w = streamのクロージャが最初のemitの前に待つ（ヘッダのメッセージを積んだ後に切り替わる）・/r = routeの中で待つ（何も積む前に切り替わる）・
+// 接頭辞なし = 待たない
+func h2dqRoute(r Request) Response {
+    p := bytes(r.path)
+    mode := if len(p) > 3 && (h2Is(p, 0, 3, "/w/") || h2Is(p, 0, 3, "/r/")) { p[1] } else { byte(0) }
+    path := if mode != byte(0) { bytesToString(p[2:len(p)]) } else { r.path }
+    w := mode == byte(119)
+    if mode == byte(114) {
+        os.Sleep(1)
+    }
+    // 静的ファイル: /s/ と /t/ は別のディレクトリ（テストごとに置き直すので、並んで走るテストが互いのファイルを書き換えない）
+    if len(bytes(path)) > 3 && (h2Is(bytes(path), 0, 3, "/s/") || h2Is(bytes(path), 0, 3, "/t/")) {
+        pre := if mode == byte(114) { "/r" } else { "" }
+        return if h2Is(bytes(path), 0, 3, "/s/") { Dispatch(NewTable(Static("${pre}/s", h2dqDirS)), r) } else { Dispatch(NewTable(Static("${pre}/t", h2dqDirT)), r) }
+    }
+    if path == "/e1" {
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            h2dqWait(w, 1)
+            emit(mut out, bytes("one emit"))
+        }}
+    }
+    if path == "/e3" {
+        // バッファのチャンク（mux.Max）より大きいemitと空のemitを挟む
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            h2dqWait(w, 1)
+            _ = emit(mut out, bytes("abc"))
+            _ = emit(mut out, h2dqPat(20000))
+            _ = emit(mut out, []byte{})
+            emit(mut out, bytes("xyz"))
+        }}
+    }
+    if path == "/e0" {
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            h2dqWait(w, 1)
+            nil
+        }}
+    }
+    if path == "/elen" {
+        return Response{status: http.OK, contentType: "text/plain", length: 6, stream: (out, emit) => {
+            h2dqWait(w, 1)
+            _ = emit(mut out, bytes("abc"))
+            emit(mut out, bytes("def"))
+        }}
+    }
+    if path == "/win" {
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            h2dqWait(w, 1)
+            emit(mut out, h2dqPat(3000))
+        }}
+    }
+    if path == "/whole" {
+        return Response{status: http.OK, contentType: "text/plain", body: h2dqPat(3000)}
+    }
+    if path == "/mid" {
+        // 1つ目のemitの後に300 ms待つ
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            _ = emit(mut out, bytes("first"))
+            os.Sleep(300)
+            emit(mut out, bytes("second"))
+        }}
+    }
+    if path == "/p0" {
+        // 待つ前にpanicする（/w/p0は30 ms待ってからpanicする）
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            h2dqWait(w, 30)
+            xs := []int{1}
+            emit(mut out, bytes("x${xs[len(p)]}"))
+        }}
+    }
+    if path == "/p1" {
+        // 1回emitしてから待ち、panicする
+        return Response{status: http.OK, contentType: "text/plain", stream: (out, emit) => {
+            _ = emit(mut out, bytes("abc"))
+            os.Sleep(30)
+            xs := []int{1}
+            emit(mut out, bytes("x${xs[len(p)]}"))
+        }}
+    }
+    return Text("hello ${path}")
+}
+
+const h2dqDirS = "out/h2direct_s"
+const h2dqDirT = "out/h2direct_t"
+
+// dirに h2fsFile の中身のファイルを置く（one = Max・odd = Max + 1・big = 7 × Max + 123・zero = 空）
+@errors(io.NotFound, io.Denied, io.Other, io.Timeout, io.Expired)
+func h2dqSetup(dir string) error? {
+    _ = os.Mkdir(dir)
+    io.WriteFile(dir + "/one.bin", h2fsFile(internal.mux.Max))?
+    io.WriteFile(dir + "/odd.bin", h2fsFile(internal.mux.Max + 1))?
+    io.WriteFile(dir + "/big.bin", h2fsFile(7 * internal.mux.Max + 123))?
+    io.WriteFile(dir + "/zero.bin", []byte{})?
+    return nil
+}
+
+func h2dqWait(w bool, ms int) {
+    if w {
+        os.Sleep(ms)
+    }
+}
+
+func h2dqPat(n int) []byte {
+    mut b := mut []byte{}
+    while len(b) < n {
+        b = append(b, byte(97 + len(b) * 7 % 26))
+    }
+    return freeze(b)
+}
+
+// 前置き・SETTINGS（ストリームの窓をwinに。0なら16 MiBにして、接続の窓もWINDOW_UPDATEで広げる）・pathsごとのGET（ストリームIDはsid0から）。sid0 > 1なら前置きとSETTINGSを付けない（同じ接続の続き）
+func h2dqReq(paths []string, sid0 int, win int) []byte {
+    mut out := mut []byte{}
+    if sid0 == 1 {
+        for x <- bytes(internal.h2frame.Preface) {
+            out = append(out, x)
+        }
+        w := if win > 0 { win } else { 16777216 }
+        internal.h2frame.PutSettings(mut out, []int{internal.h2frame.InitialWindowSize}, []int{w})
+        if w > 65535 {
+            internal.h2frame.PutWindowUpdate(mut out, 0, w)
+        }
+    }
+    mut i := 0
+    while i < len(paths) {
+        blk := h2tBlock("GET", paths[i])
+        internal.h2frame.PutHead(mut out, len(blk), internal.h2frame.Headers, internal.h2frame.EndHeaders | internal.h2frame.EndStream, sid0 + i * 2)
+        for x <- blk {
+            out = append(out, x)
+        }
+        i += 1
+    }
+    return freeze(out)
+}
+
+// クライアントの役: reqを送り、want本のストリームが終わる（END_STREAMかRST_STREAM）まで読む。more = その後に同じ接続で送る要求（空なら送らない）・
+// want2 = その本数。wu = DATAを受けるたびに、その長さのWINDOW_UPDATEをストリームと接続へ送る。
+// 結果 = 受けた順のHEADERS・DATA・RST_STREAMの記録 [sid, 種類, END_STREAMなら1, 受けた時刻（ns）, 中身の長さ, 中身…]。
+// HEADERSの中身は解いた欄の「名前: 値\n」の並び（dateの欄は除く）・RST_STREAMの中身は誤りの符号1つ
+func h2dqClient(port int, req []byte, want int, more []byte, want2 int, wu bool) ([]int, error?) {
+    mut log := mut []int{}
+    mut sent := len(more) == 0
+    mut need := want
+    for c <- net.Dial("127.0.0.1:${port}")? {
+        net.Send(c, req)?
+        mut buf := mut []byte{}
+        mut d := internal.hpack.Dec{}
+        internal.hpack.Init(mut d)
+        mut done := 0
+        for chunk <- net.Recv(c)? {
+            now := os.Monotonic()
+            for x <- chunk {
+                buf = append(buf, x)
+            }
+            mut at := 0
+            b := freeze(buf)
+            while len(b) - at >= 9 && len(b) - at >= 9 + internal.h2frame.Len(internal.h2frame.Head(b, at)) {
+                f := internal.h2frame.Head(b, at)
+                n := internal.h2frame.Len(f)
+                typ := internal.h2frame.Type(f)
+                sid := internal.h2frame.Sid(f)
+                p := at + 9
+                es := (typ == internal.h2frame.Headers || typ == internal.h2frame.Data) && internal.h2frame.Has(f, internal.h2frame.EndStream)
+                if typ == internal.h2frame.Settings && !internal.h2frame.Has(f, internal.h2frame.Ack) {
+                    mut ack := mut []byte{}
+                    internal.h2frame.PutSettingsAck(mut ack)
+                    net.Send(c, freeze(ack))?
+                } else if typ == internal.h2frame.Headers || typ == internal.h2frame.Data || typ == internal.h2frame.RstStream {
+                    mut pl := mut []byte{}
+                    if typ == internal.h2frame.Headers {
+                        mut ho := mut []byte{}
+                        mut fs := mut []int{}
+                        _ = internal.hpack.Decode(mut d, b[p:p + n], mut ho, mut fs, 65536)
+                        hv := freeze(ho)
+                        fv := internal.hpack.Fields(d, freeze(fs))
+                        mut q := 0
+                        while q + 3 < len(fv) {
+                            if !h2Is(hv, fv[q], fv[q + 1], "date") {
+                                h2dqCopy(mut pl, hv, fv[q], fv[q + 1])
+                                h2dqCopy(mut pl, bytes(": "), 0, 2)
+                                h2dqCopy(mut pl, hv, fv[q + 2], fv[q + 3])
+                                pl = append(pl, byte(10))
+                            }
+                            q += 4
+                        }
+                    } else if typ == internal.h2frame.Data {
+                        h2dqCopy(mut pl, b, p, n)
+                        if wu && n > 0 {
+                            mut up := mut []byte{}
+                            internal.h2frame.PutWindowUpdate(mut up, sid, n)
+                            internal.h2frame.PutWindowUpdate(mut up, 0, n)
+                            net.Send(c, freeze(up))?
+                        }
+                    }
+                    log = append(log, sid)
+                    log = append(log, typ)
+                    log = append(log, if es { 1 } else { 0 })
+                    log = append(log, now)
+                    if typ == internal.h2frame.RstStream {
+                        log = append(log, 1)
+                        log = append(log, internal.h2frame.RstCode(b, p))
+                        done += 1
+                    } else {
+                        log = append(log, len(pl))
+                        for x <- pl {
+                            log = append(log, int(x))
+                        }
+                    }
+                    if es {
+                        done += 1
+                    }
+                }
+                at += 9 + n
+            }
+            mut rest := mut []byte{}
+            while at < len(b) {
+                rest = append(rest, b[at])
+                at += 1
+            }
+            buf = rest
+            if done >= need && !sent {
+                net.Send(c, more)?
+                sent = true
+                need += want2
+            } else if done >= need {
+                break
+            }
+        }
+        break
+    }
+    return freeze(log), nil
+}
+
+func h2dqCopy(out mut []byte, b []byte, s int, n int) {
+    mut i := 0
+    while i < n {
+        out = append(out, b[s + i])
+        i += 1
+    }
+}
+
+func h2dqConn(c net.Conn) error? {
+    return ServeConn(c, h2dqRoute, proto: H2)
+}
+
+func h2dqServe(port int) error? {
+    for l <- net.Listen("127.0.0.1:${port}")? {
+        net.Serve(l, h2dqConn, budget: 4 * 1048576, conns: 2)?
+    }
+    return nil
+}
+
+type h2dqLog struct {
+    v []int
+}
+
+// net.Serveで受け（接続はServeのtaskの上で走り、ストリームの子は逐次taskになる）、クライアントの役を別のtaskで走らせる。
+// 結果はh2dqClientと同じ（失敗なら [-1]・[-2]・[-3]）
+func h2dqRun(req []byte, want int, more []byte, want2 int, wu bool) []int {
+    port := h2lPort() catch 0
+    v, e := task.Run((s task.Scope) => {
+        tx, rx := task.NewChannel[h2dqLog](cap: 1)
+        _, e2 := task.Run((s2 task.Scope) => {
+            _ = task.Spawn(s2, () => {
+                _ = h2dqServe(port)
+                0
+            })
+            _ = task.Spawn(s2, (o) => {
+                // サーバーが待ち受けを始めるまで繋ぎ直す
+                mut up := false
+                mut tries := 0
+                while !up && tries < 200 {
+                    up = h2nProbe(port) == nil
+                    if !up {
+                        os.Sleep(20)
+                    }
+                    tries += 1
+                }
+                task.Send(o, h2dqLog{v: h2dqClient(port, req, want, more, want2, wu) catch []int{-1}})
+                // net.Serveは止める口を持たないので、子の死でscopeを畳む
+                xs := []int{1}
+                xs[9]
+            }, give: tx)
+            0
+        }, deadline: 10000 * task.MS)
+        _ = e2
+        // FIXME(F-chkopt1): check --testの脱糖が、型引数を推論したtask.Recvの結果をnilと比べた後の欄の読みを受けない。直ったら型引数を外す
+        r := task.Recv[h2dqLog](rx)
+        if r != nil { r.v } else { []int{-3} }
+    })
+    return if e == nil { v } else { []int{-2} }
+}
+
+// 記録のストリームsidの、種類typのフレームの中身をつないだもの
+func h2dqBytes(log []int, sid int, typ int) []byte {
+    mut out := mut []byte{}
+    mut i := 0
+    while i + 4 < len(log) {
+        n := log[i + 4]
+        if log[i] == sid && log[i + 1] == typ {
+            mut j := 0
+            while j < n {
+                out = append(out, byte(log[i + 5 + j]))
+                j += 1
+            }
+        }
+        i += 5 + n
+    }
+    return freeze(out)
+}
+
+// 記録のストリームsidのフレームの種類の並び（続くDATAは1つにまとめる）
+func h2dqKinds(log []int, sid int) []int {
+    mut out := mut []int{}
+    mut i := 0
+    while i + 4 < len(log) {
+        if log[i] == sid {
+            t := log[i + 1]
+            if !(t == internal.h2frame.Data && len(out) > 0 && out[len(out) - 1] == t) {
+                out = append(out, t)
+            }
+        }
+        i += 5 + log[i + 4]
+    }
+    return freeze(out)
+}
+
+// 記録のストリームsidの終わり: END_STREAMなら0・RST_STREAMなら誤りの符号の負・終わっていなければ -100
+func h2dqEnd(log []int, sid int) int {
+    mut i := 0
+    while i + 4 < len(log) {
+        if log[i] == sid {
+            if log[i + 1] == internal.h2frame.RstStream {
+                return 0 - log[i + 5]
+            }
+            if log[i + 2] == 1 {
+                return 0
+            }
+        }
+        i += 5 + log[i + 4]
+    }
+    return 0 - 100
+}
+
+// 記録のストリームsidの、最初の種類typのフレームを受けた時刻（無ければ -1）
+func h2dqAt(log []int, sid int, typ int) int {
+    mut i := 0
+    while i + 4 < len(log) {
+        if log[i] == sid && log[i + 1] == typ {
+            return log[i + 3]
+        }
+        i += 5 + log[i + 4]
+    }
+    return 0 - 1
+}
+
+// 記録のストリームsidの、END_STREAMのフレームを受けた時刻（無ければ -1）
+func h2dqEndAt(log []int, sid int) int {
+    mut i := 0
+    while i + 4 < len(log) {
+        if log[i] == sid && log[i + 2] == 1 {
+            return log[i + 3]
+        }
+        i += 5 + log[i + 4]
+    }
+    return 0 - 1
+}
+
+func h2dqSameInts(a []int, b []int) bool {
+    if len(a) != len(b) {
+        return false
+    }
+    mut i := 0
+    while i < len(a) {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+// pathsの各pathを、待たない形と接頭辞preの形で別の接続に送り、ストリームごとにヘッダの欄・本文・終わりが同じなら空の文字列（違えば、そのpathと両方の終わり・長さ）
+func h2dqSame(paths []string, pre string, win int) string {
+    mut ws := mut []string{}
+    for p <- paths {
+        ws = append(ws, "${pre}${p}")
+    }
+    a := h2dqRun(h2dqReq(paths, 1, win), len(paths), []byte{}, 0, win > 0)
+    b := h2dqRun(h2dqReq(freeze(ws), 1, win), len(paths), []byte{}, 0, win > 0)
+    mut i := 0
+    while i < len(paths) {
+        sid := i * 2 + 1
+        ha := h2dqBytes(a, sid, internal.h2frame.Headers)
+        hb := h2dqBytes(b, sid, internal.h2frame.Headers)
+        da := h2dqBytes(a, sid, internal.h2frame.Data)
+        db := h2dqBytes(b, sid, internal.h2frame.Data)
+        ok := h2dqEnd(a, sid) == 0 && h2dqEnd(b, sid) == 0 && h2SameBytes(ha, hb) && h2SameBytes(da, db)
+        if !ok {
+            a0 := if len(a) > 0 { a[0] } else { 0 }
+            b0 := if len(b) > 0 { b[0] } else { 0 }
+            return "${paths[i]}: end ${h2dqEnd(a, sid)}/${h2dqEnd(b, sid)} head ${len(ha)}/${len(hb)} same=${h2SameBytes(ha, hb)} data ${len(da)}/${len(db)} same=${h2SameBytes(da, db)} log ${len(a)}:${a0}/${len(b)}:${b0}"
+        }
+        i += 1
+    }
+    return ""
+}
+
+func h2dqNoDiff(d string) {
+    assert(d == "", d)
+}
+
+// 待たないstreamの子と、クロージャが最初のemitの前に待つ子・routeで待つ子で、ヘッダの欄と本文が同じ（emit 1回・複数回・空・長さ既知）
+func TestH2DirectSameStream() {
+    paths := []string{"/e1", "/e3", "/e0", "/elen", "/whole"}
+    h2dqNoDiff(h2dqSame(paths, "/w", 0))
+    h2dqNoDiff(h2dqSame(paths, "/r", 0))
+    // 本文の中身も期待どおり
+    r := h2dqRun(h2dqReq(paths, 1, 0), 5, []byte{}, 0, false)
+    assert(h2SameBytes(h2dqBytes(r, 1, internal.h2frame.Data), bytes("one emit")))
+    assert(len(h2dqBytes(r, 3, internal.h2frame.Data)) == 20006)
+    assert(len(h2dqBytes(r, 5, internal.h2frame.Data)) == 0 && h2dqEnd(r, 5) == 0)
+    assert(h2SameBytes(h2dqBytes(r, 7, internal.h2frame.Data), bytes("abcdef")))
+    assert(h2SameBytes(h2dqBytes(r, 9, internal.h2frame.Data), h2dqPat(3000)))
+}
+
+// 静的ファイル（参照のメッセージ — 1本・2本・8本・空）も、待たない子とrouteで待つ子で同じ
+func TestH2DirectSameStatic() {
+    assert(h2dqSetup(h2dqDirS) == nil)
+    paths := []string{"/s/one.bin", "/s/odd.bin", "/s/big.bin", "/s/zero.bin"}
+    h2dqNoDiff(h2dqSame(paths, "/r", 0))
+    r := h2dqRun(h2dqReq(paths, 1, 0), 4, []byte{}, 0, false)
+    assert(h2SameBytes(h2dqBytes(r, 1, internal.h2frame.Data), h2fsFile(internal.mux.Max)))
+    assert(h2SameBytes(h2dqBytes(r, 5, internal.h2frame.Data), h2fsFile(7 * internal.mux.Max + 123)))
+}
+
+// 途中で待つクロージャ（emit → 300 ms待つ → emit）: ヘッダと1つ目のチャンクは、待ちが終わる前に届く
+func TestH2DirectMidWait() {
+    r := h2dqRun(h2dqReq([]string{"/mid", "/a"}, 1, 0), 2, []byte{}, 0, false)
+    assert(h2dqEnd(r, 1) == 0)
+    assert(h2SameBytes(h2dqBytes(r, 1, internal.h2frame.Data), bytes("firstsecond")))
+    assert(h2dqSameInts(h2dqKinds(r, 1), []int{internal.h2frame.Headers, internal.h2frame.Data}))
+    t0 := h2dqAt(r, 1, internal.h2frame.Headers)
+    t1 := h2dqAt(r, 1, internal.h2frame.Data)
+    t2 := h2dqEndAt(r, 1)
+    assert(t0 > 0 && t1 > 0 && t2 > 0)
+    // 1つ目のチャンクを受けてから終わりまでに、待った分（300 ms）の大半が過ぎる
+    assert(t2 - t1 >= 200 * 1000000)
+    // 1つ目のチャンクの中身は "first" で始まる（待つ前に積んだ分）
+    d := h2dqBytes(r, 1, internal.h2frame.Data)
+    assert(h2Is(d, 0, 5, "first"))
+}
+
+// 待つ前にpanicしたstreamは、本文を出さずにRST_STREAM（INTERNAL_ERROR）で閉じる（ヘッダは、接続が子の死より先に直接のキューのヘッダを
+// 取り出すので、RST_STREAMの前に出る）。待ってからpanicしたstreamはヘッダ（と本文の一部）の後にRST_STREAM。どちらの後も、同じ接続の次の要求は返る
+func TestH2DirectPanic() {
+    ie := 0 - internal.h2frame.InternalError
+    r := h2dqRun(h2dqReq([]string{"/p0", "/a"}, 1, 0), 2, h2dqReq([]string{"/w/p0", "/b", "/p1", "/c"}, 5, 0), 4, false)
+    assert(h2dqEnd(r, 1) == ie)
+    k1 := h2dqKinds(r, 1)
+    assert(h2dqSameInts(k1, []int{internal.h2frame.RstStream}) || h2dqSameInts(k1, []int{internal.h2frame.Headers, internal.h2frame.RstStream}))
+    assert(h2dqEnd(r, 3) == 0 && h2SameBytes(h2dqBytes(r, 3, internal.h2frame.Data), bytes("hello /a")))
+    assert(h2dqEnd(r, 5) == ie)
+    assert(h2dqSameInts(h2dqKinds(r, 5), []int{internal.h2frame.Headers, internal.h2frame.RstStream}))
+    assert(h2dqEnd(r, 7) == 0 && h2SameBytes(h2dqBytes(r, 7, internal.h2frame.Data), bytes("hello /b")))
+    assert(h2dqEnd(r, 9) == ie)
+    assert(h2dqSameInts(h2dqKinds(r, 9), []int{internal.h2frame.Headers, internal.h2frame.Data, internal.h2frame.RstStream}))
+    assert(h2SameBytes(h2dqBytes(r, 9, internal.h2frame.Data), bytes("abc")))
+    assert(h2dqEnd(r, 11) == 0 && h2SameBytes(h2dqBytes(r, 11, internal.h2frame.Data), bytes("hello /c")))
+}
+
+// ストリームの窓が100バイトのクライアント: 窓より大きい応答（待たないstream・本文・静的ファイル）は、WINDOW_UPDATEの後に全部届き、待つ形と同じバイト
+func TestH2DirectSmallWindow() {
+    h2dqNoDiff(h2dqSame([]string{"/win", "/whole", "/e3"}, "/w", 100))
+    r := h2dqRun(h2dqReq([]string{"/win", "/whole"}, 1, 100), 2, []byte{}, 0, true)
+    assert(h2SameBytes(h2dqBytes(r, 1, internal.h2frame.Data), h2dqPat(3000)))
+    assert(h2SameBytes(h2dqBytes(r, 3, internal.h2frame.Data), h2dqPat(3000)))
+    assert(h2dqSetup(h2dqDirT) == nil)
+    h2dqNoDiff(h2dqSame([]string{"/t/odd.bin", "/t/big.bin"}, "/r", 100))
+}

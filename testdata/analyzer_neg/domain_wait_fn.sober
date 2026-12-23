@@ -1,0 +1,41 @@
+package main
+
+// domainの本体が呼ぶ関数値が、型の契約 `@effects()` に反して待つ: checkは契約の違反として断り、契約を照合しないbuildは本体の待ちとして断る
+
+import "std/os"
+import "std/task"
+
+type C struct {
+    n int
+}
+
+type Step func(n int) int @effects()
+
+type Box struct {
+    f Step
+}
+
+func mk() Box {
+    return Box{f: (n) => {
+        os.Sleep(1)
+        n + 1
+    }}
+}
+
+func call(b Box, n int) int {
+    return b.f(n)
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        a := task.NewDomain(s, C{n: 1})
+        b := task.NewDomain(s, C{n: 2})
+        
+        x := task.Read(b, (o C) => o.n)
+        task.Update(a, (st mut C) => {
+            st.n += call(mk(), 1)
+            st.n + x
+        })
+    })
+    println("${r} ${e == nil}")
+}

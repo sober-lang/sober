@@ -1,7 +1,8 @@
 package main
 
-// An Await whose when: never becomes true returns io.Expired once it has waited wait: (the bound on the wait is declared,
-// so a domain wait never hangs). The body does not run and the state is unchanged. task.Ledger().domains counts the expiry
+// An Await whose when: never becomes true returns io.Timeout once it has waited wait: (the bound on the wait is declared,
+// so a domain wait never hangs). The body does not run and the state is unchanged. An Await after the deadline of the enclosing
+// task.Run returns io.Expired instead. task.Ledger().domains counts the wait that ended without entering
 // (one row for all domains — waiting / maxWait / expired / poisoned)
 
 import "std/io"
@@ -21,7 +22,8 @@ func main() {
         }, when: (st Gate) => st.open)
         label := switch err {
         case nil: "entered ${v}"
-        case io.Expired{}: "expired"
+        case io.Timeout{}: "timed out"
+        case io.Expired{}: "deadline passed"
         }
         "${label} / passed ${task.Read(d, (st Gate) => st.passed)}"
     })

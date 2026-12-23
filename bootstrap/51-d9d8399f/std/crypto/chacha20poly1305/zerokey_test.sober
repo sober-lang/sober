@@ -1,0 +1,23 @@
+package chacha20poly1305
+
+import "std/iter"
+
+// ゼロ値の Key と鍵の短い Key は、鍵の添字の panic にせずに BadSize で断る
+
+func zk(n int) []byte {
+    mut b := mut []byte{}
+    for i <- iter.Range(0, n) {
+        b = append(b, byte(0))
+    }
+    return freeze(b)
+}
+
+func TestZeroKey() {
+    ks := []Key{Key{}, Key{key: []byte{byte(1)}}}
+    for k <- ks {
+        _, e1 := SealTo(k, zk(NonceSize), []byte{}, zk(32), []byte{}, []byte{})
+        assert(e1 != nil)
+        _, e2 := OpenAt(k, zk(NonceSize), []byte{}, zk(48), 0, 48)
+        assert(e2 != nil)
+    }
+}

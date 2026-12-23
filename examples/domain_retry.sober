@@ -1,0 +1,30 @@
+package main
+
+// Waiting again after io.Timeout, inside a task.Run with a deadline: the wait: bound of each Await ends with io.Timeout, and the
+// loop waits again. Once the deadline of the enclosing task.Run has passed, the next Await does not wait and returns io.Expired,
+// so the loop ends instead of turning without a wait. Nothing ever sets the flag, so the loop ends only by the deadline
+
+import "std/io"
+import "std/task"
+
+type Flag struct {
+    set bool
+}
+
+func main() {
+    _, _ = task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Flag{set: false}, wait: 10 * task.MS)
+        mut timeouts := 0
+        mut end := ""
+        while end == "" {
+            _, e := task.Await(d, (st mut Flag) => 0, when: (st Flag) => st.set)
+            switch e {
+            case nil: end = "entered"
+            case io.Timeout{}: timeouts += 1
+            case io.Expired{}: end = "deadline passed"
+            }
+        }
+        println("waited again: ${timeouts > 0} / ended by: ${end}")
+        0
+    }, deadline: 100 * task.MS)
+}

@@ -1,0 +1,49 @@
+package net
+
+import "std/internal/sys"
+import "std/io"
+
+func ntLab(e error?) string {
+    return switch e {
+    case nil: "nil"
+    case MalformedAddr{addr}: "MalformedAddr ${addr}"
+    case MalformedHostName{name}: "MalformedHostName ${name}"
+    case AddrInUse{addr}: "AddrInUse ${addr}"
+    case io.Denied{}: "Denied"
+    case io.Other{errno}: "Other ${errno}"
+    default: "other"
+    }
+}
+
+func TestAddrLabels() {
+    // 角括弧の無い IPv6 の番地
+    assert(ntLab(Listen("::1:80", (l) => {})) == "MalformedAddr ::1:80")
+    // Listen はホスト名を受けない
+    assert(ntLab(Listen("localhost:0", (l) => {})) == "MalformedAddr localhost:0")
+    assert(ntLab(Dial("127.0.0.1", (c) => {})) == "MalformedAddr 127.0.0.1")
+    // DNS の名前の綴りでないホスト名は、引く前に断る
+    assert(ntLab(Dial("a..b:80", (c) => {})) == "MalformedHostName a..b")
+}
+
+func TestListenLabels() {
+    // SO_REUSEPORT を立てていない待ち受けが使っているポートは開けない
+    fd := internal.sys.Socket(internal.sys.AF_INET, internal.sys.SOCK_STREAM | internal.sys.SOCK_CLOEXEC, 0)
+    assert(fd >= 0)
+    assert(internal.sys.Bind(fd, sa4([]byte{127, 0, 0, 1}, 0)) == 0)
+    assert(internal.sys.Listen(fd, 1) == 0)
+    addr := "127.0.0.1:${Port(Listener{fd: fd, seal: netSeal{}})}"
+    assert(ntLab(Listen(addr, (l) => {})) == "AddrInUse ${addr}")
+    _ = internal.sys.Close(fd)
+    // 使う側が閉じれば開ける
+    assert(ntLab(Listen(addr, (l) => {})) == "nil")
+    // net.Listen どうしは同じポートを両方が開ける
+    mut both := ""
+    e := Listen(addr, (l) => {
+        both = ntLab(Listen(addr, (l2) => {}))
+    })
+    assert(ntLab(e) == "nil")
+    assert(both == "nil")
+    assert(ntLab(listenErr("a:1", 13)) == "Denied")
+    assert(ntLab(listenErr("a:1", 1)) == "Denied")
+    assert(ntLab(listenErr("a:1", 99)) == "Other 99")
+}

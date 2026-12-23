@@ -31,19 +31,20 @@ func Usage(app App, name string, dev bool) string {
     return appUsage(app, name, dev)
 }
 
-// Parse の誤り e の文面（r = Parse が返した Parsed）。Request は要求された文書（使い方・版・表の JSON）、それ以外は
+// Parse(app, args) の誤り e の文面。文面の頭のコマンドのパスは、Parseと同じ走査で args から引く。Request は要求された文書（使い方・版・表の JSON）、それ以外は
 // 「何が・どこが」の 1〜2 行と `--help` への誘導の 1 行
 @effects()
-func Format(app App, r Parsed, e error) string {
-    head := progOf(app, r.cmd) + ": "
-    tail := "run '" + progOf(app, r.cmd) + " --help' for usage\n"
+func Format(app App, args []string, e error) string {
+    cmd, _, _, _ := walk(app, args)
+    head := progOf(app, cmd) + ": "
+    tail := "run '" + progOf(app, cmd) + " --help' for usage\n"
     return switch e {
-    case Request{word}: request(app, r, word)
+    case Request{word}: request(app, cmd, word)
     case UnknownFlag{arg, word, near}: head + "unknown flag " + word + argAt(arg) + "\n" + nearLine(near) + tail
     case UnknownCommand{arg, word, near}: head + "unknown command " + word + argAt(arg) + "\n" + nearLine(near) + tail
     case MissingValue{arg, flag}: head + "flag " + flag + " needs a value" + argAt(arg) + "\n" + tail
-    case BadValue{arg, flag, word, want}: head + "invalid value " + quote(word) + " for " + flag + argAt(arg) + "\n  want " + want + "\n" + tail
-    case Missing{flag}: if flag == "<command>" { head + "missing <command>\n\n" + Usage(app, r.cmd, false) } else { head + "missing " + flag + "\n" + tail }
+    case InvalidValue{arg, flag, word, want}: head + "invalid value " + quote(word) + " for " + flag + argAt(arg) + "\n  want " + want + "\n" + tail
+    case Missing{flag}: if flag == "<command>" { head + "missing <command>\n\n" + Usage(app, cmd, false) } else { head + "missing " + flag + "\n" + tail }
     case Extra{arg, word}: head + "unexpected argument " + word + argAt(arg) + "\n" + tail
     case Duplicate{arg, flag, first}: head + "flag " + flag + " given twice (arguments " + convert.FormatInt(first) + " and " + convert.FormatInt(arg) + ")\n" + tail
     case _: head + "invalid arguments\n" + tail
@@ -51,14 +52,14 @@ func Format(app App, r Parsed, e error) string {
 }
 
 // 予約の綴りの要求の文書
-func request(app App, r Parsed, word string) string {
+func request(app App, cmd string, word string) string {
     if word == "version" {
         return app.name + " " + app.version + "\n"
     }
     if word == "cli-spec" {
         return Spec(app) + "\n"
     }
-    return Usage(app, r.cmd, word == "help=dev")
+    return Usage(app, cmd, word == "help=dev")
 }
 
 func progOf(app App, cmd string) string {

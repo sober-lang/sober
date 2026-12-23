@@ -48,7 +48,7 @@ type Policy struct {
 
 // サーバの ErrorResponse（code = SQLSTATE — 一意制約違反 23505・password 違い 28P01・直列化の失敗 40001 ほか）。
 // message / detail / hint = 人に見せる文面（hint = サーバの直し方の提案 — 無ければ ""）・constraint = 違反した制約の名前
-type Server error {
+type ErrorResponse error {
     code string
     message string
     detail string
@@ -56,26 +56,45 @@ type Server error {
     hint string
 }
 
-// 認証が成り立たない（SCRAM の方式が無い・サーバの署名が合わない・SCRAM 以外の方式を求められた）
-type Auth error
+// サーバが、std/pg の受けられない認証の方式しか出さない（code = 求められた方式の番号: 3 = 平文のパスワード・5 = MD5・10 = SASL で
+// SCRAM-SHA-256 が無い ほか）。サーバの認証の設定を SCRAM-SHA-256 にする。パスワードの誤りはこれでなく ErrorResponse（28P01）で届く
+type UnsupportedAuthMethod error {
+    code int
+}
 
-// TLS が張れない（サーバが SSLRequest を断った・証明書の検証・握手の失敗）
-type Tls error
+// TLS の接続で、サーバが SCRAM-SHA-256-PLUS（チャネルバインディング）を出さない。TLS を終端する中間者の疑いがある。
+// PLUS に対応しない中継（接続プーラーなど）を挟む構成でも起きる。その構成だけ Policy の dangerouslyAllowNoChannelBinding で緩める
+type ChannelBindingMissing error
 
-// 接続が使えない（相手が閉じた・期限切れや壊れたレスポンスの後）
+// SCRAM の最後でサーバの署名が合わない（相手はパスワードを知らない。偽のサーバか中間者の疑い）
+type ServerSignatureMismatch error
+
+// サーバが TLS を出さない（SSLRequest を断った）。サーバの TLS の設定を直すか、平文で繋ぐなら Policy の dangerouslyPlaintext
+type TlsNotOffered error
+
+// TLS の握手が失敗した（証明書の検証・相手の alert・record の形の誤り）
+type HandshakeFailed error
+
+// 接続が使えない（相手が閉じた・接続を拒んだ・期限切れや壊れたレスポンスの後の再使用・io.Denied や io.Other の失敗）
 type Closed error
 
 // サーバのレスポンスが wire protocol の形でない
-type Protocol error
+type ProtocolViolation error
 
-// URL が読めない（形・port・password や クエリを含む — password は Policy に）
-type BadUrl error
+// URL の形が読めない（scheme・クエリや fragment を含む・user が無い・% の復号・IPv6 の角括弧・port・host や db の形）
+type MalformedUrl error
 
-// 名前が引けない
-type Dns error
+// URL に password を書いた（user:password@）。password は Policy に渡す。password つきの URL は、先に SplitUrl で分ける
+type PasswordInUrl error
+
+// SplitUrl の URL と policy: の両方に password がある（どちらを使うかを決めない。片方にする）
+type TwoPasswords error
+
+// ホストの名前が引けない
+type NoHost error
 
 // 引数 index（0 起点）の値の variant がサーバの型 oid に合わない（Int の範囲外も）
-type BadArg error {
+type ArgTypeMismatch error {
     index int
     oid int
 }
@@ -120,7 +139,11 @@ type Row struct {
     cells []int // 列ごとの [body の中の値の位置, 長さ（-1 = NULL）]
     oids []int
     fmts []int
+    // 封（外では欄つきのリテラルを書けない — body・cells を書いた偽物は、ColString が UTF-8 を確かめていないバイト列を string にする）
+    seal rowSeal
 }
+
+type rowSeal struct {}
 
 // Policy を読み解いた設定と URL のフィールド
 type cfg struct {
@@ -141,17 +164,19 @@ type cfg struct {
 const defaultTimeout = 30 * 1000 * task.MS
 const defaultMaxRow = 16 * 1024 * 1024
 const limitMaxRow = 1024 * 1024 * 1024
+// AuthenticationSASL の方式の番号（UnsupportedAuthMethod の code。SCRAM-SHA-256 の無い SASL の申し出）
+const authSasl = 10
 // 期限の上限（2^62 ns ≈ 146 年）: 期限は CLOCK_MONOTONIC の今の時刻に足して絶対時刻にするので、和が int に収まる幅にする
 const limitTimeout = 4611686018427387904
 
 // at（URL "postgres://user@host[:port]/db" — "postgresql://" も・port の既定 5432・db の既定 = user）の PostgreSQL へ繋ぎ、認証まで済ませて Conn を k に渡す
 // （k が返ったら Terminate して閉じる）。既定は TLS（SSLRequest → 検証つき TLS 1.3）+ SCRAM-SHA-256-PLUS。k の中の誤りは k の中で受ける
-@errors(BadUrl, Dns, Tls, Auth, Server, Protocol, Closed, io.Expired)
+@errors(MalformedUrl, PasswordInUrl, NoHost, TlsNotOffered, HandshakeFailed, UnsupportedAuthMethod, ChannelBindingMissing, ServerSignatureMismatch, ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Open(at string, k func(c Conn), policy Policy?) error? {
-    t, ok := parseUrl(at)
-    if !ok {
-        return BadUrl{}
+    t, ue := parseUrl(at)
+    if ue != nil {
+        return ue
     }
     c := resolve(t, if policy == nil { Policy{} } else { policy })
     cp0 := internal.hsc.NewCParams(c.host, []string{}, c.roots, time.UnixSec(time.Now()), []byte{})
@@ -169,7 +194,7 @@ func Open(at string, k func(c Conn), policy Policy?) error? {
     return nil
 }
 
-@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, Tls, Auth, Server)
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, TlsNotOffered, UnsupportedAuthMethod, ChannelBindingMissing, ServerSignatureMismatch, ErrorResponse)
 @effects(block, io, panic, nondet)
 func openOn(conn int, c cfg, cp internal.hsc.CParams, k func(c Conn)) error? {
     blk := newLink()
@@ -180,7 +205,7 @@ func openOn(conn int, c cfg, cp internal.hsc.CParams, k func(c Conn)) error? {
         0
     }, deadline: to)
     if re != nil {
-        return io.Expired{}
+        return limitErr()
     }
     if err != nil {
         return err
@@ -194,7 +219,7 @@ func openOn(conn int, c cfg, cp internal.hsc.CParams, k func(c Conn)) error? {
 }
 
 // SSLRequest と TLS（既定）→ StartupMessage → SCRAM → ReadyForQuery
-@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, Tls, Auth, Server)
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, TlsNotOffered, UnsupportedAuthMethod, ChannelBindingMissing, ServerSignatureMismatch, ErrorResponse)
 @effects(block, io, panic, nondet)
 func startup(conn int, blk []int, c cfg, cp internal.hsc.CParams) error? {
     mut ep := []byte{}
@@ -202,7 +227,7 @@ func startup(conn int, blk []int, c cfg, cp internal.hsc.CParams) error? {
         internal.sock.Send(conn, internal.pgwire.EncSslRequest())?
         yes, _ := rawPoll(conn)?
         if len(yes) != 1 || yes[0] != 'S' {
-            return Tls{}
+            return TlsNotOffered{}
         }
         ep = handshake(conn, blk, cp)?
     }
@@ -223,22 +248,20 @@ func startup(conn int, blk []int, c cfg, cp internal.hsc.CParams) error? {
         case internal.pgwire.AuthSasl{mechs}: {
             s0, out, e := internal.pgwire.ScramStart(mechs, onTls, ep, c.allowNoBinding, "", c.password, crypto.Rand(18))
             if e != nil {
-                return Auth{}
+                return scramStartErr(e)
             }
             sc = s0
             sendMsg(conn, blk, out)?
         }
         case internal.pgwire.AuthSaslContinue{data}: {
-            out := internal.pgwire.ScramContinue(mut sc, data) catch return Auth{}
+            out := internal.pgwire.ScramContinue(mut sc, data) catch return internal.pgwire.Protocol{}
             sendMsg(conn, blk, out)?
         }
         case internal.pgwire.AuthSaslFinal{data}: {
-            if internal.pgwire.ScramFinal(mut sc, data) != nil {
-                return Auth{}
-            }
+            scramFinal(mut sc, data)?
         }
         case internal.pgwire.AuthOk{}: {}
-        case internal.pgwire.AuthOther{code}: return Auth{}
+        case internal.pgwire.AuthOther{code}: return UnsupportedAuthMethod{code: code}
         case internal.pgwire.ErrorMsg{fields}: {
             // 握手の途中の ErrorResponse は致命（サーバはこの後に閉じる — ReadyForQuery は来ない）
             fail = serverErr(fields)
@@ -258,7 +281,7 @@ func startup(conn int, blk []int, c cfg, cp internal.hsc.CParams) error? {
 // 行を 1 行ずつ k に渡す呼び出し形の生成元: `for r <- pg.Query(c, sql, args: …)? { … }`。本体の `?` / return / break で抜けると、残りの行を読み捨てて
 // 接続を使える状態に戻す（生成元の defer）。sql は const 仮引数。本体の中から同じ Conn を使うと panic(Reentered) — 行を読み切ってから使うか、別の接続で
 @const(sql)
-@errors(Server, Protocol, Closed, BadArg, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, ArgTypeMismatch, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Query(c Conn, sql string, k func(r Row), args ([]Value)?) error? {
     mut q := begin(c, sql, argsOf(args))?
@@ -274,7 +297,7 @@ func Query(c Conn, sql string, k func(r Row), args ([]Value)?) error? {
 
 // 文を 1 つ実行して影響行数（CommandComplete の数 — 行を返す文は返した行の数）を返す。sql は const 仮引数
 @const(sql)
-@errors(Server, Protocol, Closed, BadArg, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, ArgTypeMismatch, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Exec(c Conn, sql string, args ([]Value)?) (int, error?) {
     mut q := begin(c, sql, argsOf(args))?
@@ -290,14 +313,14 @@ func Exec(c Conn, sql string, args ([]Value)?) (int, error?) {
 
 // 複数の文（; 区切り — migration 用・引数なし）を simple query で 1 回に送る。最初の誤りで止まる（サーバの振る舞い）。sql は const 仮引数
 @const(sql)
-@errors(Server, Protocol, Closed, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func Script(c Conn, sql string) error? {
     return plain(c, sql)
 }
 
 // simple query の往復（Script と Tx の制御文 — 文面は呼び手が const 仮引数か std の中で組んだもの）
-@errors(Server, Protocol, Closed, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func plain(c Conn, sql string) error? {
     enter(c)?
@@ -306,7 +329,7 @@ func plain(c Conn, sql string) error? {
     return publicOrServer(c.blk, e)
 }
 
-@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, Server)
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, ErrorResponse)
 @effects(block, io, panic, nondet)
 func scriptOn(c Conn, sql string) error? {
     sendMsg(c.fd, c.blk, internal.pgwire.EncQuery(sql))?
@@ -345,7 +368,7 @@ func enter(c Conn) error? {
 }
 
 // 往復の内側の誤りを公開のラベルに（サーバの ErrorResponse は接続を保ち、他は接続を捨てる）
-@errors(Server, Protocol, Closed, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 func publicOrServer(blk []int, err error?) error? {
     if err == nil {
         return nil
@@ -357,12 +380,27 @@ func publicOrServer(blk []int, err error?) error? {
     return out
 }
 
+// 自分で決めた上限（Policy.timeout・With の空き待ち）で切れた時の誤り: 包む task.Run の期限が過ぎていれば io.Expired（上へ抜ける）、
+// そうでなければ io.Timeout（待ち直す余地がある）
+@errors(io.Timeout, io.Expired)
+func limitErr() error {
+    if sysDeadline() != 0 {
+        return io.Expired{}
+    }
+    return io.Timeout{}
+}
+
+// 今の task の期限（task.Run の deadline: — 子孫の task も継ぐ）が過ぎていれば 1（std/io の sysDeadline と同じ）
+@intrinsic("deadline")
+func sysDeadline() int
+
 // 往復の内側の誤り（nil でない）の公開のラベル（サーバの ErrorResponse・壊れたレスポンス・期限・他は接続の失敗）
-@errors(Server, Protocol, Closed, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 func publicOf(err error) error? {
     return switch err {
-    case Server{code, message, detail, constraint, hint}: Server{code: code, message: message, detail: detail, constraint: constraint, hint: hint}
-    case internal.pgwire.Protocol{}: Protocol{}
+    case ErrorResponse{code, message, detail, constraint, hint}: ErrorResponse{code: code, message: message, detail: detail, constraint: constraint, hint: hint}
+    case internal.pgwire.Protocol{}: ProtocolViolation{}
+    case io.Timeout{}: io.Timeout{}
     case io.Expired{}: io.Expired{}
     default: Closed{}
     }
@@ -371,7 +409,7 @@ func publicOf(err error) error? {
 func isServer(e error?) bool {
     return switch e {
     case nil: false
-    case Server{}: true
+    case ErrorResponse{}: true
     default: false
     }
 }
@@ -392,7 +430,7 @@ func doneCursor() cursor {
 }
 
 // Parse + Describe（キャッシュに無ければ）→ Bind + Execute + Sync を送り、行の受けの状態を返す（失敗なら往復を閉じて誤り）
-@errors(Server, Protocol, Closed, BadArg, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, ArgTypeMismatch, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func begin(c Conn, sql string, args []Value) (cursor, error?) {
     enter(c)?
@@ -407,7 +445,7 @@ func begin(c Conn, sql string, args []Value) (cursor, error?) {
     if bad >= 0 {
         rxClose(c.blk, r)
         clearFlag(c.blk, bBusy)
-        return doneCursor(), BadArg{index: bad, oid: if bad < len(params) { params[bad] } else { 0 }}
+        return doneCursor(), ArgTypeMismatch{index: bad, oid: if bad < len(params) { params[bad] } else { 0 }}
     }
     mut fmts := mut []int{}
     for o <- cols {
@@ -423,7 +461,7 @@ func begin(c Conn, sql string, args []Value) (cursor, error?) {
 }
 
 // 文の引数の型・列の型・Bind が指す文の名前（キャッシュに無ければ Parse + Describe — 入る場所があれば名前つきで覚える・無ければ無名）
-@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, Server)
+@errors(io.Closed, io.Timeout, io.Expired, io.Denied, io.Other, internal.record.Alert, internal.hsc.CertFailed, internal.pgwire.Protocol, ErrorResponse)
 @effects(block, io, panic, nondet)
 func prepare(c Conn, r mut rx, sql string) ([]int, []int, string, error?) {
     hit := cacheFind(c.blk, sql)
@@ -469,7 +507,7 @@ func prepare(c Conn, r mut rx, sql string) ([]int, []int, string, error?) {
 }
 
 // 次の行（行が尽きたら q.more = false — ReadyForQuery まで読み、数とサーバの誤りを q へ）
-@errors(Server, Protocol, Closed, io.Expired)
+@errors(ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 @effects(block, io, panic, nondet)
 func nextRow(c Conn, q mut cursor) (Row, error?) {
     while q.more {
@@ -490,7 +528,7 @@ func nextRow(c Conn, q mut cursor) (Row, error?) {
                     q.more = false
                     setFlag(c.blk, bDead)
                     clearFlag(c.blk, bBusy)
-                    return noRow(), Protocol{}
+                    return noRow(), ProtocolViolation{}
                 }
                 return row, nil
             }
@@ -580,7 +618,7 @@ func isError(m internal.pgwire.Msg) bool {
     }
 }
 
-@errors(Server)
+@errors(ErrorResponse)
 func errorOf(m internal.pgwire.Msg) error? {
     switch m {
     case internal.pgwire.ErrorMsg{fields}: return serverErr(fields)
@@ -642,7 +680,7 @@ func oidsOf(cs []internal.pgwire.Col) []int {
     return freeze(o)
 }
 
-// DataRow の body を行に（どれかの列の形が型に合わなければ Protocol）
+// DataRow の body を行に（どれかの列の形が型に合わなければ ProtocolViolation）
 @errors(internal.pgwire.Protocol)
 func rowOf(body []byte, cols []int, fmts []int) (Row, error?) {
     nc := internal.pgwire.RowLen(body)
@@ -684,7 +722,7 @@ func countOf(tag string) int {
 }
 
 func serverErr(fs []internal.pgwire.Field) error? {
-    return Server{code: internal.pgwire.FieldOf(fs, 'C'), message: internal.pgwire.FieldOf(fs, 'M'), detail: internal.pgwire.FieldOf(fs, 'D'), constraint: internal.pgwire.FieldOf(fs, 'n'), hint: internal.pgwire.FieldOf(fs, 'H')}
+    return ErrorResponse{code: internal.pgwire.FieldOf(fs, 'C'), message: internal.pgwire.FieldOf(fs, 'M'), detail: internal.pgwire.FieldOf(fs, 'D'), constraint: internal.pgwire.FieldOf(fs, 'n'), hint: internal.pgwire.FieldOf(fs, 'H')}
 }
 
 func argsOf(a ([]Value)?) []Value {
@@ -694,22 +732,45 @@ func argsOf(a ([]Value)?) []Value {
     return a
 }
 
+// ScramStart の誤りの公開のラベル（TLS で PLUS が無いのは ChannelBindingMissing・ほかは受けられる方式が無い）
+@errors(ChannelBindingMissing, UnsupportedAuthMethod)
+func scramStartErr(e error) error {
+    return switch e {
+    case internal.pgwire.ChannelBindingMissing{}: ChannelBindingMissing{}
+    default: UnsupportedAuthMethod{code: authSasl}
+    }
+}
+
+// server-final を照合する。サーバの署名の不一致だけを ServerSignatureMismatch にし、ほかの誤り（形の誤り・e=）は規約の違反
+@errors(internal.pgwire.Protocol, ServerSignatureMismatch)
+@effects()
+func scramFinal(sc mut internal.pgwire.Scram, data []byte) error? {
+    return switch internal.pgwire.ScramFinal(mut sc, data) {
+    case nil: nil
+    case internal.pgwire.ServerSignatureMismatch{}: ServerSignatureMismatch{}
+    default: internal.pgwire.Protocol{}
+    }
+}
+
 func noErr() error? {
     return nil
 }
 
 // 内側の誤りを公開のラベルに
-@errors(Dns, Tls, Auth, Server, Protocol, Closed, io.Expired)
+@errors(NoHost, TlsNotOffered, HandshakeFailed, UnsupportedAuthMethod, ChannelBindingMissing, ServerSignatureMismatch, ErrorResponse, ProtocolViolation, Closed, io.Timeout, io.Expired)
 func classify(e error) error? {
     switch e {
-    case net.NoHost{}: return Dns{}
-    case net.NonASCIIHost{}: return Dns{}
-    case internal.record.Alert{}: return Tls{}
-    case internal.hsc.CertFailed{}: return Tls{}
-    case Tls{}: return Tls{}
-    case Auth{}: return Auth{}
-    case Server{code, message, detail, constraint, hint}: return Server{code: code, message: message, detail: detail, constraint: constraint, hint: hint}
-    case internal.pgwire.Protocol{}: return Protocol{}
+    case net.NoHost{}: return NoHost{}
+    case net.NonASCIIHost{}: return NoHost{}
+    case internal.record.Alert{}: return HandshakeFailed{}
+    case internal.hsc.CertFailed{}: return HandshakeFailed{}
+    case TlsNotOffered{}: return TlsNotOffered{}
+    case UnsupportedAuthMethod{code}: return UnsupportedAuthMethod{code: code}
+    case ChannelBindingMissing{}: return ChannelBindingMissing{}
+    case ServerSignatureMismatch{}: return ServerSignatureMismatch{}
+    case ErrorResponse{code, message, detail, constraint, hint}: return ErrorResponse{code: code, message: message, detail: detail, constraint: constraint, hint: hint}
+    case internal.pgwire.Protocol{}: return ProtocolViolation{}
+    case io.Timeout{}: return io.Timeout{}
     case io.Expired{}: return io.Expired{}
     default: return Closed{}
     }

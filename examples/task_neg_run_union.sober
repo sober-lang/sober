@@ -1,0 +1,22 @@
+package main
+
+import "std/task"
+
+// 負例: task.Runの本体の値は、ゼロ値を持つ型に限る。unionはゼロ値を持たない（docs/spec/07-errors E-7）
+
+type Shape union {
+    Dot { n int }
+    Name { s string }
+}
+
+func mkShape(n int) Shape {
+    return if n == 1 { Dot{n: n} } else { Name{s: "x"} }
+}
+
+func main() {
+    y, _ := task.Run((s) => mkShape(1))
+    switch y {
+    case Dot{n}: println("dot ${n}")
+    case Name{s: t}: println("name ${t}")
+    }
+}

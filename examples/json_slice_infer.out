@@ -1,0 +1,10 @@
+[{"id":1,"name":"a","tags":["x"],"note":null},{"id":2,"name":"b","tags":[],"note":"n"}]
+true
+[1,2] [["p"],[]]
+[true,false] [1.5]
+[1,null]
+[]
+[{"ID":1,"name":"a","tags":["x"],"note":null}]
+{"id":2,"name":"b","tags":[],"note":"n"}
+[3]
+[3]

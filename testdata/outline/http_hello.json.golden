@@ -1,7 +1,6 @@
 [
-{"file":"examples/http_hello.sober","package":"main","imports":["std/http/server","std/net"],"decls":[
-  {"kind":"func","name":"hello","sig":"func hello(r http.server.Request) http.server.Response","lines":[6,9],"doc":""},
-  {"kind":"func","name":"serve","sig":"func serve() error?","lines":[11,18],"doc":""},
-  {"kind":"func","name":"main","sig":"func main() int","lines":[20,25],"doc":""}
+{"file":"examples/http_hello.sober","package":"main","imports":["std/http/server"],"decls":[
+  {"kind":"func","name":"hello","sig":"func hello(r http.server.Request) http.server.Response","lines":[5,8],"doc":""},
+  {"kind":"func","name":"main","sig":"func main() int","lines":[10,14],"doc":""}
 ]}
 ]

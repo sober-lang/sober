@@ -1,4 +1,4 @@
-@@full	2121ee1ba824e8cc	6187	116659
+@@full	a80b50fe47410a81	6182	116547
 @globals	193c01c375e0af1f	61	782
 main.main	6c887fb853feed55	109	2131
 main.num	a38fce64017f705e	137	2375
@@ -51,6 +51,6 @@ std/internal/bigint.Sub	93df35cf205b0400	134	2282
 std/internal/bigint.Top	9e9f82c5bffc07d0	58	1015
 std/internal/floatfmt.FormatFixed	8b203ae9f26fe5c0	758	15996
 std/io.ReadStdin	57bdf441eede8fc5	191	3686
-std/io.errOf	0644f184cd99f68d	134	2356
+std/io.errOf	472229dfb8aa47d8	129	2244
 std/math.Bits	3c331ca9cd987c9e	15	220
 std/math.FromBits	626e1de27a92dac2	7	109

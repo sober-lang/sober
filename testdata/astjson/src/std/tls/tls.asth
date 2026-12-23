@@ -1,4 +1,4 @@
-@@full	b38c3227253e9897	20948	639316
+@@full	72c279713d82889f	21604	656607
 @head	4a96f20a79f1afcb	33	2622
 const bBad	43755103cb7c895c	1	46
 const bDead	1c04a0ede4507002	1	45
@@ -24,13 +24,14 @@ const nowPiece	96cdfc9b1ac653f7	5	200
 const sinkCap	37526784d75f1a4c	1	51
 const waitStack	73e767b0ffb922dd	1	52
 const workW	08a6359193a09c97	3	112
-func Alpn	0d6e62f4f7003392	15	787
-func DangerouslyAllowTls12	c99468499b9ef920	13	697
+func Alpn	982ef9817ee46bad	16	879
+func DangerouslyAllowTls12	3d4044c6f5dbadf2	14	789
 func Load	39aa525f4256d575	30	1126
-func Parse	34882a20ba6915b5	111	4177
-func ParseRoots	39b75440f89ff097	32	1396
+func Parse	0c82c90be38e69f3	111	4265
+func ParseRoots	ccc8c36d6914bdc9	69	2746
 func Protocol	06eba80ba229d08a	38	1324
-func Serve	1d5d9ad1c19c4258	117	4100
+func Serve	9ab9097ec32e06ba	54	2092
+func ServeOn	e5fd31dce00cefbb	117	4235
 func alertOf	853ba96db1899cb0	15	693
 func bview	77f5f56ac0ea9de1	18	759
 func carry	e628131bfc409fa9	27	1112
@@ -41,20 +42,20 @@ func closeRecord	f562898e706087b3	48	1657
 func codeNet	ff891d2e5b326cef	51	1755
 func die	37005f4d43793d0d	74	2553
 func dieNet	167f24439addd455	21	783
-func emptyConfig	933b25828dd78166	19	921
+func emptyConfig	4fc924999bee1266	13	724
 func flags	c1028bf170a3181b	10	417
 func flushMode	6c17a29b257b836f	40	1394
 func flushNet	ca6a9218dc0308d3	10	488
 func frameLen	68047a478ad8c69e	100	3315
-func handshake	8894ea9ee4b18820	227	7858
+func handshake	1553c80f9b4c1c1a	235	8082
 func hbufOf	036fc11640ca1ab5	47	1655
 func headCopy	b8da242cc753a760	29	1097
 func hsInit	543cceea00fc243d	14	650
 func hsRecv	de28c18c3f1ab578	13	550
-func hsStep	125ec5c230efd111	43	1635
+func hsStep	da1d937e409dcf2a	52	1902
 func imin	d0874cd7d69e38dc	13	508
 func newBlk	2500595c8ad2de51	139	4551
-func open	a258e64e57c674d4	57	1839
+func open	a5757981bc859cce	65	2063
 func openConn	a009434e4d8b246b	52	1725
 func pendAt	7f78e2cf0bee58b6	49	1628
 func pendCopy	682fe99674ada839	48	1650
@@ -77,12 +78,15 @@ func view	4febfd65726e8b8c	16	698
 func waitUnits	57f778733d803836	28	936
 func workNew	7c728b1865999dad	34	1189
 func writeBytes	245bdcc09402ad09	72	2431
-func writeDir	7f9973afcd2abb42	111	3703
-type BadRoots	263eb067b088ae0a	1	69
+func writeDir	047e7b7f451c86d3	97	3241
 type Closed	08fa488287b6b357	1	67
-type Config	309c4c9656e7510e	10	481
+type Config	7e5c312ec3eff6b2	12	556
 type HandshakeFailed	61c626304d82daaf	2	125
+type MalformedCertificate	6e8e564631b6f939	2	130
+type MissingCertificate	b3ad0787ea65fdcc	1	79
+type MissingKey	0c4a171d5e959d53	1	71
 type Overflow	abee46faaf4ef44e	1	69
 type Roots	abcdf05548af3039	4	222
+type configSeal	9e3ea9850ca49359	1	72
 type rootsSeal	b45fef7419d28e6b	1	71
 type serveCtx	d4fde6c6cce024e3	6	298

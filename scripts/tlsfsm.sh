@@ -20,7 +20,7 @@ source scripts/gatelib.sh
 # sober-gen: gatesの下（GATES_LEANTOOLS=1）は共有のビルドのステージがビルドした — ここでビルドすると、並走するextractの lake build と競合してETXTBSYになる。
 # 単発の実行ではビルドする（Leanのソースが変わった後に古い道具で照合しない）
 if [ "${GATES_LEANTOOLS:-}" != 1 ]; then
-    (cd lean && lake build sober-gen > "$W/lake.log" 2>&1) || { cat "$W/lake.log"; echo "FAIL: lake build sober-gen"; exit 1; }
+    scripts/leanbin.sh > "$W/lake.log" 2>&1 || { cat "$W/lake.log"; echo "FAIL: scripts/leanbin.sh"; exit 1; }
 fi
 lean/.lake/build/bin/sober-gen --tlsfsm > "$W/lean.txt" || { echo "FAIL: sober-gen --tlsfsm"; exit 1; }
 if [ "${1:-}" = "--regen" ]; then cp "$W/lean.txt" "$G"; echo "tlsfsm: regenerated $G ($(wc -l < "$G") rows)"; exit 0; fi

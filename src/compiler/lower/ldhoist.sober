@@ -9,7 +9,7 @@ package lower
 //   ② mut仮引数のセルはmutの場所（mutローカルかそのフィールド）でsliceのデータの中に無い・同じ呼び出しのmut実引数は排他（diag.MutAlias）
 //   ③ スロット・大域（rt.meta 等）・確保する rt の結果は P のセルと重ならない
 // ループの中で許す呼び出しは書く先が P のセルに無い rt だけ（rt.panic / panic_mem — 戻らない・matchlen / str_eq / jclean — 読むだけ・
-// 反復の軽いenter・region_alloc / alloc8 / slice_grow / grow8 — 書くのは新しい列とrtの表）で、実引数にPのチェーンの値を渡さないもの。
+// jcopy — 書くのは列のデータ〔②〕・反復の軽いenter・region_alloc / alloc8 / slice_grow / grow8 — 書くのは新しい列とrtの表）で、実引数にPのチェーンの値を渡さないもの。
 // 諦める形: ほかの呼び出し・間接呼び出し・syscall・原子・罠・taskのop・relocateの根がPのチェーン・番地の根が分からない書き。
 // 前置きの読みはループが1周もしなくても安全（Pは仮引数 — 常に読める・ワードはループの中の読みと同じ型のフィールド）
 // 資格: 狭いワードのop（pool.Scratchの表のインターフェース）を含むループの関数だけ（rlim.soberのlbScanのフラグ2 — 走査はrlimと1周に相乗り）。
@@ -133,7 +133,7 @@ func lhMut(st mut St, f FnRef, np int, v int) bool {
 
 // 呼び出しの先 g がループの中で許す rt か（ファイルの冒頭の表）
 func lhCallOk(st mut St, g FnRef) bool {
-    return g == st.rtPanic || g == st.rtPanicMem || g == st.rtMatchLen || g == st.rtStreq || g == st.rtJClean || g == st.rtRenterL || g == st.rtRenterLL ||
+    return g == st.rtPanic || g == st.rtPanicMem || g == st.rtMatchLen || g == st.rtStreq || g == st.rtJClean || g == st.rtJCopy || g == st.rtRenterL || g == st.rtRenterLL ||
         g == st.rtGrow || g == st.rtGrow8 || g == st.rtRalloc || g == st.rtAlloc8
 }
 

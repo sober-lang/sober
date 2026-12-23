@@ -3,25 +3,89 @@ package analyzer
 // 値の流れのエンジンの核（language.md 12 節「2 つのエンジン」の値の流れ）: 格子の値 LSet と、名前空間ごとの解き手 Eng
 // （スロット・読み手・作業の列・局所の名前の表）。今の名前空間は error のラベル（az.er — errors.sober が転送関数）と秘密の値（secret.sober）の 2 つ。
 // 転送関数（式ごとに集合を作る規則・源・包み替え・`?`・スロットの母集団・関数値の呼び出し・消費者の記録）は名前空間の側に置く。
-// LSet = ラベルの2ワードの集合: ラベル0〜63 = loのビット・64〜125 = hiのビット0〜61・hiのビット62 = TOP（不明）・63 = 擬ラベルFLOW
+// LSet = ラベルの4ワードの集合: ラベル0〜63 = loのビット・64〜125 = hiのビット0〜61・hiのビット62 = TOP（不明）・63 = 擬ラベルFLOW・
+// 126〜189 = m1のビット・190〜253 = m2のビット。秘密の値の名前空間はloとhiだけを使う（m1・m2はいつも0）
 
 import "desugar"
 import "std/iter"
+import "std/os"
 import "std/table"
 
+// 集合 = 共有の表（LsTab）の番号。中身は表にある
 type LSet struct {
-    lo int
-    hi int
+    id int
 }
 
-// 1 つの名前空間の解き手（スロット s の集合 = sets の [2s, 2s+1]・局所 [名前, lo, hi]… の envN 個が有効）
+// 集合の共有の表（1回の解析ごとに1つ — Az.lt）: 中身（今は4語 lo・hi・m1・m2）を語の列に置き、同じ中身には同じ番号を付ける。
+// 番号は登録の順に付き、値に意味は無い — 比べ（同じ表の中）と中身を引く事にだけ使う。並べる・印字する・束に書く所は中身を使う
+type LsTab struct {
+    w table.Table[int]     // 中身（LS_CW 語ずつ — 番号 i の中身は i * LS_CW から）
+    next table.Table[int]  // 同じバケツの次の番号（-1 = 無し）
+    head table.Table[int]  // 中身のハッシュのバケツ → 最初の番号（-1 = 無し・LS_NB 個）
+    mhead table.Table[int] // 演算のメモのバケツ → 最初の項（-1 = 無し・LS_NB 個）
+    mnext table.Table[int] // メモの項の次
+    mka table.Table[int]   // メモの項の鍵: 左の番号
+    mkb table.Table[int]   // メモの項の鍵: 右の番号 << 2 | 演算
+    mval table.Table[int]  // メモの項の結果の番号
+    cut bool               // 検査用のミュータント（局所の値の伝わりを、決まった回数で黙って打ち切る）
+}
+
+// バケツの数（2の冪）
+const LS_NB = 16384
+const LS_MUL = 6364136223846793005 // 奇数の乗数（lsHash）
+
+// 中身の語の数
+const LS_CW = 4
+
+// 空の表を整える（Az を作った直後に1回）。0 = 空・1 = TOP・2 = FLOW を先に登録する
+func lsTabInit(t mut LsTab) {
+    v, err := os.Getenv("SOBER_FLOWCUT_MUT")
+    t.cut = err == nil && v != nil && v == "1"
+    for i <- iter.Range(0, LS_NB) {
+        table.Push(mut t.head, -1)
+        table.Push(mut t.mhead, -1)
+    }
+    _ = lsIntern(mut t, 0, 0, 0, 0)
+    _ = lsIntern(mut t, 0, TOPH, 0, 0)
+    _ = lsIntern(mut t, 0, TOPH << 1, 0, 0)
+}
+
+// 掛け算は上のビットへしか混ざらないので、バケツは積の上位から取る。下位から取ると、15ビット目以上だけが違う集合（1つのラベル・
+// 1つの仮引数の集合の大半）が同じバケツに集まる
+func lsHash(lo int, hi int, m1 int, m2 int) int {
+    a := (lo * LS_MUL ^ hi) * LS_MUL
+    b := ((a ^ a >> 32 ^ m1) * LS_MUL ^ m2) * LS_MUL
+    return (b ^ b >> 32) >> 16 & (LS_NB - 1)
+}
+
+func lsIntern(t mut LsTab, lo int, hi int, m1 int, m2 int) int {
+    h := lsHash(lo, hi, m1, m2)
+    mut i := table.Get(mut t.head, h)
+    while i >= 0 {
+        b := i * LS_CW
+        if table.Get(mut t.w, b) == lo && table.Get(mut t.w, b + 1) == hi && table.Get(mut t.w, b + 2) == m1 && table.Get(mut t.w, b + 3) == m2 {
+            return i
+        }
+        i = table.Get(mut t.next, i)
+    }
+    id := table.Len(mut t.next)
+    table.Push(mut t.w, lo)
+    table.Push(mut t.w, hi)
+    table.Push(mut t.w, m1)
+    table.Push(mut t.w, m2)
+    table.Push(mut t.next, table.Get(mut t.head, h))
+    table.Set(mut t.head, h, id)
+    return id
+}
+
+// 1 つの名前空間の解き手（スロット s の集合 = sets の4ワード〔4sから〕・局所 [名前, lo, hi, m1, m2]… の envN 個が有効）
 type Eng struct {
-    sets table.Table[int]    // スロットの集合（2ワードずつ）
+    sets table.Table[int]    // スロットの集合（4ワードずつ）
     rhead table.Table[int]   // スロットの読み手のチェーンの頭（-1 = 無し）
     rnode table.Table[int]   // 読み手のチェーンの項 [関数, 次]
     work table.Table[int]    // 作業の列
     inq table.Table[int]     // 関数が作業の列にいるか
-    env table.Table[int]     // 今の関数の局所 [名前, lo, hi]…
+    env table.Table[int]     // 今の関数の局所 [名前, lo, hi, m1, m2]…
     envN int
     envChanged bool
     // 宣言ごとの局所（envDeclare）: envKey = 項目ごとの宣言の鍵（-1 = 名前ごとの項目）・envCur = [名前, 項目]… の envCurN 組（名前ごとの今の項目）
@@ -35,86 +99,177 @@ type Eng struct {
     llDepth int
 }
 
-const NBITS = 126                 // これ以上のタグのラベルはTOPに倒す（2ワードの集合）
+const NBITS = desugar.PmBits      // 集合で表せるラベルの数（番号がこれ以上のラベルはTOP。越えたプログラムはMErrLimitで断る）
 const PBITS = 62                  // 仮引数の集合（Flow・Cand — 1ワードのビットj = 仮引数j）の上限
 const TOPH = 4611686018427387904  // hi の 1 << 62
 
 // ── 集合 ──
 
 func lsNone() LSet {
-    return LSet{lo: 0, hi: 0}
+    return LSet{id: 0}
 }
 
 func lsTop() LSet {
-    return LSet{lo: 0, hi: TOPH}
+    return LSet{id: 1}
 }
 
-// 擬ラベル FLOW（hi の 1 << 63 — 符号のビット。const にすると .sobi が `-9223372036854775808` と印字して読み戻せない）
+// 擬ラベル FLOW
 func lsFlow() LSet {
-    return LSet{lo: 0, hi: TOPH << 1}
+    return LSet{id: 2}
+}
+
+// 集合の語（ほかのファイルは語を直に読まず、この関数を通す）
+func lsLo(az mut Az, m LSet) int {
+    return table.Get(mut az.lt.w, m.id * LS_CW)
+}
+
+func lsHi(az mut Az, m LSet) int {
+    return table.Get(mut az.lt.w, m.id * LS_CW + 1)
+}
+
+func lsM1(az mut Az, m LSet) int {
+    return table.Get(mut az.lt.w, m.id * LS_CW + 2)
+}
+
+func lsM2(az mut Az, m LSet) int {
+    return table.Get(mut az.lt.w, m.id * LS_CW + 3)
+}
+
+// 語から作る集合
+func lsMk(az mut Az, lo int, hi int, m1 int, m2 int) LSet {
+    return LSet{id: lsIntern(mut az.lt, lo, hi, m1, m2)}
 }
 
 // ラベル L の集合
-func lsBit(L int) LSet {
-    return if L >= 0 && L < 64 { LSet{lo: 1 << L, hi: 0} } else if L >= 64 && L < NBITS { LSet{lo: 0, hi: 1 << (L - 64)} } else { lsTop() }
+func lsBit(az mut Az, L int) LSet {
+    if L < 0 || L >= NBITS {
+        return lsTop()
+    }
+    return if L < 64 { lsMk(mut az, 1 << L, 0, 0, 0) } else if L < 126 { lsMk(mut az, 0, 1 << (L - 64), 0, 0) } else if L < 190 { lsMk(mut az, 0, 0, 1 << (L - 126), 0) } else { lsMk(mut az, 0, 0, 0, 1 << (L - 190)) }
 }
 
 // ラベル L を含むか
-func lsHas(m LSet, L int) bool {
-    return if L >= 0 && L < 64 { (m.lo & (1 << L)) != 0 } else if L >= 64 && L < NBITS { (m.hi & (1 << (L - 64))) != 0 } else { false }
+func lsHas(az mut Az, m LSet, L int) bool {
+    return desugar.PmHasLabel(lsLo(mut az, m), lsHi(mut az, m), lsM1(mut az, m), lsM2(mut az, m), L)
 }
 
-func lsOr(a LSet, b LSet) LSet {
-    return LSet{lo: a.lo | b.lo, hi: a.hi | b.hi}
+// 2つの集合の演算（op: 0 = 和・1 = 積・2 = 差）。結果はメモに置く
+func lsOp(az mut Az, a LSet, b LSet, op int) LSet {
+    kb := b.id << 2 | op
+    hb := (a.id * 31 + kb) * 31 & (LS_NB - 1)
+    mut j := table.Get(mut az.lt.mhead, hb)
+    while j >= 0 {
+        if table.Get(mut az.lt.mka, j) == a.id && table.Get(mut az.lt.mkb, j) == kb {
+            return LSet{id: table.Get(mut az.lt.mval, j)}
+        }
+        j = table.Get(mut az.lt.mnext, j)
+    }
+    al := lsLo(mut az, a)
+    ah := lsHi(mut az, a)
+    a1 := lsM1(mut az, a)
+    a2 := lsM2(mut az, a)
+    bl := lsLo(mut az, b)
+    bh := lsHi(mut az, b)
+    b1 := lsM1(mut az, b)
+    b2 := lsM2(mut az, b)
+    v := if op == 0 { lsMk(mut az, al | bl, ah | bh, a1 | b1, a2 | b2) } else if op == 1 { lsMk(mut az, al & bl, ah & bh, a1 & b1, a2 & b2) } else { lsMk(mut az, al & ^bl, ah & ^bh, a1 & ^b1, a2 & ^b2) }
+    table.Push(mut az.lt.mnext, table.Get(mut az.lt.mhead, hb))
+    table.Set(mut az.lt.mhead, hb, table.Len(mut az.lt.mka))
+    table.Push(mut az.lt.mka, a.id)
+    table.Push(mut az.lt.mkb, kb)
+    table.Push(mut az.lt.mval, v.id)
+    return v
 }
 
-func lsAnd(a LSet, b LSet) LSet {
-    return LSet{lo: a.lo & b.lo, hi: a.hi & b.hi}
+func lsOr(az mut Az, a LSet, b LSet) LSet {
+    return lsOp(mut az, a, b, 0)
+}
+
+func lsAnd(az mut Az, a LSet, b LSet) LSet {
+    return lsOp(mut az, a, b, 1)
 }
 
 // a から b を除いた集合
-func lsMinus(a LSet, b LSet) LSet {
-    return LSet{lo: a.lo & ^b.lo, hi: a.hi & ^b.hi}
+func lsMinus(az mut Az, a LSet, b LSet) LSet {
+    return lsOp(mut az, a, b, 2)
 }
 
+// 同じ表の中で、同じ中身には同じ番号が付く
 func lsEq(a LSet, b LSet) bool {
-    return a.lo == b.lo && a.hi == b.hi
+    return a.id == b.id
 }
 
 func lsEmpty(m LSet) bool {
-    return m.lo == 0 && m.hi == 0
+    return m.id == 0
 }
 
 // a ⊆ b
-func lsSub(a LSet, b LSet) bool {
-    return (a.lo | b.lo) == b.lo && (a.hi | b.hi) == b.hi
+func lsSub(az mut Az, a LSet, b LSet) bool {
+    return lsEq(lsOr(mut az, a, b), b)
 }
 
-func lsIsTop(m LSet) bool {
-    return (m.hi & TOPH) != 0
+func lsIsTop(az mut Az, m LSet) bool {
+    return (lsHi(mut az, m) & TOPH) != 0
 }
 
-func lsIsFlow(m LSet) bool {
-    return (m.hi & (TOPH << 1)) != 0
+func lsIsFlow(az mut Az, m LSet) bool {
+    return (lsHi(mut az, m) & (TOPH << 1)) != 0
 }
 
 // FLOW を除いた集合
-func lsNoFlow(m LSet) LSet {
-    return LSet{lo: m.lo, hi: m.hi & ^(TOPH << 1)}
+func lsNoFlow(az mut Az, m LSet) LSet {
+    return lsMk(mut az, lsLo(mut az, m), lsHi(mut az, m) & ^(TOPH << 1), lsM1(mut az, m), lsM2(mut az, m))
+}
+
+// 集合を表に置くときのワードの数（lo・hi・m1・m2の順）と、局所の項目の幅
+const LS_W = 4
+const ENV_W = 5
+
+// 表に置く時は番号を先頭の語に置く（幅の4語は今のまま — 幅を詰めるのは後の枝）
+func lsPush(t mut table.Table[int], v LSet) {
+    table.Push(mut t, v.id)
+    table.Push(mut t, 0)
+    table.Push(mut t, 0)
+    table.Push(mut t, 0)
+}
+
+func lsLoad(t mut table.Table[int], at int) LSet {
+    return LSet{id: table.Get(mut t, at)}
+}
+
+func lsStore(t mut table.Table[int], at int, v LSet) {
+    table.Set(mut t, at, v.id)
+}
+
+// 関数の本体を歩く回数が上限を越えた（集合は合併でしか変わらないので起きない — コンパイラの不具合）
+type NoFixpoint panic {
+    what string
+    rounds int
+}
+
+// 本体をもう1回歩いてよいか（n = 歩き終えた回数・items = 局所の表の項目の数）。もう1回歩くのは、前の回に項目が増えたか、項目の集合が広がったときだけで、
+// 1つの項目の集合が広がるのはラベルと印の数（NBITS + 2）まで。だから回数は 1 + items × (NBITS + 3) を越えない。黙って止めると、届く値を見落とす
+func lsRound(az mut Az, n int, items int) bool {
+    if az.lt.cut {
+        return n < 16
+    }
+    if n > 1 + items * (NBITS + 3) {
+        panic(NoFixpoint{what: "compiler bug: the analysis of a function body does not settle", rounds: n})
+    }
+    return true
 }
 
 // ── スロット ──
 
 func newSlot(az mut Az, v LSet) int {
-    table.Push(mut az.er.sets, v.lo)
-    table.Push(mut az.er.sets, v.hi)
+    lsPush(mut az.er.sets, v)
     table.Push(mut az.er.rhead, -1)
     return table.Len(mut az.er.rhead) - 1
 }
 
 // スロット s の集合（読み手に登録しない — 照合と印字）
 func slotGet(az mut Az, s int) LSet {
-    return LSet{lo: table.Get(mut az.er.sets, s * 2), hi: table.Get(mut az.er.sets, s * 2 + 1)}
+    return lsLoad(mut az.er.sets, s * LS_W)
 }
 
 // スロット s の集合（今歩いている関数を読み手に登録する）
@@ -141,14 +296,13 @@ func addSlot(az mut Az, s int, m LSet) {
         return
     }
     // FLOWを持てるのは今の関数の戻りだけ（他の格納場所では呼び出し点ごとの集合を言えない — TOP）
-    n := if lsIsFlow(m) && s != az.cur { lsOr(lsNoFlow(m), lsTop()) } else { m }
+    n := if lsIsFlow(mut az, m) && s != az.cur { lsOr(mut az, lsNoFlow(mut az, m), lsTop()) } else { m }
     o := slotGet(mut az, s)
-    if lsSub(n, o) {
+    if lsSub(mut az, n, o) {
         return
     }
-    u := lsOr(o, n)
-    table.Set(mut az.er.sets, s * 2, u.lo)
-    table.Set(mut az.er.sets, s * 2 + 1, u.hi)
+    u := lsOr(mut az, o, n)
+    lsStore(mut az.er.sets, s * LS_W, u)
     mut r := table.Get(mut az.er.rhead, s)
     while r != -1 {
         enqueue(mut az, table.Get(mut az.er.rnode, r))
@@ -181,14 +335,12 @@ func envDeclare(az mut Az, name desugar.StrRef, key int, m LSet) {
     if i == -1 {
         i = az.er.envN
         envKeyPut(mut az, key)
-        if i * 3 < table.Len(mut az.er.env) {
-            table.Set(mut az.er.env, i * 3, int(name))
-            table.Set(mut az.er.env, i * 3 + 1, lsNone().lo)
-            table.Set(mut az.er.env, i * 3 + 2, lsNone().hi)
+        if i * ENV_W < table.Len(mut az.er.env) {
+            table.Set(mut az.er.env, i * ENV_W, int(name))
+            lsStore(mut az.er.env, i * ENV_W + 1, lsNone())
         } else {
             table.Push(mut az.er.env, int(name))
-            table.Push(mut az.er.env, lsNone().lo)
-            table.Push(mut az.er.env, lsNone().hi)
+            lsPush(mut az.er.env, lsNone())
         }
         az.er.envN += 1
     }
@@ -205,10 +357,9 @@ func envDeclare(az mut Az, name desugar.StrRef, key int, m LSet) {
         az.er.envCurN += 1
     }
     o := envGet(mut az, i)
-    if !lsSub(m, o) {
-        u := lsOr(o, m)
-        table.Set(mut az.er.env, i * 3 + 1, u.lo)
-        table.Set(mut az.er.env, i * 3 + 2, u.hi)
+    if !lsSub(mut az, m, o) {
+        u := lsOr(mut az, o, m)
+        lsStore(mut az.er.env, i * ENV_W + 1, u)
         az.er.envChanged = true
     }
 }
@@ -241,7 +392,7 @@ func envFind(az mut Az, name desugar.StrRef) int {
         return table.Get(mut az.er.envCur, c * 2 + 1)
     }
     for i <- iter.Range(0, az.er.envN) {
-        if desugar.StrEq(mut az.d, desugar.StrRef(table.Get(mut az.er.env, i * 3)), name) {
+        if desugar.StrEq(mut az.d, desugar.StrRef(table.Get(mut az.er.env, i * ENV_W)), name) {
             return i
         }
     }
@@ -249,7 +400,7 @@ func envFind(az mut Az, name desugar.StrRef) int {
 }
 
 func envGet(az mut Az, i int) LSet {
-    return LSet{lo: table.Get(mut az.er.env, i * 3 + 1), hi: table.Get(mut az.er.env, i * 3 + 2)}
+    return lsLoad(mut az.er.env, i * ENV_W + 1)
 }
 
 func envAdd(az mut Az, name desugar.StrRef, m LSet) {
@@ -259,14 +410,12 @@ func envAdd(az mut Az, name desugar.StrRef, m LSet) {
     i := envFind(mut az, name)
     if i == -1 {
         envKeyPut(mut az, -1)
-        if az.er.envN * 3 < table.Len(mut az.er.env) {
-            table.Set(mut az.er.env, az.er.envN * 3, int(name))
-            table.Set(mut az.er.env, az.er.envN * 3 + 1, m.lo)
-            table.Set(mut az.er.env, az.er.envN * 3 + 2, m.hi)
+        if az.er.envN * ENV_W < table.Len(mut az.er.env) {
+            table.Set(mut az.er.env, az.er.envN * ENV_W, int(name))
+            lsStore(mut az.er.env, az.er.envN * ENV_W + 1, m)
         } else {
             table.Push(mut az.er.env, int(name))
-            table.Push(mut az.er.env, m.lo)
-            table.Push(mut az.er.env, m.hi)
+            lsPush(mut az.er.env, m)
         }
         az.er.envN += 1
         if !lsEmpty(m) {
@@ -275,10 +424,9 @@ func envAdd(az mut Az, name desugar.StrRef, m LSet) {
         return
     }
     o := envGet(mut az, i)
-    if !lsSub(m, o) {
-        u := lsOr(o, m)
-        table.Set(mut az.er.env, i * 3 + 1, u.lo)
-        table.Set(mut az.er.env, i * 3 + 2, u.hi)
+    if !lsSub(mut az, m, o) {
+        u := lsOr(mut az, o, m)
+        lsStore(mut az.er.env, i * ENV_W + 1, u)
         az.er.envChanged = true
     }
 }

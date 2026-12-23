@@ -1,0 +1,14 @@
+package main
+
+import "std/utf8"
+
+// 負例: 総称の関数の本体でも、`error?` と並べて受けた型パラメータの値は `T?` なので、Tとしては返せない（docs/spec/07-errors E-3）
+
+func first[T](f func() (T, error?)) T {
+    v, _ := f()
+    return v
+}
+
+func main() {
+    println(len(utf8.Bytes(first(() => utf8.Check([]byte{255})))))
+}

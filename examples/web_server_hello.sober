@@ -1,7 +1,7 @@
 package main
 
 // Web サーバのガイド 1 節: net.Serve が接続 1 本 = task 1 本で受け、http.server.ServeConn がその接続のリクエストを順に route へ渡す。
-// 客（http.client.Request）は同じプロセスの task。Serve は包む scope の期限で accept を止め、走っている接続の決着を待ってから返す
+// クライアント（http.client.Request）は同じプロセスの task。Serve は包む scope の期限で accept を止め、走っている接続の決着を待ってから返す
 
 import "std/http/client"
 import "std/http/server"
@@ -19,8 +19,8 @@ func route(r http.server.Request) http.server.Response {
 }
 
 // 接続 1 本の handler（net.Serve がこれを接続ごとの task で走らせる）
-func app(c net.Conn) error? {
-    return http.server.ServeConn(c, route)
+func app(c net.Conn, t http.server.Table) error? {
+    return http.server.ServeConn(c, t)
 }
 
 func get(base string, path string) string {
@@ -41,8 +41,9 @@ func main() {
         base := "http://127.0.0.1:${net.Port(l)}"
         got, _ := task.Run((s) => {
             h := task.Spawn(s, () => visit(base))
+            t := http.server.NewTable(handler: route)
             // この例では 2 秒で受けを止める（本番の Serve は期限で包まない — 止めるのは SIGTERM）
-            _, _ = task.Run((s2) => net.Serve(l, app), deadline: 2000 * task.MS)
+            _, _ = task.Run((s2) => net.Serve(l, (c) => app(c, t)), deadline: 2000 * task.MS)
             task.Join(h)
         })
         for line <- got {

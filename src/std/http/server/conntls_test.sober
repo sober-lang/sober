@@ -10,23 +10,22 @@ import "std/task"
 import "std/tls"
 
 func ctBoth(c net.Conn) error? {
-    return ServeConn(c, h2lRoute, headWait: 5000 * task.MS, proto: Both)
+    return ServeConn(c, NewTable(handler: h2lRoute), headWait: 5000 * task.MS, proto: Both)
 }
 
 func ctH2(c net.Conn) error? {
-    return ServeConn(c, h2lRoute, headWait: 5000 * task.MS, proto: H2)
+    return ServeConn(c, NewTable(handler: h2lRoute), headWait: 5000 * task.MS, proto: H2)
 }
 
 func ctH1(c net.Conn) error? {
-    return ServeConn(c, h2lRoute, headWait: 5000 * task.MS)
+    return ServeConn(c, NewTable(handler: h2lRoute), headWait: 5000 * task.MS)
 }
 
 // tls.Serveの上にServeConnを立て、相手の役peerが終わったら畳む。mode = 1 Both・2 H2・3 H1。alpn = サーバーが申し出るALPN（空なら申し出ない）。
 // big = 接続の予算を大きく宣言する（1 MiBの本文のため）。ほかは既定の予算（64 KiB） — routeの結果を余分にコピーすると、40000 Bの本文の往復で予算を越える
 func ctServe(mode int, alpn []string, peer func(port int) int, big bool?) int {
     port := h2lPort() catch 0
-    cfg0, ce := tls.Parse(h2lFile("testdata/crypto/httparena-server.crt"), h2lFile("testdata/crypto/httparena-server.key"))
-    assert(ce == nil)
+    cfg0 := tls.Parse(h2lFile("testdata/crypto/httparena-server.crt"), h2lFile("testdata/crypto/httparena-server.key")) catch panic(InvariantBroken{})
     cfg := if len(alpn) > 0 { tls.Alpn(cfg0, alpn) } else { cfg0 }
     v, e := task.Run((s task.Scope) => {
         d := task.NewDomain(s, h2lGot{v: 0 - 1})

@@ -30,6 +30,12 @@ ratchet_cmp() {
     RATCHET_LIM=$(awk -v k="$it" -v c="$c" '$1 !~ /^#/ && $1 == k && $2 == c { print $3; exit }' "$GATELIB_ROOT/$f")
     [ -n "${GATE_MEAS:-}" ] && echo "$f $it $c $v" >> "$GATE_MEAS"
     [ -n "$RATCHET_LIM" ] || return 2
+    # 3 = 実測が線の半分より小さい・線が 2 を越える行だけ（0〜2 の数えの行は半分の比べに意味が無い）（線が古いだけでなく、測る物を取り違えた見込み — 12-21 の golden/astjson maxfile は表のファイルを測り、線が1か月何も守っていなかった）。
+    # 赤の文はここで出す。呼び手は赤として数える
+    if awk -v a="$v" -v b="$RATCHET_LIM" 'BEGIN { exit !(b + 0 > 2 && a * 2 < b + 0) }'; then
+        echo "FAIL: ratchet — $f $it $c = $v は線 $RATCHET_LIM の半分より小さい（測る物を取り違えていないか。線が古いだけなら scripts/ratchet.ts retake --tighten）"
+        return 3
+    fi
     awk -v a="$v" -v b="$RATCHET_LIM" 'BEGIN { exit !(a > b) }' && return 1
     return 0
 }
@@ -93,6 +99,25 @@ need_nofile() { # $1 = ゲート名・$2 = 要る数
     fi
     cant "$1" nofile "the gate (RLIMIT_NOFILE soft=$cur hard=$hard < $2)" && return 1
     return 2
+}
+
+# 木の鍵（gates.sh の始め）: $1 = 鍵のディレクトリ・$2 = 持ち主の行に書く引数。取れれば0。生きている gates.sh が持っていれば、理由を出して2。
+# 持ち主が死んでいる（pid が無いか gates.sh でない）鍵は取り直す。鍵を外すのは呼び手（gates.sh の EXIT の trap）
+tree_lock() {
+    local d=$1 owner opid
+    if ! mkdir "$d" 2> /dev/null; then
+        owner=$(cat "$d/owner" 2> /dev/null)
+        opid=${owner%% *}
+        if [ -n "$opid" ] && [ -d "/proc/$opid" ] && grep -qa 'gates\.sh' "/proc/$opid/cmdline" 2> /dev/null; then
+            echo "gates: 止めた — この木で別の gates.sh が走っている（pid・始めた時刻・引数: $owner）"
+            echo "  理由: ログ（scripts/.gatecache/logs）と記録の印と道具の置き場を木の中で共有するので、並べると後から始めた実行が先の実行のログを消し、先の実行のゲートが理由の行なしで落ちる"
+            echo "  次にすること: 先の実行が終わってから回すか、別の作業木で回す"
+            return 2
+        fi
+        rm -rf "$d"
+        mkdir "$d" || { echo "gates: 止めた — 木の鍵（$d）を取れない"; return 2; }
+    fi
+    echo "$$ $(date +%H:%M:%S) $2" > "$d/owner"
 }
 
 gate_env() {
@@ -222,10 +247,38 @@ lean_big() { # $1 = 入力ファイル。LEAN_BIG を超えれば 0
     [ "$(stat -c %s "$1")" -gt "${LEAN_BIG:-67108864}" ]
 }
 
+# 所要の記録と比べられない回の印: ゲートがログに「cost-note: <理由>」の行を出すと、gates.sh はその回の命令数を記録と比べず、記録も上書きしない
+# （覚えが外れて仕事が増えた回の値を記録にすると、次の回の増えが隠れる）。値 = 理由（行が無ければ空）
+cost_note() { # $1 = ゲートのログ
+    sed -n '/^cost-note: /{s///p;q}' "$1" 2> /dev/null
+}
+
+# 所要の警告が比べる値: ゲートの命令数の履歴（カンマ区切り・新しい物が後ろ）の、2番目に大きい値（1つならその値・空なら空）。
+# 最後の値と比べると、待ちの空回りで2つの大きさを行き来するゲート（h2spec・stopcheck）が、小さい回の次に必ず鳴る。最大でなく2番目なのは、1回だけの増えが次からの増えを隠さないため
+inst_ref() { # $1 = 履歴
+    tr ',' '\n' <<< "$1" | grep -E '^[0-9]+$' | sort -rn | head -2 | tail -1
+}
+
 lean_batch() { # $1 = 入力ファイルの一覧（1行1パス）、$2 = 出力の格納場所。各入力の判定を $2/<lean_key>.outへ（1件ずつのstdoutと同じ形）。
     # LEAN_MODE（既定 --batch）でバッチのモードを替える（--shape-batch = 形の検査）
     local list=$1 out=$2 k=${JOBS:-1} c f chk=${SOBER_CHECK:-$GATELIB_ROOT/lean/.lake/build/bin/sober-check}
     mkdir -p "$out/.chunk"
+    # 判定の覚え（LEAN_MEMO_DIR があるときだけ — 呼ぶゲートが渡す）: 鍵 = バッチのモード + sober-check の像のハッシュ + 入力の中身のハッシュ。
+    # 判定は入力と検査器だけで決まるので、同じ鍵の判定は前に実際に回した結果を使う。覚えに書くのは、この回で実際に sober-check に通した判定だけ
+    # （覚えから写した判定は書き戻さない — 誰も回していない結果が連鎖しない）。元の回は <鍵>.src（LEAN_MEMO_SRC — 先端と時刻）。数は $out/.memo.stat
+    local mk=() mhit=0 mrun=0
+    if [ -n "${LEAN_MEMO_DIR:-}" ]; then
+        mkdir -p "$LEAN_MEMO_DIR"
+        local ch key
+        ch=$(sha256sum < "$chk" | cut -c1-16)
+        : > "$out/.chunk/miss.list"
+        while IFS= read -r f; do
+            key=$(printf '%s %s ' "${LEAN_MODE:---batch}" "$ch" | cat - "$f" | sha256sum | cut -c1-32)
+            if [ -f "$LEAN_MEMO_DIR/$key" ]; then cp "$LEAN_MEMO_DIR/$key" "$out/$(lean_key "$f").out"; mhit=$((mhit + 1))
+            else echo "$f" >> "$out/.chunk/miss.list"; mk+=("$key"); mrun=$((mrun + 1)); fi
+        done < "$list"
+        list=$out/.chunk/miss.list
+    fi
     : > "$out/.chunk/big.list"
     : > "$out/.chunk/small.list"
     while IFS= read -r f; do
@@ -234,6 +287,7 @@ lean_batch() { # $1 = 入力ファイルの一覧（1行1パス）、$2 = 出力
     local n
     n=$(wc -l < "$out/.chunk/small.list")
     [ "$k" -le "$n" ] || k=$n
+    [ "$k" -ge 1 ] || k=0
     local chunks=()
     for c in $(seq 0 $((k - 1))); do
         awk -v k="$k" -v c="$c" 'NR % k == c' "$out/.chunk/small.list" > "$out/.chunk/$c.list"
@@ -254,6 +308,17 @@ lean_batch() { # $1 = 入力ファイルの一覧（1行1パス）、$2 = 出力
             printf '%s\n' "$r" > "$out/$(lean_key "$f").out"
         done
     done
+    if [ -n "${LEAN_MEMO_DIR:-}" ]; then
+        local i=0
+        while IFS= read -r f; do
+            if [ -f "$out/$(lean_key "$f").out" ]; then
+                cp "$out/$(lean_key "$f").out" "$LEAN_MEMO_DIR/${mk[$i]}.tmp.$" && mv -f "$LEAN_MEMO_DIR/${mk[$i]}.tmp.$" "$LEAN_MEMO_DIR/${mk[$i]}"
+                echo "${LEAN_MEMO_SRC:-?} $(date +%F_%T)" > "$LEAN_MEMO_DIR/${mk[$i]}.src"
+            fi
+            i=$((i + 1))
+        done < "$list"
+        echo "hit $mhit run $mrun" > "$out/.memo.stat"
+    fi
     rm -rf "$out/.chunk"
 }
 
@@ -296,6 +361,16 @@ gold_key() { # $1 = 生成のスクリプト。全文の鍵 = stage2・bin/sober
         # どちらの値も無い環境（ゲートの外から直に呼んだとき）でも鍵を計算する。grep の「一致なし」で pipefail が関数を落とさないように
         { env | grep -E '^SOBER_(DATE_SEC|HASH_SEED)=' || true; } | LC_ALL=C sort
     } | sha256sum | cut -d' ' -f1
+}
+
+gold_snap() { # $1 = ir / ll / core → 標準出力に、out/gold/<種類>/ の全文のハードリンクを並べたdir（同じファイルシステム — out/gold の下）。
+    # 共有ロックは並べる間だけ持つ。gold_publish はdirの付け替え（mv）で置き換え、ファイルを書き換えないので、並べたリンクの中身は後の置き換えで変わらない。
+    # 全文を長く読むゲートは、これで鍵を早く外す（共有ロックを持ったまま長く走ると、書き出し〔排他〕が待ち続ける — F-goldlock1）。dirを消すのは呼び手
+    local d
+    mkdir -p "$GATELIB_ROOT/out/gold"
+    d=$(mktemp -d "$GATELIB_ROOT/out/gold/.snap-$1.XXXXXX") || return 1
+    ( flock -s 8 && cp -l "$GATELIB_ROOT/out/gold/$1/"* "$d/" ) 8> "$GATELIB_ROOT/out/gold/.$1.lock" || { rm -rf "$d"; return 1; }
+    echo "$d"
 }
 
 gold_rlock() { # $1 = ir / ll / core。全文を読む間、置き換えを待たせる（fd 8 の共有ロック — 呼び手のプロセスが終われば外れる）
@@ -496,6 +571,13 @@ excluded_keep() { # $1 = 生成し直したEXCLUDED、$2 = ゴールデンのEXC
         { i = index($0, sep); k = i ? substr($0, 1, i - 1) : $0; print (k in old) ? old[k] : $0 }' "$2" "$1" > "$1.keep" && mv "$1.keep" "$1"
 }
 
+# died <終了コード> <対象> <コマンドの名前> [<stderr のファイル>]: コンパイラが落ちた（panic = 102・シグナル・時間切れなど — 0〔できた〕でも1〔拒否〕でもない）なら
+# FAIL の行を出して0・そうでなければ1。負例を飛ばすゲートが、落ちた対象まで「拒否した」と数えて黙って飛ばさないために使う
+died() {
+    [ "$1" != 0 ] && [ "$1" != 1 ] || return 1
+    echo "FAIL: $2: $3 did not finish (exit $1)${4:+: $(grep -m1 . "$4" 2> /dev/null | head -c 200)}"
+}
+
 # omit_judge <ゲート名> <例外の一覧> <試した対象の一覧> <飛ばした対象の一覧>: check / build が失敗して飛ばした対象を照合する。
 # 失敗してよいのは、testdata/checkverdict のゴールデン（entry ごとの check の出力と終了コード）で check が拒否する対象（exit≠0）だけ。
 # ゴールデンの無い対象と exit=0 の対象の失敗は FAIL。例外は一覧のファイルに書く（1 行 1 対象・# から行末はコメント — 一覧にあるのに失敗しなかった・もう対象でない行も FAIL）。
@@ -522,4 +604,31 @@ omit_judge() {
     echo "$g: omitted $(wc -l < "$w/got") of $(wc -l < "$w/tried") targets whose check / build failed ($(LC_ALL=C comm -12 "$w/got" "$w/rej" | wc -l) of the $(wc -l < "$w/rej") targets rejected by check in testdata/checkverdict, $(LC_ALL=C comm -12 "$w/got" "$w/want" | wc -l) listed in $list)"
     rm -rf "$w"
     return $f
+}
+
+# 作業木が clean か（gates.sh の記録の clean の欄）: 追跡しているファイルに変更が無く、ゲートが読む場所（GATES_SEEN）に追跡されていない
+# ファイル（.gitignore の外）も無い。追跡し忘れた生成物（列車の regen が作った新しい例のゴールデンなど）を読んで通った回を、
+# 追跡したファイルだけの木の結果として記録しない。木の根に置いた計測のログ（perf.data など）は数えない
+GATES_SEEN=(src testdata examples docs scripts bench lean bin README.md README.ja.md)
+tree_clean() {
+    [ -z "$(git status --porcelain --untracked-files=no 2> /dev/null)" ] &&
+        [ -z "$(git status --porcelain --untracked-files=all -- "${GATES_SEEN[@]}" 2> /dev/null | grep '^?? ')" ]
+}
+
+# ディスクの空きが下限を割った場所があれば「場所 空きMB 下限MB」を1行出して0・無ければ1。引数 = 見る場所（ファイルシステムの中のどこでもよい）。
+# 満杯だと、sober の println などが書き込みの失敗を捨てて終了コード0で終わり、ゲートが欠けた出力を読んで通りうる。
+# 下限 = GATES_DISK_MIN_GB（既定 20）と、そのファイルシステムの大きさの1/10の小さい方（tmpfs のような小さい場所）。df が読めない場所も、割ったと数える
+# GATES_DISK_FAKE=<ファイル> = 空き（MB）を df の代わりにファイルの先頭の行から読み、読んだ行を消す（最後の1行は残す — 検査用）
+disk_low() {
+    local min=$(( ${GATES_DISK_MIN_GB:-20} * 1024 )) a
+    if [ -n "${GATES_DISK_FAKE:-}" ]; then
+        a=$(head -n 1 "$GATES_DISK_FAKE"); [ "$(wc -l < "$GATES_DISK_FAKE")" -le 1 ] || sed -i 1d "$GATES_DISK_FAKE"
+        [ "$a" -lt "$min" ] && echo "(fake) $a $min"
+        return
+    fi
+    for a in "$@"; do
+        df -P -BM -- "$a" 2> /dev/null | awk -v p="$a" -v min="$min" 'NR == 2 { n = 1; l = int(($2 + 0) / 10); if (l > min) l = min; if ($4 + 0 < l) { print $6, $4 + 0, l; low = 1 } }
+            END { if (!n) { print p, 0, min; low = 1 } exit !low }' && return 0
+    done
+    return 1
 }

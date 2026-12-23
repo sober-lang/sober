@@ -173,11 +173,14 @@ func gatherE[T](hs []Handle[(T, error?)]) ([]T, error?) {
     mut bad := -1
     mut i := 0
     while i < len(hs) {
-        v, e := Join(hs[i])
-        if e != nil && bad < 0 {
-            bad = i
+        switch Join(hs[i]) {
+        case v, nil:
+            out = append(out, v)
+        default:
+            if bad < 0 {
+                bad = i
+            }
         }
-        out = append(out, v)
         i += 1
     }
     if bad >= 0 {
@@ -282,7 +285,7 @@ func newPool(budget int, parent int) int
 func ledgerWord(k int) int
 
 // taskの固定費（バイト）: 入場でtaskごとに宣言や見積もりへ足す量。チャンクの頭のページとスタックの1ページで、ランタイムの配置から決まる。
-// プールの天井を「入れたいtaskの数 × 1本の宣言」で決めるときは、宣言にこの値を足して掛ける（net.Serveの天井 = conns × (budget + Fixed())）
+// プールの天井を「入れたいtaskの数 × 1本の宣言」で決めるときは、宣言にこの値を足して掛ける（net.Serveの conns: は、接続ごとに子1本の分も見て conns × (budget + Fixed()) × 2 にワーカーの作業の分を足す）
 @effects(nondet)
 func Fixed() int {
     return ledgerWord(11)
@@ -300,17 +303,16 @@ func MarkFailed(p Pool) {
 
 // std/net の Serve の接続のプール: 天井 budget バイト・taskの数の天井 conns（0 = 無し）・親の節 = Serve の全部の親（rt.netop 29 が返す節の番地）。
 // conns > 0 なら入場は本数で決まる（バイトの天井は budget × conns 以上）。0 なら入場はバイトの天井で決まる。
+// margin = 天井のうち入場に使わず、入場したtaskの追加の確保（借り）だけに残すバイト（入場は budget − margin まで・借りは budget まで）。
 // std の外からは呼べない（loader が拒否する — 本数の天井を持つ節は std/net だけが作る）
 @effects(block, io, panic)
-func ServePool(budget int, conns int, parent int) Pool {
+func ServePool(budget int, conns int, parent int, margin int) Pool {
     w := newPool(budget, parent)
     if w < 0 {
         return panic(PoolLimit{})
     }
-    // 本数の天井は conns > 0 のときだけ置く（0 = 天井なし — 入場はバイトの天井で決まる）
-    if conns > 0 {
-        _ = poolNetOp(30, w, conns, 0)
-    }
+    // 本数の天井は conns > 0 のときだけ置く（0 = 天井なし — 入場はバイトの天井で決まる）。入場の余白はいつも置く
+    _ = poolNetOp(30, w, conns, margin)
     return Pool{seal: sealed{w: w}}
 }
 
@@ -322,7 +324,26 @@ func ServeAcceptRetry(p Pool, e int, n int) int {
     return poolNetOp(32, p.seal.w, e, n)
 }
 
-// rt.netop（op 30 = プールの節の taskの数の天井 — ServePool だけが使う・op 32 = ServeAcceptRetry）
+// std/net の Serve の始まり（p = Serve のプール・drain = 処理中を待つ上限の ns）→ 0・シグナルの既定の段階に入っていれば 1（受け付けを始めない）。
+// 走っている間は、SIGTERM・SIGINT が既定の段階を始める。std の外からは呼べない（loader が拒否する。ServeEnd・ServeHalt も）
+@effects(block, io)
+func ServeBegin(p Pool, drain int) int {
+    return poolNetOp(39, p.seal.w, drain, 0)
+}
+
+// Serve の終わり（接続が全部終わった後）→ ビット 0 = シグナルの既定の段階の途中・ビット 1 = 止め始めていた。既定の段階で残っていた最後の Serve なら、プロセスが終わる
+@effects(block, io)
+func ServeEnd(p Pool) int {
+    return poolNetOp(40, p.seal.w, 0, 0)
+}
+
+// Serve を止め始める: 要求を待っている接続に知らせ、ServeConn の応答を Connection: close にする → 0・もう終わっていれば 1
+@effects(block, io)
+func ServeHalt(p Pool) int {
+    return poolNetOp(41, p.seal.w, 0, 0)
+}
+
+// rt.netop（op 30 = プールの節の taskの数の天井と入場の余白 — ServePool だけが使う・op 32 = ServeAcceptRetry・op 39〜41 = Serve の止め方）
 @intrinsic("net_op")
 func poolNetOp(op int, fd int, a int, b int) int
 
@@ -360,7 +381,7 @@ type PoolView struct {
 type DomainView struct {
     waiting int // 今 Await で待っている呼び出しの数
     maxWait int // 待ったAwaitの到着から入るまでの最大（ns — 読むと0に戻るウィンドウの値・maxWaitと同じ流儀）
-    expired int // 待ちの上限が来て io.Expired で返った回数の累計
+    expired int // 本体を当てずに終わった待ちの回数の累計（待ちの上限の io.Timeout と、包む task.Run の期限の io.Expired）
     poisoned int // 本体が死んで毒になった domain の数の累計
 }
 
@@ -439,12 +460,16 @@ func SpawnIn[T](s Scope, pool Pool, g func() T, budget int?) (Handle[T]?, error?
 
 // ワーカーローカルストレージのハンドル（region-domain-pool.md 4d節 — task.NewLocalが作る）: ワーカーごとにTを1つ持ち、task.Leaseのウィンドウに貸す。
 // 中身はNewLocalを呼んだregionに住むimmの列（regionの規則がそのまま効く — 外へ出すと列ごとコピーされる〔別のストレージ — 観測は同じ・遅いだけ〕）。
-// 子taskへはimmのデータとして捕獲で渡る。ゼロ値は何も指さない偽物（同一性の種類 — NewLocalだけが作る）。
+// 子taskへはimmのデータとして捕獲で渡る。値を作れるのはNewLocalだけ（同一性の種類 — ゼロ値もリテラルも外では書けない）。
 // 型引数を持たない: ストレージのTはmutの列（pool.Scratch）を持つstructで、型引数に置けない（language.md 25 節 — 型引数はコピーできる型）。
 // T の同一性は loader が型の名前から焼いた指紋で Lease ごとに照合する（違えば panic(LocalType{}) — 呼び手の契約違反）
 type Local struct {
     blk []int
+    // 封（外では欄つきのリテラルを書けない — 指紋の語を合わせた偽の blk は、LeaseTake・LeaseAttach が blk の外を読み書きする）
+    seal localSeal
 }
+
+type localSeal struct {}
 
 // NewLocalと違うTのウィンドウでLeaseした（ストレージのTの指紋が合わない）
 type LocalType panic
@@ -500,7 +525,7 @@ func LocalNew(fp int, caps []int) Local {
         b = append(b, 0)
         k += 1
     }
-    return Local{blk: freeze(b)}
+    return Local{blk: freeze(b), seal: localSeal{}}
 }
 
 // task.NewLocal / task.Leaseの変換先（loaderが組む — 利用者の直の呼び出しはloaderが拒否）: Tの指紋fpを照合し、今のワーカーのエリアの位置を返す（使用中なら −1 = 倒れ）
@@ -540,7 +565,7 @@ func LeaseBlock(lp Local) []int {
 }
 
 // domain — 直列化された共有状態（language.md 11 節「domain」）: 状態 S を 1 つ持ち、Update / Read / Await の本体を 1 つずつ当てる。
-// 捕獲でき、関数の実引数にできる。scope の値・task の結果・チャネルのペイロードにはできない（札・handle と同じ側 — 作った scope の出口で状態ごと消える）
+// 捕獲でき、関数の実引数にできる。作った scope の値・task の結果にはできない（作った scope の出口で状態ごと消える）。チャネルは、作った scope か内側の scope で作った物にだけ送れる
 type Domain[S] struct {
     seal sealed
 }
@@ -570,16 +595,20 @@ func Read[S, R](d Domain[S], g func(st S) R) R {
     return domOut(r)
 }
 
-// when が真になるまで待ってから f を当てる（待つ呼び出しは来た順に入る）。wait = 待ちの上限（省略なら NewDomain の wait）。
-// when の約束は f と同じ。待ちが上限（か囲む task.Run の期限）を越えたら io.Expired
-@errors(io.Expired)
+// when が真になるまで待ってから f を当てる（待つ呼び出しは来た順に入る）。wait = 待ちの上限（省略なら NewDomain の wait）。R に、ゼロ値を持たない型（関数値・union）は含められない。
+// when の約束は f と同じ。待ちが上限を越えたら io.Timeout（待ち直す余地がある）・囲む task.Run の期限が過ぎていたら io.Expired
+// （期限の後の Await は待たずに io.Expired を返す — io.Timeout で待ち直す輪は、期限の後に io.Expired で抜ける）
+@errors(io.Timeout, io.Expired)
 @effects(nondet)
 func Await[S, R](d Domain[S], f func(st mut S) R, when func(st S) bool, wait int?) (R, error?) {
     mut st := domEnter(d)
     while !when(domView(st)) {
         // 入った順は when が真だった順（録った順の下では到達しない — コアの unreach）
         if !domWait(d, wait, when) {
-            return domMiss[R](), io.Expired{}
+            if sysDeadline() != 0 {
+                return domMiss[R](), io.Expired{}
+            }
+            return domMiss[R](), io.Timeout{}
         }
         st = domLoad(d)
     }
@@ -610,6 +639,10 @@ func domOut[R](r R) R {
     }
     return r
 }
+
+// 今の task の期限（task.Run の deadline: — 子孫の task も継ぐ）が過ぎていれば 1（std/io の sysDeadline と同じ）
+@intrinsic("deadline")
+func sysDeadline() int
 
 // 鍵を手放して待ちの列に積み、手渡されたら鍵を持ってtrue・上限が来たら鍵を持たずにfalse（コアのunreach）。whenは待ち手をまとめる鍵にだけ使う
 // （捕捉の無い同じwhenが同じ状態で偽と分かった待ち手はウェイクアップしない — 呼ばない）

@@ -1,0 +1,22 @@
+package main
+
+// 負例: when: の条件で状態に書く（条件は何回走るか決まらない）
+
+import "std/task"
+
+type Buf struct {
+    items mut []string
+    n int
+}
+
+func main() {
+    r, e := task.Run((s task.Scope) => {
+        d := task.NewDomain(s, Buf{items: mut []string{"a", "b"}, n: 1})
+        v, late := task.Await(d, (st mut Buf) => st.n, (st Buf) => {
+            st.items[1] = "seen ${st.n}"
+            st.n > 0
+        })
+        if late == nil { v } else { 0 }
+    })
+    println(r, e == nil)
+}

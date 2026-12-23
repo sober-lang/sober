@@ -1,0 +1,130 @@
+package loader
+
+import "std/io"
+import "std/iter"
+import "std/strings"
+
+// 生成した $jsonWrite の区間の上界と、区間が進める量が合わない（合成の誤り。利用者の入力では起きない）。
+// ty = structの型・seg = 区間の番号（先頭から1、2、…）・wrote = 区間の書き込みが進める量の定数部・room = 区間の上界の定数部・at = 合わない行
+type JsonSegment panic {
+    ty string
+    seg int
+    wrote int
+    room int
+    at string
+}
+
+const roomHead = "$jw.Room(mut $b, $p, "
+const strTerm = " + (len(bytes("
+
+// 生成の時点の照合: structFastが出した文の列wを読み、区間（$jw.Roomから次の$jw.Roomか入れ子の呼び出しまで）ごとに、
+// 書き込みが位置を進める量の最大を基本操作の行から数え、$jw.Roomに渡した上界と等しいことを見る。
+// structFastの上界の数え（fixedとssz）とは独立に数える: 型もキーも見ず、出力した文だけを読む。
+// 区間の中は検査なしのPutU系で書くので、上界が小さいと範囲の外へ書く。数えられない形の行も止める
+func checkRooms(w string, ty string) {
+    mut base := mut []int{}
+    mut best := mut []int{}
+    mut depth := 0
+    mut open := false
+    mut seg := 0
+    mut cur := 0
+    mut room := 0
+    mut want := []string{}
+    mut got := 0
+    for raw <- strings.Split(w, "\n") {
+        ln := strings.TrimSpace(raw)
+        if strings.HasPrefix(ln, roomHead) {
+            if open && (cur != room || got != len(want)) {
+                segMismatch(ty, seg, cur, room, ln)
+            }
+            want = strings.Split(strings.TrimSuffix(strings.TrimPrefix(ln, roomHead), ")"), strTerm)
+            room = decimal(want[0])
+            open = true
+            seg += 1
+            cur = 0
+            got = 1
+        } else if strings.HasPrefix(ln, "$p = $jsonWrite_") {
+            if !open || cur != room || got != len(want) {
+                segMismatch(ty, seg, cur, room, ln)
+            }
+            open = false
+        } else if strings.HasPrefix(ln, "$p = $jw.Str(mut $b, $p, ") {
+            // 文字列の上界の項は書く順に並ぶ。分岐の中には出ない（出たら数えられない）
+            x := strings.TrimSuffix(strings.TrimPrefix(ln, "$p = $jw.Str(mut $b, $p, "), ")")
+            if !open || depth > 0 || got >= len(want) || want[got] != "${x})) + 2)" {
+                segMismatch(ty, seg, cur, room, ln)
+            }
+            got += 1
+        } else if strings.HasPrefix(ln, "$p = ") {
+            k, width := advance(ln)
+            if !open || k < 0 || k > width || cur + width > room + 8 {
+                segMismatch(ty, seg, cur, room, ln)
+            }
+            cur += k
+        } else if strings.HasPrefix(ln, "} else") {
+            n := depth - 1
+            if best[n] < cur {
+                best[n] = cur
+            }
+            cur = base[n]
+        } else if ln == "}" {
+            n := depth - 1
+            cur = if best[n] > cur { best[n] } else { cur }
+            depth = n
+        } else if strings.HasSuffix(ln, "{") {
+            if depth == len(base) {
+                base = append(base, cur)
+                best = append(best, cur)
+            } else {
+                base[depth] = cur
+                best[depth] = cur
+            }
+            depth += 1
+        } else if strings.Contains(ln, "$b") {
+            segMismatch(ty, seg, cur, room, ln)
+        }
+    }
+    if open && (cur != room || got != len(want)) {
+        segMismatch(ty, seg, cur, room, "end")
+    }
+}
+
+// 並列の子のpanicは欄を印字しないので、型と区間は止まる前にstderrに書く
+func segMismatch(ty string, seg int, wrote int, room int, at string) {
+    _ = io.WriteStderr(bytes("sober: json: the generated writer of ${ty} does not match its bound in segment ${seg}: writes ${wrote}, bound ${room}, at ${at}\n"))
+    panic(JsonSegment{ty: ty, seg: seg, wrote: wrote, room: room, at: at})
+}
+
+// 基本操作の行が位置を進める量の最大と、書く幅（PutU系は8の倍数。IntとFloatは自分で検査するので、進める量と同じ）。知らない形は −1
+func advance(ln string) (int, int) {
+    if strings.HasPrefix(ln, "$p = $jw.Int(") {
+        return 20, 20
+    }
+    if strings.HasPrefix(ln, "$p = $jw.Float(") {
+        return 24, 24
+    }
+    width := if strings.HasPrefix(ln, "$p = $jw.PutU(") { 8 } else if strings.HasPrefix(ln, "$p = $jw.Put2U(") { 16 } else if strings.HasPrefix(ln, "$p = $jw.Put3U(") { 24 } else { 0 }
+    if width == 0 {
+        return -1, 0
+    }
+    _, last, _ := strings.CutLast(ln, ", ")
+    k := strings.TrimSuffix(last, ")")
+    // $d = intの速い経路の桁数（1〜8）
+    return if k == "$d" { 8 } else { decimal(k) }, width
+}
+
+// 10進の字面の値（数字だけでなければ −1）
+func decimal(s string) int {
+    b := bytes(s)
+    if len(b) == 0 {
+        return -1
+    }
+    mut n := 0
+    for i <- iter.Range(0, len(b)) {
+        if b[i] < '0' || b[i] > '9' {
+            return -1
+        }
+        n = n * 10 + int(b[i]) - 48
+    }
+    return n
+}

@@ -218,18 +218,21 @@ func serverKeyExchange(p Params, cr []byte, sr []byte, group int, pub []byte, si
     putBytes(mut pa, pub)
     params := freeze(pa)
     tbs := cat(cat(cr, sr), params)
+    k := p.key
     mut s := []byte{}
     if sig == sigEcdsaSha256 {
         s = internal.p256.Sign(p.ec, crypto.sha256.Sum256(tbs))
         if len(s) == 0 {
             return []byte{}, alert(aInternal)
         }
+    } else if k == nil {
+        return []byte{}, alert(aInternal)
     } else if sig == sigPssSha256 {
-        s = crypto.rsa.SignPSS(p.key, tbs, rnd(p, "salt12", 32)) catch return []byte{}, alert(aInternal)
+        s = crypto.rsa.SignPSS(k, tbs, rnd(p, "salt12", 32)) catch return []byte{}, alert(aInternal)
     } else if sig == sigPkcs1Sha256 {
-        s = crypto.rsa.SignPKCS1v15(p.key, crypto.rsa.HashSha256, crypto.sha256.Sum256(tbs)) catch return []byte{}, alert(aInternal)
+        s = crypto.rsa.SignPKCS1v15(k, crypto.rsa.HashSha256, crypto.sha256.Sum256(tbs)) catch return []byte{}, alert(aInternal)
     } else {
-        s = crypto.rsa.SignPKCS1v15(p.key, crypto.rsa.HashSha1, internal.sha1.Sum1(tbs)) catch return []byte{}, alert(aInternal)
+        s = crypto.rsa.SignPKCS1v15(k, crypto.rsa.HashSha1, internal.sha1.Sum1(tbs)) catch return []byte{}, alert(aInternal)
     }
     mut b := mut []byte{}
     putBytes(mut b, params)
@@ -310,8 +313,12 @@ func onKeyExchange(h mut Hs, p Params, m []byte) (Out, error?) {
         if c.bad || rest(c) != 0 {
             return none(), alert(aDecodeError)
         }
+        k := p.key
+        if k == nil {
+            return none(), alert(aInternal)
+        }
         // 形の誤りは区別しない（乱数の premaster に差し替えて続け、Finished の不一致で落ちる — RFC 5246 7.4.7.1）
-        pms = crypto.rsa.DecryptPremaster(p.key, ct, []byte{byte(h.cver >> 8), byte(h.cver & 0xff)}, rnd(p, "pms12", 48))
+        pms = crypto.rsa.DecryptPremaster(k, ct, []byte{byte(h.cver >> 8), byte(h.cver & 0xff)}, rnd(p, "pms12", 48))
     }
     crypto.sha256.Write(mut h.th, m)
     h.ms = if h.ems { internal.rec12.Prf(pms, "extended master secret", crypto.sha256.Sum(h.th), 48) } else { internal.rec12.Prf(pms, "master secret", cat(h.crandom, h.srandom), 48) }

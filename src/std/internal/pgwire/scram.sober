@@ -15,12 +15,18 @@ import "std/internal/bless"
 import "std/internal/pbkdf2"
 import "std/strings"
 
-// 受けられる認証の方式が無い（サーバが SCRAM を出さない・TLS なのに PLUS を出さない・平文のパスワードや MD5 を求めた）
+// 受けられる認証の方式が無い（サーバが SCRAM を出さない・平文の接続で PLUS だけを出す）
 type NoMechanism error
 
-// サーバの SCRAM のメッセージが規則に合わない（nonce の頭が違う・salt / iterations が読めない・知らない必須の属性・
-// iterations が上限を超える・サーバの署名が合わない — 偽のサーバか中間者）
-type BadServer error
+// TLS の接続で、サーバが SCRAM-SHA-256-PLUS（チャネルバインディング）を出さない（TLS を終端する中間者の疑い・PLUS に対応しない中継の構成でも起きる）
+type ChannelBindingMissing error
+
+// サーバの SCRAM のメッセージが規則に合わない（順序・UTF-8・属性の形・nonce の頭が違う・salt / iterations が読めない・
+// iterations が上限を超える）
+type ProtocolViolation error
+
+// server-final のサーバの署名（v=）が合わない（偽のサーバか中間者の疑い）
+type ServerSignatureMismatch error
 
 // サーバが SCRAM の最後に誤りを返した（server-final の e= — 値は RFC 5802 7 の名前）
 type ServerRejected error {
@@ -49,7 +55,7 @@ type Scram struct {
 // スタートアップの user を使い n= を読まない — 空でよい）・nonce = client nonce の素（乱数 18 バイト以上 — base64 で印字可能にする）。
 // 状態と SASLInitialResponse のメッセージ（tag と長さ込み）
 @secret(password)
-@errors(NoMechanism)
+@errors(NoMechanism, ChannelBindingMissing)
 @effects()
 func ScramStart(mechs []string, tls bool, endPoint []byte, allowNoBinding bool, user string, password string, nonce []byte) (Scram, []byte, error?) {
     hasPlus := has(mechs, mechPlus)
@@ -69,6 +75,8 @@ func ScramStart(mechs []string, tls bool, endPoint []byte, allowNoBinding bool, 
         mech = mechPlain
         gs2 = "n,,"
         cb = bytes(gs2)
+    } else if tls && hasPlain {
+        return NoScram(), []byte{}, ChannelBindingMissing{}
     } else {
         return NoScram(), []byte{}, NoMechanism{}
     }
@@ -84,29 +92,29 @@ func ScramMech(s Scram) string {
 }
 
 // AuthenticationSASLContinue（server-first）を受けて SASLResponse（client-final — tag と長さ込み）
-@errors(BadServer)
+@errors(ProtocolViolation)
 @effects()
 func ScramContinue(s mut Scram, data []byte) ([]byte, error?) {
     if s.stage != 0 {
-        return []byte{}, BadServer{}
+        return []byte{}, ProtocolViolation{}
     }
     sfirst, ue := string(data)
     if ue != nil {
-        return []byte{}, BadServer{}
+        return []byte{}, ProtocolViolation{}
     }
     parts := strings.Split(sfirst, ",")
     // r= s= i= の順（先頭の m= は知らない必須の拡張 — RFC 5802 5.1）。後ろの拡張は読み捨てる
     if len(parts) < 3 || !strings.HasPrefix(parts[0], "r=") || !strings.HasPrefix(parts[1], "s=") || !strings.HasPrefix(parts[2], "i=") {
-        return []byte{}, BadServer{}
+        return []byte{}, ProtocolViolation{}
     }
     nonce := strings.TrimPrefix(parts[0], "r=")
     if !strings.HasPrefix(nonce, s.cnonce) || len(bytes(nonce)) <= len(bytes(s.cnonce)) || strings.Contains(nonce, ",") {
-        return []byte{}, BadServer{}
+        return []byte{}, ProtocolViolation{}
     }
     salt, se := base64.Decode(strings.TrimPrefix(parts[1], "s="))
     iters, ie := convert.ParseInt(strings.TrimPrefix(parts[2], "i="))
     if se != nil || ie != nil || len(salt) == 0 || iters < 1 || iters > maxIterations {
-        return []byte{}, BadServer{}
+        return []byte{}, ProtocolViolation{}
     }
     noProof := "c=${s.cbindMsg},r=${nonce}"
     am := "${s.bare},${sfirst},${noProof}"
@@ -123,26 +131,29 @@ func ScramContinue(s mut Scram, data []byte) ([]byte, error?) {
 }
 
 // AuthenticationSASLFinal（server-final）を照合する（v= がサーバの署名と合えば nil）
-@errors(BadServer, ServerRejected)
+@errors(ProtocolViolation, ServerSignatureMismatch, ServerRejected)
 @effects()
 func ScramFinal(s mut Scram, data []byte) error? {
     if s.stage != 1 {
-        return BadServer{}
+        return ProtocolViolation{}
     }
     sfinal, ue := string(data)
     if ue != nil {
-        return BadServer{}
+        return ProtocolViolation{}
     }
     first := strings.Split(sfinal, ",")[0]
     if strings.HasPrefix(first, "e=") {
         return ServerRejected{reason: strings.TrimPrefix(first, "e=")}
     }
     if !strings.HasPrefix(first, "v=") {
-        return BadServer{}
+        return ProtocolViolation{}
     }
     v, ve := base64.Decode(strings.TrimPrefix(first, "v="))
-    if ve != nil || !crypto.Equal(v, s.serverSig) {
-        return BadServer{}
+    if ve != nil {
+        return ProtocolViolation{}
+    }
+    if !crypto.Equal(v, s.serverSig) {
+        return ServerSignatureMismatch{}
     }
     s.stage = 2
     return nil

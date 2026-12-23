@@ -164,7 +164,7 @@ def kScope : Option Ty → Nat → Nat → Ty → Ty → Option Ty
 
 def kCopyTo : Option Ty → Nat → Nat → Nat → Ty → Option Ty
   | some tE, b, d, k, t =>
-      if decide (k < d) && Ty.jumpRel b k tE t && t.regionsBelow (k + 1) && t.chanFree then some t else none
+      if decide (k < d) && Ty.jumpRel b k tE t && t.regionsBelow (k + 1) && t.argFree then some t else none
   | none, _, _, _, _ => none
 
 def kAlloc : Option Ty → Nat → Nat → Bool → Option Ty
@@ -174,7 +174,7 @@ def kAlloc : Option Ty → Nat → Nat → Bool → Option Ty
 
 def kAllocAt : Option Ty → Nat → Nat → Bool → Nat → Option Ty
   | some t, b, d, m, r =>
-      if t.regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) && (m || t.mutFree) && t.chanFree then
+      if t.regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) && (m || t.mutFree) && t.argFree then
         some (.ref m r t)
       else none
   | none, _, _, _, _ => none
@@ -206,14 +206,14 @@ def kStrlit (b d r : Nat) : Option Ty :=
   if decide (b ≤ r) && decide (r < d) then some (.slice false r .byte) else none
 
 def kMksliceAt (b d : Nat) (m : Bool) (t : Ty) (r : Nat) : Option Ty :=
-  if t.regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) && (m || t.mutFree) && t.chanFree then
+  if t.regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) && (m || t.mutFree) && t.argFree then
     some (.slice m r t)
   else none
 
 def kMkmapAt : Nat → Nat → Bool → Ty → Nat → Option Ty
   | b, d, m, .prod k (.opt t), r =>
       if k.keyOk && (Ty.prod k (.opt t)).regionsBelow (r + 1) && decide (b ≤ r) && decide (r < d) &&
-          (m || (Ty.prod k (.opt t)).mutFree) && (Ty.prod k (.opt t)).chanFree then
+          (m || (Ty.prod k (.opt t)).mutFree) && (Ty.prod k (.opt t)).argFree then
         some (.map m r (.prod k (.opt t)))
       else none
   | _, _, _, _, _ => none
@@ -321,7 +321,7 @@ def kSend : Option Ty → Option Ty → Option Ty
 
 def kRecv (d : Nat) : Option Ty → Option Ty
   | some (.chan _ t) => some t
-  | some (.own .rx _ t) => if t.mutFree && t.chanFree then some (.opt (t.relocR (d - 1))) else none
+  | some (.own .rx _ t) => if t.mutFree && t.payFree then some (.opt (t.relocD (d - 1))) else none
   | _ => none
 
 def kClose : Option Ty → Option Ty
@@ -348,16 +348,16 @@ def kSpawn : Option Ty → Option Ty → Option Ty → Option Ty
   | _, _, _ => none
 
 def kNewch (b d r cap : Nat) (t : Ty) : Option Ty :=
-  if decide (b ≤ r) && decide (r < d) && decide (1 ≤ cap) && t.mutFree && t.chanFree && t.regionsBelow d then
+  if decide (b ≤ r) && decide (r < d) && decide (1 ≤ cap) && t.mutFree && t.payFree && t.regionsBelow d && t.homesBelow (r + 1) then
     some (.prod (.own .tx r t) (.own .rx r t))
   else none
 
 def kDnew (b d r : Nat) (t : Ty) : Option Ty → Option Ty
-  | some te => if decide (b ≤ r) && decide (r < d) && Ty.payOk te t then some (.dom r t) else none
+  | some te => if decide (b ≤ r) && decide (r < d) && Ty.payOk te t && t.homesBelow (r + 1) then some (.dom r t) else none
   | none => none
 
 def kDenter (b d : Nat) (t : Ty) : Option Ty → Option Ty
-  | some (.dom _ t') => if decide (t' = t) && decide (b < d) && t.mutFree && t.chanFree then some (t.relocR (d - 1)) else none
+  | some (.dom _ t') => if decide (t' = t) && decide (b < d) && t.mutFree && t.payFree then some (t.relocD (d - 1)) else none
   | _ => none
 
 def kDexit : Option Ty → Option Ty → Option Ty

@@ -93,8 +93,7 @@ func Len[T](p mut Pool[T]) int
 type Scratch struct {
     words mut []int
     tag int
-    blk []int
-    home int
+    home Home?
 }
 ```
 
@@ -109,6 +108,22 @@ pool.Load(mut s, 3)   // 0
 ```
 
 形（zlibのheadの世代と同じ手）: 1ワード = (世代32ビット ‖ 値32ビット)。tag = 今の世代 \<\< 32で、読みはワード ^ tagの上位32ビットが0なら下位 32 ビット・違えば 0（前の世代の書き）。世代は 2^32 回で一周し、一周の Renew だけが本当に全部を消す（償却 0）。容量はNewScratchで1回だけ決める（leaseのストレージの大きさを宣言から導く — ウィンドウの中で伸ばさない）。添字の範囲外は列の添字と同じpanic
+
+フィールド:
+
+- `home` — 格納場所の住所（leaseのウィンドウで付けたときだけ・nil = 付けていない）。Renewは進めたtagを格納場所へ書き戻す（書き戻さないと次のウィンドウのLeaseAttachが同じtagを配り、ウィンドウの中のRenewの後の書きが次のウィンドウに見える。約束「ウィンドウのたびに新しい値」の破れ）
+
+## Home
+
+```sober
+type Home struct {
+    blk []int
+    off int
+    seal homeSeal
+}
+```
+
+格納場所の住所（LeaseAttachだけが作る封の型。外で書いた住所でRenewが格納場所の外へ書く事を防ぐ）: blk = ストレージ・off = エリアのtagのワードの位置
 
 ## NewScratch
 

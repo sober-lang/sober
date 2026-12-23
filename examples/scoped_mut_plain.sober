@@ -1,0 +1,41 @@
+package main
+
+// 形1の例（家の寿命）。受理か拒否かは名前の neg で分ける
+
+import "std/task"
+
+type C struct {
+    n int
+}
+
+@scoped
+type Handler func(k int) int
+
+type App struct {
+    h Handler
+    n int
+}
+
+func set(a mut App, h Handler) {
+    a.h = h
+}
+
+func set2(a mut App, h Handler) {
+    set(mut a, h)
+}
+
+func move(a mut App, b mut App) {
+    a.h = b.h
+}
+
+func main() {
+    r, e := task.Run((s) => {
+        mut a := App{h: (k) => k, n: 1}
+        v, _ := task.Run((t) => {
+            set2(mut a, (k) => k * 5)
+            0
+        })
+        v + a.h(2)
+    })
+    println("${r} ${e == nil}")
+}

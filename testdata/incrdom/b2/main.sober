@@ -1,0 +1,13 @@
+package main
+
+// incrbuild の列 testdata/incrdom（b2 → a2 の向き — b と同じ中身）: b2はdomainを使わない（aと同じpの関数を呼ぶ）
+
+import "testdata/incrdom/p"
+
+func main() {
+    mut xs := mut []int{}
+    testdata.incrdom.p.Push(mut xs, 3)
+    testdata.incrdom.p.Push(mut xs, 4)
+    b := testdata.incrdom.p.Wrap(5)
+    println("${testdata.incrdom.p.Sum(xs) + b.v}")
+}

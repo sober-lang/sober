@@ -414,7 +414,8 @@ func liftClosure(st mut St, lam desugar.NodeRef, ct int, at desugar.NodeRef) (Va
         return Val{}, diag.Unsupported{at: posOf(mut st, at)}
     }
     // 捕捉は平たく数える（展開待ちの捕捉は束縛のクロージャの実引数のラムダの捕捉に置き換わる — 脱糖器のcapFlatと同じ順）
-    nc, ng := closFlatN(mut st, ci, brw, lam, 8)?
+    kd := desugar.HeapGet(mut st.d, r + 1)
+    nc, ng := closFlatN(mut st, ci, brw, brw || kd >= 0 && desugar.ScopedFn(mut st.d, desugar.NodeRef(kd)), lam, 8)?
     names := desugar.ListRef(listN(mut st, nc))
     tys := desugar.ListRef(listN(mut st, nc))
     cvals := listN(mut st, nc)
@@ -603,7 +604,7 @@ func closDestFix(st mut St, c0 int) {
 }
 
 // 行ciの平たい捕捉の数と展開待ちのクロージャの数（いまのチェーンで引く — 展開待ちは束縛のクロージャの定義のチェーンへ入れ替えて実引数のラムダの行を引く）
-func closFlatN(st mut St, ci int, brw bool, lam desugar.NodeRef, fuel int) (int, int, error?) {
+func closFlatN(st mut St, ci int, brw bool, dom bool, lam desugar.NodeRef, fuel int) (int, int, error?) {
     if fuel == 0 {
         return 0, 0, diag.Unsupported{at: posOf(mut st, lam)}
     }
@@ -625,7 +626,7 @@ func closFlatN(st mut St, ci int, brw bool, lam desugar.NodeRef, fuel int) (int,
             }
             saved := st.chain
             st.chain = c.chain
-            n2, g2, e := closFlatN(mut st, lr, brw, lam, fuel - 1)
+            n2, g2, e := closFlatN(mut st, lr, brw, dom, lam, fuel - 1)
             st.chain = saved
             if e != nil {
                 return 0, 0, e
@@ -640,6 +641,10 @@ func closFlatN(st mut St, ci int, brw bool, lam desugar.NodeRef, fuel int) (int,
             // 1ワードの集合の外（TOPに倒れてlowerの公開関数の @errorsが導出できない）— 拒否の種類はUnsupported
             if !closCapOk(mut st, desugar.HeapGet(mut st.d, l + 3), 16, brw) {
                 return 0, 0, diag.Unsupported{at: posOf(mut st, lam)}
+            }
+            // domainは宣言に `@scoped` を付けた型の値だけが捕捉できる（desugarのcapFlatNと同じ）
+            if !dom && closHasDom(mut st, desugar.HeapGet(mut st.d, l + 3), 16) {
+                return 0, 0, diag.Par{at: posOf(mut st, lam), kind: 42}
             }
             n += 1
         }
@@ -723,6 +728,42 @@ func closCapOk(st mut St, t int, fuel int, idok bool) bool {
             }
         }
         return true
+    default: return false
+    }
+}
+
+// 捕捉できる型t（closCapOk）がdomainを持つか
+func closHasDom(st mut St, t int, fuel int) bool {
+    if fuel == 0 {
+        return false
+    }
+    k := desugar.HeapGet(mut st.d, t)
+    switch k {
+    case TOpt | TSlice: return closHasDom(mut st, desugar.HeapGet(mut st.d, t + 1), fuel - 1)
+    case TMap: return closHasDom(mut st, desugar.HeapGet(mut st.d, t + 2), fuel - 1)
+    case TStruct | TUnion:
+        info := desugar.HeapGet(mut st.d, t + 1)
+        d := desugar.HeapGet(mut st.d, info + SI_DECL)
+        if d >= 0 && strIs(mut st, sA(nodeOf(mut st, desugar.NodeRef(d))), "Domain") && strIs(mut st, pkgPath(mut st, desugar.HeapGet(mut st.d, info + SI_PKG)), "std/task") {
+            return true
+        }
+        fs := hgetL(mut st, info + SI_FIELDS)
+        for i <- iter.Range(0, lenL(mut st, fs)) {
+            f := latI(mut st, fs, i)
+            if k == TStruct {
+                if closHasDom(mut st, desugar.HeapGet(mut st.d, f + 1), fuel - 1) {
+                    return true
+                }
+            } else {
+                vfs := hgetL(mut st, f + 2)
+                for j <- iter.Range(0, lenL(mut st, vfs)) {
+                    if closHasDom(mut st, desugar.HeapGet(mut st.d, latI(mut st, vfs, j) + 1), fuel - 1) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
     default: return false
     }
 }

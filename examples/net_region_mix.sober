@@ -21,12 +21,6 @@ func show(e error?) string {
     case io.Closed{}: "closed"
     case io.Denied{}: "denied"
     case io.Other{errno}: "errno ${errno}"
-    case net.Bad{}: "bad"
-    case net.NoHost{}: "nohost"
-    case net.NonASCIIHost{}: "nonascii"
-    case strings.BadUtf8{}: "invalid utf8"
-    case convert.BadInt{}: "invalid int"
-    case convert.IntOutOfRange{}: "int out of range"
     }
 }
 
@@ -80,17 +74,26 @@ func run() (string, error?) {
     for l <- net.Listen("127.0.0.1:0")? {
         port := net.Port(l)
         r, _ := task.Run((s task.Scope) => {
+            d := task.NewDomain(s, Ended{n: 0})
             // 接続 4 本（小さいスロット）と既定の子 4 本を同時に
             mut cs := mut []task.Handle[string]{}
             for k <- iter.Range(0, 4) {
-                cs = append(cs, task.Spawn(s, () => client(port, 9 + k)))
+                cs = append(cs, task.Spawn(s, () => {
+                    line := client(port, 9 + k)
+                    task.Update(d, (st mut Ended) => {
+                        st.n += 1
+                        0
+                    })
+                    line
+                }))
             }
             mut ks := mut []task.Handle[int]{}
             for k <- iter.Range(0, 4) {
                 ks = append(ks, task.Spawn(s, () => kid(9 + k)))
             }
-            sv, _ := task.Run((s2 task.Scope) => show(net.Serve(l, handle, region: 1 * task.MB)), deadline: 2500 * task.MS)
-            mut acc := "serve: ${sv}"
+            // クライアントが4本とも終わったら止める
+            sv := net.Serve(l, handle, region: 1 * task.MB, stop: () => ended(d))
+            mut acc := "serve: ${show(sv)}"
             for v <- task.Gather(cs) {
                 acc = acc + "\n" + v
             }
@@ -104,21 +107,39 @@ func run() (string, error?) {
     return out, nil
 }
 
-func client(port int, n int) string {
-    v, e := ask(port, n)
-    return if e == nil { "conn ${n}: ${v}" } else { show(e) }
+// 終わったクライアントの数
+type Ended struct {
+    n int
 }
 
-// 接続を2本続けて張り、それぞれでレベルの数nを2回送って返った数を並べる（n + 1なら全レベルの列が壊れていない）。往復の間に接続のtaskは
+func ended(d task.Domain[Ended]) {
+    mut done := false
+    while !done {
+        _, e := task.Await(d, (st mut Ended) => 0, when: (st Ended) => st.n == 4)
+        done = e == nil
+    }
+}
+
+func client(port int, n int) string {
+    // bad[0] = 受けた値の誤り（n + 1 でない値）の数・bad[1] = 正しい往復の数
+    mut bad := mut []int{0, 0}
+    e := ask(port, n, mut bad)
+    return if bad[0] == 0 && e == nil { "conn ${n}: ok ${bad[1]}" } else { "conn ${n}: broken ${bad[0]}, ok ${bad[1]}" }
+}
+
+// 接続を2本続けて張り、それぞれでレベルの数nを2回送り、返った数が n + 1 でない回を bad[0] に、n + 1 の回を bad[1] に数える（n + 1なら全レベルの列が壊れていない）。往復の間に接続のtaskは
 // 浅いレベルでシャロースリープする（深いレベルのスロットを予備に返してから深く入り直す）・1本目の接続のtaskは2本目の前に終わる（スロットを返す — 既定の子がまだ深く動いている間）
-func ask(port int, n int) (string, error?) {
-    mut got := ""
+func ask(port int, n int, bad mut []int) error? {
     for conn <- iter.Range(0, 2) {
         for a <- net.Dial("127.0.0.1:${port}")? {
             for round <- iter.Range(0, 2) {
                 net.Send(a, bytes("${n}"))?
                 for chunk <- net.Recv(a)? {
-                    got = got + (if conn + round == 0 { "" } else { "," }) + string(chunk)?
+                    if string(chunk)? != "${n + 1}" {
+                        bad[0] += 1
+                    } else {
+                        bad[1] += 1
+                    }
                     break
                 }
                 os.Sleep(2)
@@ -126,7 +147,7 @@ func ask(port int, n int) (string, error?) {
         }
         os.Sleep(2)
     }
-    return got, nil
+    return nil
 }
 
 // 既定の大きさの子: levelを4回（間にディープスリープする）。各段の列は1 MiBを越える（小さいスロット〔1 MiB〕を既定の子が採る取り違えは隣のスロットを壊す）

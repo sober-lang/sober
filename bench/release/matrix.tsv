@@ -1,24 +1,28 @@
-# リリース前の比較の正の一覧（scripts/benchmatrix.ts --regen が書く・手で書かない）。源 = bench/httparena/meta.json の tests × bench/release/profiles.tsv
-# id	test	conns	pipeline	req_per_conn	endpoint	tool	kind	line	note
-baseline@4096	baseline	4096	1	0	baseline	gcannon	rps	rps>=-1.0%	
-pipelined@4096	pipelined	4096	16	0	pipeline	gcannon	rps	rps>=-1.0%	
-limited-conn@4096	limited-conn	4096	1	10	limited-conn	gcannon	rps	rps>=-1.0%	
-latency-1m@1024	latency-1m	1024	1	0	latency-1m	zrk	fixed	rate>=0.99,cpu<=+1.0%	meanは記録だけ（同じ版どうしの幅が数百倍）
-latency-10k@1024	latency-10k	1024	1	0	latency-10k	zrk	fixed	rate>=0.99,cpu<=+1.0%,mean<=+10.0%	
-async@32000	async	32000	1	0	async	gcannon	rps	rps>=-1.0%	
-json-comp@4096	json-comp	4096	1	0	json-compressed	gcannon	rps	rps>=-1.0%	
-json-comp@16384	json-comp	16384	1	0	json-compressed	gcannon	rps	rps>=-1.0%	
-json-tls@4096	json-tls	4096	1	0	json-tls	wrk	rps	rps>=-1.0%	
-8gbit@512	8gbit	512	1	0	8gbit	zrk	fixed	rate>=0.99,cpu<=+1.0%,mean<=+10.0%	
-async-db@1024	async-db	1024	1	0	async-db	gcannon	rps	rps>=-1.0%	
-baseline-h2c@256	baseline-h2c	256	1	0	h2c	h2load	rps	rps>=-1.0%	
-baseline-h2c@1024	baseline-h2c	1024	1	0	h2c	h2load	rps	rps>=-1.0%	
-baseline-h2c@4096	baseline-h2c	4096	1	0	h2c	h2load	rps	rps>=-1.0%	
-json-h2c@1024	json-h2c	1024	1	0	json-h2c	h2load	rps	rps>=-1.0%	
-json-h2c@4096	json-h2c	4096	1	0	json-h2c	h2load	rps	rps>=-1.0%	
-baseline-h2@256	baseline-h2	256	1	0	h2	h2load	rps	rps>=-1.0%	
-baseline-h2@1024	baseline-h2	1024	1	0	h2	h2load	rps	rps>=-1.0%	
-static-h2@256	static-h2	256	1	0	static-h2	h2load	rps	rps>=-1.0%	
-static-h2@1024	static-h2	1024	1	0	static-h2	h2load	rps	rps>=-1.0%	
-connections-1m@1000000	connections-1m	1000000	1	0	connections-1m	zrk	conn	held=all,bpc<=+1.0%	
-connections-1m-tls@1000000	connections-1m-tls	1000000	1	0	connections-1m-tls	gcannon	conn	held=all,bpc<=+1.0%	
+# リリース前の比較の正の一覧（scripts/benchmatrix.ts --regen が書く・手で書かない）。源 = bench/httparena/meta.json の tests × bench/release/profiles.tsv・線 = bench/release/widths.tsv と bench/release/bound.tsv
+# 行の id の /c1 = c1 の構成（サーバー8論理CPU・srv_util = 1.00 の回だけ rps を使う）。form = 記録の構成の頭の語・cfg = 測り方の hash（scripts/benchvals.ts）
+# id	test	conns	pipeline	req_per_conn	endpoint	tool	kind	form	cfg	bound	line	rec	note
+baseline@4096	baseline	4096	1	0	baseline	gcannon	rps	cmp3	a4ee7454	server	rps>=-1.0%,inst<=+1.0%,cyc<=+1.0%	mpeak（線なし）	
+limited-conn@4096	limited-conn	4096	1	10	limited-conn	gcannon	rps	cmp3	14e14aec	server	rps>=-1.8%,inst<=+1.0%,cyc<=+1.3%	mpeak（線なし）	
+latency-1m@1024	latency-1m	1024	1	0	latency-1m	zrk	fixed	cmp3	edc5902b	—	rate>=0.99,cpu<=+1.5%,inst<=+1.0%,p99s<=+14.0%	mean（幅が無い）,p99（窓の全体）,p99h（始めの区間・元が未確定）	p99s: 通しごとに水準が6〜17%動く（元は未特定 — F-p99sdrift1）・数%の差はこの行では読めない
+latency-10k@1024	latency-10k	1024	1	0	latency-10k	zrk	fixed	cmp3	43c2e314	—	rate>=0.99,cpu<=+4.3%,inst<=+1.0%,p99<=+4.0%	mean（幅 12.9%）	
+async@32000	async	32000	1	0	async	gcannon	rps	cmp3	1157aa7c	server	rps>=-3.4%,inst<=+1.0%,cyc<=+3.8%	mpeak（線なし）	
+json@4096	json	4096	1	25	json	gcannon	rps	run1	e462977a	server	rps>=-1.3%,inst<=+1.0%,cyc<=+1.1%	mpeak（線なし）	
+json-comp@4096	json-comp	4096	1	0	json-compressed	gcannon	rps	cmp3	bb44aa9f	server	rps>=-1.0%,inst<=+1.0%,cyc<=+1.0%	mpeak（線なし）,bpr（応答のバイト）	
+json-comp@16384	json-comp	16384	1	0	json-compressed	gcannon	rps	cmp3	cd770ac6	server	rps>=-1.0%,inst<=+1.0%,cyc<=+1.0%	mpeak（線なし）,bpr（応答のバイト）	
+json-tls@4096	json-tls	4096	1	0	json-tls	wrk	rps	cmp3	e002121f	server	inst<=+2.6%,cyc<=+9.1%	rps（幅 5.6%）,mpeak（線なし）	
+8gbit@512	8gbit	512	1	0	8gbit	zrk	fixed	cmp3	3a03ec83	—	rate>=0.99,cpu<=+1.9%,inst<=+1.0%,mean<=+1.0%,p99s<=+7.3%	p99（窓の全体）,p99h（始めの区間・元が未確定）	
+async-db@1024	async-db	1024	1	0	async-db	gcannon	rps	cmp3	a830b656	db	rps>=-5.0%,inst<=+1.0%,cyc<=+1.0%	mpeak（線なし）	
+baseline-h2c@256	baseline-h2c	256	1	0	h2c	h2load	rps	cmp3	36ca1a5a	client	rps>=-5.0%,inst<=+1.0%,cyc<=+2.0%	mpeak（線なし）	
+baseline-h2c@1024	baseline-h2c	1024	1	0	h2c	h2load	rps	cmp3	88eca2af	client	rps>=-5.0%,inst<=+1.0%,cyc<=+2.4%	mpeak（線なし）	
+baseline-h2c@1024/c1	baseline-h2c	1024	1	0	h2c	h2load	rps	h2lim-c1	88eca2af	server	rps>=-2.3%,inst<=+2.5%,cyc<=+1.3%	mpeak（線なし）	幅の元が少ない: rps(n=1),inst(n=2),cyc(n=2)
+baseline-h2c@4096	baseline-h2c	4096	1	0	h2c	h2load	rps	cmp3	c36372ab	client	rps>=-5.0%,inst<=+1.0%,cyc<=+3.6%	mpeak（線なし）	
+json-h2c@1024	json-h2c	1024	1	0	json-h2c	h2load	rps	cmp3	740d1da8	server	rps>=-6.6%,inst<=+1.0%,cyc<=+1.2%	mpeak（線なし）	
+json-h2c@1024/c1	json-h2c	1024	1	0	json-h2c	h2load	rps	h2lim-c1	740d1da8	server	inst<=+3.0%,cyc<=+2.4%	rps（幅 6.2%）,mpeak（線なし）	幅の元が少ない: rps(n=2),inst(n=2),cyc(n=2)
+json-h2c@4096	json-h2c	4096	1	0	json-h2c	h2load	rps	cmp3	0587eda5	server	rps>=-1.1%,inst<=+1.0%,cyc<=+1.0%	mpeak（線なし）	
+baseline-h2@256	baseline-h2	256	1	0	h2	h2load	rps	h2s	d0713b82	client	rps>=-5.0%,inst<=+1.0%,cyc<=+1.4%	mpeak（線なし）	
+baseline-h2@1024	baseline-h2	1024	1	0	h2	h2load	rps	h2s	6d17a2bb	client	rps>=-5.0%,inst<=+1.0%,cyc<=+1.8%	mpeak（線なし）	
+baseline-h2@1024/c1	baseline-h2	1024	1	0	h2	h2load	rps	h2lim-c1	6d17a2bb	server	rps>=-2.5%,inst<=+1.0%,cyc<=+2.6%	mpeak（線なし）	幅の元が少ない: rps(n=2),inst(n=2),cyc(n=2)
+static-h2@256	static-h2	256	1	0	static-h2	h2load	rps	h2s	59372470	server	inst<=+1.0%,cyc<=+3.1%	rps（幅 5.8%）,mpeak（線なし）	
+static-h2@1024	static-h2	1024	1	0	static-h2	h2load	rps	h2s	af511826	server	rps>=-5.7%,inst<=+1.0%,cyc<=+1.8%	mpeak（線なし）	
+static-h2@1024/c1	static-h2	1024	1	0	static-h2	h2load	rps	h2lim-c1	af511826	server	rps>=-1.0%,inst<=+1.0%,cyc<=+1.0%	mpeak（線なし）	幅の元が少ない: rps(n=2),inst(n=2),cyc(n=2)
+connections-1m@1000000	connections-1m	1000000	1	0	connections-1m	gcannon	conn	con1m	7b562abd	—	held=all,bpc<=+1.0%,cpureq<=+4.9%	p50（線なし）,p99（線なし）	幅の元が少ない: bpc(n=1),cpureq(n=1)

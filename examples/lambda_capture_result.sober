@@ -1,0 +1,61 @@
+package main
+
+// The body of a lambda can return a captured slice or string, alone or inside a struct, a union or a T? (docs/spec/05-functions F-10)
+
+type R struct {
+    a int
+    b []byte
+}
+
+type U union {
+    A { b []byte }
+    B { n int }
+}
+
+type HR func(x int) R
+
+type HU func(x int) U
+
+type HO func(x int) R?
+
+type HB func(x int) []byte
+
+type HS func(x int) string
+
+func user(h HR) int {
+    return h(1).a * 100 + len(h(1).b)
+}
+
+func useu(h HU) int {
+    return switch h(1) {
+    case A{b}: len(b)
+    case B{n}: n
+    }
+}
+
+func useo(h HO) int {
+    v := h(1)
+    return if v == nil { -1 } else { len(v.b) }
+}
+
+func useb(h HB) int {
+    return len(h(1))
+}
+
+func uses(h HS) string {
+    return h(1)
+}
+
+func run(q []byte, name string) {
+    l := bytes("${name}!")
+    println(user((x) => R{a: x, b: q}), user((x) => R{a: x, b: l}), user((x) => { y := x + 1; R{a: y, b: q} }))
+    println(user((x) => if x > 0 { R{a: x, b: q} } else { R{a: 0, b: l} }))
+    println(useu((x) => A{b: q}), useu((x) => B{n: x}))
+    println(useo((x) => R{a: x, b: l}), useo((x) => if x > 5 { R{a: x, b: q} } else { nil }))
+    println(useb((x) => q), useb((x) => l), useb((x) => q[0:1]))
+    println(uses((x) => name), uses((x) => "${name}${x}"))
+}
+
+func main() {
+    run([]byte{1, 2, 3}, "ab")
+}

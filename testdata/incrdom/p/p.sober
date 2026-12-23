@@ -1,0 +1,23 @@
+package p
+
+// incrbuild の列 testdata/incrdom: domainを名前で書かないpackage。domainを使うプログラム（a）と使わないプログラム（b）が、同じ束を共有する
+
+type Box[T] struct {
+    v T
+}
+
+func Push[T](xs mut []T, v T) {
+    xs = append(xs, v)
+}
+
+func Wrap[T](v T) Box[T] {
+    return Box[T]{v: v}
+}
+
+func Sum(xs []int) int {
+    mut t := 0
+    for x <- xs {
+        t += x
+    }
+    return t
+}
